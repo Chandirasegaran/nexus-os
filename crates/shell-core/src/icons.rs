@@ -137,5 +137,7 @@ mod tests {
             assert!(text.trim_end().ends_with("</svg>"), "{} missing </svg>", icon.name());
             assert!(text.len() < 1500, "{} too heavy ({} B)", icon.name(), text.len());
         }
+        let total = IconId::total_bundle_bytes();
+        assert!(total > 0 && total < 20_000, "unexpected icon bundle size: {total} B");
     }
 }

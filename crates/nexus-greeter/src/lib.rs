@@ -246,8 +246,29 @@ mod tests {
         let mut g = GreeterState::new(GreeterMode::Login, vec![]);
         g.ir_face_available = false;
         assert!(!g.start_biometric_scan(BioMethod::IrFace));
+        assert!(!g.start_biometric_scan(BioMethod::Password));
         assert!(g.start_biometric_scan(BioMethod::Fingerprint));
         g.on_auth_result(BioMethod::Fingerprint, true);
         assert_eq!(g.status, AuthStatus::Authenticated { method: BioMethod::Fingerprint });
+        assert_eq!(g.current_user(), "user");
+        assert_eq!(g.current_session(), "nexus-session");
+    }
+
+    #[test]
+    fn oversized_frame_and_lockout_user_switch() {
+        let huge_len = (1_048_577u32).to_le_bytes();
+        assert_eq!(decode_frame(&huge_len), Err("invalid frame length"));
+        let esc = GreetdRequest::CreateSession { username: "a\x00b\tc".into() }.to_json();
+        assert!(esc.contains(r"\u0000"));
+        assert!(esc.contains(r"\t"));
+
+        let mut g = GreeterState::new(GreeterMode::LockScreen, vec!["alice".into(), "bob".into()]);
+        for _ in 0..5 { g.on_auth_result(BioMethod::Password, false); }
+        g.next_user();
+        assert_eq!(g.current_user(), "bob");
+        assert!(matches!(g.status, AuthStatus::LockedOut { .. }));
+        // Auth result during lockout is ignored
+        g.on_auth_result(BioMethod::Password, true);
+        assert!(matches!(g.status, AuthStatus::LockedOut { .. }));
     }
 }

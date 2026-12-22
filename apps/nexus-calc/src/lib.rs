@@ -104,22 +104,28 @@ impl Parser {
     }
 
     fn parse_pow(&mut self) -> Result<f64, &'static str> {
+        self.enter()?;
         let base = self.parse_unary()?;
-        if let Some(Token::Op('^')) = self.peek() {
+        let res = if let Some(Token::Op('^')) = self.peek() {
             self.next();
             let exp = self.parse_pow()?; // right-associative
             Ok(base.powf(exp))
         } else {
             Ok(base)
-        }
+        };
+        self.depth -= 1;
+        res
     }
 
     fn parse_unary(&mut self) -> Result<f64, &'static str> {
-        match self.peek().cloned() {
+        self.enter()?;
+        let res = match self.peek().cloned() {
             Some(Token::Op('-')) => { self.next(); Ok(-self.parse_unary()?) }
             Some(Token::Op('+')) => { self.next(); self.parse_unary() }
             _ => self.parse_primary(),
-        }
+        };
+        self.depth -= 1;
+        res
     }
 
     fn parse_primary(&mut self) -> Result<f64, &'static str> {
@@ -207,16 +213,38 @@ mod tests {
     #[test]
     fn edge_cases_and_errors() {
         assert_eq!(eval(""), Err("empty expression"));
+        assert_eq!(eval("   \t\n  "), Err("empty expression"));
         assert_eq!(eval("1 / 0"), Err("division by zero"));
         assert_eq!(eval("5 % 0"), Err("modulo by zero"));
         assert_eq!(eval("sqrt(-4)"), Err("negative sqrt"));
+        assert_eq!(eval("ln(0)"), Err("invalid log input"));
+        assert_eq!(eval("ln(-1)"), Err("invalid log input"));
+        assert_eq!(eval("log(0)"), Err("invalid log input"));
         assert_eq!(eval("(2 + 3"), Err("unmatched parenthesis"));
+        assert_eq!(eval("2 + 3)"), Err("trailing tokens"));
+        assert_eq!(eval("2 3"), Err("trailing tokens"));
         assert_eq!(eval("1..2 + 3"), Err("invalid number"));
+        assert_eq!(eval("."), Err("invalid number"));
         assert_eq!(eval("foo(1)"), Err("unknown function"));
+        assert_eq!(eval("sin 1"), Err("expected '(' after function"));
         assert_eq!(eval("2 + @"), Err("unexpected character"));
+        assert_eq!(eval("10^400"), Err("overflow or NaN"));
         let deep = format!("{}1{}", "(".repeat(100), ")".repeat(100));
         assert_eq!(eval(&deep), Err("expression nested too deeply"));
+        let deep_unary = format!("{}1", "-".repeat(100));
+        assert_eq!(eval(&deep_unary), Err("expression nested too deeply"));
+        let deep_pow = format!("{}2", "2^".repeat(100));
+        assert_eq!(eval(&deep_pow), Err("expression nested too deeply"));
         let huge = "1+".repeat(3000) + "1";
         assert_eq!(eval(&huge), Err("expression too long"));
+    }
+
+    #[test]
+    fn history_and_constants() {
+        let mut h = CalcHistory::default();
+        assert!((h.evaluate("ln(e)").unwrap() - 1.0).abs() < 1e-12);
+        assert!((h.evaluate("cos(0) + tan(0)").unwrap() - 1.0).abs() < 1e-12);
+        assert!(h.evaluate("1/0").is_err());
+        assert_eq!(h.tape.len(), 2);
     }
 }

@@ -88,9 +88,10 @@ pub fn list_dir(path: &Path, show_hidden: bool, sort: SortField, ascending: bool
         if !show_hidden && name.starts_with('.') {
             continue;
         }
-        let meta = item.metadata()?;
         let p = item.path();
-        let is_dir = meta.is_dir();
+        let meta = fs::symlink_metadata(&p)?;
+        let is_symlink = meta.file_type().is_symlink();
+        let is_dir = !is_symlink && meta.is_dir();
         let ext = if is_dir {
             String::new()
         } else {
@@ -205,18 +206,33 @@ pub fn unique_path(dir: &Path, file_name: &str) -> PathBuf {
 }
 
 pub fn copy_with_policy(src: &Path, dest_dir: &Path, policy: ConflictPolicy) -> io::Result<Option<PathBuf>> {
+    let src_meta = fs::symlink_metadata(src)?;
+    if src_meta.file_type().is_symlink() {
+        return Ok(None); // never follow symlinks during recursive copy
+    }
     let name = src.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no filename"))?;
+    if !is_safe_filename(&name.to_string_lossy()) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "unsafe filename"));
+    }
+    if src_meta.is_dir() {
+        let src_canon = fs::canonicalize(src)?;
+        let dest_canon = fs::canonicalize(dest_dir)?;
+        if dest_canon.starts_with(&src_canon) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "cannot copy directory into itself"));
+        }
+    }
     let mut target = dest_dir.join(name);
     if target.exists() {
         match policy {
             ConflictPolicy::Skip => return Ok(None),
             ConflictPolicy::KeepBoth => target = unique_path(dest_dir, &name.to_string_lossy()),
             ConflictPolicy::Replace => {
-                if target.is_dir() { fs::remove_dir_all(&target)?; } else { fs::remove_file(&target)?; }
+                let tmeta = fs::symlink_metadata(&target)?;
+                if tmeta.is_dir() && !tmeta.file_type().is_symlink() { fs::remove_dir_all(&target)?; } else { fs::remove_file(&target)?; }
             }
         }
     }
-    if src.is_dir() {
+    if src_meta.is_dir() {
         fs::create_dir_all(&target)?;
         for entry in fs::read_dir(src)? {
             let entry = entry?;
@@ -249,16 +265,24 @@ impl TrashBin {
     }
 
     pub fn restore(&mut self, trashed: &Path) -> io::Result<PathBuf> {
-        let orig = self.origins.remove(trashed).ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no origin metadata"))?;
+        let orig = self
+            .origins
+            .get(trashed)
+            .cloned()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no origin metadata"))?;
         if let Some(parent) = orig.parent() {
             fs::create_dir_all(parent)?;
         }
         let target = if orig.exists() {
-            unique_path(orig.parent().unwrap_or(&self.root), &orig.file_name().unwrap().to_string_lossy())
+            let fname = orig
+                .file_name()
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing original filename"))?;
+            unique_path(orig.parent().unwrap_or(&self.root), &fname.to_string_lossy())
         } else {
             orig
         };
         fs::rename(trashed, &target)?;
+        self.origins.remove(trashed);
         Ok(target)
     }
 
@@ -437,6 +461,8 @@ mod tests {
 
     #[test]
     fn security_rejects_traversal_and_null_bytes() {
+        assert!(!is_safe_filename(""));
+        assert!(!is_safe_filename("."));
         assert!(!is_safe_filename("../etc/passwd"));
         assert!(!is_safe_filename("a/b"));
         assert!(!is_safe_filename("a\\b"));
@@ -445,5 +471,55 @@ mod tests {
         assert!(is_safe_filename("report.pdf"));
         let safe = unique_path(Path::new("/tmp"), "../../evil");
         assert_eq!(safe, Path::new("/tmp/unnamed"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_broken_and_cyclic_do_not_escape_or_hang() {
+        use std::os::unix::fs::symlink;
+        let root = temp_dir("sym");
+        let outside = temp_dir("outside");
+        fs::write(outside.join("secret.txt"), b"topsecret").unwrap();
+        fs::write(root.join("ok.txt"), b"1234").unwrap();
+        symlink(root.join("does_not_exist"), root.join("broken_link")).unwrap();
+        symlink(&outside, root.join("escape_dir")).unwrap();
+        symlink(&root, root.join("self_loop")).unwrap();
+
+        // list_dir succeeds despite broken symlink
+        let items = list_dir(&root, false, SortField::Name, true).unwrap();
+        assert_eq!(items.len(), 4);
+        // search_recursive does not follow escape_dir or self_loop
+        let hits = search_recursive(&root, "secret", false).unwrap();
+        assert!(hits.is_empty());
+        // dir_size ignores symlinks
+        assert_eq!(dir_size(&root).unwrap(), 4);
+        // copy_with_policy refuses to copy a dir into itself and skips symlinks
+        let nested = root.join("nested");
+        fs::create_dir(&nested).unwrap();
+        assert!(copy_with_policy(&root, &nested, ConflictPolicy::Replace).is_err());
+        assert!(copy_with_policy(&root.join("escape_dir"), &nested, ConflictPolicy::Replace).unwrap().is_none());
+
+        let _ = fs::remove_dir_all(root);
+        let _ = fs::remove_dir_all(outside);
+    }
+
+    #[test]
+    fn sha256_empty_and_multiblock_vectors() {
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        // NIST multi-block vector (112 bytes)
+        let msg = b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu";
+        assert_eq!(
+            sha256_hex(msg),
+            "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1"
+        );
+    }
+
+    #[test]
+    fn undo_empty_returns_false() {
+        let mut undo = UndoStack::default();
+        assert!(!undo.undo().unwrap());
     }
 }

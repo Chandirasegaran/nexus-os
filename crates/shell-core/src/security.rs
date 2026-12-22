@@ -27,5 +27,6 @@ mod tests {
         assert!(has_dns_over_tls(RESOLVED_DOT_DEFAULT));
         assert!(!has_default_deny_firewall("policy accept;"));
         assert!(!has_biometric_fallback("pam_fprintd.so")); // missing password fallback
+        assert!(!has_dns_over_tls("DNS=1.1.1.1"));
     }
 }

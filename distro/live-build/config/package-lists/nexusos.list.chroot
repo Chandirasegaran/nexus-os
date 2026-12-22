@@ -1,4 +1,4 @@
-# NexusOS Minimal Desktop Package List (Debian + Linux 7.4)
+# NexusOS Minimal Desktop Package List (Debian + Linux 7.3 LTS)
 # Display / Compositor
 labwc
 greetd
@@ -30,6 +30,9 @@ apparmor-profiles
 unattended-upgrades
 gnome-keyring
 libpam-gnome-keyring
+systemd-resolved
+plymouth
+plymouth-themes
 
 # Utilities & Dual-Boot Installer dependencies
 parted

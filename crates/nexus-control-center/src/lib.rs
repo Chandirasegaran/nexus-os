@@ -127,4 +127,15 @@ mod tests {
         assert!(!cc.set_accent("#zzzzzz"));
         assert_eq!(cc.accent_hex, "#a78bfa");
     }
+
+    #[test]
+    fn toggle_appearance_and_zero_volume_stays_muted() {
+        let mut cc = ControlCenterState::default();
+        assert_eq!(cc.appearance, Appearance::Dark);
+        cc.toggle_appearance();
+        assert_eq!(cc.appearance, Appearance::Light);
+        cc.toggle_mute();
+        cc.set_volume(0);
+        assert!(cc.muted);
+    }
 }

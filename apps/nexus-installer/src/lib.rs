@@ -79,6 +79,8 @@ pub struct DualBootPlan {
 pub fn is_safe_dev_path(id: &str) -> bool {
     id.starts_with("/dev/")
         && id.len() > 5
+        && !id.ends_with('/')
+        && !id.contains("//")
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'/' || b == b'_' || b == b'-')
 }
 
@@ -155,10 +157,15 @@ mod tests {
 
     #[test]
     fn dual_boot_rejects_unsafe_layouts() {
-        let no_esp = vec![Partition { id: "p1".into(), fs: PartitionFs::Ntfs, size_gib: 500, used_gib: 100, label: "W".into() }];
+        let no_esp = vec![Partition { id: "/dev/sda1".into(), fs: PartitionFs::Ntfs, size_gib: 500, used_gib: 100, label: "W".into() }];
         assert!(plan_dual_boot(&no_esp, 60, false).is_err());
+        let no_win = vec![Partition { id: "/dev/sda1".into(), fs: PartitionFs::Fat32Esp, size_gib: 1, used_gib: 1, label: "E".into() }];
+        assert!(plan_dual_boot(&no_win, 60, false).is_err());
         assert!(plan_dual_boot(&sample_win_disk(), 10, false).is_err()); // below 24 GiB
         assert!(plan_dual_boot(&sample_win_disk(), 400, false).is_err()); // leaves Windows too full
+        // Exact boundary: 500 - (180 + 20) = 300 GiB allowed, 301 rejected
+        assert!(plan_dual_boot(&sample_win_disk(), 300, false).is_ok());
+        assert!(plan_dual_boot(&sample_win_disk(), 301, false).is_err());
     }
 
     #[test]
@@ -166,6 +173,8 @@ mod tests {
         assert_eq!(WizardStep::Welcome.prev(), WizardStep::Welcome);
         assert_eq!(WizardStep::Welcome.next(), WizardStep::Accessibility);
         assert_eq!(WizardStep::Installing.prev(), WizardStep::Installing);
+        assert_eq!(WizardStep::Done.prev(), WizardStep::Done);
+        assert_eq!(WizardStep::Done.next(), WizardStep::Done);
         let grub = grub_default_config(5);
         assert!(grub.contains("GRUB_DISABLE_OS_PROBER=false"));
         assert!(grub.contains("GRUB_DISTRIBUTOR=\"NexusOS\""));
@@ -173,6 +182,9 @@ mod tests {
 
     #[test]
     fn security_rejects_injected_device_paths() {
+        assert!(!is_safe_dev_path("/dev/"));
+        assert!(!is_safe_dev_path("/dev///"));
+        assert!(!is_safe_dev_path("/dev/sda/"));
         assert!(!is_safe_dev_path("/dev/sda;rm -rf /"));
         assert!(!is_safe_dev_path("../etc/shadow"));
         assert!(is_safe_dev_path("/dev/nvme0n1p1"));

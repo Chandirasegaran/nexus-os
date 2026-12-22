@@ -201,5 +201,10 @@ mod tests {
         assert_eq!(zsh_res[0].name, "Terminal");
         let fuzz = search_entries(&entries, "clctr");
         assert_eq!(fuzz[0].name, "Calculator");
+        assert_eq!(fuzzy_score("", "anything"), Some(0));
+        assert_eq!(fuzzy_score("xyz", "Calculator"), None);
+        assert!(search_entries(&entries, "nonexistent").is_empty());
+        let term = parse_desktop_entry("[Desktop Entry]\nType=Application\nName=Term\nExec=zsh\nTerminal=true").unwrap();
+        assert!(term.terminal);
     }
 }

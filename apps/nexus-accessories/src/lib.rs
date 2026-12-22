@@ -183,6 +183,22 @@ mod tests {
 
         assert_eq!(disks::classify_smart(0, 38), disks::SmartHealth::Healthy);
         assert_eq!(disks::classify_smart(1, 40), disks::SmartHealth::Warning);
+        assert_eq!(disks::classify_smart(0, 55), disks::SmartHealth::Warning);
+        assert_eq!(disks::classify_smart(0, 70), disks::SmartHealth::Failing);
         assert_eq!(disks::classify_smart(15, 40), disks::SmartHealth::Failing);
+
+        let mut empty_note = NoteBuffer::default();
+        assert_eq!(empty_note.line_count(), 1);
+        assert_eq!(empty_note.replace_all("", "x"), 0);
+        assert!(!empty_note.undo());
+
+        let mut empty_photos = ViewerState::new(vec![]);
+        empty_photos.next();
+        empty_photos.prev();
+        empty_photos.set_zoom(0.0);
+        assert_eq!(empty_photos.zoom, 0.1);
+
+        let off = snip::clamp_rect(snip::Rect { x: 5000, y: 5000, w: 100, h: 100 }, 1920, 1080);
+        assert_eq!(off, snip::Rect { x: 1920, y: 1080, w: 0, h: 0 });
     }
 }

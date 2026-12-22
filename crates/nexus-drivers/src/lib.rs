@@ -12,16 +12,38 @@ pub enum Modalias {
 pub fn parse_modalias(raw: &str) -> Option<Modalias> {
     let s = raw.trim().to_ascii_lowercase();
     if let Some(rest) = s.strip_prefix("pci:v") {
-        let vendor = rest.get(4..8)?.to_string(); // skip leading 0000
-        let d_pos = rest.find('d')?;
-        let device = rest.get(d_pos + 5..d_pos + 9)?.to_string();
-        return Some(Modalias::Pci { vendor, device });
+        // Format: pci:v0000VVVVd0000DDDD... (vendor IDs like NVIDIA 10de contain hex 'd'!)
+        let vendor = rest.get(4..8)?;
+        if rest.as_bytes().get(8) != Some(&b'd') {
+            return None;
+        }
+        let device = rest.get(13..17)?;
+        if !vendor.bytes().all(|b| b.is_ascii_hexdigit())
+            || !device.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return None;
+        }
+        return Some(Modalias::Pci {
+            vendor: vendor.to_string(),
+            device: device.to_string(),
+        });
     }
     if let Some(rest) = s.strip_prefix("usb:v") {
-        let vendor = rest.get(0..4)?.to_string();
-        let p_pos = rest.find('p')?;
-        let product = rest.get(p_pos + 1..p_pos + 5)?.to_string();
-        return Some(Modalias::Usb { vendor, product });
+        // Format: usb:vVVVVpPPPP...
+        let vendor = rest.get(0..4)?;
+        if rest.as_bytes().get(4) != Some(&b'p') {
+            return None;
+        }
+        let product = rest.get(5..9)?;
+        if !vendor.bytes().all(|b| b.is_ascii_hexdigit())
+            || !product.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return None;
+        }
+        return Some(Modalias::Usb {
+            vendor: vendor.to_string(),
+            product: product.to_string(),
+        });
     }
     None
 }
@@ -75,6 +97,11 @@ mod tests {
             Some(Modalias::Usb { vendor: "04f3".into(), product: "0c4b".into() })
         );
         assert_eq!(parse_modalias("garbage"), None);
+        assert_eq!(parse_modalias("pci:v0000ZZZZd0000744C"), None);
+        assert_eq!(parse_modalias("pci:v0000d0000744C"), None);
+        assert_eq!(parse_modalias("pci:v00001002d00"), None);
+        assert_eq!(parse_modalias("usb:vZZZZp0C4B"), None);
+        assert_eq!(parse_modalias("pci:v\u{00e9}\u{00e9}\u{00e9}\u{00e9}d0000744C"), None);
     }
 
     #[test]
@@ -93,5 +120,17 @@ mod tests {
         );
         assert!(!pkgs.contains(&"nvidia-driver"));
         assert!(!pkgs.contains(&"intel-microcode"));
+    }
+
+    #[test]
+    fn resolves_intel_nvidia_and_empty_inputs() {
+        assert!(resolve_packages(&[], "UnknownCPU").is_empty());
+        let pkgs = resolve_packages(
+            &["pci:v00008086d00004680", "pci:v000010DEd00002684", "pci:v000014C3d00007961", "usb:v0BDAp8771"],
+            "GenuineIntel",
+        );
+        for expected in ["intel-microcode", "firmware-intel-graphics", "firmware-iwlwifi", "nvidia-driver", "firmware-mediatek", "firmware-realtek"] {
+            assert!(pkgs.contains(&expected), "missing {expected}");
+        }
     }
 }

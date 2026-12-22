@@ -80,4 +80,17 @@ mod tests {
         assert_eq!(d.restarts, 0);
         assert_eq!(d.on_crash(), RestartDecision::RestartAfterMs(200));
     }
+
+    #[test]
+    fn backoff_caps_and_default_daemons() {
+        let mut d = ManagedDaemon::new("svc");
+        d.max_restarts = 20;
+        d.max_backoff_ms = 1000;
+        for _ in 0..10 {
+            if let RestartDecision::RestartAfterMs(ms) = d.on_crash() {
+                assert!(ms <= 1000);
+            }
+        }
+        assert_eq!(default_shell_daemons().len(), 3);
+    }
 }

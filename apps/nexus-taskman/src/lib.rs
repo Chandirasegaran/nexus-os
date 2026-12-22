@@ -104,6 +104,21 @@ mod tests {
             let info = parse_meminfo(&m);
             assert!(info.total_kb > 0);
         }
+        assert_eq!(format_uptime(0), "0h 00m 00s");
         assert_eq!(format_uptime(3661), "1h 01m 01s");
+        assert_eq!(parse_uptime_secs("123.45 67.89\n"), Some(123.45));
+        assert_eq!(parse_uptime_secs(""), None);
+        assert_eq!(parse_uptime_secs("nope"), None);
+    }
+
+    #[test]
+    fn handles_malformed_and_regressed_proc_data() {
+        assert!(parse_proc_stat_cpu("cpu0 1 2 3 4\n").is_none());
+        assert!(parse_proc_stat_cpu("cpu  10 20 30\n").is_none());
+        let prev = CpuTimes { idle: 500, total: 1000 };
+        let curr = CpuTimes { idle: 400, total: 900 }; // counter regression
+        assert_eq!(cpu_usage_pct(prev, curr), 0.0);
+        let mem = MemInfo { total_kb: 100, available_kb: 200 };
+        assert_eq!(mem.used_kb(), 0);
     }
 }

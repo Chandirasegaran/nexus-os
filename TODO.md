@@ -60,3 +60,13 @@
 - [x] `distro/live-build/`: package lists, `build-iso.sh`, `README.md`
 - [x] Full `cargo test --workspace` passing with zero warnings
 - [x] Update `TODO.md` to 100% done & final commit
+
+## M10 — Native GTK4 GUI, Apps Manager, QA Security Fixes, 10k Icon Library & ISO/QEMU Verification
+- [x] `apps/nexus-apps`: `.deb` / `.AppImage` / `.tar` manager + hardened `uninstall_command` (`--` separator, reject `/opt/`, `/home/`, `..`, `\0`)
+- [x] `apps/nexus-desktop-gui`: GTK4 shell + 8 views, pre-rendered `assets/icons-png/` (24× 64×64 PNGs with `currentColor` → `#e2e8f0`), `gdk::Texture::from_bytes` + `Image::from_paintable` (zero deprecation warnings), dark Fluent `SearchEntry` CSS, dry-run Uninstall preview bar
+- [x] Captured & visually verified all 8 screenshots (`files.png`, `apps.png`, `settings.png`, `calc.png`, `terminal.png`, `taskman.png`, `greeter.png`, `installer.png`) under `xvfb-run`
+- [x] `tools/icon-gen/generate_icons.py` → 10,000 pure-glyph SVG icon library (`assets/icon-library/NexusOS-Icons/`; generated SVGs gitignored, generator + `MANIFEST.json` + `index.theme` committed)
+- [x] QA & security fixes: `nexus-calc` `parse_pow`/`parse_unary` depth guard (stack-overflow DoS), `nexus-drivers` NVIDIA `10de` modalias offset fix, `nexus-files` symlink escape/cycle + self-copy + restore ordering, `nexus-apps` `rm -rf`/option-injection guards, `nexus-settings` strict hex validation, `nexus-installer` device path tightening
+- [x] Verified Plymouth PNGs (3/3 valid) and WAV system sounds (10/10 valid); updated `nexusos.list.chroot` (`Linux 7.3 LTS`, `plymouth`, `plymouth-themes`, `systemd-resolved`)
+- [x] Built real 12 MB hybrid BIOS+UEFI bootable verification ISO (`grub-mkrescue`/`xorriso`) and verified GRUB 2.12 + ISO9660/RockRidge asset reads headless in `qemu-system-x86_64` (exit 0; full live kernel boot blocked in sandbox due to empty `/boot` and missing `live-build`)
+

@@ -1,0 +1,18 @@
+[package]
+name = "nexus-desktop-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+gtk4 = { version = "0.9", features = ["v4_12"] }
+shell-core = { path = "../../crates/shell-core" }
+nexus-files = { path = "../nexus-files" }
+nexus-calc = { path = "../nexus-calc" }
+nexus-taskman = { path = "../nexus-taskman" }
+nexus-settings = { path = "../nexus-settings" }
+nexus-terminal = { path = "../nexus-terminal" }
+nexus-greeter = { path = "../../crates/nexus-greeter" }
+nexus-installer = { path = "../nexus-installer" }
+nexus-drivers = { path = "../../crates/nexus-drivers" }
+nexus-apps = { path = "../nexus-apps" }

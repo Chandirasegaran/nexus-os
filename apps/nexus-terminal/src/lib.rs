@@ -141,5 +141,18 @@ mod tests {
         let cmds = ["cargo", "cat", "cd", "clear", "ls"];
         assert_eq!(complete_prefix("ca", &cmds), vec!["cargo", "cat"]);
         assert!(complete_prefix("zz", &cmds).is_empty());
+        assert_eq!(complete_prefix("", &cmds).len(), 5);
+    }
+
+    #[test]
+    fn empty_history_and_clear_edge_cases() {
+        let mut tb = TerminalBuffer::default();
+        assert_eq!(tb.history_prev(), None);
+        assert_eq!(tb.history_next(), None);
+        tb.record_command("   \t  ");
+        assert!(tb.history.is_empty());
+        tb.push_line("hello");
+        tb.clear();
+        assert!(tb.lines.is_empty());
     }
 }

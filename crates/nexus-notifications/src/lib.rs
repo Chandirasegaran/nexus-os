@@ -141,4 +141,20 @@ mod tests {
         assert_eq!(nc.history.len(), 3);
         assert_eq!(nc.history[0].title, "T9");
     }
+
+    #[test]
+    fn dismiss_mark_read_and_clear() {
+        let mut nc = NotificationCenter::default();
+        let id1 = nc.push("A", "1", "b", Urgency::Normal, 0); // sticky
+        nc.push("B", "2", "b", Urgency::Low, 100);
+        nc.tick(500);
+        assert_eq!(nc.active_toasts.len(), 1);
+        assert_eq!(nc.active_toasts[0].id, id1);
+        nc.dismiss_toast(id1);
+        assert!(nc.active_toasts.is_empty());
+        nc.mark_all_read();
+        assert_eq!(nc.unread_count(), 0);
+        nc.clear_history();
+        assert!(nc.history.is_empty());
+    }
 }
