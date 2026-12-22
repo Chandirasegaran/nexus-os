@@ -53,12 +53,12 @@ impl UserSettings {
             match k.trim() {
                 "appearance" => s.appearance = if val == "light" { Appearance::Light } else { Appearance::Dark },
                 "accent_hex" if val.len() == 7 && val.starts_with('#') => s.accent_hex = val.to_lowercase(),
-                "wallpaper" if !val.is_empty() => s.wallpaper = val.to_string(),
+                "wallpaper" if !val.is_empty() && !val.chars().any(char::is_control) => s.wallpaper = val.to_string(),
                 "taskbar_align" => s.taskbar_align = if val == "left" { TaskbarAlign::Left } else { TaskbarAlign::Center },
                 "animations" => s.animations = val.eq_ignore_ascii_case("true"),
                 "fingerprint_enrolled" => s.fingerprint_enrolled = val.eq_ignore_ascii_case("true"),
                 "ir_face_enrolled" => s.ir_face_enrolled = val.eq_ignore_ascii_case("true"),
-                "default_shell" if !val.is_empty() => s.default_shell = val.to_string(),
+                "default_shell" if !val.is_empty() && !val.chars().any(char::is_control) => s.default_shell = val.to_string(),
                 "scale_pct" => if let Ok(p) = val.parse::<u16>() { s.scale_pct = p.clamp(100, 250); },
                 _ => {}
             }

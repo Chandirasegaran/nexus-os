@@ -47,9 +47,13 @@ fn tokenize(input: &str) -> Result<Vec<Token>, &'static str> {
     Ok(out)
 }
 
+const MAX_DEPTH: usize = 64;
+const MAX_INPUT_LEN: usize = 4096;
+
 struct Parser {
     toks: Vec<Token>,
     pos: usize,
+    depth: usize,
 }
 
 impl Parser {
@@ -60,13 +64,21 @@ impl Parser {
         t
     }
 
+    fn enter(&mut self) -> Result<(), &'static str> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH { return Err("expression nested too deeply"); }
+        Ok(())
+    }
+
     fn parse_add(&mut self) -> Result<f64, &'static str> {
+        self.enter()?;
         let mut left = self.parse_mul()?;
         while let Some(Token::Op(op @ ('+' | '-'))) = self.peek().cloned() {
             self.next();
             let right = self.parse_mul()?;
             left = if op == '+' { left + right } else { left - right };
         }
+        self.depth -= 1;
         Ok(left)
     }
 
@@ -147,11 +159,14 @@ impl Parser {
 }
 
 pub fn eval(expr: &str) -> Result<f64, &'static str> {
+    if expr.len() > MAX_INPUT_LEN {
+        return Err("expression too long");
+    }
     let toks = tokenize(expr)?;
     if toks.is_empty() {
         return Err("empty expression");
     }
-    let mut p = Parser { toks, pos: 0 };
+    let mut p = Parser { toks, pos: 0, depth: 0 };
     let val = p.parse_add()?;
     if p.pos != p.toks.len() {
         return Err("trailing tokens");
@@ -199,5 +214,9 @@ mod tests {
         assert_eq!(eval("1..2 + 3"), Err("invalid number"));
         assert_eq!(eval("foo(1)"), Err("unknown function"));
         assert_eq!(eval("2 + @"), Err("unexpected character"));
+        let deep = format!("{}1{}", "(".repeat(100), ")".repeat(100));
+        assert_eq!(eval(&deep), Err("expression nested too deeply"));
+        let huge = "1+".repeat(3000) + "1";
+        assert_eq!(eval(&huge), Err("expression too long"));
     }
 }

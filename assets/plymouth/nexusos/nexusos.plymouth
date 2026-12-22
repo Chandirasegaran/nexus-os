@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=NexusOS
+Description=Minimal glowing Nexus Orbital N boot animation for NexusOS
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/nexusos
+ScriptFile=/usr/share/plymouth/themes/nexusos/nexusos.script

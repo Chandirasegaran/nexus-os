@@ -1,0 +1,7 @@
+[Sound Theme]
+Name=NexusOS
+Comment=Lightweight synthesized harmonic sound theme for NexusOS
+Directories=stereo
+
+[stereo]
+OutputProfile=stereo

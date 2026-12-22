@@ -135,9 +135,23 @@ pub fn search_recursive(root: &Path, query: &str, show_hidden: bool) -> io::Resu
     Ok(out)
 }
 
+/// Validates a single filename component: rejects empty, `.`, `..`, `/`, `\`, and null bytes.
+pub fn is_safe_filename(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains('\0')
+}
+
 pub fn dir_size(path: &Path) -> io::Result<u64> {
-    if path.is_file() {
-        return Ok(fs::metadata(path)?.len());
+    let meta = fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() {
+        return Ok(0); // never follow symlinks (prevents cycles & outside reads)
+    }
+    if meta.is_file() {
+        return Ok(meta.len());
     }
     let mut total = 0u64;
     for entry in fs::read_dir(path)? {
@@ -168,12 +182,17 @@ pub fn format_mode(mode: u32) -> String {
 }
 
 pub fn unique_path(dir: &Path, file_name: &str) -> PathBuf {
-    let candidate = dir.join(file_name);
+    let safe_name = if is_safe_filename(file_name) {
+        file_name
+    } else {
+        "unnamed"
+    };
+    let candidate = dir.join(safe_name);
     if !candidate.exists() {
         return candidate;
     }
-    let p = Path::new(file_name);
-    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| file_name.to_string());
+    let p = Path::new(safe_name);
+    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| safe_name.to_string());
     let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
     let mut i = 1u32;
     loop {
@@ -414,5 +433,17 @@ mod tests {
         assert_eq!(format_size(2048), "2.0 KB");
         assert_eq!(format_mode(0o755), "rwxr-xr-x");
         assert_eq!(format_mode(0o644), "rw-r--r--");
+    }
+
+    #[test]
+    fn security_rejects_traversal_and_null_bytes() {
+        assert!(!is_safe_filename("../etc/passwd"));
+        assert!(!is_safe_filename("a/b"));
+        assert!(!is_safe_filename("a\\b"));
+        assert!(!is_safe_filename("bad\0name"));
+        assert!(!is_safe_filename(".."));
+        assert!(is_safe_filename("report.pdf"));
+        let safe = unique_path(Path::new("/tmp"), "../../evil");
+        assert_eq!(safe, Path::new("/tmp/unnamed"));
     }
 }

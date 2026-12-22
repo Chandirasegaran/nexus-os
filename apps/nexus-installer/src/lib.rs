@@ -76,6 +76,12 @@ pub struct DualBootPlan {
     pub wipe_esp: bool,
 }
 
+pub fn is_safe_dev_path(id: &str) -> bool {
+    id.starts_with("/dev/")
+        && id.len() > 5
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'/' || b == b'_' || b == b'-')
+}
+
 /// Safely computes a dual-boot layout reusing the existing EFI System Partition.
 pub fn plan_dual_boot(
     parts: &[Partition],
@@ -90,6 +96,10 @@ pub fn plan_dual_boot(
         .iter()
         .find(|p| p.fs == PartitionFs::Ntfs)
         .ok_or("no existing Windows NTFS partition detected")?;
+
+    if !is_safe_dev_path(&esp.id) || !is_safe_dev_path(&win.id) {
+        return Err("invalid device path");
+    }
 
     if nexus_requested_gib < MIN_NEXUS_GIB {
         return Err("NexusOS requires at least 24 GiB");
@@ -159,5 +169,17 @@ mod tests {
         let grub = grub_default_config(5);
         assert!(grub.contains("GRUB_DISABLE_OS_PROBER=false"));
         assert!(grub.contains("GRUB_DISTRIBUTOR=\"NexusOS\""));
+    }
+
+    #[test]
+    fn security_rejects_injected_device_paths() {
+        assert!(!is_safe_dev_path("/dev/sda;rm -rf /"));
+        assert!(!is_safe_dev_path("../etc/shadow"));
+        assert!(is_safe_dev_path("/dev/nvme0n1p1"));
+        let bad = vec![
+            Partition { id: "/dev/sda;evil".into(), fs: PartitionFs::Fat32Esp, size_gib: 1, used_gib: 1, label: "E".into() },
+            Partition { id: "/dev/sda2".into(), fs: PartitionFs::Ntfs, size_gib: 500, used_gib: 100, label: "W".into() },
+        ];
+        assert_eq!(plan_dual_boot(&bad, 64, false), Err("invalid device path"));
     }
 }

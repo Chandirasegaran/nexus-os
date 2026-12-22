@@ -1,0 +1,64 @@
+# NexusOS Plymouth Boot Animation Script
+# Minimal dark bloom background, pulsing Nexus logo, slim rounded progress bar, LUKS2 prompt.
+
+Window.SetBackgroundTopColor(0.03, 0.05, 0.11);
+Window.SetBackgroundBottomColor(0.06, 0.09, 0.17);
+
+logo.image = Image("logo.png");
+logo.sprite = Sprite(logo.image);
+logo.x = Window.GetX() + (Window.GetWidth()  - logo.image.GetWidth())  / 2;
+logo.y = Window.GetY() + (Window.GetHeight() - logo.image.GetHeight()) / 2 - 36;
+logo.sprite.SetPosition(logo.x, logo.y, 10);
+
+# Slim progress bar track + glowing cyan fill
+bar_bg.image = Image("bar_bg.png");
+bar_bg.sprite = Sprite(bar_bg.image);
+bar_x = Window.GetX() + (Window.GetWidth() - bar_bg.image.GetWidth()) / 2;
+bar_y = logo.y + logo.image.GetHeight() + 42;
+bar_bg.sprite.SetPosition(bar_x, bar_y, 5);
+
+bar_fill.original = Image("bar_fill.png");
+bar_fill.sprite = Sprite();
+bar_fill.sprite.SetPosition(bar_x, bar_y, 6);
+
+progress_t = 0;
+
+fun refresh_callback() {
+    progress_t = progress_t + 0.04;
+    # Subtle breathing pulse on the Nexus logo
+    pulse = 0.88 + 0.12 * Math.Sin(progress_t * 2.2);
+    logo.sprite.SetOpacity(pulse);
+}
+Plymouth.SetRefreshFunction(refresh_callback);
+
+fun boot_progress_callback(duration, progress) {
+    if (progress < 0.02) progress = 0.02;
+    if (progress > 1.0) progress = 1.0;
+    w = bar_bg.image.GetWidth() * progress;
+    bar_fill.image = bar_fill.original.Scale(w, bar_bg.image.GetHeight());
+    bar_fill.sprite.SetImage(bar_fill.image);
+}
+Plymouth.SetBootProgressFunction(boot_progress_callback);
+
+# LUKS2 encrypted disk passphrase prompt
+prompt_text = NULL;
+fun display_password_callback(prompt, bullets) {
+    if (prompt_text) prompt_text = NULL;
+    msg = Image.Text(prompt, 0.85, 0.90, 0.97, 1.0, "Sans 12");
+    prompt_sprite = Sprite(msg);
+    prompt_sprite.SetPosition(Window.GetX() + (Window.GetWidth() - msg.GetWidth()) / 2, bar_y + 28, 12);
+
+    dots = "";
+    for (i = 0; i < bullets; i++) dots = dots + "• ";
+    dot_img = Image.Text(dots, 0.30, 0.76, 1.0, 1.0, "Sans 16");
+    dot_sprite = Sprite(dot_img);
+    dot_sprite.SetPosition(Window.GetX() + (Window.GetWidth() - dot_img.GetWidth()) / 2, bar_y + 52, 12);
+}
+Plymouth.SetDisplayPasswordFunction(display_password_callback);
+
+fun quit_callback() {
+    logo.sprite.SetOpacity(0);
+    bar_bg.sprite.SetOpacity(0);
+    bar_fill.sprite.SetOpacity(0);
+}
+Plymouth.SetQuitFunction(quit_callback);
