@@ -450,7 +450,6 @@ dependencies = [
  "gtk4",
  "nexus-apps",
  "nexus-calc",
- "nexus-drivers",
  "nexus-files",
  "nexus-settings",
  "nexus-taskman",
