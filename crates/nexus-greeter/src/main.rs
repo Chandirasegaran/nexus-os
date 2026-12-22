@@ -1,21 +1,24 @@
+use nexus_greeter::{BioMethod, GreeterMode, GreeterState};
 use shell_core::{icons::IconId, theme::ThemeTokens, GREETER_NAME, OS_NAME};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let mock_mode = args.iter().any(|a| a == "--mock");
+    let mode = if args.iter().any(|a| a == "--lock") {
+        GreeterMode::LockScreen
+    } else {
+        GreeterMode::Login
+    };
+    let mut g = GreeterState::new(mode, vec!["user".into()]);
     let theme = ThemeTokens::DARK;
+    let face_ready = g.start_biometric_scan(BioMethod::IrFace);
 
     println!(
-        "{GREETER_NAME} ({OS_NAME}) — {} icons embedded ({} bytes)",
+        "{GREETER_NAME} ({OS_NAME}) — mode={:?}, user={}, face_scan={}, icons={} ({} B), accent={}",
+        g.mode,
+        g.current_user(),
+        face_ready,
         IconId::ALL.len(),
-        IconId::total_bundle_bytes()
+        IconId::total_bundle_bytes(),
+        theme.accent_hex
     );
-    println!(
-        "Theme: {:?} | accent={} | anim={}ms | mode={}",
-        theme.appearance,
-        theme.accent_hex,
-        theme.anim_hover_ms,
-        if mock_mode { "mock" } else { "greetd" }
-    );
-    println!("Ready to wire iced UI + greetd_ipc socket.");
 }

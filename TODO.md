@@ -17,11 +17,11 @@
 - [x] Unit + edge-case tests passing & commit M2
 
 ## M3 — Display Manager (`nexus-greeter`) & Session (`nexus-session`)
-- [ ] `greetd` JSON-over-IPC framing (`4-byte LE length + JSON`) & state machine with mock transport
-- [ ] Windows Hello-ready auth state machine (Fingerprint `fprintd` + IR Face Unlock + Password/PIN fallback + lockout)
-- [ ] Lock screen mode (`--lock` / `ext-session-lock-v1` hook)
-- [ ] `nexus-session` supervisor with crash-restart backoff & circuit breaker
-- [ ] Unit + edge-case tests passing & commit M3
+- [x] `greetd` JSON-over-IPC framing (`4-byte LE length + JSON`) & state machine with mock transport
+- [x] Windows Hello-ready auth state machine (Fingerprint `fprintd` + IR Face Unlock + Password/PIN fallback + lockout)
+- [x] Lock screen mode (`--lock` / `ext-session-lock-v1` hook)
+- [x] `nexus-session` supervisor with crash-restart backoff & circuit breaker
+- [x] Unit + edge-case tests passing & commit M3
 
 ## M4 — Core Apps Tier 1 (Built from Scratch)
 - [ ] `apps/nexus-files`: Real FS engine (history, tabs, dual-pane, sort, hidden, recursive search, copy/move/rename/mkdir/mkfile, conflicts, trash/restore/empty, undo/redo, perms, SHA-256)
