@@ -10,11 +10,11 @@
 - [x] Init Git repo, `.gitignore`, and commit M1
 
 ## M2 — Shell Core & Windows 11-Style Taskbar
-- [ ] `crates/nexus-taskbar`: Center/Left align, pinned apps, running groups, minimize/restore/focus, Task View, Widgets, Show Desktop
-- [ ] `crates/nexus-launcher`: FreeDesktop `.desktop` parser + fuzzy Start Menu search engine + edge-case tests
-- [ ] `crates/nexus-control-center`: Wi-Fi, BT, Night Light, Dark/Light theme, clamped volume/brightness, accent color
-- [ ] `crates/nexus-notifications`: `org.freedesktop.Notifications`-compatible queue, DND, TTL expiry, history cap
-- [ ] Unit + edge-case tests passing & commit M2
+- [x] `crates/nexus-taskbar`: Center/Left align, pinned apps, running groups, minimize/restore/focus, Task View, Widgets, Show Desktop
+- [x] `crates/nexus-launcher`: FreeDesktop `.desktop` parser + fuzzy Start Menu search engine + edge-case tests
+- [x] `crates/nexus-control-center`: Wi-Fi, BT, Night Light, Dark/Light theme, clamped volume/brightness, accent color
+- [x] `crates/nexus-notifications`: `org.freedesktop.Notifications`-compatible queue, DND, TTL expiry, history cap
+- [x] Unit + edge-case tests passing & commit M2
 
 ## M3 — Display Manager (`nexus-greeter`) & Session (`nexus-session`)
 - [ ] `greetd` JSON-over-IPC framing (`4-byte LE length + JSON`) & state machine with mock transport

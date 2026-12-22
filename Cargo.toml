@@ -4,6 +4,9 @@ members = [
     "crates/shell-core",
     "crates/nexus-greeter",
     "crates/nexus-taskbar",
+    "crates/nexus-launcher",
+    "crates/nexus-control-center",
+    "crates/nexus-notifications",
     "crates/nexus-session",
     "apps/nexus-files",
 ]

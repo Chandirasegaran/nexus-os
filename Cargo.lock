@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "nexus-control-center"
+version = "0.1.0"
+dependencies = [
+ "shell-core",
+]
+
+[[package]]
 name = "nexus-files"
 version = "0.1.0"
 dependencies = [
@@ -11,6 +18,20 @@ dependencies = [
 
 [[package]]
 name = "nexus-greeter"
+version = "0.1.0"
+dependencies = [
+ "shell-core",
+]
+
+[[package]]
+name = "nexus-launcher"
+version = "0.1.0"
+dependencies = [
+ "shell-core",
+]
+
+[[package]]
+name = "nexus-notifications"
 version = "0.1.0"
 dependencies = [
  "shell-core",

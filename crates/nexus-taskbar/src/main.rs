@@ -1,12 +1,14 @@
-use shell_core::{config::NexusConfig, icons::IconId, OS_NAME};
+use nexus_taskbar::{Flyout, TaskbarState};
+use shell_core::{icons::IconId, OS_NAME};
 
 fn main() {
-    let cfg = NexusConfig::default();
+    let mut tb = TaskbarState::default();
+    tb.toggle_flyout(Flyout::Start);
     println!(
-        "{OS_NAME} taskbar scaffold — align={:?}, animations={}, icons={}",
-        cfg.taskbar_align,
-        cfg.animations_enabled,
-        IconId::ALL.len()
+        "{OS_NAME} taskbar ready — align={:?}, pinned={}, icons={}, open_flyout={:?}",
+        tb.align,
+        tb.pinned.len(),
+        IconId::ALL.len(),
+        tb.open_flyout
     );
-    println!("Ready to wire iced_layershell bottom panel.");
 }
