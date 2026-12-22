@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=NexusOS
+Comment=Minimal floating Wayland desktop built in Rust
+Exec=nexus-session
+Type=Application
+DesktopNames=NexusOS

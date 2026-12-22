@@ -1,0 +1,8 @@
+[package]
+name = "nexus-session"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+shell-core = { path = "../shell-core" }

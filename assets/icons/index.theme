@@ -1,0 +1,23 @@
+[Icon Theme]
+Name=NexusOS-Fluent
+Comment=Lightweight background-free Fluent Glass SVG icon theme for NexusOS
+Inherits=hicolor
+Directories=apps,files,system
+
+[apps]
+Size=32
+Type=Scalable
+MinSize=16
+MaxSize=256
+
+[files]
+Size=32
+Type=Scalable
+MinSize=16
+MaxSize=256
+
+[system]
+Size=24
+Type=Scalable
+MinSize=12
+MaxSize=128

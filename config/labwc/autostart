@@ -1,0 +1,6 @@
+#!/bin/sh
+# NexusOS Wayland session autostart (copy to ~/.config/labwc/autostart)
+export XDG_CURRENT_DESKTOP=NexusOS
+export XDG_SESSION_TYPE=wayland
+
+nexus-taskbar >/tmp/nexus-taskbar.log 2>&1 &

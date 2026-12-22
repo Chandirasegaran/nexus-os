@@ -1,0 +1,7 @@
+# Install to /etc/greetd/config.toml on minimal Debian
+[terminal]
+vt = 1
+
+[default_session]
+command = "cage -s -- /usr/bin/nexus-greeter"
+user = "_greetd"
