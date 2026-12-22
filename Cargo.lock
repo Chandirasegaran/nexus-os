@@ -45,6 +45,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-installer"
+version = "0.1.0"
+dependencies = [
+ "nexus-drivers",
+ "shell-core",
+]
+
+[[package]]
 name = "nexus-launcher"
 version = "0.1.0"
 dependencies = [

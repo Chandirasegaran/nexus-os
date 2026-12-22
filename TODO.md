@@ -51,10 +51,10 @@
 - [x] Edge-case tests (unknown modalias, dual-GPU, biometrics, deduping) & commit M7
 
 ## M8 — Dual-Boot Ubuntu-Style Installer (`nexus-installer`)
-- [ ] `apps/nexus-installer`: 10-step Ubuntu-style wizard state machine
-- [ ] Dual-boot partition planner (detect Windows NTFS + EFI ESP, safe shrink math, refuse ESP wipe, LUKS2 option)
-- [ ] GRUB2 `os-prober` dual-boot config generator & dry-run CLI
-- [ ] Extensive partition & safety edge-case tests & commit M8
+- [x] `apps/nexus-installer`: 10-step Ubuntu-style wizard state machine
+- [x] Dual-boot partition planner (detect Windows NTFS + EFI ESP, safe shrink math, refuse ESP wipe, LUKS2 option)
+- [x] GRUB2 `os-prober` dual-boot config generator & dry-run CLI
+- [x] Extensive partition & safety edge-case tests & commit M8
 
 ## M9 — Debian `live-build` ISO Pipeline & Final Verification
 - [ ] `distro/live-build/`: package lists, hooks, `build-iso.sh`, README

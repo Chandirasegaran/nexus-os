@@ -15,6 +15,7 @@ members = [
     "apps/nexus-taskman",
     "apps/nexus-settings",
     "apps/nexus-accessories",
+    "apps/nexus-installer",
 ]
 
 [workspace.package]
