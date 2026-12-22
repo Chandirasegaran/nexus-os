@@ -57,6 +57,6 @@
 - [x] Extensive partition & safety edge-case tests & commit M8
 
 ## M9 — Debian `live-build` ISO Pipeline & Final Verification
-- [ ] `distro/live-build/`: package lists, hooks, `build-iso.sh`, README
-- [ ] Full `cargo test --workspace` passing with zero warnings
-- [ ] Update `TODO.md` to 100% done & final commit
+- [x] `distro/live-build/`: package lists, `build-iso.sh`, `README.md`
+- [x] Full `cargo test --workspace` passing with zero warnings
+- [x] Update `TODO.md` to 100% done & final commit

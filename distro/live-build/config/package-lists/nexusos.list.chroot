@@ -1,0 +1,41 @@
+# NexusOS Minimal Desktop Package List (Debian + Linux 7.4)
+# Display / Compositor
+labwc
+greetd
+cage
+seatd
+xwayland
+
+# Shell & Terminal defaults
+zsh
+zsh-autosuggestions
+zsh-syntax-highlighting
+
+# Audio / Networking / Storage
+pipewire
+wireplumber
+network-manager
+udisks2
+upower
+
+# Biometrics (Windows Hello-style)
+fprintd
+libpam-fprintd
+v4l-utils
+
+# Security & Keyring (enabled by default)
+nftables
+apparmor
+apparmor-profiles
+unattended-upgrades
+gnome-keyring
+libpam-gnome-keyring
+
+# Utilities & Dual-Boot Installer dependencies
+parted
+ntfs-3g
+dosfstools
+cryptsetup
+os-prober
+grub-efi-amd64
+grim
