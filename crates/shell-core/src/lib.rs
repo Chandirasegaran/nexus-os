@@ -2,6 +2,7 @@
 
 pub mod config;
 pub mod icons;
+pub mod security;
 pub mod theme;
 
 pub const OS_NAME: &str = "NexusOS";

@@ -40,10 +40,10 @@
 - [x] Unit + edge-case tests passing & commit M5
 
 ## M6 — Security & Keyring Defaults
-- [ ] Default `nftables` firewall ruleset (deny incoming, allow loopback/established/outgoing)
-- [ ] AppArmor notes/profile template, `unattended-upgrades`, `systemd-resolved` DoT, Secret Service keyring config
-- [ ] PAM biometric snippet (`fprintd` + IR face + password fallback)
-- [ ] Security config validation tests in `shell-core` & commit M6
+- [x] Default `nftables` firewall ruleset (deny incoming, allow loopback/established/outgoing)
+- [x] AppArmor notes/profile template, `unattended-upgrades`, `systemd-resolved` DoT, Secret Service keyring config
+- [x] PAM biometric snippet (`fprintd` + IR face + password fallback)
+- [x] Security config validation tests in `shell-core` & commit M6
 
 ## M7 — Kernel 7.4 & Selective Hardware Driver Engine
 - [ ] `crates/nexus-drivers`: PCI/USB modalias parser & selective Debian firmware/driver resolver

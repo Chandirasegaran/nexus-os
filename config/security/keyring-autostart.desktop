@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Nexus Secret Service Keyring
+Exec=gnome-keyring-daemon --start --components=pkcs11,secrets,ssh
+OnlyShowIn=NexusOS;
+NoDisplay=true
