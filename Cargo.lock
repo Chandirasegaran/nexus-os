@@ -3,6 +3,13 @@
 version = 4
 
 [[package]]
+name = "nexus-calc"
+version = "0.1.0"
+dependencies = [
+ "shell-core",
+]
+
+[[package]]
 name = "nexus-control-center"
 version = "0.1.0"
 dependencies = [
@@ -46,6 +53,20 @@ dependencies = [
 
 [[package]]
 name = "nexus-taskbar"
+version = "0.1.0"
+dependencies = [
+ "shell-core",
+]
+
+[[package]]
+name = "nexus-taskman"
+version = "0.1.0"
+dependencies = [
+ "shell-core",
+]
+
+[[package]]
+name = "nexus-terminal"
 version = "0.1.0"
 dependencies = [
  "shell-core",

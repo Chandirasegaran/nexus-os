@@ -9,6 +9,9 @@ members = [
     "crates/nexus-notifications",
     "crates/nexus-session",
     "apps/nexus-files",
+    "apps/nexus-terminal",
+    "apps/nexus-calc",
+    "apps/nexus-taskman",
 ]
 
 [workspace.package]

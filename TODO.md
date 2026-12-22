@@ -24,11 +24,11 @@
 - [x] Unit + edge-case tests passing & commit M3
 
 ## M4 — Core Apps Tier 1 (Built from Scratch)
-- [ ] `apps/nexus-files`: Real FS engine (history, tabs, dual-pane, sort, hidden, recursive search, copy/move/rename/mkdir/mkfile, conflicts, trash/restore/empty, undo/redo, perms, SHA-256)
-- [ ] `apps/nexus-terminal`: `zsh` by default, fast `.zshrc` generator, scrollback buffer, command history, tab completion
-- [ ] `apps/nexus-calc`: Standard + scientific recursive-descent expression parser, constants, history tape, error edge cases
-- [ ] `apps/nexus-taskman`: Linux `/proc` parser (CPU%, RAM, loadavg, uptime, process list, sort/filter, startup apps)
-- [ ] Unit + edge-case tests passing & commit M4
+- [x] `apps/nexus-files`: Real FS engine (history, tabs, dual-pane, sort, hidden, recursive search, copy/move/rename/mkdir/mkfile, conflicts, trash/restore/empty, undo/redo, perms, SHA-256)
+- [x] `apps/nexus-terminal`: `zsh` by default, fast `.zshrc` generator, scrollback buffer, command history, tab completion
+- [x] `apps/nexus-calc`: Standard + scientific recursive-descent expression parser, constants, history tape, error edge cases
+- [x] `apps/nexus-taskman`: Linux `/proc` parser (CPU%, RAM, loadavg, uptime, process list, sort/filter, startup apps)
+- [x] Unit + edge-case tests passing & commit M4
 
 ## M5 — Accessories & Settings (Ubuntu Desktop Minimal Parity)
 - [ ] `apps/nexus-settings`: Personalization, Taskbar, Biometrics, Security, Drivers, Display, TOML-style config save/load

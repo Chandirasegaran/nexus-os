@@ -1,0 +1,203 @@
+//! Standard + scientific calculator engine (`nexus-calc`).
+
+#[derive(Debug, Clone, PartialEq)]
+enum Token {
+    Num(f64),
+    Ident(String),
+    Op(char),
+    LParen,
+    RParen,
+}
+
+fn tokenize(input: &str) -> Result<Vec<Token>, &'static str> {
+    let mut out = Vec::new();
+    let chars: Vec<char> = input.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        if c.is_ascii_digit() || c == '.' {
+            let start = i;
+            let mut dots = 0;
+            while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.') {
+                if chars[i] == '.' { dots += 1; }
+                i += 1;
+            }
+            if dots > 1 { return Err("invalid number"); }
+            let s: String = chars[start..i].iter().collect();
+            out.push(Token::Num(s.parse().map_err(|_| "invalid number")?));
+        } else if c.is_ascii_alphabetic() {
+            let start = i;
+            while i < chars.len() && chars[i].is_ascii_alphabetic() { i += 1; }
+            let s: String = chars[start..i].iter().collect();
+            out.push(Token::Ident(s.to_lowercase()));
+        } else {
+            match c {
+                '+' | '-' | '*' | '/' | '^' | '%' => out.push(Token::Op(c)),
+                '(' => out.push(Token::LParen),
+                ')' => out.push(Token::RParen),
+                _ => return Err("unexpected character"),
+            }
+            i += 1;
+        }
+    }
+    Ok(out)
+}
+
+struct Parser {
+    toks: Vec<Token>,
+    pos: usize,
+}
+
+impl Parser {
+    fn peek(&self) -> Option<&Token> { self.toks.get(self.pos) }
+    fn next(&mut self) -> Option<Token> {
+        let t = self.toks.get(self.pos).cloned();
+        if t.is_some() { self.pos += 1; }
+        t
+    }
+
+    fn parse_add(&mut self) -> Result<f64, &'static str> {
+        let mut left = self.parse_mul()?;
+        while let Some(Token::Op(op @ ('+' | '-'))) = self.peek().cloned() {
+            self.next();
+            let right = self.parse_mul()?;
+            left = if op == '+' { left + right } else { left - right };
+        }
+        Ok(left)
+    }
+
+    fn parse_mul(&mut self) -> Result<f64, &'static str> {
+        let mut left = self.parse_pow()?;
+        while let Some(Token::Op(op @ ('*' | '/' | '%'))) = self.peek().cloned() {
+            self.next();
+            let right = self.parse_pow()?;
+            left = match op {
+                '*' => left * right,
+                '/' => {
+                    if right == 0.0 { return Err("division by zero"); }
+                    left / right
+                }
+                '%' => {
+                    if right == 0.0 { return Err("modulo by zero"); }
+                    left % right
+                }
+                _ => unreachable!(),
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_pow(&mut self) -> Result<f64, &'static str> {
+        let base = self.parse_unary()?;
+        if let Some(Token::Op('^')) = self.peek() {
+            self.next();
+            let exp = self.parse_pow()?; // right-associative
+            Ok(base.powf(exp))
+        } else {
+            Ok(base)
+        }
+    }
+
+    fn parse_unary(&mut self) -> Result<f64, &'static str> {
+        match self.peek().cloned() {
+            Some(Token::Op('-')) => { self.next(); Ok(-self.parse_unary()?) }
+            Some(Token::Op('+')) => { self.next(); self.parse_unary() }
+            _ => self.parse_primary(),
+        }
+    }
+
+    fn parse_primary(&mut self) -> Result<f64, &'static str> {
+        match self.next() {
+            Some(Token::Num(n)) => Ok(n),
+            Some(Token::LParen) => {
+                let v = self.parse_add()?;
+                match self.next() {
+                    Some(Token::RParen) => Ok(v),
+                    _ => Err("unmatched parenthesis"),
+                }
+            }
+            Some(Token::Ident(name)) => {
+                if name == "pi" { return Ok(std::f64::consts::PI); }
+                if name == "e" { return Ok(std::f64::consts::E); }
+                if !matches!(self.next(), Some(Token::LParen)) {
+                    return Err("expected '(' after function");
+                }
+                let arg = self.parse_add()?;
+                if !matches!(self.next(), Some(Token::RParen)) {
+                    return Err("unmatched parenthesis");
+                }
+                match name.as_str() {
+                    "sqrt" => if arg < 0.0 { Err("negative sqrt") } else { Ok(arg.sqrt()) },
+                    "sin" => Ok(arg.sin()),
+                    "cos" => Ok(arg.cos()),
+                    "tan" => Ok(arg.tan()),
+                    "ln" => if arg <= 0.0 { Err("invalid log input") } else { Ok(arg.ln()) },
+                    "log" => if arg <= 0.0 { Err("invalid log input") } else { Ok(arg.log10()) },
+                    "abs" => Ok(arg.abs()),
+                    _ => Err("unknown function"),
+                }
+            }
+            _ => Err("invalid expression"),
+        }
+    }
+}
+
+pub fn eval(expr: &str) -> Result<f64, &'static str> {
+    let toks = tokenize(expr)?;
+    if toks.is_empty() {
+        return Err("empty expression");
+    }
+    let mut p = Parser { toks, pos: 0 };
+    let val = p.parse_add()?;
+    if p.pos != p.toks.len() {
+        return Err("trailing tokens");
+    }
+    if !val.is_finite() {
+        return Err("overflow or NaN");
+    }
+    Ok(val)
+}
+
+#[derive(Debug, Default)]
+pub struct CalcHistory {
+    pub tape: Vec<(String, f64)>,
+}
+
+impl CalcHistory {
+    pub fn evaluate(&mut self, expr: &str) -> Result<f64, &'static str> {
+        let val = eval(expr)?;
+        self.tape.push((expr.trim().to_string(), val));
+        Ok(val)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arithmetic_precedence_and_scientific() {
+        assert_eq!(eval("2 + 3 * 4").unwrap(), 14.0);
+        assert_eq!(eval("(2 + 3) * 4").unwrap(), 20.0);
+        assert_eq!(eval("2^3^2").unwrap(), 512.0); // right associative
+        assert_eq!(eval("sqrt(144) + abs(-8)").unwrap(), 20.0);
+        assert!((eval("sin(pi / 2)").unwrap() - 1.0).abs() < 1e-12);
+        assert_eq!(eval("log(1000)").unwrap(), 3.0);
+    }
+
+    #[test]
+    fn edge_cases_and_errors() {
+        assert_eq!(eval(""), Err("empty expression"));
+        assert_eq!(eval("1 / 0"), Err("division by zero"));
+        assert_eq!(eval("5 % 0"), Err("modulo by zero"));
+        assert_eq!(eval("sqrt(-4)"), Err("negative sqrt"));
+        assert_eq!(eval("(2 + 3"), Err("unmatched parenthesis"));
+        assert_eq!(eval("1..2 + 3"), Err("invalid number"));
+        assert_eq!(eval("foo(1)"), Err("unknown function"));
+        assert_eq!(eval("2 + @"), Err("unexpected character"));
+    }
+}
