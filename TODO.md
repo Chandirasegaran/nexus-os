@@ -31,13 +31,13 @@
 - [x] Unit + edge-case tests passing & commit M4
 
 ## M5 — Accessories & Settings (Ubuntu Desktop Minimal Parity)
-- [ ] `apps/nexus-settings`: Personalization, Taskbar, Biometrics, Security, Drivers, Display, TOML-style config save/load
-- [ ] `apps/nexus-notes`: Tabbed editor buffer, dirty state, line/col, word count, find/replace, undo/redo
-- [ ] `apps/nexus-photos`: Gallery index, zoom/pan clamp, rotation, slideshow wrap, PNG/JPEG dimension reader
-- [ ] `apps/nexus-snip`: Region/window/full capture geometry clipping, timestamp filenames, `grim` command builder
-- [ ] `apps/nexus-clock`: Countdown timer, stopwatch with laps, alarm matcher, timezone offsets
-- [ ] `apps/nexus-disks`: Partition & device model, human size formatting, SMART health classifier
-- [ ] Unit + edge-case tests passing & commit M5
+- [x] `apps/nexus-settings`: Personalization, Taskbar, Biometrics, Security, Drivers, Display, TOML-style config save/load
+- [x] `apps/nexus-notes`: Tabbed editor buffer, dirty state, line/col, word count, find/replace, undo/redo
+- [x] `apps/nexus-photos`: Gallery index, zoom/pan clamp, rotation, slideshow wrap, PNG/JPEG dimension reader
+- [x] `apps/nexus-snip`: Region/window/full capture geometry clipping, timestamp filenames, `grim` command builder
+- [x] `apps/nexus-clock`: Countdown timer, stopwatch with laps, alarm matcher, timezone offsets
+- [x] `apps/nexus-disks`: Partition & device model, human size formatting, SMART health classifier
+- [x] Unit + edge-case tests passing & commit M5
 
 ## M6 — Security & Keyring Defaults
 - [ ] Default `nftables` firewall ruleset (deny incoming, allow loopback/established/outgoing)
