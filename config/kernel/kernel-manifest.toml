@@ -1,0 +1,11 @@
+[default_kernel]
+version = "7.4"
+release_date = "2026-12-20"
+package = "linux-image-7.4-nexus-amd64"
+notes = "AMD HDMI 2.1 enabled by default, early Apple M4 support, Rust Binder driver, ext4 opt-in buffered iomap"
+
+[fallback_lts_kernel]
+version = "7.3.10"
+lts_confirmed = "2026-12-22"
+eol_estimate = "2028-10"
+package = "linux-image-7.3-lts-nexus-amd64"

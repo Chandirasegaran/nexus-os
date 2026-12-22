@@ -46,9 +46,9 @@
 - [x] Security config validation tests in `shell-core` & commit M6
 
 ## M7 — Kernel 7.4 & Selective Hardware Driver Engine
-- [ ] `crates/nexus-drivers`: PCI/USB modalias parser & selective Debian firmware/driver resolver
-- [ ] `config/kernel/`: Linux 7.4 default + Linux 7.3 LTS fallback build manifests
-- [ ] Edge-case tests (unknown modalias, dual-GPU, biometrics, deduping) & commit M7
+- [x] `crates/nexus-drivers`: PCI/USB modalias parser & selective Debian firmware/driver resolver
+- [x] `config/kernel/`: Linux 7.4 default + Linux 7.3 LTS fallback build manifests
+- [x] Edge-case tests (unknown modalias, dual-GPU, biometrics, deduping) & commit M7
 
 ## M8 — Dual-Boot Ubuntu-Style Installer (`nexus-installer`)
 - [ ] `apps/nexus-installer`: 10-step Ubuntu-style wizard state machine

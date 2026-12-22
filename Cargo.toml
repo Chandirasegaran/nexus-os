@@ -8,6 +8,7 @@ members = [
     "crates/nexus-control-center",
     "crates/nexus-notifications",
     "crates/nexus-session",
+    "crates/nexus-drivers",
     "apps/nexus-files",
     "apps/nexus-terminal",
     "apps/nexus-calc",
