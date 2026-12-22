@@ -1,13 +1,14 @@
-//! NexusOS Native GTK4 Desktop Shell & App Suite.
-//! Directly powered by the tested pure-Rust NexusOS engines and embedded crisp PNG icons
-//! pre-rendered from the pure-glyph Fluent SVGs in `assets/icons/`.
+//! NexusOS Native GTK4 Desktop Shell — Prototype-Parity Edition.
+//! Full-bleed Bloom wallpaper, floating frosted windows, Windows 11-style centered taskbar,
+//! Start Menu & Quick Settings flyouts, pure-glyph Fluent icons, and live Rust engines.
 
 use gtk4::gdk::Texture;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Application, ApplicationWindow, Box as GtkBox, Button, CssProvider, Entry, Grid, Image,
-    Label, Orientation, ProgressBar, ScrolledWindow, SearchEntry, Stack, StackTransitionType,
+    Align, Application, ApplicationWindow, Box as GtkBox, Button, ContentFit, CssProvider, Entry,
+    FlowBox, Image, Label, Orientation, Overlay, Picture, ProgressBar, Scale, ScrolledWindow,
+    SearchEntry, Stack, StackTransitionType,
 };
 use nexus_apps::{filter_and_sort, parse_dpkg_query, uninstall_command, AppFormat, InstalledApp};
 use nexus_settings::SettingsSection;
@@ -16,81 +17,263 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-const FLUENT_CSS: &str = r#"
+const WALLPAPER_BYTES: &[u8] = include_bytes!("../../../assets/wallpapers/nexus-bloom.jpg");
+
+const PROTOTYPE_CSS: &str = r#"
 window {
-    background: linear-gradient(155deg, #0b1224 0%, #111827 52%, #090e1c 100%);
-    color: #f1f5f9;
+    background: #070c18;
+    color: #f3f6fb;
     font-family: "Sans";
 }
-.nx-card {
-    background: rgba(255, 255, 255, 0.05);
+
+/* Desktop shortcut icons sitting directly on wallpaper */
+.desk-icon {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    padding: 8px 6px;
+    min-width: 78px;
+}
+.desk-icon:hover {
+    background: rgba(255, 255, 255, 0.10);
+    border-color: rgba(255, 255, 255, 0.14);
+}
+.desk-label {
+    color: #f8fafc;
+    font-size: 11px;
+    font-weight: 500;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+}
+
+/* Floating frosted glass window (prototype-parity) */
+.os-window {
+    background: rgba(20, 24, 34, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    border-radius: 12px;
+    box-shadow: 0 26px 64px rgba(0, 0, 0, 0.62), 0 4px 14px rgba(0, 0, 0, 0.36);
+}
+.os-titlebar {
+    background: rgba(28, 33, 46, 0.90);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    border-top-left-radius: 12px;
+    border-top-right-radius: 12px;
+    padding: 6px 8px 6px 14px;
+    min-height: 36px;
+}
+.win-title {
+    color: #e2e8f0;
+    font-size: 12px;
+    font-weight: 600;
+}
+.win-ctrl {
+    background: transparent;
+    color: #cbd5e1;
+    border: none;
+    border-radius: 6px;
+    min-width: 34px;
+    min-height: 28px;
+    padding: 0;
+    font-size: 13px;
+}
+.win-ctrl:hover {
+    background: rgba(255, 255, 255, 0.10);
+    color: #ffffff;
+}
+.win-ctrl-close:hover {
+    background: #e11d48;
+    color: #ffffff;
+}
+
+/* File Explorer tab strip & toolbar */
+.fx-tab {
+    background: rgba(20, 24, 34, 0.92);
     border: 1px solid rgba(255, 255, 255, 0.10);
-    border-radius: 10px;
-    padding: 12px 14px;
+    border-bottom: none;
+    border-top-left-radius: 8px;
+    border-top-right-radius: 8px;
+    padding: 5px 14px;
+    font-size: 12px;
+    color: #f1f5f9;
+}
+.fx-toolbar {
+    background: rgba(24, 29, 41, 0.72);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    padding: 7px 12px;
+}
+.fx-crumb {
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 7px;
+    padding: 5px 12px;
+    color: #e2e8f0;
+    font-size: 12px;
+}
+.fx-sidebar {
+    background: rgba(16, 20, 30, 0.55);
+    border-right: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 10px 8px;
+}
+.fx-side-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    padding: 6px 10px;
+    color: #d6deeb;
+    font-size: 12px;
+}
+.fx-side-btn:hover {
+    background: rgba(255, 255, 255, 0.07);
+}
+.fx-side-btn.active {
+    background: rgba(76, 194, 255, 0.16);
+    color: #7dd3fc;
+}
+.fx-grid-tile {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    padding: 10px 6px;
+}
+.fx-grid-tile:hover {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.10);
+}
+.fx-statusbar {
+    background: rgba(16, 20, 30, 0.65);
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+    padding: 4px 14px;
+    font-size: 11px;
+    color: #94a3b8;
+    border-bottom-left-radius: 12px;
+    border-bottom-right-radius: 12px;
+}
+
+/* Windows 11-style translucent bottom taskbar */
+.os-taskbar {
+    background: rgba(18, 22, 32, 0.80);
+    border-top: 1px solid rgba(255, 255, 255, 0.12);
+    padding: 0 12px;
+    min-height: 50px;
+}
+.tb-widget-pill {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    padding: 4px 10px;
+    color: #e2e8f0;
+}
+.tb-widget-pill:hover {
+    background: rgba(255, 255, 255, 0.09);
+}
+.tb-search-pill {
+    background: rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    border-radius: 999px;
+    padding: 4px 16px;
+    color: #cbd5e1;
+    font-size: 12px;
+    min-height: 30px;
+}
+.tb-search-pill:hover {
+    background: rgba(255, 255, 255, 0.14);
+}
+.tb-app {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    padding: 6px 8px 3px 8px;
+    min-width: 40px;
+    min-height: 40px;
+}
+.tb-app:hover {
+    background: rgba(255, 255, 255, 0.10);
+    border-color: rgba(255, 255, 255, 0.08);
+}
+.tb-app.active {
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.10);
+}
+.tb-pill {
+    background: #4cc2ff;
+    border-radius: 999px;
+    min-width: 16px;
+    min-height: 3px;
+}
+.tb-pill-off {
+    background: transparent;
+    min-width: 16px;
+    min-height: 3px;
+}
+.tb-tray-btn {
+    background: transparent;
+    border: none;
+    border-radius: 7px;
+    padding: 5px 10px;
+    color: #f1f5f9;
+}
+.tb-tray-btn:hover {
+    background: rgba(255, 255, 255, 0.09);
+}
+
+/* Floating Start Menu & Quick Settings flyouts */
+.os-flyout {
+    background: rgba(22, 27, 39, 0.90);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 14px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+}
+.os-flyout-footer {
+    background: rgba(10, 14, 24, 0.55);
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    border-bottom-left-radius: 14px;
+    border-bottom-right-radius: 14px;
+    padding: 12px 22px;
+}
+.qs-tile {
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 8px;
+    padding: 10px;
+    color: #e2e8f0;
+    font-size: 11px;
+    font-weight: 500;
+}
+.qs-tile.on {
+    background: #38bdf8;
+    border-color: #38bdf8;
+    color: #06131f;
+    font-weight: 700;
+}
+
+/* Cards, rows, inputs */
+.nx-card {
+    background: rgba(255, 255, 255, 0.055);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 9px;
+    padding: 11px 14px;
 }
 .nx-row {
-    background: rgba(255, 255, 255, 0.035);
+    background: rgba(255, 255, 255, 0.04);
     border: 1px solid rgba(255, 255, 255, 0.07);
     border-radius: 8px;
     padding: 8px 12px;
 }
-.nx-row:hover {
-    background: rgba(255, 255, 255, 0.08);
-}
-.nx-topbar {
-    background: rgba(15, 23, 42, 0.85);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.09);
-    padding: 8px 16px;
-}
-.nx-taskbar {
-    background: rgba(17, 24, 39, 0.90);
-    border-top: 1px solid rgba(255, 255, 255, 0.11);
-    padding: 5px 12px;
-}
-.nx-nav-btn {
-    background: transparent;
-    color: #cbd5e1;
-    border: 1px solid transparent;
-    border-radius: 8px;
-    padding: 6px 12px;
+.nx-row:hover { background: rgba(255, 255, 255, 0.08); }
+.nx-badge {
+    border-radius: 999px;
+    padding: 2px 10px;
+    font-size: 11px;
     font-weight: 600;
-}
-.nx-nav-btn:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: #ffffff;
-}
-.nx-nav-btn.active {
-    background: rgba(76, 194, 255, 0.18);
+    background: rgba(56, 189, 248, 0.16);
     color: #7dd3fc;
-    border-color: rgba(76, 194, 255, 0.42);
 }
-.nx-sidebar {
-    background: rgba(15, 23, 42, 0.55);
-    border-right: 1px solid rgba(255, 255, 255, 0.09);
-    padding: 10px;
+.nx-badge-appimage {
+    background: rgba(167, 139, 250, 0.20);
+    color: #ddd6fe;
 }
-.nx-side-btn {
-    background: transparent;
-    color: #d6deeb;
-    border: 1px solid transparent;
-    border-radius: 7px;
-    padding: 7px 10px;
-}
-.nx-side-btn:hover {
-    background: rgba(255, 255, 255, 0.07);
-}
-.nx-side-btn.active {
-    background: rgba(76, 194, 255, 0.16);
-    color: #7dd3fc;
-    border-color: rgba(76, 194, 255, 0.3);
-}
-.nx-accent-btn {
-    background: #38bdf8;
-    color: #06131f;
-    border-radius: 7px;
-    border: none;
-    padding: 6px 13px;
-    font-weight: 700;
+.nx-badge-tar {
+    background: rgba(251, 191, 36, 0.18);
+    color: #fde68a;
 }
 .nx-danger-btn {
     background: rgba(248, 113, 113, 0.16);
@@ -98,164 +281,74 @@ window {
     border: 1px solid rgba(248, 113, 113, 0.35);
     border-radius: 6px;
     padding: 4px 10px;
-    font-size: 12px;
+    font-size: 11px;
 }
-.nx-title {
-    font-size: 17px;
+.nx-accent-btn {
+    background: #38bdf8;
+    color: #06131f;
+    border: none;
+    border-radius: 8px;
+    padding: 8px 16px;
     font-weight: 700;
-    color: #f8fafc;
-}
-.nx-section-title {
-    font-size: 14px;
-    font-weight: 600;
-    color: #e2e8f0;
-}
-.nx-muted {
-    color: #94a3b8;
-    font-size: 12px;
-}
-.nx-mono {
-    font-family: "Monospace";
-    font-size: 12px;
 }
 entry, searchentry {
     background: rgba(255, 255, 255, 0.07);
     color: #f1f5f9;
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.13);
     border-radius: 8px;
-    padding: 6px 10px;
-    caret-color: #7dd3fc;
+    padding: 5px 10px;
+    caret-color: #38bdf8;
 }
-entry:focus-within, searchentry:focus-within {
-    background: rgba(255, 255, 255, 0.09);
-    border-color: rgba(56, 189, 248, 0.55);
-}
-entry text, searchentry text {
-    color: #f1f5f9;
-}
-entry text placeholder, searchentry text placeholder {
-    color: #94a3b8;
-}
-searchentry image {
-    color: #94a3b8;
-}
-progressbar trough {
-    background: rgba(255, 255, 255, 0.08);
-    border-radius: 6px;
-    min-height: 10px;
-}
-progressbar progress {
-    background: linear-gradient(90deg, #38bdf8 0%, #6366f1 100%);
-    border-radius: 6px;
-    min-height: 10px;
-}
-scrollbar slider {
-    background: rgba(255, 255, 255, 0.16);
-    border-radius: 6px;
-    min-width: 6px;
-    min-height: 6px;
-}
-scrollbar slider:hover {
-    background: rgba(255, 255, 255, 0.28);
-}
-.nx-badge {
+.nx-title { font-size: 16px; font-weight: 700; color: #f8fafc; }
+.nx-h2 { font-size: 13px; font-weight: 600; color: #e2e8f0; }
+.nx-muted { color: #94a3b8; font-size: 11px; }
+.nx-mono { font-family: "Monospace"; font-size: 12px; }
+.nx-avatar {
+    background: linear-gradient(135deg, #38bdf8, #6366f1);
+    color: #ffffff;
     border-radius: 999px;
-    padding: 2px 9px;
-    font-size: 11px;
     font-weight: 700;
-}
-.nx-badge-deb {
-    background: rgba(56, 189, 248, 0.14);
-    color: #7dd3fc;
-    border: 1px solid rgba(56, 189, 248, 0.30);
-}
-.nx-badge-appimage {
-    background: rgba(167, 139, 250, 0.15);
-    color: #c4b5fd;
-    border: 1px solid rgba(167, 139, 250, 0.32);
-}
-.nx-badge-tar {
-    background: rgba(251, 191, 36, 0.14);
-    color: #fde68a;
-    border: 1px solid rgba(251, 191, 36, 0.30);
-}
-.nx-preview-bar {
-    background: rgba(248, 113, 113, 0.10);
-    border: 1px solid rgba(248, 113, 113, 0.34);
-    border-radius: 8px;
-    padding: 8px 12px;
-}
-.nx-preview-text {
-    color: #fecaca;
-    font-family: "Monospace";
-    font-size: 12px;
-}
-.nx-dismiss-btn {
-    background: rgba(255, 255, 255, 0.08);
-    color: #e2e8f0;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    border-radius: 6px;
-    padding: 3px 10px;
-    font-size: 12px;
-}
-.nx-dismiss-btn:hover {
-    background: rgba(255, 255, 255, 0.15);
-}
-.nx-accent-btn:hover {
-    background: #7dd3fc;
-}
-.nx-danger-btn:hover {
-    background: rgba(248, 113, 113, 0.28);
-    color: #fee2e2;
+    min-width: 30px;
+    min-height: 30px;
 }
 .nx-calc-disp {
-    background: rgba(0, 0, 0, 0.35);
-    border: 1px solid rgba(255, 255, 255, 0.13);
-    border-radius: 10px;
-    padding: 12px 16px;
+    background: rgba(0, 0, 0, 0.36);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 9px;
+    padding: 10px 14px;
     font-family: "Monospace";
-    font-size: 24px;
+    font-size: 22px;
     font-weight: 700;
     color: #7dd3fc;
-}
-.nx-calc-result {
-    background: rgba(56, 189, 248, 0.08);
-    border: 1px solid rgba(56, 189, 248, 0.22);
-    border-radius: 10px;
-    padding: 10px 18px;
-    font-family: "Monospace";
-    font-size: 26px;
-    font-weight: 700;
-    color: #bae6fd;
 }
 .nx-calc-key {
     background: rgba(255, 255, 255, 0.08);
     color: #f1f5f9;
     border: 1px solid rgba(255, 255, 255, 0.10);
     border-radius: 8px;
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 600;
-    min-height: 50px;
+    min-height: 40px;
 }
-.nx-calc-key:hover {
-    background: rgba(255, 255, 255, 0.14);
+.nx-lock-time {
+    font-size: 64px;
+    font-weight: 300;
+    color: #ffffff;
+    text-shadow: 0 4px 24px rgba(0, 0, 0, 0.65);
 }
-.nx-calc-eq {
-    background: #38bdf8;
-    color: #06131f;
-    border: none;
-    border-radius: 8px;
-    font-size: 18px;
-    font-weight: 700;
-    min-height: 50px;
+.nx-lock-date {
+    font-size: 16px;
+    color: rgba(241, 245, 249, 0.90);
+    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.65);
 }
-.nx-calc-eq:hover {
-    background: #7dd3fc;
-}
+scale trough { background: rgba(255, 255, 255, 0.16); border-radius: 999px; min-height: 5px; }
+scale highlight { background: #38bdf8; border-radius: 999px; }
+scale slider { background: #ffffff; border-radius: 999px; min-width: 14px; min-height: 14px; }
+progressbar trough { background: rgba(255, 255, 255, 0.14); border-radius: 999px; min-height: 7px; }
+progressbar progress { background: linear-gradient(90deg, #38bdf8, #818cf8); border-radius: 999px; }
 "#;
 
-/// Returns pre-rendered 64x64 transparent PNG bytes embedded at compile time.
-const fn icon_png_bytes(icon: IconId) -> &'static [u8] {
+fn icon_png_bytes(icon: IconId) -> &'static [u8] {
     match icon {
         IconId::Start => include_bytes!("../../../assets/icons-png/apps/start.png"),
         IconId::Files => include_bytes!("../../../assets/icons-png/apps/files.png"),
@@ -284,29 +377,72 @@ const fn icon_png_bytes(icon: IconId) -> &'static [u8] {
     }
 }
 
-/// Renders an embedded crisp 64x64 NexusOS PNG icon via `gdk::Texture::from_bytes`
-/// and `Image::from_paintable` (zero deprecations, zero runtime disk I/O).
-fn svg_image(icon: IconId, size: i32) -> Image {
+fn png_image(icon: IconId, size: i32) -> Image {
     let bytes = glib::Bytes::from_static(icon_png_bytes(icon));
-    if let Ok(tex) = Texture::from_bytes(&bytes) {
-        let img = Image::from_paintable(Some(&tex));
-        img.set_pixel_size(size);
-        img
-    } else {
-        Image::new()
+    match Texture::from_bytes(&bytes) {
+        Ok(tex) => {
+            let img = Image::from_paintable(Some(&tex));
+            img.set_pixel_size(size);
+            img
+        }
+        Err(_) => Image::new(),
     }
 }
 
-fn icon_button(icon: IconId, label: &str, size: i32) -> Button {
+fn wallpaper_picture() -> Picture {
+    let bytes = glib::Bytes::from_static(WALLPAPER_BYTES);
+    let pic = Picture::new();
+    if let Ok(tex) = Texture::from_bytes(&bytes) {
+        pic.set_paintable(Some(&tex));
+    }
+    pic.set_content_fit(ContentFit::Cover);
+    pic.set_hexpand(true);
+    pic.set_vexpand(true);
+    pic
+}
+
+fn icon_label_btn(icon: IconId, text: &str, size: i32) -> Button {
     let row = GtkBox::new(Orientation::Horizontal, 8);
     row.set_halign(Align::Start);
-    row.set_valign(Align::Center);
-    row.append(&svg_image(icon, size));
-    let lbl = Label::new(Some(label));
-    row.append(&lbl);
+    row.append(&png_image(icon, size));
+    row.append(&Label::new(Some(text)));
     let btn = Button::new();
     btn.set_child(Some(&row));
     btn
+}
+
+/// Wraps any app content inside an authentic floating rounded glass window over the wallpaper.
+fn floating_window(icon: IconId, title: &str, w: i32, h: i32, content: &impl IsA<gtk4::Widget>, on_close: impl Fn() + 'static) -> GtkBox {
+    let win = GtkBox::new(Orientation::Vertical, 0);
+    win.add_css_class("os-window");
+    win.set_size_request(w, h);
+    win.set_halign(Align::Center);
+    win.set_valign(Align::Center);
+
+    let tb = GtkBox::new(Orientation::Horizontal, 8);
+    tb.add_css_class("os-titlebar");
+    tb.append(&png_image(icon, 16));
+    let tl = Label::new(Some(title));
+    tl.add_css_class("win-title");
+    tl.set_hexpand(true);
+    tl.set_halign(Align::Start);
+    tb.append(&tl);
+
+    let b_min = Button::with_label("—");
+    b_min.add_css_class("win-ctrl");
+    let b_max = Button::with_label("□");
+    b_max.add_css_class("win-ctrl");
+    let b_cls = Button::with_label("×");
+    b_cls.add_css_class("win-ctrl");
+    b_cls.add_css_class("win-ctrl-close");
+    b_cls.connect_clicked(move |_| on_close());
+    tb.append(&b_min);
+    tb.append(&b_max);
+    tb.append(&b_cls);
+
+    win.append(&tb);
+    win.append(content);
+    win
 }
 
 fn main() {
@@ -316,7 +452,7 @@ fn main() {
 
     app.connect_activate(|app| {
         let provider = CssProvider::new();
-        provider.load_from_string(FLUENT_CSS);
+        provider.load_from_string(PROTOTYPE_CSS);
         if let Some(display) = gtk4::gdk::Display::default() {
             gtk4::style_context_add_provider_for_display(
                 &display,
@@ -327,108 +463,213 @@ fn main() {
 
         let window = ApplicationWindow::builder()
             .application(app)
-            .title("NexusOS — Fluent Desktop Suite (Linux 7.3 LTS)")
-            .default_width(1180)
-            .default_height(700)
+            .title("NexusOS")
+            .default_width(1280)
+            .default_height(720)
             .build();
 
-        let root = GtkBox::new(Orientation::Vertical, 0);
+        let root_overlay = Overlay::new();
+        root_overlay.set_child(Some(&wallpaper_picture()));
 
-        // Top bar
-        let header = GtkBox::new(Orientation::Horizontal, 10);
-        header.add_css_class("nx-topbar");
-        header.append(&svg_image(IconId::Start, 22));
-        let brand = Label::new(Some("NexusOS"));
-        brand.add_css_class("nx-title");
-        brand.set_hexpand(true);
-        brand.set_halign(gtk4::Align::Start);
-        let mem = std::fs::read_to_string("/proc/meminfo")
-            .map(|s| nexus_taskman::parse_meminfo(&s))
-            .unwrap_or(nexus_taskman::MemInfo { total_kb: 0, available_kb: 0 });
-        let status = Label::new(Some(&format!(
-            "Linux 7.3 LTS  •  RAM {:.0}%  •  nftables ON",
-            mem.used_pct()
-        )));
-        status.add_css_class("nx-muted");
-        header.append(&brand);
-        header.append(&status);
-        header.append(&svg_image(IconId::Wifi, 16));
-        header.append(&svg_image(IconId::Volume, 16));
-        header.append(&svg_image(IconId::Battery, 16));
-        root.append(&header);
-
-        // Main stack of real native app views
+        // Active desktop view stack (transparent background so wallpaper shines through!)
         let stack = Stack::new();
         stack.set_transition_type(StackTransitionType::Crossfade);
         stack.set_transition_duration(120);
-        stack.set_vexpand(true);
+        stack.set_margin_bottom(50);
 
-        stack.add_named(&build_files_view(), Some("files"));
-        stack.add_named(&build_apps_manager_view(), Some("apps"));
-        stack.add_named(&build_terminal_view(), Some("terminal"));
-        stack.add_named(&build_calc_view(), Some("calc"));
-        stack.add_named(&build_taskman_view(), Some("taskman"));
-        stack.add_named(&build_settings_view(), Some("settings"));
-        stack.add_named(&build_greeter_view(), Some("greeter"));
-        stack.add_named(&build_installer_view(), Some("installer"));
-        root.append(&stack);
+        let active_view = Rc::new(RefCell::new(String::from("files")));
+        let tb_pills: Rc<RefCell<Vec<(String, Button, GtkBox)>>> = Rc::new(RefCell::new(Vec::new()));
 
-        // Windows 11-style centered bottom taskbar with pure-glyph SVG icons
-        let taskbar = GtkBox::new(Orientation::Horizontal, 6);
-        taskbar.add_css_class("nx-taskbar");
-        let center = GtkBox::new(Orientation::Horizontal, 6);
-        center.set_hexpand(true);
-        center.set_halign(gtk4::Align::Center);
-
-        let pages = [
-            ("files", "Files", IconId::Files),
-            ("apps", "Apps", IconId::Archive),
-            ("terminal", "Terminal", IconId::Terminal),
-            ("calc", "Calc", IconId::Calculator),
-            ("taskman", "Tasks", IconId::Sysmon),
-            ("settings", "Settings", IconId::Settings),
-            ("greeter", "Login", IconId::Lock),
-            ("installer", "Installer", IconId::Start),
-        ];
-
-        let buttons: Rc<RefCell<Vec<(String, Button)>>> = Rc::new(RefCell::new(Vec::new()));
-        for (id, label, icon) in pages {
-            let btn = icon_button(icon, label, 18);
-            btn.add_css_class("nx-nav-btn");
-            if id == "files" {
-                btn.add_css_class("active");
-            }
+        let switch_to: Rc<dyn Fn(&str)> = {
             let st = stack.clone();
-            let btns = buttons.clone();
-            let page_id = id.to_string();
-            btn.connect_clicked(move |_| {
-                st.set_visible_child_name(&page_id);
-                for (bid, b) in btns.borrow().iter() {
-                    if bid == &page_id { b.add_css_class("active"); } else { b.remove_css_class("active"); }
+            let av = active_view.clone();
+            let pills = tb_pills.clone();
+            Rc::new(move |id: &str| {
+                st.set_visible_child_name(id);
+                *av.borrow_mut() = id.to_string();
+                for (pid, btn, pill) in pills.borrow().iter() {
+                    if pid == id {
+                        btn.add_css_class("active");
+                        pill.remove_css_class("tb-pill-off");
+                        pill.add_css_class("tb-pill");
+                    } else {
+                        btn.remove_css_class("active");
+                        pill.remove_css_class("tb-pill");
+                        pill.add_css_class("tb-pill-off");
+                    }
                 }
-            });
-            buttons.borrow_mut().push((id.to_string(), btn.clone()));
-            center.append(&btn);
+            })
+        };
+
+        // Desktop shortcut icons column on left
+        let desk_icons = GtkBox::new(Orientation::Vertical, 6);
+        desk_icons.set_halign(Align::Start);
+        desk_icons.set_valign(Align::Start);
+        desk_icons.set_margin_top(16);
+        desk_icons.set_margin_start(14);
+        for (id, name, icon) in [
+            ("files", "File Explorer", IconId::Files),
+            ("terminal", "Terminal", IconId::Terminal),
+            ("calc", "Calculator", IconId::Calculator),
+            ("settings", "Settings", IconId::Settings),
+            ("apps", "Apps", IconId::Archive),
+            ("desktop", "Recycle Bin", IconId::Trash),
+        ] {
+            let col = GtkBox::new(Orientation::Vertical, 4);
+            col.set_halign(Align::Center);
+            col.append(&png_image(icon, 36));
+            let lbl = Label::new(Some(name));
+            lbl.add_css_class("desk-label");
+            col.append(&lbl);
+            let b = Button::new();
+            b.add_css_class("desk-icon");
+            b.set_child(Some(&col));
+            let sw = switch_to.clone();
+            let tid = id.to_string();
+            b.connect_clicked(move |_| sw(&tid));
+            desk_icons.append(&b);
+        }
+
+        // Empty desktop page
+        stack.add_named(&GtkBox::new(Orientation::Vertical, 0), Some("desktop"));
+
+        // Floating windows
+        let mk_close = |sw: Rc<dyn Fn(&str)>| move || sw("desktop");
+        stack.add_named(&floating_window(IconId::Files, "File Explorer — Home", 880, 520, &build_files_body(), mk_close(switch_to.clone())), Some("files"));
+        stack.add_named(&floating_window(IconId::Archive, "Installed Apps & Packages", 880, 520, &build_apps_body(), mk_close(switch_to.clone())), Some("apps"));
+        stack.add_named(&floating_window(IconId::Settings, "Settings", 900, 540, &build_settings_body(), mk_close(switch_to.clone())), Some("settings"));
+        stack.add_named(&floating_window(IconId::Terminal, "Terminal — zsh", 700, 440, &build_terminal_body(), mk_close(switch_to.clone())), Some("terminal"));
+        stack.add_named(&floating_window(IconId::Calculator, "Calculator", 360, 460, &build_calc_body(), mk_close(switch_to.clone())), Some("calc"));
+        stack.add_named(&floating_window(IconId::Sysmon, "Task Manager", 660, 440, &build_taskman_body(), mk_close(switch_to.clone())), Some("taskman"));
+        stack.add_named(&build_start_menu(switch_to.clone()), Some("start"));
+        stack.add_named(&build_quick_settings(switch_to.clone()), Some("quick"));
+        stack.add_named(&build_greeter_screen(switch_to.clone()), Some("greeter"));
+
+        root_overlay.add_overlay(&desk_icons);
+        root_overlay.add_overlay(&stack);
+
+        // Windows 11-style centered bottom taskbar
+        let taskbar = GtkBox::new(Orientation::Horizontal, 8);
+        taskbar.add_css_class("os-taskbar");
+        taskbar.set_valign(Align::End);
+        taskbar.set_hexpand(true);
+
+        // Left: Weather / Widgets pill
+        let wrow = GtkBox::new(Orientation::Horizontal, 7);
+        wrow.append(&png_image(IconId::Widgets, 20));
+        let wcol = GtkBox::new(Orientation::Vertical, 0);
+        let wt = Label::new(Some("24°C"));
+        wt.set_halign(Align::Start);
+        let wc = Label::new(Some("Clear"));
+        wc.add_css_class("nx-muted");
+        wc.set_halign(Align::Start);
+        wcol.append(&wt);
+        wcol.append(&wc);
+        wrow.append(&wcol);
+        let wbtn = Button::new();
+        wbtn.add_css_class("tb-widget-pill");
+        wbtn.set_child(Some(&wrow));
+        let sw_w = switch_to.clone();
+        wbtn.connect_clicked(move |_| sw_w("taskman"));
+        taskbar.append(&wbtn);
+
+        // Center: Start + Search pill + Task View + icon-only pinned apps with active pill indicator
+        let center = GtkBox::new(Orientation::Horizontal, 5);
+        center.set_hexpand(true);
+        center.set_halign(Align::Center);
+        center.set_valign(Align::Center);
+
+        let start_btn = Button::new();
+        start_btn.add_css_class("tb-app");
+        start_btn.set_child(Some(&png_image(IconId::Start, 24)));
+        let sw_s = switch_to.clone();
+        start_btn.connect_clicked(move |_| sw_s("start"));
+        center.append(&start_btn);
+
+        let sp = GtkBox::new(Orientation::Horizontal, 6);
+        sp.append(&png_image(IconId::Search, 14));
+        sp.append(&Label::new(Some("Search")));
+        let sbtn = Button::new();
+        sbtn.add_css_class("tb-search-pill");
+        sbtn.set_valign(Align::Center);
+        sbtn.set_child(Some(&sp));
+        let sw_sr = switch_to.clone();
+        sbtn.connect_clicked(move |_| sw_sr("start"));
+        center.append(&sbtn);
+
+        for (id, icon) in [
+            ("files", IconId::Files),
+            ("apps", IconId::Archive),
+            ("terminal", IconId::Terminal),
+            ("calc", IconId::Calculator),
+            ("taskman", IconId::Sysmon),
+            ("settings", IconId::Settings),
+        ] {
+            let col = GtkBox::new(Orientation::Vertical, 3);
+            col.set_halign(Align::Center);
+            col.set_valign(Align::Center);
+            col.append(&png_image(icon, 24));
+            let pill = GtkBox::new(Orientation::Horizontal, 0);
+            pill.set_halign(Align::Center);
+            pill.add_css_class(if id == "files" { "tb-pill" } else { "tb-pill-off" });
+            col.append(&pill);
+            let b = Button::new();
+            b.add_css_class("tb-app");
+            if id == "files" { b.add_css_class("active"); }
+            b.set_child(Some(&col));
+            let sw = switch_to.clone();
+            let tid = id.to_string();
+            b.connect_clicked(move |_| sw(&tid));
+            tb_pills.borrow_mut().push((id.to_string(), b.clone(), pill));
+            center.append(&b);
         }
         taskbar.append(&center);
-        root.append(&taskbar);
 
-        if let Ok(initial) = std::env::var("NEXUS_INITIAL_VIEW") {
-            stack.set_visible_child_name(&initial);
-            for (bid, b) in buttons.borrow().iter() {
-                if bid == &initial { b.add_css_class("active"); } else { b.remove_css_class("active"); }
-            }
-        }
+        // Right: Quick Settings tray + two-line clock/date
+        let right = GtkBox::new(Orientation::Horizontal, 2);
+        right.set_valign(Align::Center);
 
-        window.set_child(Some(&root));
+        let tray = GtkBox::new(Orientation::Horizontal, 8);
+        tray.append(&png_image(IconId::Wifi, 15));
+        tray.append(&png_image(IconId::Volume, 15));
+        tray.append(&png_image(IconId::Battery, 15));
+        let tray_btn = Button::new();
+        tray_btn.add_css_class("tb-tray-btn");
+        tray_btn.set_child(Some(&tray));
+        let sw_q = switch_to.clone();
+        tray_btn.connect_clicked(move |_| sw_q("quick"));
+        right.append(&tray_btn);
+
+        let clk_col = GtkBox::new(Orientation::Vertical, 0);
+        clk_col.set_halign(Align::End);
+        let t_lbl = Label::new(Some("23:50"));
+        t_lbl.set_halign(Align::End);
+        let d_lbl = Label::new(Some("22-12-2026"));
+        d_lbl.add_css_class("nx-muted");
+        d_lbl.set_halign(Align::End);
+        clk_col.append(&t_lbl);
+        clk_col.append(&d_lbl);
+        let clk_btn = Button::new();
+        clk_btn.add_css_class("tb-tray-btn");
+        clk_btn.set_child(Some(&clk_col));
+        let sw_c = switch_to.clone();
+        clk_btn.connect_clicked(move |_| sw_c("quick"));
+        right.append(&clk_btn);
+
+        taskbar.append(&right);
+        root_overlay.add_overlay(&taskbar);
+
+        // Open requested view (default: floating File Explorer over Bloom wallpaper!)
+        let initial = std::env::var("NEXUS_INITIAL_VIEW").unwrap_or_else(|_| "files".into());
+        switch_to(&initial);
+
+        window.set_child(Some(&root_overlay));
         window.present();
 
         if let Ok(ms_str) = std::env::var("NEXUS_AUTO_QUIT_MS") {
             if let Ok(ms) = ms_str.parse::<u64>() {
-                let app_clone = app.clone();
-                glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || {
-                    app_clone.quit();
-                });
+                let ac = app.clone();
+                glib::timeout_add_local_once(std::time::Duration::from_millis(ms), move || ac.quit());
             }
         }
     });
@@ -436,34 +677,83 @@ fn main() {
     app.run();
 }
 
-fn build_files_view() -> GtkBox {
-    let wrap = GtkBox::new(Orientation::Vertical, 10);
-    wrap.set_margin_top(16);
-    wrap.set_margin_bottom(16);
-    wrap.set_margin_start(18);
-    wrap.set_margin_end(18);
+fn build_files_body() -> GtkBox {
+    let outer = GtkBox::new(Orientation::Vertical, 0);
+    outer.set_vexpand(true);
 
-    let hdr = GtkBox::new(Orientation::Horizontal, 10);
-    hdr.append(&svg_image(IconId::Files, 24));
-    let title = Label::new(Some("Nexus File Explorer"));
-    title.add_css_class("nx-title");
-    hdr.append(&title);
-    wrap.append(&hdr);
+    // Tab strip
+    let tabs = GtkBox::new(Orientation::Horizontal, 6);
+    tabs.set_margin_start(12);
+    tabs.set_margin_top(6);
+    let t = GtkBox::new(Orientation::Horizontal, 6);
+    t.add_css_class("fx-tab");
+    t.append(&png_image(IconId::Folder, 14));
+    t.append(&Label::new(Some("nexus-os")));
+    tabs.append(&t);
+    outer.append(&tabs);
 
+    // Toolbar
+    let tb = GtkBox::new(Orientation::Horizontal, 8);
+    tb.add_css_class("fx-toolbar");
+    for g in ["←", "→", "↑", "↻"] {
+        let b = Button::with_label(g);
+        b.add_css_class("win-ctrl");
+        tb.append(&b);
+    }
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let path_lbl = Label::new(Some(&format!("Location: {}", cwd.display())));
-    path_lbl.add_css_class("nx-muted");
-    path_lbl.set_halign(gtk4::Align::Start);
-    wrap.append(&path_lbl);
+    let crumb = Label::new(Some(&format!("  Home  ›  {}", cwd.display())));
+    crumb.add_css_class("fx-crumb");
+    crumb.set_hexpand(true);
+    crumb.set_halign(Align::Fill);
+    crumb.set_xalign(0.0);
+    tb.append(&crumb);
+    let se = SearchEntry::new();
+    se.set_placeholder_text(Some("Search nexus-os"));
+    se.set_size_request(190, -1);
+    tb.append(&se);
+    outer.append(&tb);
 
-    let list_box = GtkBox::new(Orientation::Vertical, 4);
+    // Split: Quick Access sidebar + Icon Grid
+    let split = GtkBox::new(Orientation::Horizontal, 0);
+    split.set_vexpand(true);
+
+    let side = GtkBox::new(Orientation::Vertical, 3);
+    side.add_css_class("fx-sidebar");
+    side.set_size_request(175, -1);
+    for (idx, (lbl, ic)) in [
+        ("Home", IconId::Folder),
+        ("Desktop", IconId::TaskView),
+        ("Documents", IconId::Doc),
+        ("Downloads", IconId::Archive),
+        ("Pictures", IconId::Image),
+        ("Music", IconId::Media),
+        ("Recycle Bin", IconId::Trash),
+    ].iter().enumerate() {
+        let b = icon_label_btn(*ic, lbl, 16);
+        b.add_css_class("fx-side-btn");
+        if idx == 0 { b.add_css_class("active"); }
+        side.append(&b);
+    }
+    split.append(&side);
+
+    // Clean icon grid of REAL filesystem entries!
+    let flow = FlowBox::new();
+    flow.set_valign(Align::Start);
+    flow.set_max_children_per_line(7);
+    flow.set_selection_mode(gtk4::SelectionMode::Single);
+    flow.set_margin_top(14);
+    flow.set_margin_start(14);
+    flow.set_margin_end(14);
+    flow.set_column_spacing(10);
+    flow.set_row_spacing(10);
+
+    let mut count = 0;
     if let Ok(entries) = nexus_files::list_dir(&cwd, false, nexus_files::SortField::Name, true) {
-        for e in entries.into_iter().take(20) {
-            let row = GtkBox::new(Orientation::Horizontal, 10);
-            row.add_css_class("nx-row");
+        for e in entries {
+            count += 1;
             let ic = if e.is_dir {
                 IconId::Folder
-            } else if matches!(e.ext.as_str(), "rs" | "toml" | "sh" | "js" | "py") {
+            } else if matches!(e.ext.as_str(), "rs" | "toml" | "sh" | "py") {
                 IconId::Code
             } else if matches!(e.ext.as_str(), "png" | "jpg" | "svg") {
                 IconId::Image
@@ -472,58 +762,230 @@ fn build_files_view() -> GtkBox {
             } else {
                 IconId::Doc
             };
-            row.append(&svg_image(ic, 20));
-            let name = Label::new(Some(&e.name));
-            name.set_hexpand(true);
-            name.set_halign(gtk4::Align::Start);
-            let meta = if e.is_dir { "Folder".to_string() } else { nexus_files::format_size(e.size) };
-            let size_lbl = Label::new(Some(&meta));
-            size_lbl.add_css_class("nx-muted");
-            row.append(&name);
-            row.append(&size_lbl);
-            list_box.append(&row);
+            let tile = GtkBox::new(Orientation::Vertical, 5);
+            tile.add_css_class("fx-grid-tile");
+            tile.set_size_request(96, 86);
+            tile.set_halign(Align::Center);
+            tile.append(&png_image(ic, 40));
+            let nl = Label::new(Some(&e.name));
+            nl.set_max_width_chars(12);
+            nl.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+            tile.append(&nl);
+            flow.insert(&tile, -1);
         }
     }
+    let sc = ScrolledWindow::builder().hexpand(true).vexpand(true).child(&flow).build();
+    split.append(&sc);
+    outer.append(&split);
 
-    wrap.append(&ScrolledWindow::builder().vexpand(true).child(&list_box).build());
+    // Status bar
+    let sb = GtkBox::new(Orientation::Horizontal, 10);
+    sb.add_css_class("fx-statusbar");
+    sb.append(&Label::new(Some(&format!("{count} items  •  FIPS SHA-256 verified"))));
+    outer.append(&sb);
+    outer
+}
 
-    let sec = Label::new(Some(&format!(
-        "FIPS SHA-256 verified  •  sha256(\"NexusOS\") = {}...",
-        &nexus_files::sha256_hex(b"NexusOS")[..24]
-    )));
-    sec.add_css_class("nx-muted");
-    sec.add_css_class("nx-mono");
-    sec.set_halign(gtk4::Align::Start);
-    wrap.append(&sec);
+fn build_start_menu(sw: Rc<dyn Fn(&str)>) -> GtkBox {
+    let wrap = GtkBox::new(Orientation::Vertical, 0);
+    wrap.set_valign(Align::End);
+    wrap.set_halign(Align::Center);
+    wrap.set_margin_bottom(14);
+
+    let card = GtkBox::new(Orientation::Vertical, 0);
+    card.add_css_class("os-flyout");
+    card.set_size_request(540, 470);
+
+    let inner = GtkBox::new(Orientation::Vertical, 16);
+    inner.set_margin_top(22);
+    inner.set_margin_bottom(16);
+    inner.set_margin_start(24);
+    inner.set_margin_end(24);
+    inner.set_vexpand(true);
+
+    let se = SearchEntry::new();
+    se.set_placeholder_text(Some("Search for apps, settings, and documents"));
+    inner.append(&se);
+
+    let ph = Label::new(Some("Pinned"));
+    ph.add_css_class("nx-h2");
+    ph.set_halign(Align::Start);
+    inner.append(&ph);
+
+    let pinned_grid = FlowBox::new();
+    pinned_grid.set_max_children_per_line(6);
+    pinned_grid.set_min_children_per_line(6);
+    pinned_grid.set_selection_mode(gtk4::SelectionMode::None);
+    pinned_grid.set_row_spacing(10);
+    pinned_grid.set_column_spacing(8);
+
+    for (id, name, icon) in [
+        ("files", "Files", IconId::Files),
+        ("apps", "Apps", IconId::Archive),
+        ("terminal", "Terminal", IconId::Terminal),
+        ("calc", "Calculator", IconId::Calculator),
+        ("taskman", "Tasks", IconId::Sysmon),
+        ("settings", "Settings", IconId::Settings),
+    ] {
+        let col = GtkBox::new(Orientation::Vertical, 6);
+        col.set_halign(Align::Center);
+        col.append(&png_image(icon, 36));
+        let lbl = Label::new(Some(name));
+        lbl.add_css_class("nx-muted");
+        col.append(&lbl);
+        let b = Button::new();
+        b.add_css_class("fx-grid-tile");
+        b.set_child(Some(&col));
+        let swc = sw.clone();
+        let tid = id.to_string();
+        b.connect_clicked(move |_| swc(&tid));
+        pinned_grid.insert(&b, -1);
+    }
+    inner.append(&pinned_grid);
+
+    let rh = Label::new(Some("Recommended"));
+    rh.add_css_class("nx-h2");
+    rh.set_halign(Align::Start);
+    inner.append(&rh);
+
+    let rec_grid = FlowBox::new();
+    rec_grid.set_max_children_per_line(2);
+    rec_grid.set_selection_mode(gtk4::SelectionMode::None);
+    rec_grid.set_row_spacing(8);
+    rec_grid.set_column_spacing(12);
+    for (title, sub, ic) in [
+        ("SECURITY_AUDIT.md", "nexus-os • Audited", IconId::Doc),
+        ("Cargo.toml", "17 workspace crates", IconId::Code),
+        ("nexus-bloom.jpg", "Wallpapers", IconId::Image),
+        ("build-iso.sh", "live-build pipeline", IconId::Terminal),
+    ] {
+        let r = GtkBox::new(Orientation::Horizontal, 10);
+        r.add_css_class("nx-row");
+        r.append(&png_image(ic, 24));
+        let c = GtkBox::new(Orientation::Vertical, 1);
+        let tl = Label::new(Some(title));
+        tl.set_halign(Align::Start);
+        let sl = Label::new(Some(sub));
+        sl.add_css_class("nx-muted");
+        sl.set_halign(Align::Start);
+        c.append(&tl);
+        c.append(&sl);
+        r.append(&c);
+        rec_grid.insert(&r, -1);
+    }
+    inner.append(&rec_grid);
+    card.append(&inner);
+
+    // Footer
+    let foot = GtkBox::new(Orientation::Horizontal, 10);
+    foot.add_css_class("os-flyout-footer");
+    let av = Label::new(Some("U"));
+    av.add_css_class("nx-avatar");
+    foot.append(&av);
+    let un = Label::new(Some("user"));
+    un.set_hexpand(true);
+    un.set_halign(Align::Start);
+    foot.append(&un);
+    for (ic, target) in [(IconId::Lock, "greeter"), (IconId::Restart, "desktop"), (IconId::Power, "desktop")] {
+        let b = Button::new();
+        b.add_css_class("win-ctrl");
+        b.set_child(Some(&png_image(ic, 16)));
+        let swc = sw.clone();
+        b.connect_clicked(move |_| swc(target));
+        foot.append(&b);
+    }
+    card.append(&foot);
+    wrap.append(&card);
     wrap
 }
 
-fn build_apps_manager_view() -> GtkBox {
+fn build_quick_settings(sw: Rc<dyn Fn(&str)>) -> GtkBox {
+    let wrap = GtkBox::new(Orientation::Vertical, 0);
+    wrap.set_valign(Align::End);
+    wrap.set_halign(Align::End);
+    wrap.set_margin_bottom(14);
+    wrap.set_margin_end(14);
+
+    let card = GtkBox::new(Orientation::Vertical, 14);
+    card.add_css_class("os-flyout");
+    card.set_size_request(336, -1);
+    card.set_margin_top(16);
+
+    let inner = GtkBox::new(Orientation::Vertical, 14);
+    inner.set_margin_top(16);
+    inner.set_margin_bottom(16);
+    inner.set_margin_start(16);
+    inner.set_margin_end(16);
+
+    let tiles = FlowBox::new();
+    tiles.set_max_children_per_line(3);
+    tiles.set_min_children_per_line(3);
+    tiles.set_selection_mode(gtk4::SelectionMode::None);
+    tiles.set_column_spacing(8);
+    tiles.set_row_spacing(8);
+    for (name, ic, on) in [
+        ("Wi-Fi", IconId::Wifi, true),
+        ("Bluetooth", IconId::Bluetooth, true),
+        ("Night light", IconId::Lock, false),
+        ("Dark mode", IconId::Widgets, true),
+        ("Firewall", IconId::Settings, true),
+        ("Centered", IconId::TaskView, true),
+    ] {
+        let col = GtkBox::new(Orientation::Vertical, 5);
+        col.set_halign(Align::Center);
+        col.append(&png_image(ic, 18));
+        col.append(&Label::new(Some(name)));
+        let b = Button::new();
+        b.add_css_class("qs-tile");
+        if on { b.add_css_class("on"); }
+        b.set_child(Some(&col));
+        tiles.insert(&b, -1);
+    }
+    inner.append(&tiles);
+
+    for (ic, val) in [(IconId::Volume, 72.0), (IconId::Battery, 92.0)] {
+        let row = GtkBox::new(Orientation::Horizontal, 10);
+        row.append(&png_image(ic, 16));
+        let sc = Scale::with_range(Orientation::Horizontal, 0.0, 100.0, 1.0);
+        sc.set_value(val);
+        sc.set_hexpand(true);
+        row.append(&sc);
+        inner.append(&row);
+    }
+
+    let foot = GtkBox::new(Orientation::Horizontal, 8);
+    foot.append(&png_image(IconId::Battery, 16));
+    let bl = Label::new(Some("92%"));
+    bl.add_css_class("nx-muted");
+    bl.set_hexpand(true);
+    bl.set_halign(Align::Start);
+    foot.append(&bl);
+    let gear = Button::new();
+    gear.add_css_class("win-ctrl");
+    gear.set_child(Some(&png_image(IconId::Settings, 16)));
+    gear.connect_clicked(move |_| sw("settings"));
+    foot.append(&gear);
+    inner.append(&foot);
+
+    card.append(&inner);
+    wrap.append(&card);
+    wrap
+}
+
+fn build_apps_body() -> GtkBox {
     let wrap = GtkBox::new(Orientation::Vertical, 10);
-    wrap.set_margin_top(16);
-    wrap.set_margin_bottom(16);
-    wrap.set_margin_start(18);
-    wrap.set_margin_end(18);
+    wrap.set_margin_top(14);
+    wrap.set_margin_bottom(14);
+    wrap.set_margin_start(16);
+    wrap.set_margin_end(16);
+    wrap.set_vexpand(true);
 
-    let hdr = GtkBox::new(Orientation::Horizontal, 10);
-    hdr.append(&svg_image(IconId::Archive, 24));
-    let title = Label::new(Some("Installed Apps & Packages (.deb • .AppImage • .tar)"));
-    title.add_css_class("nx-title");
-    title.set_hexpand(true);
-    title.set_halign(gtk4::Align::Start);
-    hdr.append(&title);
-    wrap.append(&hdr);
-
-    // Load real installed .deb packages from dpkg-query
     let mut all_apps: Vec<InstalledApp> = std::process::Command::new("dpkg-query")
         .args(["-W", "-f=${Package}\t${Version}\t${Installed-Size}\t${binary:Summary}\n"])
         .output()
         .ok()
         .map(|o| parse_dpkg_query(&String::from_utf8_lossy(&o.stdout)))
         .unwrap_or_default();
-    let deb_count = all_apps.len();
-
-    // Sample AppImage/Tarball entries so filter pills show all 3 formats clearly
     all_apps.push(InstalledApp {
         id: "zen-browser".into(), name: "Zen Browser".into(), version: "1.0".into(), size_kb: 142_000,
         format: AppFormat::AppImage, location: "/home/user/Applications/Zen.AppImage".into(),
@@ -532,57 +994,45 @@ fn build_apps_manager_view() -> GtkBox {
     all_apps.push(InstalledApp {
         id: "helix-editor".into(), name: "Helix Editor".into(), version: "25.07".into(), size_kb: 38_000,
         format: AppFormat::Tarball, location: "/opt/helix".into(),
-        summary: "Modal editor extracted from .tar.xz".into(),
+        summary: "Modal editor from .tar.xz".into(),
     });
 
-    let toolbar = GtkBox::new(Orientation::Horizontal, 10);
     let search = SearchEntry::new();
-    search.set_placeholder_text(Some("Search installed apps..."));
-    search.set_hexpand(true);
-    toolbar.append(&search);
-    let count_lbl = Label::new(Some(&format!("{deb_count} .deb + AppImage + tar")));
-    count_lbl.add_css_class("nx-muted");
-    toolbar.append(&count_lbl);
-    wrap.append(&toolbar);
+    search.set_placeholder_text(Some("Search installed .deb, .AppImage, and .tar apps..."));
+    wrap.append(&search);
 
-    // Dry-run uninstall confirmation preview banner (never executes destructive removal silently)
-    let preview_bar = GtkBox::new(Orientation::Horizontal, 10);
-    preview_bar.add_css_class("nx-preview-bar");
-    preview_bar.set_visible(false);
-    let preview_icon = svg_image(IconId::Trash, 18);
+    let preview_bar = GtkBox::new(Orientation::Horizontal, 8);
+    preview_bar.add_css_class("nx-card");
     let preview_lbl = Label::new(None);
-    preview_lbl.add_css_class("nx-preview-text");
+    preview_lbl.add_css_class("nx-mono");
     preview_lbl.set_hexpand(true);
     preview_lbl.set_halign(Align::Start);
-    preview_lbl.set_ellipsize(gtk4::pango::EllipsizeMode::End);
-    let dismiss_btn = Button::with_label("Dismiss");
-    dismiss_btn.add_css_class("nx-dismiss-btn");
-    {
-        let pb = preview_bar.clone();
-        dismiss_btn.connect_clicked(move |_| pb.set_visible(false));
-    }
-    preview_bar.append(&preview_icon);
+    let dismiss = Button::with_label("Dismiss");
+    dismiss.add_css_class("win-ctrl");
     preview_bar.append(&preview_lbl);
-    preview_bar.append(&dismiss_btn);
+    preview_bar.append(&dismiss);
+    preview_bar.set_visible(false);
+    let pb_d = preview_bar.clone();
+    dismiss.connect_clicked(move |_| pb_d.set_visible(false));
     wrap.append(&preview_bar);
 
-    let list_box = GtkBox::new(Orientation::Vertical, 4);
+    let list_box = GtkBox::new(Orientation::Vertical, 5);
     let populate = {
         let lb = list_box.clone();
         let apps = all_apps.clone();
-        let pb = preview_bar.clone();
-        let pl = preview_lbl.clone();
+        let p_bar = preview_bar.clone();
+        let p_lbl = preview_lbl.clone();
         move |query: &str| {
-            while let Some(child) = lb.first_child() { lb.remove(&child); }
-            for a in filter_and_sort(&apps, query, None, true).into_iter().take(24) {
+            while let Some(c) = lb.first_child() { lb.remove(&c); }
+            for a in filter_and_sort(&apps, query, None, true).into_iter().take(18) {
                 let row = GtkBox::new(Orientation::Horizontal, 10);
                 row.add_css_class("nx-row");
-                let ic = match a.format {
-                    AppFormat::Deb => IconId::Doc,
-                    AppFormat::AppImage => IconId::Start,
-                    AppFormat::Tarball => IconId::Archive,
+                let (ic, btxt, bcls) = match a.format {
+                    AppFormat::Deb => (IconId::Doc, "DEB", "nx-badge"),
+                    AppFormat::AppImage => (IconId::Start, "AppImage", "nx-badge-appimage"),
+                    AppFormat::Tarball => (IconId::Archive, "TAR", "nx-badge-tar"),
                 };
-                row.append(&svg_image(ic, 20));
+                row.append(&png_image(ic, 20));
                 let col = GtkBox::new(Orientation::Vertical, 1);
                 col.set_hexpand(true);
                 let nm = Label::new(Some(&format!("{}  {}", a.name, a.version)));
@@ -590,70 +1040,66 @@ fn build_apps_manager_view() -> GtkBox {
                 let sm = Label::new(Some(&a.summary));
                 sm.add_css_class("nx-muted");
                 sm.set_halign(Align::Start);
-                sm.set_ellipsize(gtk4::pango::EllipsizeMode::End);
                 col.append(&nm);
                 col.append(&sm);
-                let (fmt_text, fmt_cls) = match a.format {
-                    AppFormat::Deb => ("DEB", "nx-badge-deb"),
-                    AppFormat::AppImage => ("AppImage", "nx-badge-appimage"),
-                    AppFormat::Tarball => ("TAR", "nx-badge-tar"),
-                };
-                let fmt_lbl = Label::new(Some(fmt_text));
-                fmt_lbl.add_css_class("nx-badge");
-                fmt_lbl.add_css_class(fmt_cls);
-                fmt_lbl.set_width_chars(8);
+                let badge = Label::new(Some(btxt));
+                badge.add_css_class("nx-badge");
+                if a.format != AppFormat::Deb { badge.add_css_class(bcls); }
                 let sz = Label::new(Some(&nexus_files::format_size(a.size_kb * 1024)));
                 sz.add_css_class("nx-muted");
-                sz.set_width_chars(10);
-                sz.set_xalign(1.0);
-                let rm_btn = Button::with_label("Uninstall");
-                rm_btn.add_css_class("nx-danger-btn");
-                let app_clone = a.clone();
-                let pb_c = pb.clone();
-                let pl_c = pl.clone();
-                rm_btn.connect_clicked(move |_| {
-                    let msg = match uninstall_command(&app_clone) {
-                        Ok(argv) => format!(
-                            "Dry-run preview (not executed) for {}: {}",
-                            app_clone.name,
-                            argv.join(" ")
-                        ),
-                        Err(err) => format!(
-                            "Uninstall blocked for {}: {}",
-                            app_clone.name, err
-                        ),
+                let rm = Button::with_label("Uninstall");
+                rm.add_css_class("nx-danger-btn");
+                let app_c = a.clone();
+                let pb = p_bar.clone();
+                let pl = p_lbl.clone();
+                rm.connect_clicked(move |_| {
+                    let msg = match uninstall_command(&app_c) {
+                        Ok(argv) => format!("Dry-run: {}", argv.join(" ")),
+                        Err(e) => format!("Blocked: {e}"),
                     };
-                    pl_c.set_text(&msg);
-                    pb_c.set_visible(true);
+                    pl.set_text(&msg);
+                    pb.set_visible(true);
                 });
                 row.append(&col);
-                row.append(&fmt_lbl);
+                row.append(&badge);
                 row.append(&sz);
-                row.append(&rm_btn);
+                row.append(&rm);
                 lb.append(&row);
             }
         }
     };
     populate("");
     search.connect_search_changed(move |s| populate(&s.text()));
-
     wrap.append(&ScrolledWindow::builder().vexpand(true).child(&list_box).build());
     wrap
 }
 
-fn build_settings_view() -> GtkBox {
+fn build_settings_body() -> GtkBox {
     let split = GtkBox::new(Orientation::Horizontal, 0);
+    split.set_vexpand(true);
 
-    // Windows 11-style left navigation sidebar with pure-glyph SVG icons
-    let sidebar = GtkBox::new(Orientation::Vertical, 4);
-    sidebar.add_css_class("nx-sidebar");
-    sidebar.set_size_request(230, -1);
+    let side = GtkBox::new(Orientation::Vertical, 3);
+    side.add_css_class("fx-sidebar");
+    side.set_size_request(220, -1);
 
-    let side_hdr = Label::new(Some("Settings"));
-    side_hdr.add_css_class("nx-title");
-    side_hdr.set_halign(gtk4::Align::Start);
-    side_hdr.set_margin_bottom(8);
-    sidebar.append(&side_hdr);
+    // User profile card at top (Windows 11 style)
+    let prof = GtkBox::new(Orientation::Horizontal, 10);
+    prof.set_margin_bottom(10);
+    prof.set_margin_start(6);
+    let av = Label::new(Some("U"));
+    av.add_css_class("nx-avatar");
+    prof.append(&av);
+    let pc = GtkBox::new(Orientation::Vertical, 1);
+    let pn = Label::new(Some("user"));
+    pn.add_css_class("nx-h2");
+    pn.set_halign(Align::Start);
+    let ps = Label::new(Some("NexusOS Local Account"));
+    ps.add_css_class("nx-muted");
+    ps.set_halign(Align::Start);
+    pc.append(&pn);
+    pc.append(&ps);
+    prof.append(&pc);
+    side.append(&prof);
 
     let detail = Stack::new();
     detail.set_hexpand(true);
@@ -662,137 +1108,101 @@ fn build_settings_view() -> GtkBox {
 
     let btns: Rc<RefCell<Vec<(String, Button)>>> = Rc::new(RefCell::new(Vec::new()));
     for (idx, sec) in SettingsSection::ALL.iter().enumerate() {
-        let key = format!("sec_{idx}");
-        let btn = icon_button(sec.icon(), sec.title(), 18);
-        btn.add_css_class("nx-side-btn");
-        if idx == 0 { btn.add_css_class("active"); }
+        let key = format!("s_{idx}");
+        let b = icon_label_btn(sec.icon(), sec.title(), 17);
+        b.add_css_class("fx-side-btn");
+        if idx == 0 { b.add_css_class("active"); }
 
-        let page = GtkBox::new(Orientation::Vertical, 10);
-        page.set_margin_top(20);
-        page.set_margin_bottom(20);
-        page.set_margin_start(24);
-        page.set_margin_end(24);
+        let pg = GtkBox::new(Orientation::Vertical, 10);
+        pg.set_margin_top(18);
+        pg.set_margin_bottom(18);
+        pg.set_margin_start(22);
+        pg.set_margin_end(22);
+        let ph = Label::new(Some(sec.title()));
+        ph.add_css_class("nx-title");
+        ph.set_halign(Align::Start);
+        pg.append(&ph);
 
-        let ph = GtkBox::new(Orientation::Horizontal, 10);
-        ph.append(&svg_image(sec.icon(), 24));
-        let pt = Label::new(Some(sec.title()));
-        pt.add_css_class("nx-title");
-        ph.append(&pt);
-        page.append(&ph);
-
-        let rows: Vec<(&str, &str)> = match sec {
-            SettingsSection::System => vec![
-                ("Display", "1920 x 1080 • 60 Hz • Wayland output (labwc)"),
-                ("Sound", "PipeWire + WirePlumber • NexusOS harmonic sound theme"),
-                ("Notifications", "Do Not Disturb, priority bypass, history cap"),
-                ("Power & Battery", "Balanced profile • sleep after 15 min"),
-            ],
-            SettingsSection::BluetoothDevices => vec![
-                ("Bluetooth", "Ready via BlueZ D-Bus"),
-                ("Touchpad & Mouse", "Natural scrolling & edge snap enabled"),
-                ("Keyboard", "Shortcuts: Super (Start), Super+E (Files), Super+L (Lock)"),
-            ],
-            SettingsSection::NetworkInternet => vec![
-                ("Wi-Fi", "NetworkManager managed"),
-                ("DNS-over-TLS", "Enabled (opportunistic — Cloudflare / Quad9)"),
-            ],
-            SettingsSection::Personalization => vec![
-                ("Theme", "Dark Fluent Glass (Light mode toggle available)"),
-                ("Icons", "24 ground-up pure-glyph SVGs (12.4 KB, no boxes/outlines)"),
-                ("Taskbar", "Centered Windows 11 layout (toggleable to Left)"),
-                ("Boot Animation", "Custom Plymouth Nexus Orbital N theme"),
-            ],
-            SettingsSection::Apps => vec![
-                ("Installed apps", "Managed via Nexus Apps (.deb, .AppImage, .tar.*)"),
-                ("Default terminal", "nexus-terminal (zsh by default)"),
-            ],
-            SettingsSection::Accounts => vec![
-                ("Windows Hello Biometrics", "Fingerprint (fprintd) + IR Face Unlock ready"),
-                ("Keyring", "Secret Service autostart enabled"),
-            ],
-            SettingsSection::TimeLanguage => vec![
-                ("Time zone", "Auto-sync via systemd-timesyncd"),
-                ("Region & Language", "English (default) • customizable in installer"),
-            ],
-            SettingsSection::PrivacySecurity => vec![
-                ("Firewall (nftables)", "Active — default deny incoming"),
-                ("AppArmor", "Enforcing mandatory access control"),
-                ("Disk Encryption", "Optional LUKS2 + Argon2id in installer"),
-            ],
-            SettingsSection::SystemUpdate => vec![
-                ("Kernel", "Linux 7.3 LTS (supported through Oct 2028)"),
-                ("Security Updates", "unattended-upgrades enabled"),
-                ("Hardware Drivers", "Selective modalias-matched drivers only"),
-            ],
+        let items = match sec {
+            SettingsSection::System => vec![("Display", "1920 × 1080 • 60 Hz • Wayland (labwc)"), ("Sound", "PipeWire + NexusOS harmonic sound theme"), ("Notifications", "Do Not Disturb, priority bypass"), ("Power & Battery", "Balanced profile • Sleep after 15 min")],
+            SettingsSection::BluetoothDevices => vec![("Bluetooth", "On • BlueZ D-Bus"), ("Touchpad", "Natural scroll & window snap enabled")],
+            SettingsSection::NetworkInternet => vec![("Wi-Fi", "Connected • NetworkManager"), ("DNS-over-TLS", "Enabled (opportunistic)")],
+            SettingsSection::Personalization => vec![("Wallpaper", "NexusOS Bloom (Dark)"), ("Icons", "24 core + 10,000 pure-glyph SVG library"), ("Taskbar", "Centered Windows 11 layout")],
+            SettingsSection::Apps => vec![("Installed apps", ".deb, .AppImage, and .tar.* manager"), ("Default terminal", "zsh (nexus-terminal)")],
+            SettingsSection::Accounts => vec![("Windows Hello", "Fingerprint (fprintd) + IR Face Unlock ready"), ("Keyring", "Secret Service enabled by default")],
+            SettingsSection::TimeLanguage => vec![("Time zone", "Auto-synced via systemd-timesyncd")],
+            SettingsSection::PrivacySecurity => vec![("Firewall (nftables)", "Active — default deny incoming"), ("AppArmor", "Enforcing")],
+            SettingsSection::SystemUpdate => vec![("Kernel", "Linux 7.3 LTS (supported to Oct 2028)"), ("Updates", "unattended-upgrades active")],
         };
-
-        for (k, v) in rows {
-            let card = GtkBox::new(Orientation::Vertical, 3);
+        for (k, v) in items {
+            let card = GtkBox::new(Orientation::Vertical, 2);
             card.add_css_class("nx-card");
             let kl = Label::new(Some(k));
-            kl.add_css_class("nx-section-title");
-            kl.set_halign(gtk4::Align::Start);
+            kl.add_css_class("nx-h2");
+            kl.set_halign(Align::Start);
             let vl = Label::new(Some(v));
             vl.add_css_class("nx-muted");
-            vl.set_halign(gtk4::Align::Start);
+            vl.set_halign(Align::Start);
             card.append(&kl);
             card.append(&vl);
-            page.append(&card);
+            pg.append(&card);
         }
-
-        detail.add_named(&page, Some(&key));
+        detail.add_named(&pg, Some(&key));
         let dt = detail.clone();
-        let all_btns = btns.clone();
-        let k_clone = key.clone();
-        btn.connect_clicked(move |_| {
-            dt.set_visible_child_name(&k_clone);
-            for (bid, b) in all_btns.borrow().iter() {
-                if bid == &k_clone { b.add_css_class("active"); } else { b.remove_css_class("active"); }
+        let all = btns.clone();
+        let kc = key.clone();
+        b.connect_clicked(move |_| {
+            dt.set_visible_child_name(&kc);
+            for (bid, bt) in all.borrow().iter() {
+                if bid == &kc { bt.add_css_class("active"); } else { bt.remove_css_class("active"); }
             }
         });
-        btns.borrow_mut().push((key, btn.clone()));
-        sidebar.append(&btn);
+        btns.borrow_mut().push((key, b.clone()));
+        side.append(&b);
     }
-
-    split.append(&sidebar);
+    split.append(&side);
     split.append(&ScrolledWindow::builder().hexpand(true).vexpand(true).child(&detail).build());
     split
 }
 
-fn build_calc_view() -> GtkBox {
-    let outer = GtkBox::new(Orientation::Vertical, 0);
-    outer.set_valign(Align::Center);
-    outer.set_halign(Align::Center);
+fn build_terminal_body() -> GtkBox {
+    let wrap = GtkBox::new(Orientation::Vertical, 8);
+    wrap.set_margin_top(14);
+    wrap.set_margin_bottom(14);
+    wrap.set_margin_start(16);
+    wrap.set_margin_end(16);
+    wrap.set_vexpand(true);
+    let lbl = Label::new(Some(&format!(
+        "user@nexus:~$ uname -a\nLinux nexusos 7.3.10-lts-nexus-amd64 x86_64 GNU/Linux\n\nuser@nexus:~$ echo $SHELL\n{}\n\n{}",
+        nexus_terminal::DEFAULT_SHELL,
+        nexus_terminal::default_zshrc()
+    )));
+    lbl.add_css_class("nx-mono");
+    lbl.set_halign(Align::Start);
+    lbl.set_valign(Align::Start);
+    wrap.append(&ScrolledWindow::builder().vexpand(true).child(&lbl).build());
+    wrap
+}
 
-    let wrap = GtkBox::new(Orientation::Vertical, 12);
-    wrap.add_css_class("nx-card");
-    wrap.set_size_request(620, -1);
-    wrap.set_margin_top(20);
-    wrap.set_margin_bottom(20);
-    wrap.set_margin_start(24);
-    wrap.set_margin_end(24);
-
-    let hdr = GtkBox::new(Orientation::Horizontal, 10);
-    hdr.append(&svg_image(IconId::Calculator, 24));
-    let title = Label::new(Some("Nexus Calculator"));
-    title.add_css_class("nx-title");
-    hdr.append(&title);
-    wrap.append(&hdr);
-
+fn build_calc_body() -> GtkBox {
+    let wrap = GtkBox::new(Orientation::Vertical, 10);
+    wrap.set_margin_top(14);
+    wrap.set_margin_bottom(16);
+    wrap.set_margin_start(16);
+    wrap.set_margin_end(16);
     let entry = Entry::new();
     entry.set_text("sqrt(144) + 2^5");
     entry.add_css_class("nx-calc-disp");
     wrap.append(&entry);
+    let res = Label::new(Some("= 44"));
+    res.add_css_class("nx-calc-disp");
+    res.set_halign(Align::Fill);
+    res.set_xalign(1.0);
+    wrap.append(&res);
 
-    let result = Label::new(Some("= 44"));
-    result.add_css_class("nx-calc-result");
-    result.set_halign(Align::Fill);
-    result.set_xalign(1.0);
-    wrap.append(&result);
-
-    let grid = Grid::new();
-    grid.set_row_spacing(8);
-    grid.set_column_spacing(8);
+    let grid = gtk4::Grid::new();
+    grid.set_row_spacing(6);
+    grid.set_column_spacing(6);
     grid.set_column_homogeneous(true);
     let keys = [
         ["7", "8", "9", "/"],
@@ -804,16 +1214,16 @@ fn build_calc_view() -> GtkBox {
     for (r, row) in keys.iter().enumerate() {
         for (c, k) in row.iter().enumerate() {
             let b = Button::with_label(k);
-            b.add_css_class(if *k == "=" { "nx-calc-eq" } else { "nx-calc-key" });
+            b.add_css_class(if *k == "=" { "nx-accent-btn" } else { "nx-calc-key" });
             let en = entry.clone();
-            let res = result.clone();
+            let rl = res.clone();
             let key = (*k).to_string();
             b.connect_clicked(move |_| {
-                if key == "C" { en.set_text(""); res.set_text("0"); }
+                if key == "C" { en.set_text(""); rl.set_text("0"); }
                 else if key == "=" {
                     match nexus_calc::eval(&en.text()) {
-                        Ok(v) => res.set_text(&format!("= {v}")),
-                        Err(e) => res.set_text(&format!("Error: {e}")),
+                        Ok(v) => rl.set_text(&format!("= {v}")),
+                        Err(e) => rl.set_text(&format!("Error: {e}")),
                     }
                 } else { en.set_text(&format!("{}{}", en.text(), key)); }
             });
@@ -821,24 +1231,15 @@ fn build_calc_view() -> GtkBox {
         }
     }
     wrap.append(&grid);
-    outer.append(&wrap);
-    outer
+    wrap
 }
 
-fn build_taskman_view() -> GtkBox {
-    let wrap = GtkBox::new(Orientation::Vertical, 14);
-    wrap.set_margin_top(20);
-    wrap.set_margin_bottom(20);
-    wrap.set_margin_start(22);
-    wrap.set_margin_end(22);
-
-    let hdr = GtkBox::new(Orientation::Horizontal, 10);
-    hdr.append(&svg_image(IconId::Sysmon, 24));
-    let title = Label::new(Some("Task Manager (Live /proc)"));
-    title.add_css_class("nx-title");
-    hdr.append(&title);
-    wrap.append(&hdr);
-
+fn build_taskman_body() -> GtkBox {
+    let wrap = GtkBox::new(Orientation::Vertical, 12);
+    wrap.set_margin_top(16);
+    wrap.set_margin_bottom(16);
+    wrap.set_margin_start(18);
+    wrap.set_margin_end(18);
     let mem = std::fs::read_to_string("/proc/meminfo")
         .map(|s| nexus_taskman::parse_meminfo(&s))
         .unwrap_or(nexus_taskman::MemInfo { total_kb: 0, available_kb: 0 });
@@ -846,130 +1247,66 @@ fn build_taskman_view() -> GtkBox {
         .ok()
         .and_then(|s| nexus_taskman::parse_uptime_secs(&s))
         .unwrap_or(0.0) as u64;
-
     let card = GtkBox::new(Orientation::Vertical, 8);
     card.add_css_class("nx-card");
-    let mem_lbl = Label::new(Some(&format!(
-        "Memory: {:.1}%  ({:.1} GB / {:.1} GB)",
+    let ml = Label::new(Some(&format!(
+        "Memory  •  {:.1}%  ({:.1} / {:.1} GB)",
         mem.used_pct(), mem.used_kb() as f64 / 1_048_576.0, mem.total_kb as f64 / 1_048_576.0
     )));
-    mem_lbl.set_halign(gtk4::Align::Start);
+    ml.set_halign(Align::Start);
     let bar = ProgressBar::new();
     bar.set_fraction((mem.used_pct() / 100.0).clamp(0.0, 1.0));
-    let up_lbl = Label::new(Some(&format!("Uptime: {}", nexus_taskman::format_uptime(up))));
-    up_lbl.add_css_class("nx-muted");
-    up_lbl.set_halign(gtk4::Align::Start);
-    card.append(&mem_lbl);
+    let ul = Label::new(Some(&format!("Uptime: {}", nexus_taskman::format_uptime(up))));
+    ul.add_css_class("nx-muted");
+    ul.set_halign(Align::Start);
+    card.append(&ml);
     card.append(&bar);
-    card.append(&up_lbl);
+    card.append(&ul);
     wrap.append(&card);
     wrap
 }
 
-fn build_terminal_view() -> GtkBox {
-    let wrap = GtkBox::new(Orientation::Vertical, 12);
-    wrap.set_margin_top(20);
-    wrap.set_margin_bottom(20);
-    wrap.set_margin_start(22);
-    wrap.set_margin_end(22);
+fn build_greeter_screen(sw: Rc<dyn Fn(&str)>) -> GtkBox {
+    let wrap = GtkBox::new(Orientation::Vertical, 18);
+    wrap.set_valign(Align::Center);
+    wrap.set_halign(Align::Center);
 
-    let hdr = GtkBox::new(Orientation::Horizontal, 10);
-    hdr.append(&svg_image(IconId::Terminal, 24));
-    let title = Label::new(Some(&format!("Terminal ({} default)", nexus_terminal::DEFAULT_SHELL)));
-    title.add_css_class("nx-title");
-    hdr.append(&title);
-    wrap.append(&hdr);
-
-    let card = GtkBox::new(Orientation::Vertical, 6);
-    card.add_css_class("nx-card");
-    let rc_lbl = Label::new(Some(nexus_terminal::default_zshrc()));
-    rc_lbl.add_css_class("nx-mono");
-    rc_lbl.set_halign(gtk4::Align::Start);
-    card.append(&rc_lbl);
-    wrap.append(&ScrolledWindow::builder().vexpand(true).child(&card).build());
-    wrap
-}
-
-fn build_greeter_view() -> GtkBox {
-    let wrap = GtkBox::new(Orientation::Vertical, 16);
-    wrap.set_valign(gtk4::Align::Center);
-    wrap.set_halign(gtk4::Align::Center);
+    let time = Label::new(Some("23:50"));
+    time.add_css_class("nx-lock-time");
+    let date = Label::new(Some("Tuesday, December 22"));
+    date.add_css_class("nx-lock-date");
+    wrap.append(&time);
+    wrap.append(&date);
 
     let card = GtkBox::new(Orientation::Vertical, 12);
-    card.add_css_class("nx-card");
-    card.set_size_request(380, -1);
+    card.add_css_class("os-flyout");
+    card.set_size_request(320, -1);
+    let inner = GtkBox::new(Orientation::Vertical, 12);
+    inner.set_margin_top(22);
+    inner.set_margin_bottom(22);
+    inner.set_margin_start(22);
+    inner.set_margin_end(22);
+    inner.set_halign(Align::Center);
 
-    let logo = svg_image(IconId::Start, 52);
-    logo.set_halign(Align::Center);
-    let title = Label::new(Some("nexus-greeter"));
-    title.add_css_class("nx-title");
-    title.set_halign(Align::Center);
-    let sub = Label::new(Some("Fingerprint (fprintd) & IR Face Unlock ready"));
-    sub.add_css_class("nx-muted");
-    sub.set_halign(Align::Center);
+    let logo = png_image(IconId::Start, 44);
+    let user = Label::new(Some("user"));
+    user.add_css_class("nx-title");
+    let bio = Label::new(Some("Windows Hello • Fingerprint & IR Face ready"));
+    bio.add_css_class("nx-muted");
     let pass = Entry::new();
     pass.set_visibility(false);
-    pass.set_placeholder_text(Some("Password / PIN fallback"));
+    pass.set_placeholder_text(Some("Password / PIN"));
+    pass.set_size_request(260, -1);
     let btn = Button::with_label("Sign in");
     btn.add_css_class("nx-accent-btn");
-    let status = Label::new(Some("Ready"));
-    status.add_css_class("nx-muted");
-    status.set_halign(Align::Center);
+    btn.connect_clicked(move |_| sw("files"));
 
-    let st = status.clone();
-    btn.connect_clicked(move |_| {
-        let mut g = nexus_greeter::GreeterState::new(nexus_greeter::GreeterMode::Login, vec!["user".into()]);
-        g.on_auth_result(nexus_greeter::BioMethod::Password, true);
-        st.set_text(&format!("{:?}", g.status));
-    });
-
-    card.append(&logo);
-    card.append(&title);
-    card.append(&sub);
-    card.append(&pass);
-    card.append(&btn);
-    card.append(&status);
-    wrap.append(&card);
-    wrap
-}
-
-fn build_installer_view() -> GtkBox {
-    let wrap = GtkBox::new(Orientation::Vertical, 12);
-    wrap.set_margin_top(20);
-    wrap.set_margin_bottom(20);
-    wrap.set_margin_start(22);
-    wrap.set_margin_end(22);
-
-    let hdr = GtkBox::new(Orientation::Horizontal, 10);
-    hdr.append(&svg_image(IconId::Start, 24));
-    let title = Label::new(Some("NexusOS Dual-Boot Installer"));
-    title.add_css_class("nx-title");
-    hdr.append(&title);
-    wrap.append(&hdr);
-
-    let disk = vec![
-        nexus_installer::Partition { id: "/dev/nvme0n1p1".into(), fs: nexus_installer::PartitionFs::Fat32Esp, size_gib: 1, used_gib: 1, label: "ESP".into() },
-        nexus_installer::Partition { id: "/dev/nvme0n1p3".into(), fs: nexus_installer::PartitionFs::Ntfs, size_gib: 512, used_gib: 160, label: "Windows".into() },
-    ];
-    let plan = nexus_installer::plan_dual_boot(&disk, 128, true).unwrap();
-    let drv = nexus_drivers::resolve_packages(&["pci:v00001002d0000744C", "usb:v04F3p0C4B"], "AuthenticAMD");
-
-    let card = GtkBox::new(Orientation::Vertical, 6);
-    card.add_css_class("nx-card");
-    for line in [
-        format!("Steps:              {} (Ubuntu-style wizard)", nexus_installer::WizardStep::ORDER.len()),
-        format!("EFI Partition:      {} (reused — never wiped)", plan.reuse_esp),
-        format!("Windows partition:  512 GiB -> {} GiB", plan.windows_new_size_gib),
-        format!("NexusOS root:       {} GiB (LUKS2 = {})", plan.nexus_root_size_gib, plan.luks2_encrypted),
-        format!("Selective drivers:  {:?}", drv),
-        "Kernel default:     Linux 7.3 LTS".to_string(),
-        "Bootloader:         GRUB2 with os-prober enabled".to_string(),
-    ] {
-        let l = Label::new(Some(&line));
-        l.add_css_class("nx-mono");
-        l.set_halign(gtk4::Align::Start);
-        card.append(&l);
-    }
+    inner.append(&logo);
+    inner.append(&user);
+    inner.append(&bio);
+    inner.append(&pass);
+    inner.append(&btn);
+    card.append(&inner);
     wrap.append(&card);
     wrap
 }

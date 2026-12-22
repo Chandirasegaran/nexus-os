@@ -452,8 +452,6 @@ dependencies = [
  "nexus-calc",
  "nexus-drivers",
  "nexus-files",
- "nexus-greeter",
- "nexus-installer",
  "nexus-settings",
  "nexus-taskman",
  "nexus-terminal",
