@@ -101,7 +101,7 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 - [ ] Screens with Win+P
 - [ ] Sound effects, with schemes and a sound for each event you can change, like Windows
 - [ ] Laptop battery, power modes, lid, brightness and other keys, night light
-
+- [ ] Screen sharing and file-picker portals, so calls in Firefox can share a window or a screen
 - [ ] In-use marks for camera, microphone, screen sharing and location, with a list, stop buttons and off switches
 
 ### Phase 3: boot, login and lock
@@ -131,7 +131,7 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 
 - [ ] HDR, 10-bit colour, monitor profiles
 - [ ] Touch, pen, rotation, on-screen keyboard
-- [ ] Screen sharing, screen reader, magnifier, Tamil translation of our apps
+- [ ] Screen reader, magnifier, Tamil translation of our apps
 - [ ] Security review of lock, login, face unlock and installer
 
 ### Remote desktop (RDP), after the main apps

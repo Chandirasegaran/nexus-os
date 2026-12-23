@@ -595,7 +595,7 @@ Order: Terminal, Settings, Files, Text editor, Task manager, Calculator, Photos,
 
 ### Phase 6: ready for others
 
-- Screen sharing and file-picker portals for other apps, accessibility, languages and input methods.
+- Accessibility, languages and input methods.
 - Test on Intel, AMD and NVIDIA.
 - Security review of the lock screen, greeter and installer.
 - **Check:** the resource targets are met on real hardware.
