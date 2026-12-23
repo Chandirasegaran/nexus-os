@@ -135,6 +135,15 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 - [ ] Screen reader, magnifier, Tamil translation of our apps
 - [ ] Security review of lock, login, face unlock and installer
 
+### Before the first release: fit for daily office work
+
+- [ ] Security review with fixes: login, lock, face and finger unlock, every root helper and polkit rule, firewall, installer, update path, IPC sockets, files that programs download or open
+- [ ] Known security holes: `cargo audit` for our crates, `debsecan` for the image; automatic security updates of Debian and Firefox
+- [ ] A bad update can be undone from the boot menu; the last working kernel stays
+- [ ] Soak test in QEMU: hours of use, suspend, low memory, full disk, power cut while writing and while updating
+- [ ] All install tests again with the final image, on BIOS, UEFI, Secure Boot and encrypted
+- [ ] fastfetch with our logo (user chooses from `prototypes/status/fastfetch.html`)
+
 ### Remote desktop (RDP), after the main apps
 
 - [ ] App to connect to Windows and other RDP computers
