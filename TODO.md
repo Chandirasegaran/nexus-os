@@ -142,7 +142,12 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 - [ ] A bad update can be undone from the boot menu; the last working kernel stays
 - [ ] Soak test in QEMU: hours of use, suspend, low memory, full disk, power cut while writing and while updating
 - [ ] All install tests again with the final image, on BIOS, UEFI, Secure Boot and encrypted
-- [ ] fastfetch with our logo (user chooses from `prototypes/status/fastfetch.html`)
+- [ ] fastfetch with our logo: number 1 of `prototypes/status/fastfetch.html`, number 7 in narrow windows
+- [ ] Dark mode is the default everywhere: desktop, apps, GTK and Qt programs, Firefox, boot menu, login, installer
+- [ ] Boot menu: newest GRUB that Debian signs, so Secure Boot keeps working, with our dark look
+- [ ] Third system beside Windows and Pop!_OS: tested in QEMU with a disk that has both; Pop!_OS starts through its own systemd-boot, Windows through its own boot manager; neither one's files or boot entries change; removing NexusOS brings the old state back
+- [ ] First target laptop, Lenovo Yoga Slim 7i with Intel Core Ultra (Meteor Lake): graphics (i915 or xe), SOF sound firmware, Intel Wi-Fi and Bluetooth, infrared camera, high-resolution 120 Hz screen with scaling, sleep (s2idle), battery limit, keys
+- [ ] Password window when a program asks for administrator rights (polkit), in our look, on a dimmed screen that other programs cannot read or click
 
 ### Remote desktop (RDP), after the main apps
 
