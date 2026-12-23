@@ -57,6 +57,8 @@ use, also over full screen apps, 1.5 s (charger 2.5 s) after the last change.
 | Charger connected | **top middle** | the pill grows out of the top edge; the bolt drops in, the battery fills from 0 to the level; "Charging, 64 %" and the time to full, or "Held at 80 %" |
 | Charger removed | **top middle** | the bolt leaves; "On battery, 64 %" and the time left |
 
+- A text notice is as wide as its longest line: 18 px, icon 32, gap 14, text,
+  22 px. No empty space at the right. Only volume and brightness are fixed (300).
 - Springs from `nexus-motion`, at the screen's own refresh rate; with reduced
   motion everything just fades.
 - Caps Lock and Num Lock come from the compositor's keyboard state, so any
@@ -117,7 +119,8 @@ use, also over full screen apps, 1.5 s (charger 2.5 s) after the last change.
 
 ## In-use marks: camera, microphone, screen, location (user, 23 December 2026)
 
-A separate piece of work, after the icons and notices above.
+A separate piece of work, after the icons and notices above and after the boot
+screen fix (user).
 
 - **Mark:** a small pill at the left of the status icons, only while something
   is in use: camera and microphone green, screen sharing, recording and remote
