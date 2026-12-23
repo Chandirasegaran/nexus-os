@@ -273,6 +273,43 @@ Win+K, or Cast in quick settings, lists every screen and speaker nearby. One cli
 
 **Checks:** a pretend Miracast and a pretend Chromecast receiver run in tests on virtual Wi-Fi (`mac80211_hwsim`) and a virtual network. Targets on real devices: under 200 ms delay for Miracast and for low-delay mirroring, sound and picture within 40 ms of each other, and one hour with no break. Real TVs are on the list for real-computer tests.
 
+## Remote desktop (RDP)
+
+User, 23 December 2026. Works both ways, native Rust, built on the IronRDP
+crates (check licence, server state and hardware video before starting; FreeRDP
+is the fallback).
+
+**Connect to another computer** (Windows, NexusOS, any RDP server)
+
+- App "Remote desktop": saved computers with a picture, search on the network,
+  recent ones in Start and search; opens `.rdp` files.
+- Full screen or window that resizes the other side, several monitors, sharp
+  text at any scale, sound both ways, clipboard with text, pictures and files,
+  shared folders, printers later. Win keys go to the other side in full screen.
+- Passwords live in the keyring. A changed certificate stops and asks.
+
+**Let others connect to this computer** (Settings, Remote desktop)
+
+- **Off by default.** Turning it on asks for the password and shows the name and
+  address to use. Works with the Remote Desktop programs of Windows, Android,
+  iPhone and Mac.
+- Network Level Authentication over TLS only, no old RDP security. Its own
+  password, separate from the PIN; users are chosen one by one; wrong passwords
+  slow down and then lock out. The firewall opens for private networks only,
+  never public ones, and closes again when it is switched off. The page advises
+  a VPN for use over the internet.
+- Screen picture and input go through `nexus-comp` with its own permission, not
+  through the general screenshot path. While someone is connected, a mark shows
+  in the top bar with "Disconnect"; the local screen can be locked meanwhile.
+- First version: share the session that is signed in, also while it is locked.
+  Later: sign in remotely when nobody is signed in.
+- Drawing nothing costs nothing: only changed parts are sent, video by the GPU's
+  encoder where there is one.
+
+**Tests:** FreeRDP client against our server and our client against xrdp or a
+second NexusOS in QEMU: sign-in, wrong password, lock-out, certificate change,
+clipboard, resize, two monitors, port closed when off.
+
 ## Network boost
 
 Uses several internet connections at the same time: Ethernet, Wi-Fi, USB or Bluetooth phone tethering, and mobile data. The idea comes from [Plexo](https://github.com/anmolkapil/plexo) (MIT licence), which joins connections for its own downloads. Ours covers the whole system, with our own Rust code.

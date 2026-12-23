@@ -132,6 +132,11 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 - [ ] Screen sharing, screen reader, magnifier, Tamil translation of our apps
 - [ ] Security review of lock, login, face unlock and installer
 
+### Remote desktop (RDP), after the main apps
+
+- [ ] App to connect to Windows and other RDP computers
+- [ ] Let others connect to this computer: off by default, own password, private networks only
+
 ### Later: theme editor and creator
 
 - [ ] App to make, edit, save, share and load whole themes: colours, wallpaper, icons, sounds, corners, boot picture
