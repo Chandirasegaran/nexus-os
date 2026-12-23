@@ -5,6 +5,14 @@ on:
     branches: [ main ]
     tags: [ 'v*' ]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to attach the ISO to'
+        required: false
+        default: 'v0.0.1'
+
+permissions:
+  contents: write
 
 jobs:
   build-and-test:
@@ -16,7 +24,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libgtk-4-dev pkg-config librsvg2-bin xorriso squashfs-tools grub-pc-bin grub-efi-amd64-bin
+            libgtk-4-dev pkg-config librsvg2-bin
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -29,3 +37,255 @@ jobs:
 
       - name: Generate 10,000 pure-glyph SVG icons
         run: python3 tools/icon-gen/generate_icons.py 10000
+
+      - name: Upload release binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-release-binaries
+          path: |
+            target/release/nexus-*
+            !target/release/nexus-*.d
+
+  build-iso-and-release:
+    needs: build-and-test
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    env:
+      RELEASE_TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download release binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: nexus-release-binaries
+          path: target/release
+
+      - name: Install ISO build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            debootstrap squashfs-tools xorriso mtools \
+            grub-pc-bin grub-efi-amd64-bin grub-common
+
+      - name: Bootstrap Debian Trixie rootfs & install packages
+        run: |
+          set -euo pipefail
+          CHROOT="/tmp/nexusos-debian/chroot"
+          sudo rm -rf /tmp/nexusos-debian
+          sudo mkdir -p "$CHROOT"
+          sudo debootstrap --variant=minbase --arch=amd64 trixie "$CHROOT" http://deb.debian.org/debian
+
+          sudo mount --bind /dev "$CHROOT/dev"
+          sudo mount -t proc proc "$CHROOT/proc"
+          sudo mount -t sysfs sys "$CHROOT/sys"
+          trap 'sudo umount -lf "$CHROOT/dev" "$CHROOT/proc" "$CHROOT/sys" 2>/dev/null || true' EXIT
+
+          sudo chroot "$CHROOT" /bin/bash -c '
+            set -euo pipefail
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update
+            apt-get install -y --no-install-recommends \
+              linux-image-amd64 live-boot systemd-sysv dbus \
+              labwc libwlroots-0.18 xwayland seatd \
+              libgtk-4-1 libgdk-pixbuf-2.0-0 fonts-inter fonts-dejavu-core \
+              mesa-libgallium libglx-mesa0 libwayland-client0 libwayland-egl1 libxkbcommon0 \
+              zsh zsh-autosuggestions zsh-syntax-highlighting \
+              pipewire network-manager nftables fprintd libpam-fprintd \
+              sudo kmod iproute2 ca-certificates
+          '
+
+      - name: Install NexusOS binaries, assets, configs, and fixes
+        run: |
+          set -euo pipefail
+          CHROOT="/tmp/nexusos-debian/chroot"
+          REPO="$PWD"
+          VER="${RELEASE_TAG#v}"
+
+          for bin in "$REPO"/target/release/nexus-*; do
+            [[ "$bin" == *.d ]] && continue
+            sudo install -m 0755 "$bin" "$CHROOT/usr/bin/$(basename "$bin")"
+          done
+
+          sudo mkdir -p \
+            "$CHROOT/usr/share/icons/NexusOS-Fluent" \
+            "$CHROOT/usr/share/icons/NexusOS-Fluent-PNG" \
+            "$CHROOT/usr/share/plymouth/themes/nexusos" \
+            "$CHROOT/usr/share/sounds/nexusos" \
+            "$CHROOT/usr/share/backgrounds/nexusos" \
+            "$CHROOT/etc/systemd/resolved.conf.d" \
+            "$CHROOT/etc/apt/apt.conf.d" \
+            "$CHROOT/etc/xdg/autostart" \
+            "$CHROOT/etc/xdg/labwc" \
+            "$CHROOT/usr/share/wayland-sessions" \
+            "$CHROOT/etc/network" \
+            "$CHROOT/etc/default" \
+            "$CHROOT/etc/systemd/system/getty@tty1.service.d"
+
+          sudo cp -r "$REPO/assets/icons/"* "$CHROOT/usr/share/icons/NexusOS-Fluent/"
+          sudo cp -r "$REPO/assets/icons-png/"* "$CHROOT/usr/share/icons/NexusOS-Fluent-PNG/"
+          sudo cp -r "$REPO/assets/plymouth/nexusos/"* "$CHROOT/usr/share/plymouth/themes/nexusos/"
+          sudo cp -r "$REPO/assets/sounds/nexusos/"* "$CHROOT/usr/share/sounds/nexusos/"
+          sudo cp -r "$REPO/assets/wallpapers/"* "$CHROOT/usr/share/backgrounds/nexusos/"
+
+          sudo cp "$REPO/config/security/nftables.conf" "$CHROOT/etc/nftables.conf"
+          sudo cp "$REPO/config/security/pam-nexus-biometric" "$CHROOT/etc/pam.d/nexus-biometric"
+          sudo cp "$REPO/config/security/resolved-dot.conf" "$CHROOT/etc/systemd/resolved.conf.d/10-nexus-dot.conf"
+          sudo cp "$REPO/config/security/50unattended-upgrades-nexus" "$CHROOT/etc/apt/apt.conf.d/50unattended-upgrades-nexus"
+          sudo cp "$REPO/config/security/keyring-autostart.desktop" "$CHROOT/etc/xdg/autostart/keyring-autostart.desktop"
+          sudo cp "$REPO/config/wayland-sessions/nexusos.desktop" "$CHROOT/usr/share/wayland-sessions/nexusos.desktop"
+          sudo cp "$REPO/config/labwc/autostart" "$CHROOT/etc/xdg/labwc/autostart"
+          sudo chmod 0755 "$CHROOT/etc/xdg/labwc/autostart"
+
+          sudo tee "$CHROOT/etc/network/interfaces" > /dev/null <<'EOF'
+          # Networking is managed by NetworkManager on NexusOS.
+          auto lo
+          iface lo inet loopback
+          EOF
+          echo "LANG=C.UTF-8" | sudo tee "$CHROOT/etc/default/locale" > /dev/null
+
+          sudo tee "$CHROOT/etc/os-release" > /dev/null <<EOF
+          NAME="NexusOS"
+          PRETTY_NAME="NexusOS ${VER} (Debian Trixie base)"
+          ID=nexusos
+          ID_LIKE=debian
+          VERSION_ID="${VER}"
+          VERSION="${VER}"
+          HOME_URL="https://github.com/Chandirasegaran/nexus-os"
+          SUPPORT_URL="https://github.com/Chandirasegaran/nexus-os/issues"
+          EOF
+          echo "nexusos" | sudo tee "$CHROOT/etc/hostname" > /dev/null
+          sudo tee "$CHROOT/etc/hosts" > /dev/null <<'EOF'
+          127.0.0.1 localhost
+          127.0.1.1 nexusos
+          ::1       localhost ip6-localhost ip6-loopback
+          EOF
+
+          sudo chroot "$CHROOT" /bin/bash -c '
+            set -euo pipefail
+            useradd -m -s /usr/bin/zsh nexus || true
+            echo "nexus:nexus" | chpasswd
+            for grp in video render input audio netdev sudo; do
+              getent group "$grp" >/dev/null 2>&1 && usermod -aG "$grp" nexus || true
+            done
+            echo "nexus ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/90-nexus-live
+            chmod 0440 /etc/sudoers.d/90-nexus-live
+            mkdir -p /home/nexus/.config/labwc /home/nexus/Desktop /home/nexus/Documents /home/nexus/Downloads /home/nexus/Pictures
+            systemctl enable nftables || true
+            systemctl enable seatd || true
+            systemctl enable NetworkManager || true
+          '
+
+          sudo tee "$CHROOT/home/nexus/.zshrc" > /dev/null <<'EOF'
+          export EDITOR=nano
+          export TERM=xterm-256color
+          HISTFILE=~/.zsh_history
+          HISTSIZE=5000
+          SAVEHIST=5000
+          setopt SHARE_HISTORY HIST_IGNORE_DUPS HIST_IGNORE_SPACE AUTO_CD
+          PROMPT='%F{#7c93ff}nexus%f %F{white}%~%f %F{#7c93ff}❯%f '
+          [[ -f /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh ]] && source /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh
+          [[ -f /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]] && source /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
+          EOF
+
+          sudo tee "$CHROOT/home/nexus/.zprofile" > /dev/null <<'EOF'
+          if [[ -z "${DISPLAY:-}" && -z "${WAYLAND_DISPLAY:-}" && "$(tty)" == "/dev/tty1" ]]; then
+            export XDG_SESSION_TYPE=wayland
+            export XDG_CURRENT_DESKTOP=NexusOS
+            export WLR_RENDERER_ALLOW_SOFTWARE=1
+            export WLR_NO_HARDWARE_CURSORS=1
+            export GSK_RENDERER=cairo
+            exec labwc -C "$HOME/.config/labwc"
+          fi
+          EOF
+
+          sudo tee "$CHROOT/home/nexus/.config/labwc/autostart" > /dev/null <<'EOF'
+          #!/bin/sh
+          export GDK_BACKEND=wayland
+          export GSK_RENDERER=cairo
+          export XDG_CURRENT_DESKTOP=NexusOS
+          nexus-desktop-gui &
+          EOF
+          sudo chmod 0755 "$CHROOT/home/nexus/.config/labwc/autostart"
+          sudo chroot "$CHROOT" chown -R nexus:nexus /home/nexus
+
+          sudo tee "$CHROOT/etc/systemd/system/getty@tty1.service.d/autologin.conf" > /dev/null <<'EOF'
+          [Service]
+          ExecStart=
+          ExecStart=-/sbin/agetty --autologin nexus --noclear %I $TERM
+          EOF
+
+          # Validate nftables and shared libraries inside chroot
+          sudo chroot "$CHROOT" /usr/sbin/nft -c -f /etc/nftables.conf
+          missing=0
+          for b in "$CHROOT"/usr/bin/nexus-*; do
+            name=$(basename "$b")
+            if sudo chroot "$CHROOT" ldd "/usr/bin/$name" 2>/dev/null | grep -q "not found"; then
+              echo "MISSING libs in $name:"
+              sudo chroot "$CHROOT" ldd "/usr/bin/$name" | grep "not found"
+              missing=1
+            fi
+          done
+          test "$missing" -eq 0
+
+          sudo rm -rf "$CHROOT/var/lib/apt/lists/"* "$CHROOT/var/cache/apt/archives/"*.deb "$CHROOT/tmp/"*
+
+      - name: Build squashfs and hybrid ISO
+        run: |
+          set -euo pipefail
+          CHROOT="/tmp/nexusos-debian/chroot"
+          ISO_DIR="/tmp/nexusos-debian/iso"
+          VER="${RELEASE_TAG#v}"
+          OUT_DIR="/tmp/nexusos-release"
+          OUT_ISO="$OUT_DIR/nexusos-${VER}-debian-gui-amd64.iso"
+
+          sudo mkdir -p "$ISO_DIR/live" "$ISO_DIR/boot/grub" "$OUT_DIR"
+          VMLINUZ=$(ls -1 "$CHROOT"/boot/vmlinuz-* | sort -V | tail -n 1)
+          INITRD=$(ls -1 "$CHROOT"/boot/initrd.img-* | sort -V | tail -n 1)
+          sudo cp "$VMLINUZ" "$ISO_DIR/live/vmlinuz"
+          sudo cp "$INITRD" "$ISO_DIR/live/initrd.img"
+
+          sudo tee "$ISO_DIR/boot/grub/grub.cfg" > /dev/null <<EOF
+          set default=0
+          set timeout=3
+
+          serial --unit=0 --speed=115200 --word=8 --parity=no --stop=1
+          terminal_input console serial
+          terminal_output console serial
+
+          menuentry "NexusOS ${VER} Live (Debian Trixie + Wayland/labwc GUI)" {
+              linux /live/vmlinuz boot=live components username=nexus hostname=nexusos console=tty0 console=ttyS0,115200n8
+              initrd /live/initrd.img
+          }
+
+          menuentry "NexusOS ${VER} Live (Software Renderer / Safe Mode)" {
+              linux /live/vmlinuz boot=live components username=nexus hostname=nexusos nomodeset console=tty0 console=ttyS0,115200n8
+              initrd /live/initrd.img
+          }
+          EOF
+
+          sudo mksquashfs "$CHROOT" "$ISO_DIR/live/filesystem.squashfs" -comp gzip -noappend -e boot
+          sudo grub-mkrescue -o "$OUT_ISO" "$ISO_DIR" -- -volid "NEXUSOS_${VER//./}"
+          sudo chown "$(id -u):$(id -g)" "$OUT_ISO" "$OUT_DIR"
+          (cd "$OUT_DIR" && sha256sum "$(basename "$OUT_ISO")" > SHA256SUMS.txt)
+          ls -lh "$OUT_ISO"
+          cat "$OUT_DIR/SHA256SUMS.txt"
+
+      - name: Upload ISO workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexusos-${{ env.RELEASE_TAG }}-iso
+          path: |
+            /tmp/nexusos-release/*.iso
+            /tmp/nexusos-release/SHA256SUMS.txt
+
+      - name: Attach ISO & checksums to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --title "NexusOS ${RELEASE_TAG}" --notes "Automated Debian Trixie + Wayland/labwc Live GUI ISO build."
+          fi
+          gh release upload "$RELEASE_TAG" /tmp/nexusos-release/*.iso /tmp/nexusos-release/SHA256SUMS.txt --clobber
