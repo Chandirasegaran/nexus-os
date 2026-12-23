@@ -190,8 +190,12 @@ def watch_boot(vm, report):
     report.fact(f"boot: {len(seen)} screen dumps, "
                 + ", ".join(f"{k} {kinds.count(k)}" for k in ("splash", "intro", "desktop", "black", "other")))
     report.check("the desktop appears", "desktop" in kinds)
-    if "splash" in kinds and "desktop" in kinds:
-        between = seen[kinds.index("splash"):kinds.index("desktop") + 1]
+    # The console is green too, so an empty text mode screen before the splash
+    # looks like it. The splash has the desktop's size.
+    final = next(((w, h) for _, k, w, h in seen if k == "desktop"), None)
+    first = next((i for i, (_, k, w, h) in enumerate(seen) if k == "splash" and (w, h) == final), None)
+    if first is not None:
+        between = seen[first:kinds.index("desktop") + 1]
         bad = [(round(t, 2), k, f"{w}x{h}") for t, k, w, h in between if k in ("black", "other")]
         report.check("no black or foreign frame between splash and desktop", not bad, bad[:6] if bad else
                      f"{len(between)} dumps checked")

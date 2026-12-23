@@ -38,7 +38,7 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 - [x] Hardware clock in local time, for dual boot
 - [x] No default password; live user exists only in the live session
 - [x] Boots from a USB stick image
-- [x] Kernel 7.3.4, developer tools, office fonts
+- [x] Kernel 7.3.4, developer tools, office and Tamil fonts, 1.5 GB in size
 - [x] Firefox shows minimize, maximize and close
 
 ### Installer engine (`nexus-installer`, commands only)
@@ -61,13 +61,12 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 
 - [ ] Shell: Start, search, top bar, notifications, clipboard history, emoji, wallpapers, shared look for apps
 - [ ] `nexus-terminal`, with every feature of Ubuntu's terminal
-- [ ] Next ISO: Tamil font, less firmware, no black boot flash. Written, not tested yet
 
 ## Pending
 
 ### Known problems
 
-- [ ] Black flash of under 20 ms between boot animation and desktop, in some runs
+- [ ] Black flash between boot animation and desktop: gone in the first run after the fix. Repeat a few times to be sure
 - [ ] A power cut while Windows is being shrunk can leave its disk needing `chkdsk`. Files were unharmed in the test. The installer now refuses on battery and asks for a backup
 - [ ] No dots appear while typing the disk password at boot
 - [ ] X11 support starts with the desktop instead of on first use, about 39 MB
@@ -75,7 +74,7 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 
 ### Phase 2: shell, second part
 
-- [ ] Quick settings: sound output, volume for each app, Wi-Fi, Bluetooth, VPN
+- [ ] Quick settings, all in one panel: song controls, sound output, volume for each app, Wi-Fi, Bluetooth, VPN, brightness
 - [ ] Animated status icons, earphone battery levels
 - [ ] Screens with Win+P
 - [ ] Sound effects, with schemes and a sound for each event you can change, like Windows

@@ -137,12 +137,14 @@ Windows shortcuts work the same way here. The window manager owns them, so they 
 
 ## Quick settings and status icons
 
-Quick settings (Win+A, or a click on the status icons) handles daily jobs without opening Settings.
+Quick settings (Win+A, or a click on the status icons) handles daily jobs without opening Settings. Everything is in this one panel, and each item opens in place, with a back arrow.
 
+- **Music:** what plays now, with cover, title and artist. Play, pause, next, previous, a bar to jump in the song, shuffle and repeat. Works with every player that supports it, such as our Music app, Spotify, VLC and videos in a browser (MPRIS). With several players, swipe or click to pick one. A button beside the song moves it to another speaker, earphone or TV.
 - **Sound:** choose output and input, volume for each app, and switch by itself when headphones connect. The choice is remembered for each device.
 - **Screens:** the same four choices as Win+P, with a small picture of the layout. A change goes back after 15 seconds unless confirmed. Layouts are remembered for each set of monitors.
-- **Network:** Wi-Fi list, Ethernet, phone tethering, VPN, and Network boost.
-- **Bluetooth devices:** picture, name and battery level. Earphones show left, right and case when the device reports them. Otherwise one level, or none; we never guess a number.
+- **Network:** choose a Wi-Fi network and type its password there, Ethernet, hidden networks, phone tethering, mobile hotspot, VPN, and Network boost.
+- **Bluetooth devices:** turn on and off, pair, connect and disconnect, with picture, name and battery level. Earphones show left, right and case when the device reports them. Otherwise one level, or none; we never guess a number.
+- **Buttons and sliders:** brightness of each screen, volume, night light, dark mode, Do not disturb, airplane mode, power mode, cast, screen recording, and keyboard layout. People choose which are shown and in what order.
 
 Battery levels come from BlueZ and UPower. Left, right and case levels use maker-specific messages, so they need work for each brand. AirPods and Google Fast Pair devices come first.
 
