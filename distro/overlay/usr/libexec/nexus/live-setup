@@ -1,0 +1,34 @@
+#!/bin/sh
+# LIVE SYSTEM ONLY. Creates the "live" user with admin rights and no password.
+# Everything written here lands in the live system's RAM overlay. It is never
+# part of the squashfs, so an installed system cannot inherit it.
+set -eu
+grep -qw boot=live /proc/cmdline || exit 0
+id live >/dev/null 2>&1 || useradd --create-home --shell /usr/bin/zsh --comment "Live user" live
+for g in sudo video render input audio netdev plugdev bluetooth lpadmin dialout; do
+  getent group "$g" >/dev/null && usermod -aG "$g" live
+done
+umask 077
+echo 'live ALL=(ALL:ALL) NOPASSWD: ALL' >/etc/sudoers.d/nexus-live
+chmod 0440 /etc/sudoers.d/nexus-live
+mkdir -p /run/polkit-1/rules.d
+cat >/run/polkit-1/rules.d/49-nexus-live.rules <<'RULES'
+polkit.addRule(function(action, subject) {
+  if (subject.user == "live" && subject.local && subject.active) return polkit.Result.YES;
+});
+RULES
+chmod 755 /run/polkit-1 /run/polkit-1/rules.d
+chmod 644 /run/polkit-1/rules.d/49-nexus-live.rules
+cat >/etc/greetd/config.toml <<'CONF'
+[terminal]
+vt = 1
+
+[initial_session]
+command = "/usr/libexec/nexus/start-session"
+user = "live"
+
+[default_session]
+command = "/usr/libexec/nexus/start-session"
+user = "live"
+CONF
+chmod 644 /etc/greetd/config.toml

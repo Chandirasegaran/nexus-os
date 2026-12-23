@@ -1,64 +1,87 @@
-# NexusOS Plymouth Boot Animation Script
-# Minimal dark bloom background, pulsing Nexus logo, slim rounded progress bar, LUKS2 prompt.
+# NexusOS boot splash. Pictures come from render.py. The lines follow real boot
+# progress; nothing loops while waiting. Background is #153A30.
+Window.SetBackgroundTopColor(0.0824, 0.2275, 0.1882);
+Window.SetBackgroundBottomColor(0.0824, 0.2275, 0.1882);
 
-Window.SetBackgroundTopColor(0.03, 0.05, 0.11);
-Window.SetBackgroundBottomColor(0.06, 0.09, 0.17);
+last = 15;
+for (i = 0; i <= last; i++) frame[i] = Image("frame-" + i + ".png");
 
-logo.image = Image("logo.png");
-logo.sprite = Sprite(logo.image);
-logo.x = Window.GetX() + (Window.GetWidth()  - logo.image.GetWidth())  / 2;
-logo.y = Window.GetY() + (Window.GetHeight() - logo.image.GetHeight()) / 2 - 36;
-logo.sprite.SetPosition(logo.x, logo.y, 10);
+mark = Sprite(frame[0]);
+mark.SetPosition(Window.GetX() + (Window.GetWidth() - frame[0].GetWidth()) / 2,
+                 Window.GetY() + (Window.GetHeight() - frame[0].GetHeight()) / 2, 10);
 
-# Slim progress bar track + glowing cyan fill
-bar_bg.image = Image("bar_bg.png");
-bar_bg.sprite = Sprite(bar_bg.image);
-bar_x = Window.GetX() + (Window.GetWidth() - bar_bg.image.GetWidth()) / 2;
-bar_y = logo.y + logo.image.GetHeight() + 42;
-bar_bg.sprite.SetPosition(bar_x, bar_y, 5);
+shown = 0;
+target = 0;
 
-bar_fill.original = Image("bar_fill.png");
-bar_fill.sprite = Sprite();
-bar_fill.sprite.SetPosition(bar_x, bar_y, 6);
+fun show(n) {
+    shown = n;
+    mark.SetImage(frame[Math.Int(shown)]);
+}
 
-progress_t = 0;
-
+# Move towards the real progress, at most half a frame per refresh, and never back.
 fun refresh_callback() {
-    progress_t = progress_t + 0.04;
-    # Subtle breathing pulse on the Nexus logo
-    pulse = 0.88 + 0.12 * Math.Sin(progress_t * 2.2);
-    logo.sprite.SetOpacity(pulse);
+    if (shown < target) {
+        next = shown + 0.5;
+        if (next > target) next = target;
+        show(next);
+    }
 }
 Plymouth.SetRefreshFunction(refresh_callback);
 
-fun boot_progress_callback(duration, progress) {
-    if (progress < 0.02) progress = 0.02;
-    if (progress > 1.0) progress = 1.0;
-    w = bar_bg.image.GetWidth() * progress;
-    bar_fill.image = bar_fill.original.Scale(w, bar_bg.image.GetHeight());
-    bar_fill.sprite.SetImage(bar_fill.image);
+fun progress_callback(duration, progress) {
+    t = progress * last;
+    if (t > last) t = last;
+    if (t > target) target = t;
 }
-Plymouth.SetBootProgressFunction(boot_progress_callback);
+Plymouth.SetBootProgressFunction(progress_callback);
 
-# LUKS2 encrypted disk passphrase prompt
-prompt_text = NULL;
-fun display_password_callback(prompt, bullets) {
-    if (prompt_text) prompt_text = NULL;
-    msg = Image.Text(prompt, 0.85, 0.90, 0.97, 1.0, "Sans 12");
-    prompt_sprite = Sprite(msg);
-    prompt_sprite.SetPosition(Window.GetX() + (Window.GetWidth() - msg.GetWidth()) / 2, bar_y + 28, 12);
-
-    dots = "";
-    for (i = 0; i < bullets; i++) dots = dots + "• ";
-    dot_img = Image.Text(dots, 0.30, 0.76, 1.0, 1.0, "Sans 16");
-    dot_sprite = Sprite(dot_img);
-    dot_sprite.SetPosition(Window.GetX() + (Window.GetWidth() - dot_img.GetWidth()) / 2, bar_y + 52, 12);
+# Real boot milestones. nexus-splash-*.service sends each one as systemd gets
+# there. They matter on a first boot and a live boot, where Plymouth has no
+# timing from an earlier boot and its own progress figure stays low.
+fun status_callback(status) {
+    at = 0;
+    if (status == "nexus-local-fs") at = 5;
+    if (status == "nexus-sysinit") at = 8;
+    if (status == "nexus-basic") at = 12;
+    if (status == "nexus-user-sessions") at = last;
+    if (at > target) target = at;
+    # Boot is over: jump to the whole mark, the quit request comes next.
+    if (status == "nexus-user-sessions") show(last);
 }
-Plymouth.SetDisplayPasswordFunction(display_password_callback);
+Plymouth.SetUpdateStatusFunction(status_callback);
 
+# Disk password
+prompt = Sprite(Image("prompt.png"));
+prompt.SetPosition(Window.GetX() + (Window.GetWidth() - 320) / 2,
+                   Window.GetY() + Window.GetHeight() / 2 + 132, 12);
+prompt.SetOpacity(0);
+bullet_image = Image("bullet.png");
+dots = 0;
+
+fun password_callback(text, count) {
+    prompt.SetOpacity(1);
+    if (count > 32) count = 32;
+    for (i = 0; i < count; i++) {
+        if (!bullet[i]) bullet[i] = Sprite(bullet_image);
+        bullet[i].SetPosition(Window.GetX() + Window.GetWidth() / 2 - count * 9 + i * 18,
+                              Window.GetY() + Window.GetHeight() / 2 + 176, 12);
+        bullet[i].SetOpacity(1);
+    }
+    for (i = count; i < dots; i++) bullet[i].SetOpacity(0);
+    dots = count;
+}
+Plymouth.SetDisplayPasswordFunction(password_callback);
+
+fun normal_callback() {
+    prompt.SetOpacity(0);
+    for (i = 0; i < dots; i++) bullet[i].SetOpacity(0);
+    dots = 0;
+}
+Plymouth.SetDisplayNormalFunction(normal_callback);
+
+# The last frame drawn stays on screen because plymouth quits with --retain-splash.
 fun quit_callback() {
-    logo.sprite.SetOpacity(0);
-    bar_bg.sprite.SetOpacity(0);
-    bar_fill.sprite.SetOpacity(0);
+    target = last;
+    show(last);
 }
 Plymouth.SetQuitFunction(quit_callback);

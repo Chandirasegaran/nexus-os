@@ -1,0 +1,195 @@
+# NexusOS package list. One name per line; '#' starts a comment.
+# Built with --no-install-recommends, so everything needed is named here.
+
+# --- base system
+systemd-sysv
+systemd-timesyncd
+udev
+dbus
+dbus-user-session
+libpam-systemd
+kmod
+locales
+console-setup
+keyboard-configuration
+tzdata
+sudo
+ca-certificates
+less
+nano
+zstd
+bash-completion
+man-db
+
+# --- kernel, initramfs, live boot
+linux-image-amd64
+initramfs-tools
+live-boot
+live-boot-initramfs-tools
+
+# --- boot loaders (BIOS, UEFI, Secure Boot) and dual boot
+grub-common
+grub2-common
+grub-pc-bin
+grub-efi-amd64-bin
+grub-efi-amd64-signed
+shim-signed
+efibootmgr
+mokutil
+os-prober
+
+# --- firmware: all redistributable Wi-Fi, Bluetooth, sound and graphics
+# (not included: firmware-ipw2x00 and firmware-ivtv need a licence to be accepted)
+firmware-linux-free
+firmware-linux-nonfree
+firmware-misc-nonfree
+firmware-iwlwifi
+firmware-realtek
+firmware-atheros
+firmware-ath9k-htc
+firmware-brcm80211
+firmware-mediatek
+firmware-libertas
+firmware-marvell-prestera
+firmware-ti-connectivity
+firmware-zd1211
+firmware-carl9170
+firmware-qlogic
+firmware-qcom-soc
+firmware-qcom-media
+firmware-bnx2
+firmware-bnx2x
+firmware-cavium
+firmware-netronome
+firmware-netxen
+firmware-myricom
+firmware-ast
+firmware-siano
+firmware-samsung
+atmel-firmware
+bluez-firmware
+firmware-intel-graphics
+firmware-intel-misc
+firmware-intel-sound
+firmware-sof-signed
+firmware-cirrus
+firmware-amd-graphics
+firmware-nvidia-graphics
+intel-microcode
+amd64-microcode
+
+# --- graphics (Intel, AMD, NVIDIA with nouveau, virtual machines)
+libgl1-mesa-dri
+libegl-mesa0
+libegl1
+libgles2
+libgbm1
+mesa-vulkan-drivers
+libvulkan1
+mesa-va-drivers
+intel-media-va-driver
+xwayland
+
+# --- libraries our programs use
+libwayland-client0
+libwayland-server0
+libwayland-cursor0
+libwayland-egl1
+libxkbcommon0
+xkb-data
+libinput10
+libseat1
+seatd
+libfontconfig1
+
+# --- network
+network-manager
+wpasupplicant
+wireless-regdb
+rfkill
+iproute2
+iputils-ping
+modemmanager
+mobile-broadband-provider-info
+usb-modeswitch
+avahi-daemon
+libnss-mdns
+
+# --- bluetooth and sound
+bluez
+pipewire
+pipewire-pulse
+pipewire-alsa
+wireplumber
+libspa-0.2-bluetooth
+alsa-ucm-conf
+alsa-utils
+rtkit
+
+# --- power, disks, devices
+upower
+power-profiles-daemon
+udisks2
+fwupd
+pciutils
+usbutils
+ntfs-3g
+dosfstools
+exfatprogs
+btrfs-progs
+cryptsetup
+cryptsetup-initramfs
+parted
+gdisk
+
+# --- login, fingerprint, boot splash
+greetd
+fprintd
+libpam-fprintd
+plymouth
+
+# --- printing and scanning
+cups
+cups-filters
+cups-browsed
+ipp-usb
+printer-driver-all
+printer-driver-cups-pdf
+hplip
+sane-airscan
+sane-utils
+
+# --- security and updates
+nftables
+apparmor
+unattended-upgrades
+polkitd
+pkexec
+
+# --- desktop services and fonts
+xdg-desktop-portal
+xdg-desktop-portal-gtk
+xdg-user-dirs
+xdg-utils
+fonts-noto-core
+fonts-noto-mono
+fonts-noto-cjk
+fonts-noto-color-emoji
+fonts-dejavu-core
+
+# --- shell (zsh first; settings in /usr/share/nexus/zsh)
+# zsh-completions is not packaged in trixie. bat is "batcat", fd is "fdfind".
+zsh
+zsh-autosuggestions
+zsh-syntax-highlighting
+fzf
+zoxide
+eza
+bat
+fd-find
+command-not-found
+git
+
+# --- programs
+foot
+firefox-esr

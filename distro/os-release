@@ -1,0 +1,10 @@
+NAME="NexusOS"
+PRETTY_NAME="NexusOS @VERSION@"
+ID=nexusos
+ID_LIKE=debian
+VERSION_ID="@VERSION@"
+VERSION="@VERSION@ (trixie)"
+VERSION_CODENAME=trixie
+DEBIAN_CODENAME=trixie
+HOME_URL="https://github.com/chandirasegaran/nexus-os"
+LOGO=nexusos

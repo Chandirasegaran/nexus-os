@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# mmdebstrap customize hook. $1 is the new root filesystem.
+set -euo pipefail
+root="$1"; src=/src
+
+cp -r --no-preserve=ownership "$src/distro/overlay/." "$root/"
+chmod 755 "$root"/usr/libexec/nexus/*
+
+# os-release belongs to base-files; divert it so upgrades do not overwrite ours.
+chroot "$root" dpkg-divert --quiet --add --no-rename --divert /usr/lib/os-release.debian /usr/lib/os-release
+sed "s/@VERSION@/$VERSION/g" "$src/distro/os-release" >"$root/usr/lib/os-release"
+
+install -m 755 "$src/config/security/nftables.conf" "$root/etc/nftables.conf"
+install -m 644 "$src/config/security/50unattended-upgrades-nexus" "$root/etc/apt/apt.conf.d/"
+
+theme="$root/usr/share/plymouth/themes/nexusos"
+mkdir -p "$theme"
+cp "$src"/assets/plymouth/nexusos/{*.png,*.plymouth,*.script} "$theme/"
+
+if compgen -G '/bins/nexus-*' >/dev/null; then
+  for f in /bins/nexus-*; do
+    [ -f "$f" ] && [ -x "$f" ] || continue
+    install -m 755 "$f" "$root/usr/bin/"
+    missing="$(chroot "$root" ldd "/usr/bin/${f##*/}" 2>&1 | grep 'not found' || true)"
+    [ -z "$missing" ] || { echo "ERROR: ${f##*/} needs libraries that are not installed:"; echo "$missing"; exit 1; }
+    echo "installed ${f##*/}"
+  done
+fi
+
+chroot "$root" locale-gen
+
+# Zsh first: the login shell of root and of every account made later. /bin/sh
+# stays dash and bash stays installed.
+cat >>"$root/etc/zsh/zshrc" <<'ZSH'
+
+# NexusOS features. ~/.zshrc runs after this and wins.
+for _nexus_file in /usr/share/nexus/zsh/*.zsh(N); do source $_nexus_file; done
+unset _nexus_file
+ZSH
+for pair in etc/adduser.conf:DSHELL etc/default/useradd:SHELL; do
+  file="$root/${pair%:*}" key="${pair#*:}"
+  if grep -q "^#\? *$key=" "$file" 2>/dev/null; then
+    sed -i "s|^#\? *$key=.*|$key=/usr/bin/zsh|" "$file"
+  else
+    echo "$key=/usr/bin/zsh" >>"$file"
+  fi
+done
+chroot "$root" usermod --shell /usr/bin/zsh root
+# Database for the "which package has this command" answer.
+chroot "$root" apt-get update -q
+chroot "$root" update-command-not-found
+chroot "$root" plymouth-set-default-theme nexusos
+chroot "$root" systemctl enable nftables.service apparmor.service greetd.service \
+  nexus-live-setup.service nexus-boot-report.service \
+  nexus-splash-local-fs.service nexus-splash-sysinit.service \
+  nexus-splash-basic.service nexus-splash-user-sessions.service
+# greetd owns the first console.
+chroot "$root" systemctl mask getty@tty1.service
+chroot "$root" systemctl set-default graphical.target
+chroot "$root" update-initramfs -u -k all
+
+# Each machine makes its own identity on first start.
+: >"$root/etc/machine-id"
+rm -f "$root/var/lib/dbus/machine-id"
+
+# No account may ship with a password or password-free admin rights.
+if awk -F: '$2 !~ /^[!*]/ {print $1; bad=1} END{exit !bad}' "$root/etc/shadow"; then
+  echo "ERROR: the accounts above have a password or an empty one"; exit 1
+fi
+if grep -rsn NOPASSWD "$root/etc/sudoers" "$root/etc/sudoers.d"; then
+  echo "ERROR: password-free sudo rule in the image"; exit 1
+fi

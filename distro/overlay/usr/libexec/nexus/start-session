@@ -1,0 +1,17 @@
+#!/bin/bash
+# Start the NexusOS session, or a plain console shell if it cannot run.
+note() { [ -n "${XDG_RUNTIME_DIR:-}" ] && echo "$1" >"$XDG_RUNTIME_DIR/nexus-session-reached"; }
+if command -v nexus-session >/dev/null; then
+  note nexus-session
+  started=$SECONDS
+  nexus-session
+  status=$?
+  # A session that ran a while and ended cleanly means the user signed out.
+  if [ "$status" -eq 0 ] && [ $((SECONDS - started)) -ge 10 ]; then exit 0; fi
+  echo "nexus-session stopped (status $status)."
+else
+  echo "nexus-session is not installed."
+fi
+note fallback-shell
+echo "This is a plain console shell. The desktop will appear here when it is ready."
+exec /usr/bin/zsh -l

@@ -1,0 +1,13 @@
+[Unit]
+Description=Report the live boot to the serial port (test runs only)
+ConditionKernelCommandLine=boot=live
+ConditionCredential=nexus.test
+After=multi-user.target
+
+[Service]
+Type=exec
+ImportCredential=nexus.test
+ExecStart=/usr/libexec/nexus/boot-report
+
+[Install]
+WantedBy=multi-user.target

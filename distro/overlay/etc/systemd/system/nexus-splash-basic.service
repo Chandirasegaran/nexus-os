@@ -1,0 +1,13 @@
+[Unit]
+Description=Boot splash milestone: basic
+DefaultDependencies=no
+After=basic.target plymouth-start.service
+Before=plymouth-quit.service
+ConditionKernelCommandLine=splash
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/bin/plymouth update --status=nexus-basic
+
+[Install]
+WantedBy=basic.target

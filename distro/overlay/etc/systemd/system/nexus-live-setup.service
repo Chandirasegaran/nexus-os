@@ -1,0 +1,13 @@
+[Unit]
+Description=Set up the NexusOS live user
+ConditionKernelCommandLine=boot=live
+Before=greetd.service systemd-user-sessions.service
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/nexus/live-setup
+
+[Install]
+WantedBy=multi-user.target

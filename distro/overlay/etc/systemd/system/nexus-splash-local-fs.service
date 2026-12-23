@@ -1,0 +1,13 @@
+[Unit]
+Description=Boot splash milestone: local-fs
+DefaultDependencies=no
+After=local-fs.target plymouth-start.service
+Before=plymouth-quit.service
+ConditionKernelCommandLine=splash
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/bin/plymouth update --status=nexus-local-fs
+
+[Install]
+WantedBy=local-fs.target

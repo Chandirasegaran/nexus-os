@@ -1,0 +1,31 @@
+#!/bin/sh
+# Used by tools/iso/test-boot.sh: writes the state of a live boot to the serial
+# port. Runs only when QEMU passes the "nexus.test" system credential.
+exec >/dev/ttyS0 2>&1
+state=$(timeout 80 systemctl is-system-running --wait)
+marker=
+for i in $(seq 40); do
+  for f in /run/user/*/nexus-session-reached; do [ -r "$f" ] && marker=$f; done
+  [ -n "$marker" ] && break
+  sleep 1
+done
+if [ -z "$marker" ]; then
+  echo "NEXUS_NOT_REACHED state=$state"
+  systemctl --failed --no-legend --plain
+  journalctl -b -u greetd --no-pager | tail -20
+  exit 1
+fi
+sleep 8   # let the system settle before measuring
+session=$(cat "$marker")
+user=$(stat -c %U "$marker")
+echo "NEXUS_LIVE_REACHED user=$user session=$session state=$(systemctl is-system-running)"
+echo "NEXUS_FAILED_UNITS=$(systemctl --failed --no-legend --plain | wc -l)"
+systemctl --failed --no-legend --plain | sed 's/^/NEXUS_FAILED /'
+awk '/^MemTotal/{t=$2} /^MemAvailable/{a=$2} END{printf "NEXUS_MEM_USED_MIB=%d of %d\n",(t-a)/1024,t/1024}' /proc/meminfo
+echo "NEXUS_TIMEDATECTL $(timedatectl | grep 'RTC in local TZ' | sed 's/^ *//')"
+echo "NEXUS_ANALYZE $(systemd-analyze time 2>&1 | head -1)"
+echo "NEXUS_SECUREBOOT $(mokutil --sb-state 2>&1 | head -1)"
+echo "NEXUS_PLYMOUTH_THEME $(plymouth-set-default-theme)"
+if runuser -u "$user" -- sudo -n true 2>/dev/null; then echo "NEXUS_LIVE_SUDO=yes"; else echo "NEXUS_LIVE_SUDO=no"; fi
+echo "NEXUS_FIREWALL $(nft list chains 2>/dev/null | grep -c 'policy drop') drop-chains"
+echo NEXUS_REPORT_END

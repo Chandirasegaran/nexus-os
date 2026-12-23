@@ -1,0 +1,13 @@
+[Unit]
+Description=Boot splash milestone: sysinit
+DefaultDependencies=no
+After=sysinit.target plymouth-start.service
+Before=plymouth-quit.service
+ConditionKernelCommandLine=splash
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/bin/plymouth update --status=nexus-sysinit
+
+[Install]
+WantedBy=sysinit.target

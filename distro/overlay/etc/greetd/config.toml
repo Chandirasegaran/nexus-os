@@ -1,0 +1,8 @@
+# Installed systems: ask for the user name and password, then start the session.
+# The live system replaces this file at boot (nexus-live-setup.service).
+[terminal]
+vt = 1
+
+[default_session]
+command = "agreety --cmd /usr/libexec/nexus/start-session"
+user = "_greetd"

@@ -1,6 +1,6 @@
 [Plymouth Theme]
 Name=NexusOS
-Description=Minimal glowing Nexus Orbital N boot animation for NexusOS
+Description=A yellow point; lines grow from it and join into the Nexus mark
 ModuleName=script
 
 [script]
