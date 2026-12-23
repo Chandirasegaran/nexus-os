@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.nexus
+Exec=/usr/bin/nexus-portal
+SystemdService=nexus-portal.service

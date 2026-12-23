@@ -1,7 +1,7 @@
 //! Runs the compositor inside a window on another desktop.
 
 use super::Backend;
-use crate::{render, screencopy, state::Nexus};
+use crate::{capture, render, screencopy, state::Nexus};
 use shell_core::theme::WALLPAPER;
 use smithay::{
     backend::{
@@ -28,6 +28,10 @@ pub struct Winit {
     damage: OutputDamageTracker,
     /// The nested "monitors", lit or not.
     outputs: Vec<Output>,
+    /// The age of the window's back buffer, asked after each swap: later the
+    /// context may be elsewhere (a capture draws offscreen), and only the
+    /// current surface can be asked.
+    age: usize,
 }
 
 impl Winit {
@@ -136,6 +140,7 @@ pub fn init(
         graphics,
         damage,
         outputs,
+        age: 0,
     })));
 
     event_loop
@@ -238,16 +243,12 @@ fn draw(
     winit: &mut Winit,
     now: Duration,
 ) -> Result<bool, Box<dyn std::error::Error>> {
-    // Before the first frame there is no current surface to ask.
-    let age = if state.frames == 0 {
-        0
-    } else {
-        winit.graphics.buffer_age().unwrap_or(0)
-    };
+    let age = winit.age;
     let size = winit.graphics.window_size();
     let damage = {
         let (renderer, mut framebuffer) = winit.graphics.bind()?;
         let mut elements = render::elements(state, renderer, now, None, true);
+        render::share_frames(state, &mut elements, None);
         render::warm(state, &mut elements, size);
         let result = winit.damage.render_output(
             renderer,
@@ -263,6 +264,7 @@ fn draw(
     let drawn = match damage {
         Some(damage) => {
             winit.graphics.submit(Some(&damage))?;
+            winit.age = winit.graphics.buffer_age().unwrap_or(0);
             true
         }
         None => false,
@@ -271,6 +273,9 @@ fn draw(
         // Offscreen, with the context of the window's renderer.
         let renderer = winit.graphics.renderer();
         screencopy::run(state, renderer);
+    }
+    if !state.captures.is_empty() {
+        capture::run(state, winit.graphics.renderer());
     }
     Ok(drawn)
 }

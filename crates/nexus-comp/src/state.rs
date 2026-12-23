@@ -91,6 +91,8 @@ pub struct ClientState {
     pub compositor: CompositorClientState,
     /// Came through a security context: privileged globals are hidden.
     pub sandboxed: bool,
+    /// Whether it may capture the screen.
+    pub rights: crate::capture::Rights,
 }
 
 impl ClientData for ClientState {
@@ -233,6 +235,10 @@ pub struct Nexus {
     /// Command to start once X11 is ready.
     pub startup: Vec<String>,
     pub screencopies: Vec<crate::screencopy::Pending>,
+    pub captures: crate::capture::Captures,
+    /// Set while drawing a picture that leaves this computer's screen, which
+    /// must not show the in-use marks.
+    pub capturing: bool,
 
     /// The finger that is acting as the pointer.
     pub pointer_touch: Option<smithay::backend::input::TouchSlot>,
@@ -298,10 +304,11 @@ impl Nexus {
         let socket = ListeningSocketSource::new_auto()?;
         let socket_name = socket.socket_name().to_os_string();
         handle.insert_source(socket, |stream, _, state: &mut Nexus| {
-            if let Err(err) = state
-                .display
-                .insert_client(stream, Arc::new(ClientState::default()))
-            {
+            let data = ClientState {
+                rights: crate::capture::rights(&stream, state.config.test_capture),
+                ..Default::default()
+            };
+            if let Err(err) = state.display.insert_client(stream, Arc::new(data)) {
                 tracing::warn!("could not accept client: {err}");
             }
         })?;
@@ -344,6 +351,7 @@ impl Nexus {
             _security_context: SecurityContextState::new::<Self, _>(&dh, trusted),
         };
         crate::screencopy::create_global(&dh);
+        crate::capture::create_globals(&dh);
         let ipc = Ipc::new(&handle, &socket_name)?;
 
         Ok(Self {
@@ -410,6 +418,8 @@ impl Nexus {
             x_popups: Vec::new(),
             startup: Vec::new(),
             screencopies: Vec::new(),
+            captures: Default::default(),
+            capturing: false,
             pointer_touch: None,
             intro: None,
             last_input: Duration::ZERO,
@@ -512,6 +522,7 @@ impl Nexus {
             layer_map_for_output(&screen.output).cleanup();
         }
         self.sync_work_area();
+        crate::capture::refresh(self);
         self.publish();
         if let Err(err) = self.display.flush_clients() {
             tracing::warn!("flush failed: {err}");

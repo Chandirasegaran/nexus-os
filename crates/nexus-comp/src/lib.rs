@@ -7,6 +7,7 @@
 //! Parts follow Smithay's example compositors; see `THIRD_PARTY.md`.
 
 mod backend;
+mod capture;
 mod config;
 mod cursor;
 mod focus;
@@ -57,6 +58,10 @@ pub fn run(command: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     if nested {
         backend::winit::init(&event_loop, &mut state)?;
     } else {
+        // A real screen: the switches that open the desktop to tests stay off,
+        // whatever the environment says.
+        state.config.test_input = false;
+        state.config.test_capture = false;
         backend::drm::init(&event_loop, &mut state)?;
         state.watch_idle(std::time::Duration::from_secs(5));
     }

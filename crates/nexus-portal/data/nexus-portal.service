@@ -1,0 +1,9 @@
+[Unit]
+Description=NexusOS desktop portal
+PartOf=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.impl.portal.desktop.nexus
+ExecStart=/usr/bin/nexus-portal
+Restart=on-failure

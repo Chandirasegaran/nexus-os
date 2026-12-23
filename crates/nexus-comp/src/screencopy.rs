@@ -2,7 +2,7 @@
 //! drawn offscreen so the capture never depends on what the backend still has
 //! in its buffers.
 
-use crate::{render, state::Nexus, state::trusted};
+use crate::{capture, render, state::Nexus};
 use shell_core::theme::WALLPAPER;
 use smithay::{
     backend::{
@@ -24,7 +24,7 @@ use smithay::{
         },
     },
     utils::{Physical, Rectangle, Size, Transform},
-    wayland::shm::{with_buffer_contents, with_buffer_contents_mut},
+    wayland::shm::with_buffer_contents,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -60,7 +60,7 @@ impl GlobalDispatch<ZwlrScreencopyManagerV1, ()> for Nexus {
     }
 
     fn can_view(client: Client, _: &()) -> bool {
-        trusted(&client)
+        capture::may_capture(&client)
     }
 }
 
@@ -129,7 +129,7 @@ impl Dispatch<ZwlrScreencopyManagerV1, ()> for Nexus {
                 used: AtomicBool::new(false),
             },
         );
-        let Some(region) = region else {
+        let Some(region) = region.filter(|_| !state.locked) else {
             frame.failed();
             return;
         };
@@ -198,6 +198,10 @@ pub fn run(state: &mut Nexus, renderer: &mut GlesRenderer) {
         if !pending.frame.is_alive() {
             continue;
         }
+        if state.locked {
+            pending.frame.failed();
+            continue;
+        }
         match copy(state, renderer, &pending) {
             Ok(()) => {
                 pending.frame.flags(Flags::empty());
@@ -239,7 +243,9 @@ fn copy(
     let scale = output.current_scale().fractional_scale();
 
     let now = state.now();
-    let elements = render::elements(state, renderer, now, Some(index), data.cursor);
+    let elements = render::without_marks(state, |state| {
+        render::elements(state, renderer, now, Some(index), data.cursor)
+    });
     let mut texture: GlesTexture =
         renderer.create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())?;
     let mut target = renderer.bind(&mut texture)?;
@@ -255,26 +261,6 @@ fn copy(
         Fourcc::Abgr8888,
     )?;
     let pixels = renderer.map_texture(&mapping)?;
-    let want = region.size.w as usize * region.size.h as usize * 4;
-    if pixels.len() < want {
-        return Err("short read".into());
-    }
-    with_buffer_contents_mut(&pending.buffer, |ptr, len, b| {
-        let offset = b.offset.max(0) as usize;
-        if len < offset.saturating_add(want) {
-            return Err("buffer too small");
-        }
-        // SAFETY: the range was just checked against the pool's length.
-        let out = unsafe { std::slice::from_raw_parts_mut(ptr.add(offset), want) };
-        for (to, from) in out
-            .as_chunks_mut::<4>()
-            .0
-            .iter_mut()
-            .zip(pixels[..want].as_chunks::<4>().0)
-        {
-            *to = [from[2], from[1], from[0], 255];
-        }
-        Ok(())
-    })??;
+    capture::into_shm(&pending.buffer, pixels, region.size)?;
     Ok(())
 }

@@ -43,6 +43,12 @@ pub enum Ext {
     /// Flash the screen in place of a sound.
     Flash,
     FlashDone(u64),
+    /// What uses the camera, microphone, screen or location now.
+    InUse(Vec<nexus_portal::inuse::Use>),
+    /// The top bar's place for the pill: (output, distance from the right).
+    MarkSlot(String, i32),
+    /// The pill has been named long enough.
+    MarkShrink(u64),
     /// A second of the "keep this layout?" countdown has passed.
     Countdown(u64),
 }

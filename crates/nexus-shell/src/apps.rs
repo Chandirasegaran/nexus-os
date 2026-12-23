@@ -149,6 +149,10 @@ impl Catalogue {
     }
 
     pub fn name_of(&self, app_id: &str) -> String {
+        // The portal's own question window has no menu entry.
+        if app_id == "org.nexusos.portal" {
+            return "NexusOS".into();
+        }
         self.of_window(app_id)
             .map_or_else(|| app_id.to_owned(), |a| a.entry.name.clone())
     }

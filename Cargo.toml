@@ -16,6 +16,7 @@ members = [
     "crates/nexus-motion",
     "crates/nexus-comp",
     "crates/nexus-ipc",
+    "crates/nexus-portal",
     "crates/nexus-shell",
     "crates/nexus-system",
     "crates/nexus-splash",

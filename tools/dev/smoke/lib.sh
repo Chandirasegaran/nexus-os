@@ -48,7 +48,7 @@ log=""
 start_comp() { # extra env...
     log="$out/comp${1:+-$1}.log"
     shift || true
-    env NEXUS_DEBUG_FRAMES=1 RUST_LOG=info,nexus_comp=debug,smithay=warn NEXUS_TEST_INPUT=1 "$@" \
+    env NEXUS_DEBUG_FRAMES=1 RUST_LOG=info,nexus_comp=debug,smithay=warn NEXUS_TEST_INPUT=1 NEXUS_TEST_CAPTURE=1 "$@" \
         "$bin/nexus-comp" >"$log" 2>&1 &
     comp_pid=$!
     wait_for "$log" 'ready socket='

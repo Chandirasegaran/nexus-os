@@ -8,7 +8,7 @@ use crate::{
     effect::Effect,
     ext::{self, Ext},
     flyouts::{self, Input, Kind, Panel, Press, Room, quick, widgets},
-    index, link,
+    index, link, marks,
     notice::{self, Notice, Pill},
     screens, search,
     session::{self, Verb},
@@ -58,6 +58,7 @@ pub struct Data {
     pub screens: screens::Screens,
     /// The night light's colour temperature now; 0 is off.
     pub night_kelvin: u32,
+    pub marks: marks::Marks,
     pub now: chrono::DateTime<chrono::Local>,
     pub home: PathBuf,
     pub forecast: Option<widgets::Forecast>,
@@ -237,6 +238,9 @@ pub enum Message {
     /// The pointer is on a workspace map (output, index), or has left.
     Map(Option<(String, usize)>),
     Sys(sys::Msg),
+    Marks(marks::Msg),
+    /// A click that must go no further.
+    Ignore,
     /// The next picture of a moving status icon.
     Animate,
     /// The playing song's position has moved on.
@@ -336,6 +340,7 @@ impl Shell {
             status: status::Status::default(),
             screens: screens::Screens::default(),
             night_kelvin: 0,
+            marks: marks::Marks::default(),
             now: chrono::Local::now(),
             forecast: widgets::cached(),
             index: index::start(home.clone(), || ext::send(Ext::IndexChanged)),
@@ -389,6 +394,7 @@ impl Shell {
         // Before the first frame: the intro grows out of the Start button.
         shell.announce_icons();
         shell.fetch_weather();
+        marks::Marks::watch();
         let task = shell.sync_surfaces();
         (shell, task)
     }
@@ -752,9 +758,39 @@ impl Shell {
         want
     }
 
+    fn sync_marks(&mut self) -> Do<Message> {
+        let data = &mut self.data;
+        let outputs: Vec<(String, bool)> = data
+            .outputs
+            .iter()
+            .map(|o| {
+                let full = data.windows.iter().any(|w| {
+                    w.output == o.name
+                        && w.state == "fullscreen"
+                        && !w.minimized
+                        && w.workspace == o.active_workspace
+                });
+                (o.name.clone(), full || !data.settings.top_bar.show)
+            })
+            .collect();
+        data.marks.sync(&outputs)
+    }
+
+    fn marks(&mut self, message: marks::Msg) -> Do<Message> {
+        match message {
+            marks::Msg::Toggle(output) => self.data.marks.toggle(output),
+            marks::Msg::Close => self.data.marks.close(),
+            marks::Msg::Do(action) => {
+                // Off this thread: it talks to the bus or runs a program.
+                std::thread::spawn(move || nexus_portal::inuse::perform(&action));
+            }
+        }
+        self.sync_marks()
+    }
+
     fn sync_surfaces(&mut self) -> Do<Message> {
         let want = self.wanted();
-        let mut tasks = Vec::new();
+        let mut tasks = vec![self.sync_marks()];
         self.surfaces.retain(|s| {
             let keep = want.iter().any(|(r, o, _)| *r == s.role && *o == s.output);
             if !keep {
@@ -1670,6 +1706,7 @@ impl Shell {
             "power-menu" | "secure-menu" => Kind::Power,
             "snap-layouts" => Kind::Snap,
             "focus-taskbar" => return self.focus_bar(Role::TaskBar),
+            "in-use" => return self.marks(marks::Msg::Toggle(here)),
             "focus-status" => return self.focus_bar(Role::TopBar),
             "lock" if session::can_lock() => return self.effect(Effect::Session(Verb::Lock)),
             _ => {
@@ -1702,6 +1739,7 @@ impl Shell {
                 }
                 self.data.windows = windows;
                 self.sound_context();
+                let marks = self.sync_marks();
                 if self
                     .data
                     .windows
@@ -1722,9 +1760,9 @@ impl Shell {
                         .any(|t| t.id == p.task && !t.windows.is_empty())
                 });
                 if gone {
-                    return self.close_preview();
+                    return Do::batch([marks, self.close_preview()]);
                 }
-                Do::none()
+                marks
             }
             Compositor::Outputs { outputs } => {
                 let switched = outputs.iter().filter(|o| o.shows_desktop()).find(|o| {
@@ -1764,6 +1802,27 @@ impl Shell {
 
     fn ext(&mut self, event: Ext) -> Do<Message> {
         match event {
+            Ext::InUse(uses) => {
+                for u in &uses {
+                    let icon = self
+                        .data
+                        .apps
+                        .get(&u.app_id)
+                        .map_or_else(|| u.app_id.clone(), |a| a.entry.icon.clone());
+                    self.data.icons.learn(&u.app_id, &icon);
+                }
+                let reduce = self.data.settings.appearance.reduce_motion;
+                self.data.marks.set(uses, reduce);
+                self.sync_marks()
+            }
+            Ext::MarkSlot(output, right) => {
+                self.data.marks.slot(output, right);
+                self.sync_marks()
+            }
+            Ext::MarkShrink(serial) => {
+                self.data.marks.shrink(serial);
+                self.sync_marks()
+            }
             Ext::Compositor(event) => self.compositor(event),
             Ext::Notice(notes::Request::Notify(note)) => self.notify(*note),
             Ext::Notice(notes::Request::Close(id)) => {
@@ -1935,6 +1994,8 @@ impl Shell {
     fn update(&mut self, message: Message) -> Do<Message> {
         match message {
             Message::Ext(event) => self.ext(event),
+            Message::Marks(message) => self.marks(message),
+            Message::Ignore => Do::none(),
             Message::Minute => {
                 self.data.now = chrono::Local::now();
                 self.fetch_weather();
@@ -1976,6 +2037,12 @@ impl Shell {
             Message::Key(id, key, modifiers) => {
                 if self.bar_focus.is_some_and(|f| f.1 == id) {
                     return self.bar_key(&key, modifiers.shift());
+                }
+                if self.data.marks.is_open() && self.data.marks.owns(id) {
+                    return match self.data.marks.key(&key, modifiers) {
+                        Some(message) => self.marks(message),
+                        None => Do::none(),
+                    };
                 }
                 if self.flyout.as_ref().is_none_or(|f| f.id != id) {
                     return Do::none();
@@ -2098,6 +2165,9 @@ impl Shell {
                 &open.appear,
                 room,
             );
+        }
+        if data.marks.owns(window) {
+            return data.marks.view(data, window);
         }
         if let Some(s) = self.surfaces.iter().find(|s| s.id == window) {
             let Some(output) = data.output(&s.output) else {
@@ -2253,6 +2323,7 @@ impl Shell {
             .is_some_and(|f| !f.appear.done() || f.focusing > 0 || f.panel.animating())
             || self.data.maps.appear.is_some_and(|a| !a.done())
             || self.osd.as_ref().is_some_and(Pill::animating)
+            || self.data.marks.appear.is_some_and(|a| !a.done())
         {
             all.push(iced::event::listen_raw(drawn));
         }

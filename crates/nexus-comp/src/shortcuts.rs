@@ -127,6 +127,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("super+z", "snap-layouts"),
     ("super+t", "focus-taskbar"),
     ("super+b", "focus-status"),
+    ("super+shift+i", "in-use"),
     ("super+a", "quick-settings"),
     ("super+n", "notifications"),
     ("super+w", "widgets"),

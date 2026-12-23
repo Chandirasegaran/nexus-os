@@ -160,6 +160,8 @@ pub struct Config {
     pub slow: u32,
     /// `NEXUS_TEST_INPUT=1` lets IPC inject gestures.
     pub test_input: bool,
+    /// `NEXUS_TEST_CAPTURE=1` lets every program copy the screen.
+    pub test_capture: bool,
     /// `NEXUS_OUTPUTS=2` splits the nested window into side-by-side outputs.
     pub outputs: u32,
     /// `NEXUS_XWAYLAND=0` turns X11 support off.
@@ -244,6 +246,7 @@ impl Config {
                 .and_then(|v| v.parse().ok())
                 .map_or(1, |v: u32| v.clamp(1, 100)),
             test_input: env("NEXUS_TEST_INPUT").is_some_and(|v| v == "1"),
+            test_capture: env("NEXUS_TEST_CAPTURE").is_some_and(|v| v == "1"),
             outputs: env("NEXUS_OUTPUTS")
                 .and_then(|v| v.parse().ok())
                 .map_or(1, |v: u32| v.clamp(1, 4)),

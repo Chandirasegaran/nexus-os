@@ -8,6 +8,7 @@
 
 use super::Backend;
 use crate::{
+    capture,
     config::Config,
     monitors::Role,
     render::{self, Element},
@@ -192,7 +193,9 @@ pub fn init(
     // With software rendering shared memory is the fast path for clients too.
     if !software {
         let formats = renderer.dmabuf_formats();
-        match DmabufFeedbackBuilder::new(render_node.unwrap_or(node).dev_id(), formats).build() {
+        let device = render_node.unwrap_or(node).dev_id();
+        state.captures.dmabuf = Some((device, capture_formats(&renderer)));
+        match DmabufFeedbackBuilder::new(device, formats).build() {
             Ok(feedback) => {
                 state.dmabuf_global = Some(
                     state
@@ -789,6 +792,23 @@ fn change_mode(
     Ok(())
 }
 
+/// What a capture can be drawn into straight on the GPU.
+fn capture_formats(renderer: &GlesRenderer) -> Vec<(Fourcc, Vec<u64>)> {
+    let formats = renderer.egl_context().dmabuf_render_formats();
+    [Fourcc::Xrgb8888, Fourcc::Argb8888]
+        .into_iter()
+        .map(|code| {
+            let modifiers = formats
+                .iter()
+                .filter(|f| f.code == code)
+                .map(|f| u64::from(f.modifier))
+                .collect();
+            (code, modifiers)
+        })
+        .filter(|(_, m): &(_, Vec<u64>)| !m.is_empty())
+        .collect()
+}
+
 /// Draw every monitor that is free to take a frame.
 pub fn redraw(state: &mut Nexus) {
     with(state, |state, drm| {
@@ -805,6 +825,9 @@ pub fn redraw(state: &mut Nexus) {
         }
         if !state.screencopies.is_empty() {
             screencopy::run(state, &mut drm.renderer);
+        }
+        if !state.captures.is_empty() {
+            capture::run(state, &mut drm.renderer);
         }
         // Nothing of any client is on screen any more.
         if let Some(locker) = state.locker.take() {

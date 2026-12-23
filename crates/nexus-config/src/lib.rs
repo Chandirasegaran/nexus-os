@@ -547,21 +547,58 @@ pub fn save(s: &Settings) -> io::Result<()> {
     write_atomic(&path, merge(&old, s)?.as_bytes())
 }
 
+/// A new inotify instance. A user has only so many; when all are taken, this
+/// waits for one instead of failing, trying again after 1 s, then up to 30 s.
+pub fn notifier() -> io::Result<std::os::fd::OwnedFd> {
+    use rustix::fs::inotify::{self, CreateFlags};
+    let mut pause = 1;
+    loop {
+        match inotify::init(CreateFlags::CLOEXEC) {
+            Err(rustix::io::Errno::MFILE) => {
+                std::thread::sleep(std::time::Duration::from_secs(pause));
+                pause = (pause * 2).min(30);
+            }
+            result => return result.map_err(Into::into),
+        }
+    }
+}
+
 /// Call `changed` whenever the settings file is written, replaced or removed.
 /// Sleeps on inotify; nothing polls.
 pub fn watch(mut changed: impl FnMut() + Send + 'static) -> io::Result<()> {
     use rustix::fs::inotify::{self, CreateFlags, WatchFlags};
     let dir = config_dir().ok_or(io::ErrorKind::NotFound)?;
     std::fs::create_dir_all(&dir)?;
-    let fd = inotify::init(CreateFlags::CLOEXEC)?;
-    inotify::add_watch(
-        &fd,
-        &dir,
-        WatchFlags::CLOSE_WRITE | WatchFlags::MOVED_TO | WatchFlags::DELETE,
-    )?;
+    let start = move |fd: &std::os::fd::OwnedFd| {
+        inotify::add_watch(
+            fd,
+            &dir,
+            WatchFlags::CLOSE_WRITE | WatchFlags::MOVED_TO | WatchFlags::DELETE,
+        )
+    };
+    let first = match inotify::init(CreateFlags::CLOEXEC) {
+        Ok(fd) => {
+            start(&fd)?;
+            Some(fd)
+        }
+        Err(rustix::io::Errno::MFILE) => None,
+        Err(err) => return Err(err.into()),
+    };
     std::thread::Builder::new()
         .name("settings-watch".into())
         .spawn(move || {
+            let fd = match first {
+                Some(fd) => fd,
+                None => {
+                    let Ok(fd) = notifier() else { return };
+                    if start(&fd).is_err() {
+                        return;
+                    }
+                    // Written while nobody watched, perhaps.
+                    changed();
+                    fd
+                }
+            };
             let mut buffer = [std::mem::MaybeUninit::uninit(); 4096];
             let mut reader = inotify::Reader::new(&fd, &mut buffer);
             loop {

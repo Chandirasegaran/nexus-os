@@ -1,0 +1,18 @@
+<!doctype html>
+<title>ready</title>
+<body style="margin:0;background:#206040">
+<button id="b" style="width:100vw;height:60vh;font-size:48px">share the screen</button>
+<video id="v" autoplay muted style="width:100vw"></video>
+<script>
+b.onclick = () => navigator.mediaDevices.getDisplayMedia({ video: true }).then(stream => {
+  v.srcObject = stream;
+  let frames = 0;
+  const seen = () => {
+    frames++;
+    document.title = `got ${v.videoWidth}x${v.videoHeight} frames ${frames}`;
+    v.requestVideoFrameCallback(seen);
+  };
+  v.requestVideoFrameCallback(seen);
+  stream.getVideoTracks()[0].onended = () => document.title = "ended";
+}).catch(e => document.title = `error ${e.name}: ${e.message}`);
+</script>

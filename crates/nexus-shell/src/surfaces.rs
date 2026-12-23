@@ -14,6 +14,7 @@ pub enum Role {
     Osd,
     Preview,
     Flash,
+    Mark,
 }
 
 pub const TOP_BAR: u32 = 40;
@@ -35,6 +36,7 @@ fn base(role: Role, output: Option<&str>) -> NewLayerShellSettings {
         Role::Osd => "nexus-osd",
         Role::Preview => "nexus-preview",
         Role::Flash => "nexus-flash",
+        Role::Mark => "nexus-mark",
     };
     NewLayerShellSettings {
         size: None,
@@ -106,6 +108,29 @@ pub fn flash() -> NewLayerShellSettings {
         anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
         events_transparent: true,
         ..base(Role::Flash, None)
+    }
+}
+
+/// The in-use pill or dot: `margin` is from the top and the right.
+pub fn mark(output: &str, size: (u32, u32), margin: (i32, i32)) -> NewLayerShellSettings {
+    NewLayerShellSettings {
+        size: Some(size),
+        anchor: Anchor::Top | Anchor::Right,
+        margin: Some((margin.0, margin.1, 0, 0)),
+        exclusive_zone: Some(-1),
+        ..base(Role::Mark, Some(output))
+    }
+}
+
+/// The list behind the pill: the whole screen, so that a click beside it
+/// closes it.
+pub fn mark_list(output: &str) -> NewLayerShellSettings {
+    NewLayerShellSettings {
+        size: Some((0, 0)),
+        anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+        exclusive_zone: Some(-1),
+        keyboard_interactivity: KeyboardInteractivity::Exclusive,
+        ..base(Role::Mark, Some(output))
     }
 }
 

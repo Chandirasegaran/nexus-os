@@ -274,9 +274,15 @@ pub fn view<'a>(
     let clock = small(clock.into(), open(Kind::Calendar), false, focus == Some(2));
 
     let rail = ui.rail();
+    let slot = Element::new(crate::marks::Slot {
+        output: output.name.clone(),
+        output_width: output.rect.w as f32,
+        width: data.marks.slot_width(),
+    });
     let sides = row![
         app,
         Space::new().width(Length::Fill),
+        slot,
         overview,
         quick,
         clock

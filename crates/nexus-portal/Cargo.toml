@@ -1,0 +1,30 @@
+[package]
+name = "nexus-portal"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "NexusOS desktop portal: screen sharing, screenshots, settings and permission questions"
+
+[dependencies]
+shell-core = { path = "../shell-core" }
+nexus-config = { path = "../nexus-config" }
+nexus-ui = { path = "../nexus-ui" }
+nexus-launcher = { path = "../nexus-launcher" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+blocking = "1.6"
+zbus = "5"
+pipewire = { version = "0.9", features = ["v0_3_34"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+rustix = { version = "1", features = ["event", "fs", "mm", "pipe", "process"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+iced = { version = "0.14", default-features = false, features = [
+    "tiny-skia",
+    "svg",
+    "image-without-codecs",
+    "smol",
+    "wayland",
+    "advanced",
+] }

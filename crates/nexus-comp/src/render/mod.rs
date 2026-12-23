@@ -8,6 +8,7 @@ pub mod overview;
 pub mod shaders;
 pub mod snapshot;
 
+use crate::capture::Source;
 use crate::{
     layout::Rect,
     state::Nexus,
@@ -512,6 +513,7 @@ pub fn frame(
 ) -> Vec<Element> {
     let mut out = intro::elements(state, renderer, now, si)
         .unwrap_or_else(|| elements(state, renderer, now, Some(si), true));
+    share_frames(state, &mut out, Some(si));
     let size = state
         .screens
         .get(si)
@@ -521,6 +523,140 @@ pub fn frame(
         warm(state, &mut out, size);
     }
     out
+}
+
+/// Draw for someone else's eyes: a screen capture leaves out the in-use marks.
+pub fn without_marks<T>(state: &mut Nexus, draw: impl FnOnce(&mut Nexus) -> T) -> T {
+    let before = std::mem::replace(&mut state.capturing, true);
+    let out = draw(state);
+    state.capturing = before;
+    out
+}
+
+/// A thin red frame around every screen and window that is being shared. Only
+/// for the real screens, never for a capture.
+pub fn share_frames(state: &mut Nexus, out: &mut Vec<Element>, only: Option<usize>) {
+    if state.locked {
+        return;
+    }
+    let mut shared: Vec<Source> = state.captures.shared().cloned().collect();
+    shared.dedup();
+    let mut frames = Vec::new();
+    for source in shared {
+        for si in 0..state.screens.len() {
+            if only.is_some_and(|o| o != si) {
+                continue;
+            }
+            let screen = &state.screens[si];
+            let origin: Point<i32, Logical> = match only {
+                Some(_) => screen.output.current_location(),
+                None => (0, 0).into(),
+            };
+            let s = screen.output.current_scale().fractional_scale();
+            let rect = match &source {
+                Source::Screen(name) if *name == screen.name() => screen.rect(),
+                Source::Window(window) => {
+                    let Some(w) = state
+                        .window(*window)
+                        .filter(|w| w.screen == screen.name() && state.visible(w))
+                    else {
+                        continue;
+                    };
+                    w.outer()
+                }
+                _ => continue,
+            };
+            let at = (rect.loc - origin).to_f64().to_physical(s).to_i32_round();
+            let size: smithay::utils::Size<i32, Physical> =
+                rect.size.to_f64().to_physical(s).to_i32_round();
+            frames.push((si, Rectangle::new(at, size), (3.0 * s).round() as i32));
+        }
+    }
+    for (index, (si, r, t)) in frames.into_iter().enumerate() {
+        let (x, y, w, h) = (r.loc.x, r.loc.y, r.size.w, r.size.h);
+        let sides = [
+            (x, y, w, t),
+            (x, y + h - t, w, t),
+            (x, y + t, t, h - 2 * t),
+            (x + w - t, y + t, t, h - 2 * t),
+        ];
+        for (side, (x, y, w, h)) in sides.into_iter().enumerate() {
+            let part = state.gfx.solid(
+                format!("share-{si}-{index}-{side}"),
+                Rectangle::new((x, y).into(), (w.max(0), h.max(0)).into()),
+                [0.90, 0.22, 0.21, 1.0],
+            );
+            out.insert(0, Element::Flat(part));
+        }
+    }
+}
+
+/// One window's contents and popups, with its top left at the origin.
+pub fn window_capture(
+    state: &mut Nexus,
+    renderer: &mut GlesRenderer,
+    now: Duration,
+    id: u64,
+    with_cursor: bool,
+) -> Vec<Element> {
+    let mut out = Vec::new();
+    let Some((surface, geometry, loc, screen, visible)) = state.window(id).and_then(|w| {
+        Some((
+            w.surface()?,
+            w.inner.geometry(),
+            w.loc,
+            w.screen.clone(),
+            state.visible(w),
+        ))
+    }) else {
+        return out;
+    };
+    let s = state.screens[state.screen_index(&screen)]
+        .output
+        .current_scale()
+        .fractional_scale();
+    let shaders = state.gfx.shaders(renderer);
+    let inside = Rectangle::new(loc, geometry.size)
+        .to_f64()
+        .contains(state.pointer_location());
+    if with_cursor && visible && inside && !state.locked {
+        let pass = Pass {
+            now,
+            s,
+            origin: loc,
+            shaders: shaders.clone(),
+        };
+        cursor_elements(state, renderer, &pass, &mut out);
+    }
+    let pass = Pass {
+        now,
+        s,
+        origin: (0, 0).into(),
+        shaders,
+    };
+    let start = Point::<i32, Logical>::from((0, 0)) - geometry.loc;
+    for (popup, offset) in PopupManager::popups_for_surface(&surface) {
+        let at = offset - popup.geometry().loc;
+        for e in surface_tree(renderer, popup.wl_surface(), pass.phys(at), pass.s, 1.0) {
+            out.push(Element::Flat(Part::Surface(e)));
+        }
+    }
+    for e in surface_tree(renderer, &surface, pass.phys(start), pass.s, 1.0) {
+        out.push(Element::Flat(Part::Surface(e)));
+    }
+    out
+}
+
+/// Let a shared window that is not on screen go on drawing.
+pub fn frame_callbacks(state: &mut Nexus, id: u64) {
+    let now = state.now();
+    if let Some(w) = state.window(id)
+        && !state.visible(w)
+    {
+        let output = state.screens[state.screen_index(&w.screen)].output.clone();
+        w.inner
+            .send_frame(&output, now, None, |_, _| Some(output.clone()));
+    }
 }
 
 /// Put the night light, if on, in front of a screen's elements.
@@ -618,6 +754,9 @@ fn layer_elements(
     let map = layer_map_for_output(&screen.output);
     for layer in wanted {
         for surface in map.layers_on(*layer).rev() {
+            if state.capturing && surface.namespace().starts_with("nexus-mark") {
+                continue;
+            }
             let Some(geo) = map.layer_geometry(surface) else {
                 continue;
             };
