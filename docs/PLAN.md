@@ -477,6 +477,18 @@ Built in and ready at first start, like Windows Hello. The installer and Setting
 
 A virtual machine has no such hardware. Tests use recorded frames and a virtual fingerprint reader, so a real laptop must confirm both before release. Our face unlock is not certified, and gets its own security review in phase 6.
 
+## Theme editor and creator (later)
+
+Not part of the first release (user, 23 December 2026). A native Rust app to
+make, edit, share and load whole themes: colours for light and dark, accent,
+wallpaper, icons, sounds, corners, spacing, fonts, boot and shutdown picture,
+with a live preview and a contrast check. A theme is one file with data only,
+never code.
+
+**What this asks of the work now:** no fixed colours, radii, spacing or font
+names in programs. Take them from `nexus-ui`'s theme, which is filled from
+`nexus-config` and changes while programs run.
+
 ## Resource targets
 
 These are goals, not measurements. Phase 0 checks whether they are realistic.

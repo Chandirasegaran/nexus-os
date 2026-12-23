@@ -132,6 +132,10 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 - [ ] Screen sharing, screen reader, magnifier, Tamil translation of our apps
 - [ ] Security review of lock, login, face unlock and installer
 
+### Later: theme editor and creator
+
+- [ ] App to make, edit, save, share and load whole themes: colours, wallpaper, icons, sounds, corners, boot picture
+
 ### Needs a real computer
 
 - [ ] Intel, AMD and NVIDIA graphics
