@@ -164,22 +164,23 @@ A small card appears when known earphones connect, with their picture and batter
 
 Uses several internet connections at the same time: Ethernet, Wi-Fi, USB or Bluetooth phone tethering, and mobile data. The idea comes from [Plexo](https://github.com/anmolkapil/plexo) (MIT licence), which joins connections for its own downloads. Ours covers the whole system, with our own Rust code.
 
-**No kernel change is needed.** Debian's kernel already includes routing by policy, multipath routes, eBPF and Multipath TCP. A changed kernel would lose Debian's signature and quick security fixes, and would not add speed.
+**No kernel change is needed.** Debian's kernel already includes routing by policy, multipath routes and eBPF. A changed kernel would lose Debian's signature and quick security fixes, and would not add speed.
 
-**The limit.** One ordinary connection, such as a single video call or game, cannot be split over two networks, because the server at the other end sees two different addresses. No kernel can change that alone; the other end must help. So Boost has three levels:
+It is part of the system's networking, not an app. `nexus-netd` works beside NetworkManager: NetworkManager connects each network, and `nexus-netd` joins them. Chrome, Firefox, games, updates and every other program use it without any set-up. There is one switch in Quick settings, and no relay server or account.
 
-| Level | What gets faster | How |
+| Part | What gets faster | How |
 |---|---|---|
-| 1. Share | Many things at once: tabs, updates, torrents, several people or apps | `nexus-netd` gives each new connection to a network, by measured speed and load, using nftables marks and a routing table for each network |
-| 2. Split downloads | One large file, close to the sum of the networks | `nexus-get` fetches parts over every network and joins them. It works when the server allows partial downloads. The browser, Files and the app store use it |
-| 3. Full join | Nearly everything, even one connection | Multipath TCP directly where the server supports it. Otherwise through a relay server the user provides. Off by default |
+| Share, for every program | Browsing, streaming while downloading, updates, torrents, several things at once | Each new connection goes to the network with the most free speed, using nftables marks and a routing table for each network. A web page opens many connections, so they spread out |
+| Split downloads, for browsers and our apps | One large file, close to the sum of the networks | A small add-on, built into the browsers we ship and offered for Chrome, hands large downloads to the system's `nexus-get` service. It fetches parts over every network and shows progress in the browser and the task bar. It works when the server allows partial downloads; otherwise the file downloads normally |
+
+**The limit.** One connection, such as a single video call or game, stays on one network. The server at the other end sees each network as a different address, and would need to help join them. The system cannot split a browser's download by itself either, because the traffic is encrypted; that is why the browser needs the add-on.
 
 **Rules that keep it reliable**
 
 - One website stays on one network for a while, because banks and logins may refuse an address that changes.
 - Calls and games stay on the network with the lowest delay.
 - Local devices, VPN traffic and Wi-Fi sign-in pages are never spread. When a VPN is on, Boost turns off unless the user says otherwise.
-- If a network fails, new connections move at once. Existing ones on it break and reconnect, except at level 3.
+- If a network fails, new connections move at once. Existing ones on it break, and programs reconnect.
 - Each network keeps its own DNS. Firewall rules apply to all of them.
 - Phone data is not used until the user allows it, with a monthly limit and a counter.
 - Two networks behind the same router give no gain. We detect this by comparing public addresses and say so.
@@ -187,7 +188,7 @@ Uses several internet connections at the same time: Ethernet, Wi-Fi, USB or Blue
 
 **Checks:** in a virtual test network with two limited links (50 and 30 Mbit/s), a split download reaches at least 85% of the sum. With Share on, 20 parallel downloads reach at least 80%. Pulling one link never stops new connections. Turning Boost off restores the exact earlier routes.
 
-Quick settings, icons and battery levels belong to phase 2. Boost levels 1 and 2 belong to phase 4, level 3 to phase 6.
+Quick settings, icons and battery levels belong to phase 2. Network boost belongs to phase 4.
 
 ## Zsh first
 
@@ -283,7 +284,7 @@ Each phase ends with something you can run. A phase is done only when its check 
 
 ### Phase 4: apps
 
-Order: Settings, Files, Terminal, Text editor, Task manager, Calculator, Photos, Music, Calendar, Weather, then Network boost (levels 1 and 2) and the accessories: snip and screen recorder, clock and timers, disks, archive opener, printers, and an app store view for `.deb` packages.
+Order: Settings, Files, Terminal, Text editor, Task manager, Calculator, Photos, Music, Calendar, Weather, then Network boost and the accessories: snip and screen recorder, clock and timers, disks, archive opener, printers, and an app store view for `.deb` packages.
 
 - Tabs and window buttons share one line, as in the prototype.
 - Terminal uses the `alacritty_terminal` library. Music uses GStreamer.
