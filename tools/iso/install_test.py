@@ -5,7 +5,7 @@ run at the same time. Only files are ever given to QEMU, never host disks.
 """
 import contextlib, fcntl, glob, json, os, re, shutil, subprocess, sys, time
 
-from vmlib import VM, qcow2, untouched, passphrase_prompt, OVMF
+from vmlib import VM, qcow2, untouched, passphrase_prompt, login_screen, OVMF
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = os.path.realpath(os.environ.get("NEXUS_VM_DIR", os.path.join(HERE, "../../../build/vm")) + "/install")
@@ -171,11 +171,16 @@ def boot_installed(s, firmware, disk, vars_file, encrypt=False, name="installed"
         vm.ready()
         _, state = vm.sh("systemctl is-system-running --wait", 150)
         s.note(f"booted from the disk in {time.monotonic() - began:.0f} s, state {state}")
-        time.sleep(3)
-        vm.shot(f"{name}-login")
-        vm.type(USER + "\n")
-        time.sleep(2)
-        vm.shot(f"{name}-password")
+        # One account, so it is already chosen: only the password is asked.
+        seen = vm.wait_screen(login_screen, 60)
+        s.check("the login screen, not a text prompt", seen, vm.shot(f"{name}-login"))
+        vm.type("not the password\n")
+        time.sleep(4)
+        _, who = vm.sh(f"pgrep -u {USER} -x nexus-comp >/dev/null && echo in || echo out")
+        s.check("a wrong password is refused", who.strip() == "out" and vm.wait_screen(login_screen, 20),
+                vm.shot(f"{name}-wrong"))
+        vm.type("\n")
+        time.sleep(1)
         vm.type(PASSWORD + "\n")
         # The desktop comes up as the new user; a terminal on it runs zsh.
         user = f"runuser -u {USER} --"

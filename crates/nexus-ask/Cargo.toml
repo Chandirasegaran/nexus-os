@@ -1,0 +1,21 @@
+[package]
+name = "nexus-ask"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "NexusOS password window: the session's polkit agent, started by nexus-comp"
+
+[dependencies]
+nexus-auth = { path = "../nexus-auth" }
+nexus-ui = { path = "../nexus-ui" }
+libc = "0.2"
+zbus = "5"
+iced = { version = "0.14", default-features = false, features = [
+    "tiny-skia",
+    "svg",
+    "image-without-codecs",
+    "smol",
+    "wayland",
+    "advanced",
+] }
+iced_layershell = { version = "0.19", default-features = false }

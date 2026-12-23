@@ -85,8 +85,11 @@ impl Action {
 
     /// Allowed while the screen is locked.
     pub fn works_locked(&self) -> bool {
-        matches!(self, Action::Shell(s)
-            if s.starts_with("volume-") || s.starts_with("brightness-") || s.starts_with("media-"))
+        // A password may need the other keyboard layout.
+        matches!(self, Action::NextLayout)
+            || matches!(self, Action::Shell(s)
+            if s.starts_with("volume-") || s.starts_with("brightness-") || s.starts_with("media-")
+            || s == "lock")
     }
 
     /// Keys that step a level keep stepping while held.

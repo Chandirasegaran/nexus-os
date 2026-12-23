@@ -88,12 +88,15 @@ impl Default for Touchpad {
 pub struct Power {
     /// Turn the screens off after this many seconds without input; 0 never.
     pub screen_off_after_s: u64,
+    /// Lock after this many seconds without input; 0 never.
+    pub lock_after_s: u64,
 }
 
 impl Default for Power {
     fn default() -> Self {
         Self {
             screen_off_after_s: 600,
+            lock_after_s: 600,
         }
     }
 }

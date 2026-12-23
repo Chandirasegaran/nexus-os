@@ -228,6 +228,12 @@ impl Nexus {
         if self.locked {
             return;
         }
+        // The secure prompt keeps the keyboard.
+        if let Some(prompt) = &self.guard.secure
+            && target.as_ref() != Some(&Focus::Wayland(prompt.clone()))
+        {
+            return;
+        }
         if let Some(keyboard) = self.seat.get_keyboard() {
             keyboard.set_focus(self, target, SERIAL_COUNTER.next_serial());
         }

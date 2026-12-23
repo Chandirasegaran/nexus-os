@@ -97,6 +97,9 @@ struct Head {
     /// The connector whose picture this monitor copies; such a monitor is not
     /// part of the desktop.
     mirror_of: Option<String>,
+    /// What the queued frame and the one on screen hold of the lock.
+    queued: crate::lockdown::Frame,
+    on_screen: crate::lockdown::Frame,
 }
 
 pub struct Drm {
@@ -121,7 +124,7 @@ pub struct Drm {
 fn take_over_from_splash() {
     use std::path::Path;
     const RELEASED: &str = "/run/nexus-splash-released";
-    if !Path::new("/run/plymouth/pid").exists() || Path::new(RELEASED).exists() {
+    if !Path::new(nexus_splash::ipc::PID_FILE).exists() || Path::new(RELEASED).exists() {
         return;
     }
     let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") else {
@@ -514,6 +517,9 @@ fn scan(state: &mut Nexus, drm: &mut Drm, strict: bool) -> Vec<String> {
         };
         let mut mode = choose_mode(state, &name, info);
         let scale = match &mirror_of {
+            // The login screen has no user's settings: dense panels are
+            // read from their height.
+            None if state.greeter => crate::lockdown::greeter::scale_for(mode.size().1),
             None => state.scale_of(&name),
             Some(of) => {
                 // The source's size if this monitor has it, so nothing is resampled.
@@ -766,6 +772,8 @@ fn light(
         pending: false,
         dirty: false,
         failures: 0,
+        queued: Default::default(),
+        on_screen: Default::default(),
     })
 }
 
@@ -815,6 +823,7 @@ pub fn redraw(state: &mut Nexus) {
         let now = state.now();
         state.frame_done(now);
         if !drm.active || drm.screens_off {
+            report_lock(state, drm);
             return;
         }
         for i in 0..drm.heads.len() {
@@ -829,11 +838,32 @@ pub fn redraw(state: &mut Nexus) {
         if !state.captures.is_empty() {
             capture::run(state, &mut drm.renderer);
         }
-        // Nothing of any client is on screen any more.
-        if let Some(locker) = state.locker.take() {
-            locker.lock();
-        }
+        report_lock(state, drm);
     });
+}
+
+/// How much of the current lock the least covered monitor shows.
+fn report_lock(state: &mut Nexus, drm: &Drm) {
+    use crate::lockdown::Cover;
+    if !state.locked {
+        return;
+    }
+    let shown = if !drm.active || drm.screens_off {
+        Cover::Picture
+    } else {
+        drm.heads
+            .iter()
+            .map(|h| {
+                if h.on_screen.epoch == state.guard.epoch {
+                    h.on_screen.cover
+                } else {
+                    Cover::None
+                }
+            })
+            .min()
+            .unwrap_or(Cover::Picture)
+    };
+    state.lock_shown(shown);
 }
 
 fn render_head<E>(
@@ -891,6 +921,7 @@ fn draw(state: &mut Nexus, drm: &mut Drm, i: usize, now: Duration) {
     head.dirty = false;
     let mirror = head.mirror_of.is_some();
     let si = state.screen_index(head.mirror_of.as_deref().unwrap_or(&head.name));
+    let held = state.lock_frame(si);
     let elements = render::frame(state, &mut drm.renderer, now, si);
     // Direct scanout would slip past the night light.
     let flags = if state.night > 0 {
@@ -908,6 +939,11 @@ fn draw(state: &mut Nexus, drm: &mut Drm, i: usize, now: Duration) {
 
     let result = match result {
         Ok(true) => {
+            // Nothing changed, so the last frame holds what this one would.
+            head.queued = held;
+            if !head.pending {
+                head.on_screen = held;
+            }
             // Nothing changed: answer frame callbacks a frame later, so a
             // client committing without damage cannot spin us.
             if !mirror {
@@ -925,6 +961,7 @@ fn draw(state: &mut Nexus, drm: &mut Drm, i: usize, now: Duration) {
                 .queue_frame(feedback)
                 .map(|()| {
                     head.pending = true;
+                    head.queued = held;
                     state.frames += 1;
                     if !mirror {
                         super::send_frames(state, si);
@@ -981,6 +1018,7 @@ fn vblank(state: &mut Nexus, crtc: crtc::Handle, metadata: Option<DrmEventMetada
             return false;
         };
         head.pending = false;
+        head.on_screen = head.queued;
         match head.surface.frame_submitted() {
             Ok(Some(mut feedback)) => {
                 let hardware = metadata.as_ref().and_then(|m| match m.time {
@@ -1008,6 +1046,7 @@ fn vblank(state: &mut Nexus, crtc: crtc::Handle, metadata: Option<DrmEventMetada
             Err(err) => tracing::warn!("frame was not shown: {err}"),
         }
         let dirty = head.dirty;
+        report_lock(state, drm);
         if !drm.shown {
             drm.shown = true;
             state.display_ready();

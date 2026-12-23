@@ -50,6 +50,7 @@ impl WlrLayerShellHandler for Nexus {
     }
 
     fn layer_destroyed(&mut self, surface: LayerSurface) {
+        self.prompt_gone(surface.wl_surface());
         for screen in &self.screens {
             let mut map = layer_map_for_output(&screen.output);
             let found = map
@@ -76,6 +77,14 @@ impl Nexus {
             Some(layer)
         });
         let Some(layer) = found else { return };
+        if self.greeter
+            && smithay::backend::renderer::utils::with_renderer_surface_state(surface, |s| {
+                s.buffer().is_some()
+            })
+            .unwrap_or(false)
+        {
+            crate::lockdown::greeter::reached(crate::lockdown::greeter::DRAWN);
+        }
         let sent = with_states(surface, |states| {
             states
                 .data_map
@@ -88,6 +97,7 @@ impl Nexus {
         }
         // A launcher or search box that insists on the keyboard gets it.
         let state = layer.cached_state();
+        self.prompt_commit(surface, state.layer);
         if state.keyboard_interactivity == KeyboardInteractivity::Exclusive
             && matches!(state.layer, Layer::Top | Layer::Overlay)
         {

@@ -55,7 +55,8 @@ def untouched(overlay):
 
 class VM:
     def __init__(self, out, name, firmware, disks, iso=None, vars_file=None, usb_iso=None,
-                 payload=None, throttle=None, agent=True):
+                 payload=None, throttle=None, agent=True,
+                 gpu="virtio-vga"):
         os.makedirs(out, exist_ok=True)
         self.out, self.name = out, name
         self.serial = os.path.join(out, f"{name}.serial.log")
@@ -66,7 +67,8 @@ class VM:
         blank = firmware == "bios" or not os.path.exists(vars_file)
         cmd = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "2048",
                "-machine", "q35,smm=on" if firmware == "secureboot" else "q35",
-               "-display", "none", "-vga", "none", "-device", "virtio-vga",
+               "-display", "none", "-vga", "none",
+               "-device", gpu + (",xres={},yres={}".format(*os.environ["NEXUS_VM_RES"].split("x")) if os.environ.get("NEXUS_VM_RES") else ""),
                "-serial", f"file:{self.serial}", "-qmp", f"unix:{sock['qmp']},server=on,wait=off",
                "-rtc", "base=localtime", "-no-reboot",
                "-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0",
@@ -226,6 +228,16 @@ def passphrase_prompt(w, h, rgb):
         for x in range(w // 2 - 160, w // 2 + 160, 2):
             drawn += not close(rgb[(y * w + x) * 3:(y * w + x) * 3 + 3], GREEN)
     return drawn > 40
+
+
+def login_screen(w, h, rgb):
+    """Our login or lock screen: the initial in its accent circle and the
+    field's accent border, in the middle (default accent)."""
+    drawn = 0
+    for y in range(h * 2 // 5, h * 3 // 4, 2):
+        for x in range(w // 2 - 200, w // 2 + 200, 2):
+            drawn += close(rgb[(y * w + x) * 3:(y * w + x) * 3 + 3], (0xF4, 0xC4, 0x30))
+    return drawn > 400
 
 
 def sha256(path):

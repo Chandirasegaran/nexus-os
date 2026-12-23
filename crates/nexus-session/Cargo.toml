@@ -6,5 +6,7 @@ license.workspace = true
 description = "NexusOS session: starts and looks after the desktop"
 
 [dependencies]
+# Only to leave the colours and wallpaper for the login screen.
+nexus-auth = { path = "../nexus-auth", default-features = false }
 calloop = { version = "0.14", features = ["signals"] }
 rustix = { version = "1", features = ["process"] }

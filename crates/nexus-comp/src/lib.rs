@@ -16,6 +16,7 @@ mod handlers;
 mod input;
 mod ipc;
 mod layout;
+mod lockdown;
 mod monitors;
 mod pointer;
 mod render;
@@ -39,7 +40,13 @@ const NOTIFY_ENV: &str = "NEXUS_NOTIFY_SOCKET";
 pub fn run(command: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     let mut event_loop: EventLoop<Nexus> = EventLoop::try_new()?;
     let display: Display<Nexus> = Display::new()?;
-    let mut state = Nexus::new(&event_loop, display, config::Config::load())?;
+    let greeter = command.first().is_some_and(|c| c == "--greeter");
+    let mut loaded = config::Config::load();
+    if greeter {
+        loaded.xwayland = false;
+    }
+    let mut state = Nexus::new(&event_loop, display, loaded)?;
+    state.greeter = greeter;
 
     // Inside another desktop we get a window; on a bare console, the screens.
     let nested = match std::env::var("NEXUS_BACKEND").as_deref() {
@@ -49,6 +56,14 @@ pub fn run(command: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
             .iter()
             .any(|v| std::env::var_os(v).is_some()),
     };
+    state.nested = nested;
+    if !nested {
+        // Passwords pass through here: no other program of the user may read
+        // this one's memory or steer it.
+        let _ = rustix::process::set_dumpable_behavior(
+            rustix::process::DumpableBehavior::NotDumpable,
+        );
+    }
     // The boot picture hands over once per boot; a restart skips it. Set before
     // the screens are switched on, so that their first picture is the splash's.
     if render::intro::wanted(nested) {
@@ -64,6 +79,9 @@ pub fn run(command: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         state.config.test_capture = false;
         backend::drm::init(&event_loop, &mut state)?;
         state.watch_idle(std::time::Duration::from_secs(5));
+        if !greeter {
+            lockdown::logind::watch(&mut state);
+        }
     }
 
     let stop = state.loop_signal.clone();
@@ -74,7 +92,9 @@ pub fn run(command: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
 
     state.log_frames()?;
     tracing::info!(socket = %state.socket_name.to_string_lossy(), "ready");
-    if state.config.xwayland {
+    if greeter {
+        lockdown::greeter::start(&mut state)?;
+    } else if state.config.xwayland {
         // The command starts once X11 is ready, so it gets `DISPLAY`.
         state.startup = command;
         if let Err(err) = state.start_xwayland() {
@@ -88,7 +108,14 @@ pub fn run(command: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         state.notify_ready();
     }
 
+    if !greeter && (!nested || std::env::var_os("NEXUS_ASK").is_some()) {
+        state.start_prompter(0);
+    }
+
     event_loop.run(None, &mut state, |state| state.after_dispatch())?;
     tracing::info!("exiting");
+    if state.greeter_failed {
+        return Err("the login screen failed".into());
+    }
     Ok(())
 }

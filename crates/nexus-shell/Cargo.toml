@@ -12,6 +12,8 @@ wgpu = ["iced/wgpu"]
 [dependencies]
 shell-core = { path = "../shell-core" }
 nexus-config = { path = "../nexus-config" }
+# Only to leave the wallpaper for the login screen.
+nexus-auth = { path = "../nexus-auth", default-features = false }
 nexus-ui = { path = "../nexus-ui" }
 nexus-motion = { path = "../nexus-motion" }
 nexus-ipc = { path = "../nexus-ipc" }

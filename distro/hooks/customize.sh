@@ -50,6 +50,19 @@ fi
 
 chroot "$root" locale-gen
 
+# Screen sharing, and the questions before it.
+if [ -x "$root/usr/bin/nexus-portal" ]; then
+  data="$src/crates/nexus-portal/data"
+  install -D -m 644 "$data/nexus.portal" "$root/usr/share/xdg-desktop-portal/portals/nexus.portal"
+  install -D -m 644 "$data/nexusos-portals.conf" "$root/usr/share/xdg-desktop-portal/nexusos-portals.conf"
+  name=org.freedesktop.impl.portal.desktop.nexus.service
+  install -D -m 644 "$data/$name" "$root/usr/share/dbus-1/services/$name"
+  install -D -m 644 "$data/nexus-portal.service" "$root/usr/lib/systemd/user/nexus-portal.service"
+fi
+# System sounds.
+mkdir -p "$root/usr/share/sounds"
+cp -r --no-preserve=ownership "$src/assets/sounds/nexusos" "$root/usr/share/sounds/"
+
 # Our logo, under the name os-release gives it (LOGO=nexusos).
 install -D -m 644 "$src/assets/logo/app-icon.svg" "$root/usr/share/icons/hicolor/scalable/apps/nexusos.svg"
 install -D -m 644 "$src/assets/logo/mark-one-colour.svg" \

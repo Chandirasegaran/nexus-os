@@ -125,6 +125,9 @@ pub struct Stats {
     /// Whether a Shift key is held, for clicks on panels without the keyboard.
     #[serde(default)]
     pub shift: bool,
+    /// Whether Caps Lock is on, for password fields.
+    #[serde(default)]
+    pub caps: bool,
 }
 
 /// Synthetic input, accepted only when the compositor runs with

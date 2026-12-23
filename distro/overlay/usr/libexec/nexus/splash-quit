@@ -26,12 +26,10 @@ release() {
   : >/run/nexus-splash-released
 }
 
-if grep -qs '^\[initial_session\]' /etc/greetd/config.toml; then
-  await nexus-display-wanted nexus-display-ready
-  release
-  # No desktop after all: show the console.
-  await nexus-display-ready || exec /usr/bin/nexus-splash quit --text
-  exec /usr/bin/nexus-splash quit
-fi
+# The live desktop and the login screen both announce themselves. So does the
+# text login that stands in for a failed login screen.
+await nexus-display-wanted nexus-display-ready
 release
-exec /usr/bin/nexus-splash quit --text
+# Nothing drawn after all: show the console.
+await nexus-display-ready || exec /usr/bin/nexus-splash quit --text
+exec /usr/bin/nexus-splash quit

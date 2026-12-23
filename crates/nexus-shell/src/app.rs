@@ -1282,6 +1282,16 @@ impl Shell {
         let new = &self.data.settings;
         self.data.ui = Ui::new(&new.appearance);
         self.data.icons.set_dark(new.appearance.dark);
+        if old.wallpaper != new.wallpaper || old.appearance != new.appearance {
+            // For the login screen; a picture may be large, so not here.
+            std::thread::spawn(|| {
+                use nexus_auth::look::{Look, SHARED};
+                let shared = std::path::Path::new(SHARED);
+                if shared.is_dir() {
+                    let _ = Look::own().publish(shared, rustix::process::getuid().as_raw());
+                }
+            });
+        }
         if let Some(w) = &self.wayland {
             if old.wallpaper != new.wallpaper {
                 w.send(wayland::Command::Wallpaper(new.wallpaper.clone()));

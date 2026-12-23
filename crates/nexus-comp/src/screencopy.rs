@@ -129,7 +129,7 @@ impl Dispatch<ZwlrScreencopyManagerV1, ()> for Nexus {
                 used: AtomicBool::new(false),
             },
         );
-        let Some(region) = region.filter(|_| !state.locked) else {
+        let Some(region) = region.filter(|_| !state.guarded()) else {
             frame.failed();
             return;
         };
@@ -194,11 +194,20 @@ impl Dispatch<ZwlrScreencopyFrameV1, FrameData> for Nexus {
 
 /// Serve every waiting copy. Called by the backend while drawing.
 pub fn run(state: &mut Nexus, renderer: &mut GlesRenderer) {
+    // Nothing is captured while the screen is locked.
+    if state.guarded() {
+        for pending in std::mem::take(&mut state.screencopies) {
+            if pending.frame.is_alive() {
+                pending.frame.failed();
+            }
+        }
+        return;
+    }
     for pending in std::mem::take(&mut state.screencopies) {
         if !pending.frame.is_alive() {
             continue;
         }
-        if state.locked {
+        if state.guarded() {
             pending.frame.failed();
             continue;
         }

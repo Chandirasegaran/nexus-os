@@ -147,6 +147,9 @@ e2fsprogs
 
 # --- login, fingerprint (the boot screen is our own nexus-splash)
 greetd
+# the keyring, opened by the login password (greetd's PAM file asks for it)
+gnome-keyring
+libpam-gnome-keyring
 fprintd
 libpam-fprintd
 
@@ -171,6 +174,18 @@ pkexec
 # --- desktop services and fonts
 xdg-desktop-portal
 xdg-desktop-portal-gtk
+# where am I: programs ask, the desktop shows it and can refuse
+geoclue-2.0
+# Files: phones, network folders, trash of other disks, safe previews
+gvfs-backends
+gvfs-fuse
+bubblewrap
+poppler-utils
+ffmpegthumbnailer
+shared-mime-info
+# brightness of external monitors, and the shared hotspot
+ddcutil
+dnsmasq-base
 xdg-user-dirs
 xdg-utils
 libglib2.0-bin

@@ -169,6 +169,9 @@ impl Nexus {
                 if event.switch() == Some(Switch::Lid) {
                     let closed = event.state() == SwitchState::On;
                     tracing::info!(closed, "lid");
+                    if closed {
+                        self.lock_now();
+                    }
                     crate::backend::drm::set_lid(self, closed);
                 }
             }
@@ -325,7 +328,7 @@ impl Nexus {
     pub fn swipe_begin(&mut self, fingers: u32, time: u32) {
         let now = self.now();
         let open = self.overview_open();
-        if !self.locked && self.gestures.begin(fingers, open, now) {
+        if !self.guarded() && self.gestures.begin(fingers, open, now) {
             return;
         }
         if let Some(pointer) = self.seat.get_pointer() {
@@ -486,7 +489,7 @@ impl Nexus {
         }
         // The client saw Win go down, so it must see the release: run the action
         // on the side and forward the key.
-        if self.win_tap.key(is_super, pressed, others) && !inhibited && !self.locked {
+        if self.win_tap.key(is_super, pressed, others) && !inhibited && !self.guarded() {
             tracing::info!(name = "start", "action");
             self.ipc.action("start");
         }
@@ -506,7 +509,8 @@ impl Nexus {
         } else {
             action = self.config.shortcuts.get(mods, sym).cloned();
             if let Some(a) = &action
-                && ((self.locked && !a.works_locked()) || (inhibited && !a.beats_inhibit()))
+                && ((self.guarded() && !a.works_locked())
+                    || (self.greeter && !matches!(a, Action::NextLayout)) || (inhibited && !a.beats_inhibit()))
             {
                 action = None;
             }
@@ -519,7 +523,9 @@ impl Nexus {
     }
 
     pub fn run_action(&mut self, action: &Action) {
-        if self.locked && !action.works_locked() {
+        if (self.guarded() && !action.works_locked())
+            || (self.greeter && !matches!(action, Action::NextLayout))
+        {
             return;
         }
         if !action.repeats_in_switcher() {
@@ -575,6 +581,8 @@ impl Nexus {
                     self.set_above(id, above);
                 }
             }
+            // Never left to the shell: it may not be running.
+            Action::Shell(name) if name == "lock" => self.lock_now(),
             Action::Shell(name) => {
                 tracing::info!(name, "action");
                 // Brightness keys change the screen the pointer is on.

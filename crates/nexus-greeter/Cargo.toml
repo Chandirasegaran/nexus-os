@@ -1,8 +1,22 @@
 [package]
 name = "nexus-greeter"
 version.workspace = true
-edition.workspace = true
+edition = "2024"
 license.workspace = true
+description = "NexusOS login screen: talks to greetd only"
 
 [dependencies]
-shell-core = { path = "../shell-core" }
+nexus-auth = { path = "../nexus-auth" }
+nexus-ui = { path = "../nexus-ui" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
+iced = { version = "0.14", default-features = false, features = [
+    "tiny-skia",
+    "svg",
+    "image-without-codecs",
+    "smol",
+    "wayland",
+    "advanced",
+] }
+iced_layershell = { version = "0.19", default-features = false }

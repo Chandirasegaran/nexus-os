@@ -9,11 +9,11 @@ use smithay::{
     delegate_compositor, delegate_cursor_shape, delegate_data_control, delegate_data_device,
     delegate_dmabuf, delegate_ext_data_control, delegate_foreign_toplevel_list,
     delegate_fractional_scale, delegate_idle_inhibit, delegate_idle_notify,
-    delegate_input_method_manager, delegate_keyboard_shortcuts_inhibit, delegate_output,
+    delegate_keyboard_shortcuts_inhibit, delegate_output,
     delegate_pointer_constraints, delegate_pointer_gestures, delegate_presentation,
     delegate_primary_selection, delegate_relative_pointer, delegate_seat,
     delegate_security_context, delegate_session_lock, delegate_shm, delegate_single_pixel_buffer,
-    delegate_text_input_manager, delegate_viewporter, delegate_virtual_keyboard_manager,
+    delegate_text_input_manager, delegate_viewporter,
     delegate_xdg_activation, delegate_xdg_foreign,
     desktop::PopupKind,
     input::{
@@ -395,32 +395,16 @@ impl SessionLockHandler for Nexus {
     }
 
     fn lock(&mut self, confirmation: SessionLocker) {
-        tracing::info!("locked");
-        self.grab = None;
-        self.snap_hint = None;
-        self.switcher = None;
-        self.overview.set(0.0);
-        if let Some(pointer) = self.seat.get_pointer() {
-            pointer.unset_grab(self, smithay::utils::SERIAL_COUNTER.next_serial(), 0);
-        }
-        if let Some(keyboard) = self.seat.get_keyboard() {
-            keyboard.unset_grab(self);
-            keyboard.set_focus(self, None, smithay::utils::SERIAL_COUNTER.next_serial());
-        }
-        self.locked = true;
-        // Confirmed once a frame without any client content has been shown.
+        // Only a program this compositor started can ask; see `lockdown`.
+        self.enter_locked();
+        self.guard.confirmed = false;
+        // Confirmed once every screen shows a frame without any program.
         self.locker = Some(confirmation);
         self.schedule_redraw();
     }
 
     fn unlock(&mut self) {
-        tracing::info!("unlocked");
-        self.locked = false;
-        for screen in &mut self.screens {
-            screen.lock_surface = None;
-        }
-        self.focus_top();
-        self.schedule_redraw();
+        self.leave_locked();
     }
 
     fn new_surface(&mut self, surface: LockSurface, output: WlOutput) {
@@ -484,8 +468,7 @@ delegate_relative_pointer!(Nexus);
 delegate_pointer_constraints!(Nexus);
 delegate_pointer_gestures!(Nexus);
 delegate_text_input_manager!(Nexus);
-delegate_input_method_manager!(Nexus);
-delegate_virtual_keyboard_manager!(Nexus);
+// Input methods and virtual keyboards: see `lockdown::input_guard`.
 delegate_presentation!(Nexus);
 delegate_single_pixel_buffer!(Nexus);
 delegate_cursor_shape!(Nexus);
