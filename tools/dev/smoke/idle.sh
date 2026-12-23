@@ -19,9 +19,8 @@ expect "maximize" maximized field 1 state
 expect "maximized height" 740 field 1 rect.h
 sleep 1
 shot maximized
-(($(compare -metric AE <(convert "$out/bar.png" -crop 300x60+0+740 png:-) \
-    <(convert "$out/maximized.png" -crop 300x60+0+740 png:-) null: 2>&1 | awk '{printf "%d",$1}') == 0)) ||
-    fail "maximized window covers the task bar"
+covered=$(differ_in 300x60+0+740 bar maximized)
+((covered == 0)) || fail "maximized window covers the task bar"
 pass "maximized window stops above the task bar"
 
 echo "   PSS nexus-comp:  $(pss "$comp_pid") MB (GL via llvmpipe, Xwayland not counted)"

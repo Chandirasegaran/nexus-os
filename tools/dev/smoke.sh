@@ -8,7 +8,7 @@ cd "$(dirname "$0")/../.."
 
 echo "== build (release)"
 cargo build -q --release -p nexus-shell -p nexus-comp -p nexus-ipc
-cargo build -q --release -p nexus-comp --example chaos
+cargo build -q --release -p nexus-comp --example chaos --example probe
 
 scenarios=("$@")
 if ((${#scenarios[@]} == 0)); then

@@ -214,10 +214,11 @@ impl Nexus {
         }
         let target = id.and_then(|id| {
             let w = self.window(id)?;
-            match w.inner.x11_surface() {
-                Some(x) => Some(Focus::X11(x.clone())),
-                None => w.surface().map(Focus::Wayland),
-            }
+            let surface = w.surface()?;
+            Some(match w.inner.x11_surface() {
+                Some(x) => Focus::X11(Box::new(x.clone()), surface),
+                None => Focus::Wayland(surface),
+            })
         });
         self.set_keyboard_focus(target);
         self.schedule_redraw();

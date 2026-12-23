@@ -56,11 +56,14 @@ search --no-floppy --set=root --file /live/filesystem.squashfs
 configfile ($root)/boot/grub/grub.cfg
 CFG
 mkfs.vfat -C -n NEXUSEFI "$esp" 8192 >/dev/null
-mmd -i "$esp" ::/EFI ::/EFI/BOOT ::/EFI/debian
+mmd -i "$esp" ::/EFI ::/EFI/BOOT ::/EFI/debian ::/boot ::/boot/grub
 mcopy -i "$esp" /usr/lib/shim/shimx64.efi.signed ::/EFI/BOOT/BOOTX64.EFI
 mcopy -i "$esp" /usr/lib/grub/x86_64-efi-signed/gcdx64.efi.signed ::/EFI/BOOT/grubx64.efi
 [ -e /usr/lib/shim/mmx64.efi.signed ] && mcopy -i "$esp" /usr/lib/shim/mmx64.efi.signed ::/EFI/BOOT/mmx64.efi
 mcopy -i "$esp" "$work/esp.cfg" ::/EFI/debian/grub.cfg
+# From a USB stick the CD build of GRUB (gcdx64) reads /boot/grub on the ESP
+# partition it was started from; without this it stops at a "grub>" prompt.
+mcopy -i "$esp" "$work/esp.cfg" ::/boot/grub/grub.cfg
 mkdir -p "$iso/EFI"; mcopy -s -i "$esp" ::/EFI/BOOT ::/EFI/debian "$iso/EFI/"
 
 # BIOS: GRUB El Torito image.

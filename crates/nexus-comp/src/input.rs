@@ -1,18 +1,22 @@
 //! Keyboard, shortcuts, gestures and event dispatch for any input backend.
 
 use crate::{
+    focus::Focus,
     gestures::Step,
     layout::{self, ArrowResult, Direction, Snap},
+    pointer::{BTN_LEFT, BTN_RIGHT, Hit},
     shortcuts::{Action, Mods},
     state::Nexus,
     window::Place,
 };
 use smithay::{
     backend::input::{
-        AbsolutePositionEvent, Axis, AxisSource, Event, GestureBeginEvent, GestureEndEvent,
-        GesturePinchUpdateEvent as _, GestureSwipeUpdateEvent as _, InputBackend, InputEvent,
-        KeyState, KeyboardKeyEvent, Keycode, PointerAxisEvent, PointerButtonEvent,
-        PointerMotionEvent,
+        AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, GestureBeginEvent,
+        GestureEndEvent, GesturePinchUpdateEvent as _, GestureSwipeUpdateEvent as _, InputBackend,
+        InputEvent, KeyState, KeyboardKeyEvent, Keycode, PointerAxisEvent, PointerButtonEvent,
+        PointerMotionEvent, Switch, SwitchState, SwitchToggleEvent as _,
+        TabletToolButtonEvent as _, TabletToolTipEvent as _, TabletToolTipState, TouchEvent as _,
+        TouchSlot,
     },
     input::{
         keyboard::{FilterResult, Keysym},
@@ -21,10 +25,15 @@ use smithay::{
             GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent,
             GestureSwipeEndEvent, GestureSwipeUpdateEvent,
         },
+        touch::{DownEvent, MotionEvent as TouchMotion, UpEvent},
     },
-    utils::SERIAL_COUNTER,
+    utils::{Logical, Point, SERIAL_COUNTER},
     wayland::{keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitorSeat, seat::WaylandFocus},
 };
+
+/// `XF86Switch_VT_1`.
+const XF86_VT_1: u32 = 0x1008_fe01;
+const BTN_MIDDLE: u32 = 0x112;
 
 impl Nexus {
     pub fn input<B: InputBackend>(&mut self, event: InputEvent<B>) {
@@ -153,7 +162,160 @@ impl Nexus {
                     );
                 }
             }
+            InputEvent::SwitchToggle { event } => {
+                if event.switch() == Some(Switch::Lid) {
+                    let closed = event.state() == SwitchState::On;
+                    tracing::info!(closed, "lid");
+                    crate::backend::drm::set_lid(self, closed);
+                }
+            }
+            InputEvent::TouchDown { event } => {
+                let pos = self.absolute(&event);
+                self.touch_down(event.slot(), pos, event.time_msec());
+            }
+            InputEvent::TouchMotion { event } => {
+                let pos = self.absolute(&event);
+                self.touch_motion(event.slot(), pos, event.time_msec());
+            }
+            InputEvent::TouchUp { event } => self.touch_up(event.slot(), event.time_msec()),
+            InputEvent::TouchFrame { .. } => {
+                if let Some(touch) = self.seat.get_touch() {
+                    touch.frame(self);
+                }
+            }
+            InputEvent::TouchCancel { .. } => {
+                if let Some(touch) = self.seat.get_touch() {
+                    touch.cancel(self);
+                }
+                self.pointer_touch = None;
+            }
+            // A pen works as an absolute pointer; its tip is the left button.
+            InputEvent::TabletToolAxis { event } => {
+                let pos = self.absolute(&event);
+                self.pointer_to(pos, Event::time(&event));
+            }
+            InputEvent::TabletToolProximity { event } => {
+                let pos = self.absolute(&event);
+                self.pointer_to(pos, Event::time(&event));
+            }
+            InputEvent::TabletToolTip { event } => {
+                let pos = self.absolute(&event);
+                self.pointer_to(pos, Event::time(&event));
+                let state = match event.tip_state() {
+                    TabletToolTipState::Down => ButtonState::Pressed,
+                    TabletToolTipState::Up => ButtonState::Released,
+                };
+                self.button(BTN_LEFT, state, event.time_msec());
+            }
+            InputEvent::TabletToolButton { event } => {
+                // Barrel buttons: right and middle click.
+                let button = if event.button() == 0x14b {
+                    BTN_RIGHT
+                } else {
+                    BTN_MIDDLE
+                };
+                self.button(button, event.button_state(), event.time_msec());
+            }
             _ => {}
+        }
+    }
+
+    /// Where an absolute device points, spread over all screens.
+    fn absolute<B: InputBackend>(
+        &self,
+        event: &impl AbsolutePositionEvent<B>,
+    ) -> Point<f64, Logical> {
+        let right = self
+            .screens
+            .iter()
+            .map(|s| s.rect().loc.x + s.rect().size.w)
+            .max()
+            .unwrap_or(0);
+        let bottom = self
+            .screens
+            .iter()
+            .map(|s| s.rect().loc.y + s.rect().size.h)
+            .max()
+            .unwrap_or(0);
+        event.position_transformed((right, bottom).into())
+    }
+
+    fn pointer_to(&mut self, pos: Point<f64, Logical>, time: u64) {
+        let delta = pos - self.pointer_location();
+        if delta.x != 0.0 || delta.y != 0.0 {
+            self.pointer_relative(delta, delta, time);
+        }
+    }
+
+    /// Touches go to the program under the finger. On our own title bars and
+    /// borders the first finger works as the pointer.
+    fn touch_down(&mut self, slot: TouchSlot, pos: Point<f64, Logical>, time: u32) {
+        let serial = SERIAL_COUNTER.next_serial();
+        match self.hit(pos) {
+            Hit::Surface {
+                surface,
+                at,
+                window,
+                focusable,
+            } => {
+                if let Some(id) = window {
+                    self.focus(Some(id));
+                } else if focusable && !self.locked {
+                    self.set_keyboard_focus(Some(Focus::Wayland(surface.clone())));
+                }
+                if let Some(touch) = self.seat.get_touch() {
+                    touch.down(
+                        self,
+                        Some((surface, at)),
+                        &DownEvent {
+                            slot,
+                            location: pos,
+                            serial,
+                            time,
+                        },
+                    );
+                }
+            }
+            _ if self.pointer_touch.is_none() => {
+                self.pointer_touch = Some(slot);
+                self.pointer_to(pos, u64::from(time) * 1000);
+                self.button(BTN_LEFT, ButtonState::Pressed, time);
+            }
+            _ => {}
+        }
+        self.schedule_redraw();
+    }
+
+    fn touch_motion(&mut self, slot: TouchSlot, pos: Point<f64, Logical>, time: u32) {
+        if self.pointer_touch == Some(slot) {
+            self.pointer_to(pos, u64::from(time) * 1000);
+        } else if let Some(touch) = self.seat.get_touch() {
+            // The grab made at touch-down keeps the original surface.
+            touch.motion(
+                self,
+                None,
+                &TouchMotion {
+                    slot,
+                    location: pos,
+                    time,
+                },
+            );
+        }
+    }
+
+    fn touch_up(&mut self, slot: TouchSlot, time: u32) {
+        if self.pointer_touch == Some(slot) {
+            self.pointer_touch = None;
+            self.button(BTN_LEFT, ButtonState::Released, time);
+        } else if let Some(touch) = self.seat.get_touch() {
+            touch.up(
+                self,
+                &UpEvent {
+                    slot,
+                    serial: SERIAL_COUNTER.next_serial(),
+                    time,
+                },
+            );
         }
     }
 
@@ -253,6 +415,13 @@ impl Nexus {
             serial,
             time,
             |state, modifiers, handle| {
+                // Ctrl+Alt+F1 to F12 switch the text consoles.
+                let console = handle.modified_sym().raw();
+                if pressed && (XF86_VT_1..XF86_VT_1 + 12).contains(&console) {
+                    state.suppressed_keys.insert(code.raw());
+                    crate::backend::drm::change_vt(state, (console - XF86_VT_1 + 1) as i32);
+                    return FilterResult::Intercept(None);
+                }
                 let sym = handle
                     .raw_latin_sym_or_raw_current_sym()
                     .unwrap_or_else(|| handle.modified_sym());

@@ -1,6 +1,7 @@
 //! Turns window state into render elements, front to back.
 
 pub mod decor;
+pub mod intro;
 pub mod overview;
 pub mod shaders;
 pub mod snapshot;
@@ -484,6 +485,17 @@ fn placement(
     }
     to.loc.x += offset * f64::from(screen.rect().size.w + 40);
     Some(Placement { from, to, alpha })
+}
+
+/// What screen `si` shows now, the pointer included.
+pub fn frame(
+    state: &mut Nexus,
+    renderer: &mut GlesRenderer,
+    now: Duration,
+    si: usize,
+) -> Vec<Element> {
+    intro::elements(state, renderer, now, si)
+        .unwrap_or_else(|| elements(state, renderer, now, Some(si), true))
 }
 
 /// Elements for the whole space, or for one screen when `only` is set.
@@ -1134,7 +1146,14 @@ fn cursor_elements(
                     .unwrap_or_default()
             });
             let at: Point<i32, Logical> = pos.to_i32_round::<i32>() - hotspot;
-            for e in surface_tree(renderer, &surface, pass.phys(at), pass.s, 1.0) {
+            for e in render_elements_from_surface_tree(
+                renderer,
+                &surface,
+                pass.phys(at),
+                pass.s,
+                1.0,
+                Kind::Cursor,
+            ) {
                 out.push(Element::Flat(Part::Surface(e)));
             }
         }
@@ -1145,7 +1164,18 @@ fn cursor_elements(
             };
             if let Some(image) = state.cursor.image(icon) {
                 let at: Point<i32, Logical> = pos.to_i32_round::<i32>() - image.hotspot;
-                out.extend(memory(renderer, pass, &image.buffer, at, 1.0));
+                match MemoryRenderBufferRenderElement::from_buffer(
+                    renderer,
+                    pass.phys(at).to_f64(),
+                    &image.buffer,
+                    None,
+                    None,
+                    None,
+                    Kind::Cursor,
+                ) {
+                    Ok(e) => out.push(Element::Flat(Part::Memory(e))),
+                    Err(err) => tracing::warn!("pointer upload failed: {err}"),
+                }
             }
         }
     }
@@ -1155,6 +1185,7 @@ fn cursor_elements(
 pub fn animating(state: &Nexus) -> bool {
     let now = state.now();
     !state.closing.is_empty()
+        || state.intro.as_ref().is_some_and(intro::Intro::playing)
         || state.overview.moving(now)
         || state
             .screens

@@ -18,10 +18,21 @@ fun show(n) {
     mark.SetImage(frame[Math.Int(shown)]);
 }
 
-# Move towards the real progress, at most half a frame per refresh, and never back.
+# The login manager puts the console in text mode while the splash is still up,
+# and the kernel then paints the console over a picture that does not change.
+# One all but invisible pixel changes on every refresh, so Plymouth puts its
+# picture back at once.
+beat = Sprite(Image("bullet.png").Scale(1, 1));
+beat.SetPosition(Window.GetX() + 2, Window.GetY() + 2, 1);
+beats = 0;
+Plymouth.SetRefreshRate(100);
+
+# Move towards the real progress, at most a quarter frame per refresh, and never back.
 fun refresh_callback() {
+    beats = 1 - beats;
+    beat.SetOpacity(beats * 0.02);
     if (shown < target) {
-        next = shown + 0.5;
+        next = shown + 0.25;
         if (next > target) next = target;
         show(next);
     }

@@ -1,8 +1,10 @@
 [package]
 name = "nexus-session"
 version.workspace = true
-edition.workspace = true
+edition = "2024"
 license.workspace = true
+description = "NexusOS session: starts and looks after the desktop"
 
 [dependencies]
-shell-core = { path = "../shell-core" }
+calloop = { version = "0.14", features = ["signals"] }
+rustix = { version = "1", features = ["process"] }

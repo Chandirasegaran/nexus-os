@@ -1,0 +1,7 @@
+[Unit]
+Description=End the boot splash once the desktop is on screen
+After=plymouth-quit.service
+
+[Service]
+Type=exec
+ExecStart=/usr/libexec/nexus/splash-quit

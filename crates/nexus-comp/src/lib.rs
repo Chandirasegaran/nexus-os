@@ -31,12 +31,34 @@ use smithay::reexports::{
 };
 use state::Nexus;
 
+/// Path of a datagram socket to report readiness to, set by `nexus-session`.
+const NOTIFY_ENV: &str = "NEXUS_NOTIFY_SOCKET";
+
 pub fn run(command: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     let mut event_loop: EventLoop<Nexus> = EventLoop::try_new()?;
     let display: Display<Nexus> = Display::new()?;
     let mut state = Nexus::new(&event_loop, display, config::Config::load())?;
 
-    backend::winit::init(&event_loop, &mut state)?;
+    // Inside another desktop we get a window; on a bare console, the screens.
+    let nested = match std::env::var("NEXUS_BACKEND").as_deref() {
+        Ok("winit") => true,
+        Ok("drm") => false,
+        _ => ["WAYLAND_DISPLAY", "DISPLAY"]
+            .iter()
+            .any(|v| std::env::var_os(v).is_some()),
+    };
+    // The boot picture hands over once per boot; a restart skips it. Set before
+    // the screens are switched on, so that their first picture is the splash's.
+    if render::intro::wanted(nested) {
+        state.intro = Some(render::intro::Intro::new());
+        render::intro::give_up_later(&mut state);
+    }
+    if nested {
+        backend::winit::init(&event_loop, &mut state)?;
+    } else {
+        backend::drm::init(&event_loop, &mut state)?;
+        state.watch_idle(std::time::Duration::from_secs(5));
+    }
 
     let stop = state.loop_signal.clone();
     event_loop.handle().insert_source(
@@ -53,9 +75,11 @@ pub fn run(command: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
             tracing::warn!("no X11 support: {err}");
             let command = std::mem::take(&mut state.startup);
             state.spawn(&command);
+            state.notify_ready();
         }
     } else {
         state.spawn(&command);
+        state.notify_ready();
     }
 
     event_loop.run(None, &mut state, |state| state.after_dispatch())?;

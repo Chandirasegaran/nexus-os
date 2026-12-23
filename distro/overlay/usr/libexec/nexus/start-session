@@ -4,14 +4,18 @@ note() { [ -n "${XDG_RUNTIME_DIR:-}" ] && echo "$1" >"$XDG_RUNTIME_DIR/nexus-ses
 if command -v nexus-session >/dev/null; then
   note nexus-session
   started=$SECONDS
-  nexus-session
+  # Its messages and those of the desktop go to the journal, not over the screen.
+  systemd-cat -t nexus-session nexus-session
   status=$?
-  # A session that ran a while and ended cleanly means the user signed out.
-  if [ "$status" -eq 0 ] && [ $((SECONDS - started)) -ge 10 ]; then exit 0; fi
+  # A session that ran a while is over: the user signed out, or the desktop
+  # failed twice. Either way, back to the login screen.
+  if [ $((SECONDS - started)) -ge 10 ]; then exit 0; fi
   echo "nexus-session stopped (status $status)."
 else
   echo "nexus-session is not installed."
 fi
 note fallback-shell
+# Nothing will draw over the boot splash: let it go now.
+[ -n "${XDG_RUNTIME_DIR:-}" ] && : >"$XDG_RUNTIME_DIR/nexus-display-ready"
 echo "This is a plain console shell. The desktop will appear here when it is ready."
 exec /usr/bin/zsh -l

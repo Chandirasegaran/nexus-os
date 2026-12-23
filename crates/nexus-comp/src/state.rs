@@ -24,7 +24,7 @@ use smithay::{
         },
         wayland_server::{
             Client, Display, DisplayHandle,
-            backend::{ClientData, ClientId, DisconnectReason},
+            backend::{ClientData, ClientId, DisconnectReason, GlobalId},
         },
     },
     utils::{Clock, Logical, Monotonic, Point, Rectangle},
@@ -73,6 +73,18 @@ use std::{
 
 /// Shortest time between two frames (the winit backend has no vsync).
 const FRAME: Duration = Duration::from_micros(16_667);
+/// Written in `$XDG_RUNTIME_DIR` once a frame is on screen.
+const DISPLAY_READY: &str = "nexus-display-ready";
+
+/// Panels of an output that is going away.
+fn close_layers(output: &Output) {
+    let mut map = layer_map_for_output(output);
+    let layers: Vec<_> = map.layers().cloned().collect();
+    for layer in layers {
+        layer.layer_surface().send_close();
+        map.unmap_layer(&layer);
+    }
+}
 
 #[derive(Default)]
 pub struct ClientState {
@@ -100,6 +112,9 @@ pub struct Screen {
     /// Seam positions, per workspace id.
     pub splits: HashMap<u64, Split>,
     pub lock_surface: Option<LockSurface>,
+    /// False once its monitor is unplugged and no other is left to take over.
+    pub connected: bool,
+    pub global: Option<GlobalId>,
 }
 
 impl Screen {
@@ -214,6 +229,13 @@ pub struct Nexus {
     /// Command to start once X11 is ready.
     pub startup: Vec<String>,
     pub screencopies: Vec<crate::screencopy::Pending>,
+
+    /// The finger that is acting as the pointer.
+    pub pointer_touch: Option<smithay::backend::input::TouchSlot>,
+    /// The boot picture, while it is still handing over to the desktop.
+    pub intro: Option<crate::render::intro::Intro>,
+    /// Time of the last input event.
+    last_input: Duration,
 
     pub frames: u64,
     frame_pending: bool,
@@ -374,6 +396,9 @@ impl Nexus {
             x_popups: Vec::new(),
             startup: Vec::new(),
             screencopies: Vec::new(),
+            pointer_touch: None,
+            intro: None,
+            last_input: Duration::ZERO,
             config,
             frames: 0,
             frame_pending: false,
@@ -396,6 +421,7 @@ impl Nexus {
         };
         let mut cmd = std::process::Command::new(program);
         cmd.args(args)
+            .env_remove(crate::NOTIFY_ENV)
             .env("WAYLAND_DISPLAY", &self.socket_name)
             .env(nexus_ipc::SOCKET_ENV, self.ipc.path());
         match self.x_display {
@@ -433,9 +459,7 @@ impl Nexus {
         let inserted =
             self.handle
                 .insert_source(Timer::from_duration(wait), |_, _, state: &mut Nexus| {
-                    if let Some(backend) = &state.backend {
-                        backend.request_redraw();
-                    }
+                    crate::backend::redraw(state);
                     TimeoutAction::Drop
                 });
         match inserted {
@@ -484,7 +508,197 @@ impl Nexus {
             workspaces: Workspaces::default(),
             splits: HashMap::new(),
             lock_surface: None,
+            connected: true,
+            global: None,
         });
+    }
+
+    /// A monitor arrived. It takes over from unplugged ones.
+    pub fn attach_screen(&mut self, output: Output, global: GlobalId) {
+        let name = output.name();
+        if let Some(i) = self.screens.iter().position(|s| s.name() == name) {
+            // The same socket again: keep its workspaces.
+            let old = std::mem::replace(&mut self.screens[i].output, output);
+            close_layers(&old);
+            if let Some(old) = self.screens[i].global.replace(global) {
+                self.display.remove_global::<Nexus>(old);
+            }
+            self.screens[i].connected = true;
+            self.screens[i].lock_surface = None;
+        } else {
+            self.add_screen(output);
+            if let Some(screen) = self.screens.last_mut() {
+                screen.global = Some(global);
+            }
+        }
+        let new = self.screen_index(&name);
+        while let Some(gone) = self.screens.iter().position(|s| !s.connected) {
+            let to = self.screens[new.min(self.screens.len() - 1)].name();
+            self.remove_screen(gone, &to);
+        }
+    }
+
+    /// A monitor left. Its windows move to another one; the last monitor is
+    /// only marked, so that there is always somewhere for windows to be.
+    pub fn detach_screen(&mut self, name: &str) {
+        let Some(i) = self.screens.iter().position(|s| s.name() == name) else {
+            return;
+        };
+        match self
+            .screens
+            .iter()
+            .position(|s| s.connected && s.name() != name)
+        {
+            Some(to) => {
+                let to = self.screens[to].name();
+                self.remove_screen(i, &to);
+            }
+            None => self.screens[i].connected = false,
+        }
+    }
+
+    fn remove_screen(&mut self, i: usize, to: &str) {
+        let gone = self.screens.remove(i);
+        close_layers(&gone.output);
+        if let Some(global) = gone.global.clone() {
+            self.display.remove_global::<Nexus>(global);
+        }
+        let target = self.screen_index(to);
+        let work = self.screens[target].work_area();
+        let workspace = self.screens[target].workspaces.active_id();
+        let shift = work.loc - gone.rect().loc;
+        let name = gone.name();
+        let mut moved = Vec::new();
+        for w in self.windows.iter_mut().filter(|w| w.screen == name) {
+            w.screen = to.to_owned();
+            w.workspace = workspace;
+            for loc in [&mut w.loc, &mut w.floating.loc] {
+                *loc += shift;
+                // Keep a corner of it within reach.
+                loc.x = loc
+                    .x
+                    .clamp(work.loc.x, work.loc.x + (work.size.w - 80).max(0));
+                loc.y = loc
+                    .y
+                    .clamp(work.loc.y, work.loc.y + (work.size.h - 40).max(0));
+            }
+            moved.push(w.id);
+        }
+        for c in self.closing.iter_mut().filter(|c| c.screen == name) {
+            c.screen = to.to_owned();
+        }
+        self.grab = None;
+        self.snap_hint = None;
+        for id in moved {
+            self.arrange(id, false);
+        }
+        tracing::info!(name, to, "windows moved");
+    }
+
+    /// Put the monitors side by side, or where the configuration says, and
+    /// carry the windows with them.
+    pub fn arrange_screens(&mut self) {
+        let mut x = 0;
+        for i in 0..self.screens.len() {
+            let screen = &self.screens[i];
+            let name = screen.name();
+            let old = screen.rect().loc;
+            let new: Point<i32, Logical> = self
+                .config
+                .monitors
+                .get(&name)
+                .and_then(|m| m.position)
+                .map_or((x, 0).into(), Into::into);
+            screen
+                .output
+                .change_current_state(None, None, None, Some(new));
+            x = new.x + screen.rect().size.w;
+            layer_map_for_output(&screen.output).arrange();
+            let shift = new - old;
+            if shift != Point::default() {
+                for w in self.windows.iter_mut().filter(|w| w.screen == name) {
+                    w.loc += shift;
+                    w.floating.loc += shift;
+                }
+            }
+        }
+        if let Some(pointer) = self.seat.get_pointer() {
+            let at = pointer.current_location();
+            let inside = self.clamp_to_screens(at);
+            if inside != at {
+                self.pointer_moved(inside, self.now().as_millis() as u32);
+            }
+        }
+        self.sync_work_area();
+    }
+
+    /// Forget keys and drags: their releases will not reach us.
+    pub fn release_input(&mut self) {
+        self.win_tap.cancel();
+        self.held_keys.clear();
+        self.suppressed_keys.clear();
+        self.switcher = None;
+        self.grab = None;
+        self.snap_hint = None;
+    }
+
+    /// The first picture is on screen.
+    pub fn display_ready(&mut self) {
+        tracing::info!("first frame on screen");
+        if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+            let marker = std::path::Path::new(&dir).join(DISPLAY_READY);
+            if let Err(err) = std::fs::write(&marker, "") {
+                tracing::warn!("cannot write {}: {err}", marker.display());
+            }
+        }
+    }
+
+    /// Tell the session that clients can connect.
+    pub fn notify_ready(&self) {
+        let Some(path) = std::env::var_os(crate::NOTIFY_ENV) else {
+            return;
+        };
+        let mut message = format!(
+            "READY=1\nWAYLAND_DISPLAY={}\n{}={}\n",
+            self.socket_name.to_string_lossy(),
+            nexus_ipc::SOCKET_ENV,
+            self.ipc.path().display(),
+        );
+        if let Some(n) = self.x_display {
+            message.push_str(&format!("DISPLAY=:{n}\n"));
+        }
+        let sent = std::os::unix::net::UnixDatagram::unbound()
+            .and_then(|s| s.send_to(message.as_bytes(), path));
+        if let Err(err) = sent {
+            tracing::warn!("cannot tell the session we are ready: {err}");
+        }
+    }
+
+    /// Turn the screens off when nothing has happened for a while.
+    pub fn watch_idle(&mut self, wait: Duration) {
+        let inserted =
+            self.handle
+                .insert_source(Timer::from_duration(wait), |_, _, state: &mut Nexus| {
+                    let after = Duration::from_secs(state.config.power.screen_off_after_s);
+                    // Look again later when this is off.
+                    let mut next = Duration::from_secs(60);
+                    if !after.is_zero() {
+                        let idle = state.now().saturating_sub(state.last_input);
+                        state.idle_inhibitors.retain(smithay::utils::IsAlive::alive);
+                        if idle < after {
+                            next = after - idle;
+                        } else {
+                            if state.idle_inhibitors.is_empty() {
+                                crate::backend::drm::set_screens(state, false);
+                            }
+                            next = after;
+                        }
+                    }
+                    TimeoutAction::ToDuration(next)
+                });
+        if let Err(err) = inserted {
+            tracing::warn!("cannot watch for idle time: {err}");
+        }
     }
 
     pub fn screen_index(&self, name: &str) -> usize {
@@ -532,6 +746,8 @@ impl Nexus {
 
     /// Note activity for idle notification.
     pub fn activity(&mut self) {
+        self.last_input = self.now();
+        crate::backend::drm::set_screens(self, true);
         let seat = self.seat.clone();
         self.idle_notifier_state.notify_activity(&seat);
     }
@@ -553,6 +769,12 @@ impl Nexus {
         self.config.shortcuts = config.shortcuts;
         self.config.hot_corners = config.hot_corners;
         self.config.keyboard = config.keyboard;
+        self.config.monitors = config.monitors;
+        self.config.pointer = config.pointer;
+        self.config.touchpad = config.touchpad;
+        self.config.power = config.power;
+        self.config.scale = config.scale;
+        crate::backend::drm::reload(self);
         tracing::info!("configuration reloaded");
     }
 

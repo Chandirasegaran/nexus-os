@@ -19,7 +19,8 @@ use std::borrow::Cow;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Focus {
     Wayland(WlSurface),
-    X11(X11Surface),
+    /// The X11 window and the surface it draws on.
+    X11(Box<X11Surface>, WlSurface),
 }
 
 impl From<PopupKind> for Focus {
@@ -31,12 +32,7 @@ impl From<PopupKind> for Focus {
 impl From<Focus> for WlSurface {
     fn from(focus: Focus) -> Self {
         match focus {
-            Focus::Wayland(s) => s,
-            // Only popup grabs convert, and their roots are Wayland surfaces.
-            Focus::X11(x) => match x.wl_surface() {
-                Some(s) => s,
-                None => unreachable!("popup grab rooted on an unmapped X11 window"),
-            },
+            Focus::Wayland(s) | Focus::X11(_, s) => s,
         }
     }
 }
@@ -45,7 +41,7 @@ impl IsAlive for Focus {
     fn alive(&self) -> bool {
         match self {
             Focus::Wayland(s) => s.alive(),
-            Focus::X11(x) => x.alive(),
+            Focus::X11(x, _) => x.alive(),
         }
     }
 }
@@ -54,7 +50,7 @@ impl WaylandFocus for Focus {
     fn wl_surface(&self) -> Option<Cow<'_, WlSurface>> {
         match self {
             Focus::Wayland(s) => Some(Cow::Borrowed(s)),
-            Focus::X11(x) => x.wl_surface().map(Cow::Owned),
+            Focus::X11(_, s) => Some(Cow::Borrowed(s)),
         }
     }
 }
@@ -63,7 +59,7 @@ macro_rules! each {
     ($self:ident, $method:ident($($arg:expr),*)) => {
         match $self {
             Focus::Wayland(s) => KeyboardTarget::<Nexus>::$method(s, $($arg),*),
-            Focus::X11(x) => KeyboardTarget::<Nexus>::$method(x, $($arg),*),
+            Focus::X11(x, _) => KeyboardTarget::<Nexus>::$method(&**x, $($arg),*),
         }
     };
 }

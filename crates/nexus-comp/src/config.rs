@@ -14,6 +14,87 @@ struct File {
     hot_corners: HotCornerFile,
     keyboard: Keyboard,
     display: Display,
+    /// `[outputs."eDP-1"]`: settings of one monitor.
+    outputs: BTreeMap<String, OutputConfig>,
+    pointer: Pointer,
+    touchpad: Touchpad,
+    power: Power,
+}
+
+/// One monitor. Anything left out is chosen by the system.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OutputConfig {
+    /// `1920x1080` or `1920x1080@60`.
+    pub mode: Option<String>,
+    pub scale: Option<f64>,
+    /// Top left corner in the desktop, `[x, y]`.
+    pub position: Option<(i32, i32)>,
+}
+
+impl OutputConfig {
+    /// Width, height and refresh rate in Hz of the wanted mode.
+    pub fn wanted_mode(&self) -> Option<(u16, u16, Option<u32>)> {
+        let text = self.mode.as_deref()?;
+        let (size, rate) = match text.split_once('@') {
+            Some((size, rate)) => (size, Some(rate.parse::<f64>().ok()?.round() as u32)),
+            None => (text, None),
+        };
+        let (w, h) = size.split_once('x')?;
+        Some((w.parse().ok()?, h.parse().ok()?, rate))
+    }
+}
+
+/// Mice.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Pointer {
+    /// -1 (slowest) to 1 (fastest).
+    pub speed: f64,
+    /// Move the same distance whatever the speed of the hand.
+    pub flat: bool,
+    pub natural_scroll: bool,
+    pub left_handed: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Touchpad {
+    pub speed: f64,
+    pub natural_scroll: bool,
+    pub tap: bool,
+    pub tap_drag: bool,
+    pub disable_while_typing: bool,
+    pub left_handed: bool,
+}
+
+impl Default for Touchpad {
+    fn default() -> Self {
+        // As on Windows.
+        Self {
+            speed: 0.0,
+            natural_scroll: true,
+            tap: true,
+            tap_drag: true,
+            disable_while_typing: true,
+            left_handed: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Power {
+    /// Turn the screens off after this many seconds without input; 0 never.
+    pub screen_off_after_s: u64,
+}
+
+impl Default for Power {
+    fn default() -> Self {
+        Self {
+            screen_off_after_s: 600,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -85,6 +166,10 @@ pub struct Config {
     pub keyboard: Keyboard,
     /// Output scale.
     pub scale: f64,
+    pub monitors: BTreeMap<String, OutputConfig>,
+    pub pointer: Pointer,
+    pub touchpad: Touchpad,
+    pub power: Power,
 }
 
 impl Config {
@@ -93,6 +178,14 @@ impl Config {
         let mut spec = self.motion.apply(spec);
         spec.duration *= self.slow;
         spec
+    }
+
+    /// The scale of the monitor called `name`.
+    pub fn scale_of(&self, name: &str) -> f64 {
+        self.monitors
+            .get(name)
+            .and_then(|m| m.scale)
+            .map_or(self.scale, clamp_scale)
     }
 
     pub fn path() -> Option<PathBuf> {
@@ -163,13 +256,21 @@ impl Config {
                 dwell: Duration::from_millis(h.dwell_ms.min(5000)),
             },
             keyboard: file.keyboard,
-            scale: if scale.is_finite() {
-                // Fractional scales come in 120ths.
-                (scale.clamp(1.0, 3.0) * 120.0).round() / 120.0
-            } else {
-                1.0
-            },
+            scale: clamp_scale(scale),
+            monitors: file.outputs,
+            pointer: file.pointer,
+            touchpad: file.touchpad,
+            power: file.power,
         }
+    }
+}
+
+/// Fractional scales come in 120ths.
+fn clamp_scale(scale: f64) -> f64 {
+    if scale.is_finite() {
+        (scale.clamp(1.0, 3.0) * 120.0).round() / 120.0
+    } else {
+        1.0
     }
 }
 
@@ -192,5 +293,22 @@ mod tests {
         assert_eq!(c.scale, 1.25);
         let (mods, key) = parse_combo("super+g").unwrap();
         assert_eq!(c.shortcuts.get(mods, key), Some(&Action::Overview));
+    }
+
+    #[test]
+    fn monitor_and_input_settings() {
+        let c = Config::from_text(
+            "[outputs.\"eDP-1\"]\nmode = \"1920x1080@59.9\"\nscale = 1.5\nposition = [0, 0]\n\
+             [touchpad]\nnatural_scroll = false\n[power]\nscreen_off_after_s = 0\n",
+        );
+        assert_eq!(
+            c.monitors["eDP-1"].wanted_mode(),
+            Some((1920, 1080, Some(60)))
+        );
+        assert_eq!(c.scale_of("eDP-1"), 1.5);
+        assert_eq!(c.scale_of("HDMI-A-1"), 1.0);
+        assert!(!c.touchpad.natural_scroll && c.touchpad.tap);
+        assert_eq!(c.power.screen_off_after_s, 0);
+        assert_eq!(Config::from_text("").power.screen_off_after_s, 600);
     }
 }

@@ -1,23 +1,100 @@
-//! Where frames go and events come from. Phase 1 adds a DRM/udev variant.
+//! Where frames go and events come from: a window on another desktop, or the
+//! real screens.
 
+pub mod drm;
 pub mod winit;
 
-use smithay::backend::{allocator::dmabuf::Dmabuf, renderer::ImportDma};
+use crate::state::Nexus;
+use smithay::{
+    backend::{allocator::dmabuf::Dmabuf, renderer::ImportDma},
+    desktop::{
+        layer_map_for_output,
+        utils::{OutputPresentationFeedback, send_frames_surface_tree},
+    },
+    input::pointer::CursorImageStatus,
+    reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback,
+};
 
 pub enum Backend {
     Winit(Box<winit::Winit>),
+    Drm(Box<drm::Drm>),
 }
 
 impl Backend {
-    pub fn request_redraw(&self) {
-        match self {
-            Backend::Winit(w) => w.graphics.window().request_redraw(),
-        }
-    }
-
     pub fn import_dmabuf(&mut self, dmabuf: &Dmabuf) -> bool {
         match self {
             Backend::Winit(w) => w.graphics.renderer().import_dmabuf(dmabuf, None).is_ok(),
+            Backend::Drm(d) => d.renderer.import_dmabuf(dmabuf, None).is_ok(),
         }
     }
+}
+
+/// Draw whatever changed.
+pub fn redraw(state: &mut Nexus) {
+    match &state.backend {
+        Some(Backend::Winit(w)) => w.graphics.window().request_redraw(),
+        Some(Backend::Drm(_)) => drm::redraw(state),
+        None => {}
+    }
+}
+
+/// Tell what is visible on screen `si` that it may draw its next frame.
+pub fn send_frames(state: &mut Nexus, si: usize) {
+    let time = state.now();
+    let overview = state.overview_open() || state.switcher.is_some();
+    let Some(screen) = state.screens.get(si) else {
+        return;
+    };
+    let output = screen.output.clone();
+    let each = |_: &_, _: &_| Some(output.clone());
+    for w in state
+        .windows
+        .iter()
+        .filter(|w| w.screen == screen.name() && (state.visible(w) || (w.mapped && overview)))
+    {
+        w.inner.send_frame(&output, time, None, each);
+    }
+    for layer in layer_map_for_output(&output).layers() {
+        layer.send_frame(&output, time, None, each);
+    }
+    if let Some(lock) = &screen.lock_surface {
+        send_frames_surface_tree(lock.wl_surface(), &output, time, None, each);
+    }
+    // Things that are not tied to one screen go with the first.
+    if si == 0 {
+        if let CursorImageStatus::Surface(surface) = &state.cursor.status {
+            send_frames_surface_tree(surface, &output, time, None, each);
+        }
+        if let Some(icon) = &state.dnd_icon {
+            send_frames_surface_tree(icon, &output, time, None, each);
+        }
+        for x in &state.x_popups {
+            if let Some(surface) = smithay::wayland::seat::WaylandFocus::wl_surface(x) {
+                send_frames_surface_tree(&surface, &output, time, None, each);
+            }
+        }
+    }
+    if let Err(err) = state.display.flush_clients() {
+        tracing::warn!("flush failed: {err}");
+    }
+}
+
+/// The presentation feedback the frame just drawn on screen `si` will answer.
+pub fn take_feedback(state: &mut Nexus, si: usize) -> OutputPresentationFeedback {
+    let output = state.screens[si].output.clone();
+    let overview = state.overview_open() || state.switcher.is_some();
+    let mut feedback = OutputPresentationFeedback::new(&output);
+    let name = output.name();
+    for w in state
+        .windows
+        .iter()
+        .filter(|w| w.screen == name && (state.visible(w) || (w.mapped && overview)))
+    {
+        w.inner.take_presentation_feedback(
+            &mut feedback,
+            |_, _| Some(output.clone()),
+            |_, _| wp_presentation_feedback::Kind::empty(),
+        );
+    }
+    feedback
 }

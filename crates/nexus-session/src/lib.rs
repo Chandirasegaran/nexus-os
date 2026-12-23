@@ -1,4 +1,8 @@
-//! Session daemon supervisor with exponential backoff & crash circuit breaker.
+//! Session daemon supervisor with exponential backoff & crash circuit breaker,
+//! and what the session needs before it starts: environment and autostart.
+
+pub mod autostart;
+pub mod env;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RestartDecision {

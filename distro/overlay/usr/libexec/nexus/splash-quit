@@ -1,0 +1,33 @@
+#!/bin/sh
+# The hand-over from the boot splash to the desktop:
+#   the compositor writes nexus-display-wanted when it is about to open the GPU,
+#   we let go of the screen (the last picture stays) and say so,
+#   it writes nexus-display-ready once its first frame is on screen,
+#   we end the splash.
+# A login that starts no desktop by itself needs the splash gone at once.
+
+# Wait up to 30 s for one of the named files in a user's runtime directory.
+await() {
+  i=0
+  while [ "$i" -lt 600 ]; do
+    for name in "$@"; do
+      for marker in /run/user/*/"$name"; do
+        [ -e "$marker" ] && return 0
+      done
+    done
+    i=$((i + 1))
+    sleep 0.05
+  done
+  return 1
+}
+
+if grep -qs '^\[initial_session\]' /etc/greetd/config.toml; then
+  await nexus-display-wanted nexus-display-ready
+  /usr/bin/plymouth deactivate
+  : >/run/nexus-splash-released
+  await nexus-display-ready
+else
+  /usr/bin/plymouth deactivate
+  : >/run/nexus-splash-released
+fi
+exec /usr/bin/plymouth quit --retain-splash

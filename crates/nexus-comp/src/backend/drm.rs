@@ -1,0 +1,850 @@
+//! Runs the compositor on the real screens: a libseat session, the primary GPU
+//! through GBM and GLES, one `DrmOutput` per connected monitor, frames paced by
+//! vblank, and libinput for input.
+//!
+//! Only the primary GPU is driven. Monitors wired to a second card stay dark.
+//!
+//! The structure follows Smithay's `anvil` udev backend; see `THIRD_PARTY.md`.
+
+use super::Backend;
+use crate::{
+    config::Config,
+    render::{self, Element},
+    screencopy,
+    state::Nexus,
+};
+use shell_core::theme::WALLPAPER;
+use smithay::{
+    backend::{
+        allocator::{
+            Fourcc,
+            gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
+        },
+        drm::{
+            DrmDevice, DrmDeviceFd, DrmEvent, DrmEventMetadata, DrmEventTime, DrmNode,
+            compositor::{FrameFlags, PrimaryPlaneElement},
+            exporter::gbm::GbmFramebufferExporter,
+            output::{DrmOutput, DrmOutputManager, DrmOutputRenderElements},
+        },
+        egl::{EGLContext, EGLDevice, EGLDisplay, context::ContextPriority},
+        input::InputEvent,
+        libinput::{LibinputInputBackend, LibinputSessionInterface},
+        renderer::{ImportDma, ImportMemWl, gles::GlesRenderer},
+        session::{Event as SessionEvent, Session, libseat::LibSeatSession},
+        udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu},
+    },
+    desktop::utils::OutputPresentationFeedback,
+    input::keyboard::LedState,
+    output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
+    reexports::{
+        calloop::{
+            EventLoop,
+            timer::{TimeoutAction, Timer},
+        },
+        drm::{
+            Device as _,
+            control::{Device as _, ModeTypeFlags, connector, crtc},
+        },
+        input::{AccelProfile, Device as InputDevice, DeviceCapability, Led, Libinput},
+        rustix::fs::OFlags,
+        wayland_protocols::wp::presentation_time::server::wp_presentation_feedback,
+    },
+    utils::{DeviceFd, Transform},
+    wayland::{dmabuf::DmabufFeedbackBuilder, presentation::Refresh},
+};
+use std::{path::PathBuf, time::Duration};
+
+type Manager = DrmOutputManager<
+    GbmAllocator<DrmDeviceFd>,
+    GbmFramebufferExporter<DrmDeviceFd>,
+    OutputPresentationFeedback,
+    DrmDeviceFd,
+>;
+type Surface = DrmOutput<
+    GbmAllocator<DrmDeviceFd>,
+    GbmFramebufferExporter<DrmDeviceFd>,
+    OutputPresentationFeedback,
+    DrmDeviceFd,
+>;
+
+/// Formats of the scanout buffers. Every driver offers one of them.
+const FORMATS: [Fourcc; 2] = [Fourcc::Argb8888, Fourcc::Abgr8888];
+/// Failed frames in a row before we stop retrying on our own.
+const RETRIES: u32 = 5;
+
+/// One lit monitor.
+struct Head {
+    name: String,
+    connector: connector::Handle,
+    crtc: crtc::Handle,
+    surface: Surface,
+    output: Output,
+    mode: smithay::reexports::drm::control::Mode,
+    /// A frame is queued and its vblank has not arrived.
+    pending: bool,
+    /// Something changed while a frame was pending.
+    dirty: bool,
+    failures: u32,
+}
+
+pub struct Drm {
+    session: LibSeatSession,
+    libinput: Libinput,
+    devices: Vec<InputDevice>,
+    pub renderer: GlesRenderer,
+    node: DrmNode,
+    manager: Manager,
+    heads: Vec<Head>,
+    active: bool,
+    screens_off: bool,
+    lid_closed: bool,
+    /// The first picture is on a screen, and the boot splash may leave.
+    shown: bool,
+}
+
+/// Ask the boot splash for the screen and wait until it has let go. It keeps the
+/// display until now so that the text console cannot show in between.
+fn take_over_from_splash() {
+    use std::path::Path;
+    const RELEASED: &str = "/run/nexus-splash-released";
+    if !Path::new("/run/plymouth/pid").exists() || Path::new(RELEASED).exists() {
+        return;
+    }
+    let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") else {
+        return;
+    };
+    if let Err(err) = std::fs::write(Path::new(&dir).join("nexus-display-wanted"), "") {
+        tracing::warn!("cannot ask the splash for the screen: {err}");
+        return;
+    }
+    let from = std::time::Instant::now();
+    while !Path::new(RELEASED).exists() {
+        if from.elapsed() > std::time::Duration::from_secs(2) {
+            tracing::warn!("the boot splash did not let go of the screen");
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+pub fn init(
+    event_loop: &EventLoop<'static, Nexus>,
+    state: &mut Nexus,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (mut session, session_events) = LibSeatSession::new()
+        .map_err(|err| format!("no seat (is logind or seatd running?): {err}"))?;
+    let seat = session.seat();
+
+    let path = find_gpu(&seat)?;
+    tracing::info!("using graphics card {}", path.display());
+    take_over_from_splash();
+    let fd = session.open(
+        &path,
+        OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK,
+    )?;
+    let fd = DrmDeviceFd::new(DeviceFd::from(fd));
+    // Leave the connectors as they are: the boot splash is still on them.
+    let (device, drm_events) = DrmDevice::new(fd.clone(), false)?;
+    let node = DrmNode::from_file(&fd)?;
+    let gbm = GbmDevice::new(fd)?;
+
+    // SAFETY: the GBM device outlives the display, both live in `Drm`.
+    let display = unsafe { EGLDisplay::new(gbm.clone()) }?;
+    let egl_device = EGLDevice::device_for_display(&display);
+    let software = egl_device.as_ref().is_ok_and(EGLDevice::is_software);
+    let render_node = egl_device
+        .ok()
+        .and_then(|d| d.try_get_render_node().ok().flatten());
+    let context = EGLContext::new_with_priority(&display, ContextPriority::High)?;
+    // SAFETY: the context was just made and is only used by this renderer.
+    let renderer = unsafe { GlesRenderer::new(context) }?;
+    tracing::info!(software, "renderer ready");
+
+    let allocator = GbmAllocator::new(
+        gbm.clone(),
+        GbmBufferFlags::RENDERING | GbmBufferFlags::SCANOUT,
+    );
+    let exporter = GbmFramebufferExporter::new(gbm.clone(), render_node);
+    let render_formats = renderer.egl_context().dmabuf_render_formats().clone();
+    let manager = DrmOutputManager::new(
+        device,
+        allocator,
+        exporter,
+        Some(gbm),
+        FORMATS,
+        render_formats,
+    );
+
+    state.shm_state.update_formats(renderer.shm_formats());
+    // With software rendering shared memory is the fast path for clients too.
+    if !software {
+        let formats = renderer.dmabuf_formats();
+        match DmabufFeedbackBuilder::new(render_node.unwrap_or(node).dev_id(), formats).build() {
+            Ok(feedback) => {
+                state.dmabuf_global = Some(
+                    state
+                        .dmabuf_state
+                        .create_global_with_default_feedback::<Nexus>(&state.display, &feedback),
+                );
+            }
+            Err(err) => tracing::warn!("no dmabuf support: {err}"),
+        }
+    }
+
+    let mut libinput =
+        Libinput::new_with_udev::<LibinputSessionInterface<LibSeatSession>>(session.clone().into());
+    libinput
+        .udev_assign_seat(&seat)
+        .map_err(|()| "libinput cannot use the seat")?;
+
+    event_loop.handle().insert_source(
+        LibinputInputBackend::new(libinput.clone()),
+        |event, _, state: &mut Nexus| input(state, event),
+    )?;
+    event_loop
+        .handle()
+        .insert_source(session_events, |event, _, state: &mut Nexus| {
+            session_event(state, event)
+        })?;
+    event_loop.handle().insert_source(
+        drm_events,
+        |event, metadata, state: &mut Nexus| match event {
+            DrmEvent::VBlank(crtc) => vblank(state, crtc, metadata.take()),
+            DrmEvent::Error(err) => tracing::error!("graphics card: {err}"),
+        },
+    )?;
+    let udev = UdevBackend::new(&seat)?;
+    event_loop
+        .handle()
+        .insert_source(udev, |event, _, state: &mut Nexus| match event {
+            UdevEvent::Changed { device_id } => with(state, |state, drm| {
+                if device_id == drm.node.dev_id() {
+                    scan(state, drm);
+                }
+            }),
+            UdevEvent::Removed { device_id } => with(state, |_, drm| {
+                if device_id == drm.node.dev_id() {
+                    tracing::error!("the graphics card went away");
+                }
+            }),
+            UdevEvent::Added { path, .. } => {
+                tracing::info!("another graphics card is not used: {}", path.display());
+            }
+        })?;
+
+    let drm = Drm {
+        session,
+        libinput,
+        devices: Vec::new(),
+        renderer,
+        node,
+        manager,
+        heads: Vec::new(),
+        active: true,
+        screens_off: false,
+        lid_closed: false,
+        shown: false,
+    };
+    state.backend = Some(Backend::Drm(Box::new(drm)));
+    with(state, scan);
+    if state.screens.is_empty() {
+        // Windows need somewhere to be, even before the first monitor.
+        tracing::warn!("no monitor is connected");
+        let output = Output::new(
+            "none".into(),
+            PhysicalProperties {
+                size: (0, 0).into(),
+                subpixel: Subpixel::Unknown,
+                make: "NexusOS".into(),
+                model: "None".into(),
+            },
+        );
+        let mode = Mode {
+            size: (1280, 800).into(),
+            refresh: 60_000,
+        };
+        output.change_current_state(Some(mode), Some(Transform::Normal), None, None);
+        state.add_screen(output);
+        state.screens[0].connected = false;
+    }
+    // The pointer starts in the middle, not on the top left hot corner.
+    let rect = state.screens[0].rect();
+    let centre = rect.loc.to_f64() + rect.size.to_f64().downscale(2.0).to_point();
+    if let Some(pointer) = state.seat.get_pointer() {
+        pointer.set_location(centre);
+    }
+    state.schedule_redraw();
+    Ok(())
+}
+
+/// The card that drives the boot screen. It can appear a moment after us.
+fn find_gpu(seat: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    if let Some(path) = std::env::var_os("NEXUS_DRM_DEVICE") {
+        return Ok(path.into());
+    }
+    for _ in 0..50 {
+        if let Some(path) = primary_gpu(seat)?.or_else(|| all_gpus(seat).ok()?.into_iter().next()) {
+            return Ok(path);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err("no graphics card".into())
+}
+
+/// Run `f` with the backend taken out, so it can borrow the compositor too.
+fn with<R: Default>(state: &mut Nexus, f: impl FnOnce(&mut Nexus, &mut Drm) -> R) -> R {
+    match state.backend.take() {
+        Some(Backend::Drm(mut drm)) => {
+            let result = f(state, &mut drm);
+            state.backend = Some(Backend::Drm(drm));
+            result
+        }
+        other => {
+            state.backend = other;
+            R::default()
+        }
+    }
+}
+
+fn session_event(state: &mut Nexus, event: SessionEvent) {
+    match event {
+        SessionEvent::PauseSession => {
+            tracing::info!("session paused");
+            with(state, |_, drm| {
+                drm.active = false;
+                drm.libinput.suspend();
+                drm.manager.pause();
+                for head in &mut drm.heads {
+                    head.pending = false;
+                }
+            });
+            state.release_input();
+        }
+        SessionEvent::ActivateSession => {
+            tracing::info!("session resumed");
+            with(state, |state, drm| {
+                if drm.libinput.resume().is_err() {
+                    tracing::error!("cannot resume input devices");
+                }
+                if let Err(err) = drm.manager.activate(false) {
+                    tracing::error!("cannot take the screens back: {err}");
+                }
+                drm.active = true;
+                drm.screens_off = false;
+                for head in &mut drm.heads {
+                    head.pending = false;
+                    head.failures = 0;
+                    head.surface.reset_buffers();
+                }
+                // Monitors may have changed while we were away.
+                scan(state, drm);
+            });
+            state.schedule_redraw();
+        }
+    }
+}
+
+fn input(state: &mut Nexus, mut event: InputEvent<LibinputInputBackend>) {
+    match &mut event {
+        InputEvent::DeviceAdded { device } => {
+            configure(device, &state.config);
+            let leds = state.seat.get_keyboard().map(|k| k.led_state());
+            if let Some(leds) = leds
+                && device.has_capability(DeviceCapability::Keyboard)
+            {
+                device.led_update(led_bits(leds));
+            }
+            tracing::info!(name = device.name(), "input device");
+            if device.has_capability(DeviceCapability::Touch) {
+                state.seat.add_touch();
+            }
+            let device = device.clone();
+            with(state, |_, drm| drm.devices.push(device));
+        }
+        InputEvent::DeviceRemoved { device } => {
+            let device = device.clone();
+            with(state, |_, drm| drm.devices.retain(|d| *d != device));
+        }
+        _ => {}
+    }
+    state.input(event);
+}
+
+/// Pointer and touchpad settings. A device ignores what it cannot do.
+fn configure(device: &mut InputDevice, config: &Config) {
+    if !device.has_capability(DeviceCapability::Pointer) {
+        return;
+    }
+    let touchpad = device.config_tap_finger_count() > 0;
+    let (speed, flat, natural, left) = if touchpad {
+        let t = &config.touchpad;
+        (t.speed, false, t.natural_scroll, t.left_handed)
+    } else {
+        let p = &config.pointer;
+        (p.speed, p.flat, p.natural_scroll, p.left_handed)
+    };
+    // Unsupported settings are reported as errors, which is expected.
+    if touchpad {
+        let _ = device.config_tap_set_enabled(config.touchpad.tap);
+        let _ = device.config_tap_set_drag_enabled(config.touchpad.tap_drag);
+        let _ = device.config_dwt_set_enabled(config.touchpad.disable_while_typing);
+    }
+    let _ = device.config_accel_set_speed(speed.clamp(-1.0, 1.0));
+    if flat {
+        let _ = device.config_accel_set_profile(AccelProfile::Flat);
+    } else if let Some(normal) = device.config_accel_default_profile() {
+        let _ = device.config_accel_set_profile(normal);
+    }
+    if device.config_scroll_has_natural_scroll() {
+        let _ = device.config_scroll_set_natural_scroll_enabled(natural);
+    }
+    let _ = device.config_left_handed_set(left);
+}
+
+fn led_bits(leds: LedState) -> Led {
+    let mut bits = Led::empty();
+    if leds.num == Some(true) {
+        bits |= Led::NUMLOCK;
+    }
+    if leds.caps == Some(true) {
+        bits |= Led::CAPSLOCK;
+    }
+    if leds.scroll == Some(true) {
+        bits |= Led::SCROLLLOCK;
+    }
+    bits
+}
+
+/// Make the lit monitors match the connected ones.
+fn scan(state: &mut Nexus, drm: &mut Drm) {
+    if !drm.active {
+        return;
+    }
+    let resources = match drm.manager.device().resource_handles() {
+        Ok(resources) => resources,
+        Err(err) => {
+            tracing::error!("cannot list the connectors: {err}");
+            return;
+        }
+    };
+    let mut connected: Vec<connector::Info> = resources
+        .connectors()
+        .iter()
+        .filter_map(|handle| drm.manager.device().get_connector(*handle, true).ok())
+        .filter(|c| c.state() == connector::State::Connected && !c.modes().is_empty())
+        .collect();
+    // A closed laptop lid turns its panel off while there is another monitor.
+    if drm.lid_closed && connected.iter().any(|c| !internal(c)) {
+        connected.retain(|c| !internal(c));
+    }
+
+    let mut gone = Vec::new();
+    let mut i = 0;
+    while i < drm.heads.len() {
+        let head = &drm.heads[i];
+        if connected.iter().any(|c| c.handle() == head.connector) {
+            i += 1;
+        } else {
+            let head = drm.heads.remove(i);
+            tracing::info!(name = head.name, "monitor disconnected");
+            gone.push(head.name);
+            // Dropping the surface turns the CRTC off.
+        }
+    }
+
+    for info in connected {
+        let name = format!("{}-{}", info.interface().as_str(), info.interface_id());
+        let mode = choose_mode(&state.config, &name, &info);
+        if let Some(head) = drm.heads.iter_mut().find(|h| h.connector == info.handle()) {
+            if head.mode != mode {
+                change_mode(state, &mut drm.renderer, head, mode);
+            }
+            continue;
+        }
+        let used: Vec<crtc::Handle> = drm.heads.iter().map(|h| h.crtc).collect();
+        let Some(crtc) = choose_crtc(drm.manager.device(), &resources, &info, &used) else {
+            tracing::warn!(name, "no free display controller for this monitor");
+            continue;
+        };
+        match light(state, drm, &info, crtc, mode, name.clone()) {
+            Ok(head) => {
+                // Plugged back in between two looks: not gone after all.
+                gone.retain(|old| *old != name);
+                drm.heads.push(head);
+            }
+            Err(err) => tracing::error!(name, "cannot use this monitor: {err}"),
+        }
+    }
+
+    for name in gone {
+        state.detach_screen(&name);
+    }
+    state.arrange_screens();
+    state.schedule_redraw();
+}
+
+fn internal(c: &connector::Info) -> bool {
+    matches!(
+        c.interface(),
+        connector::Interface::EmbeddedDisplayPort
+            | connector::Interface::LVDS
+            | connector::Interface::DSI
+    )
+}
+
+/// The configured mode, else the monitor's preferred one.
+fn choose_mode(
+    config: &Config,
+    name: &str,
+    info: &connector::Info,
+) -> smithay::reexports::drm::control::Mode {
+    let modes = info.modes();
+    let wanted = config.monitors.get(name).and_then(|m| m.wanted_mode());
+    wanted
+        .and_then(|(w, h, rate)| {
+            modes
+                .iter()
+                .find(|m| m.size() == (w, h) && rate.is_none_or(|r| m.vrefresh() == r))
+        })
+        .or_else(|| {
+            modes
+                .iter()
+                .find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED))
+        })
+        .unwrap_or(&modes[0])
+        .to_owned()
+}
+
+/// Prefer the controller the splash used, so the picture does not blink.
+fn choose_crtc(
+    device: &DrmDevice,
+    resources: &smithay::reexports::drm::control::ResourceHandles,
+    info: &connector::Info,
+    used: &[crtc::Handle],
+) -> Option<crtc::Handle> {
+    let current = info
+        .current_encoder()
+        .and_then(|e| device.get_encoder(e).ok()?.crtc())
+        .filter(|c| !used.contains(c));
+    current.or_else(|| {
+        info.encoders()
+            .iter()
+            .filter_map(|e| device.get_encoder(*e).ok())
+            .flat_map(|e| resources.filter_crtcs(e.possible_crtcs()))
+            .find(|c| !used.contains(c))
+    })
+}
+
+fn light(
+    state: &mut Nexus,
+    drm: &mut Drm,
+    info: &connector::Info,
+    crtc: crtc::Handle,
+    mode: smithay::reexports::drm::control::Mode,
+    name: String,
+) -> Result<Head, Box<dyn std::error::Error>> {
+    let (w, h) = info.size().unwrap_or((0, 0));
+    let output = Output::new(
+        name.clone(),
+        PhysicalProperties {
+            size: (w as i32, h as i32).into(),
+            subpixel: Subpixel::Unknown,
+            make: "Unknown".into(),
+            model: name.clone(),
+        },
+    );
+    let wl_mode = Mode::from(mode);
+    let scale = state.config.scale_of(&name);
+    output.set_preferred(wl_mode);
+    output.change_current_state(
+        Some(wl_mode),
+        Some(Transform::Normal),
+        Some(Scale::Fractional(scale)),
+        None,
+    );
+
+    let device = drm.manager.device();
+    let mut planes = device.planes(&crtc)?;
+    // Overlay planes misbehave on NVIDIA's driver.
+    if device
+        .get_driver()
+        .is_ok_and(|d| d.name().to_string_lossy().contains("nvidia"))
+    {
+        planes.overlay.clear();
+    }
+    // Switching the screen on shows a picture at once: the splash's, not black.
+    let mut first = DrmOutputRenderElements::default();
+    let (elements, colour) =
+        render::intro::first_picture(state, &mut drm.renderer, wl_mode.size, scale);
+    first.add_output(&crtc, colour, elements);
+    let surface = drm.manager.initialize_output::<_, Element>(
+        crtc,
+        mode,
+        &[info.handle()],
+        &output,
+        Some(planes),
+        &mut drm.renderer,
+        &first,
+    )?;
+    let global = output.create_global::<Nexus>(&state.display);
+    tracing::info!(name, ?wl_mode, scale, "monitor connected");
+    state.attach_screen(output.clone(), global);
+    Ok(Head {
+        name,
+        connector: info.handle(),
+        crtc,
+        surface,
+        output,
+        mode,
+        pending: false,
+        dirty: false,
+        failures: 0,
+    })
+}
+
+fn change_mode(
+    state: &mut Nexus,
+    renderer: &mut GlesRenderer,
+    head: &mut Head,
+    mode: smithay::reexports::drm::control::Mode,
+) {
+    let result =
+        head.surface
+            .use_mode::<_, Element>(mode, renderer, &DrmOutputRenderElements::default());
+    match result {
+        Ok(()) => {
+            head.mode = mode;
+            head.pending = false;
+            let wl_mode = Mode::from(mode);
+            head.output.set_preferred(wl_mode);
+            head.output
+                .change_current_state(Some(wl_mode), None, None, None);
+            tracing::info!(name = head.name, ?wl_mode, "mode changed");
+            state.schedule_redraw();
+        }
+        Err(err) => tracing::warn!(name = head.name, "cannot change the mode: {err}"),
+    }
+}
+
+/// Draw every monitor that is free to take a frame.
+pub fn redraw(state: &mut Nexus) {
+    with(state, |state, drm| {
+        let now = state.now();
+        state.frame_done(now);
+        if !drm.active || drm.screens_off {
+            return;
+        }
+        for i in 0..drm.heads.len() {
+            drm.heads[i].dirty = true;
+            if !drm.heads[i].pending {
+                draw(state, drm, i, now);
+            }
+        }
+        if !state.screencopies.is_empty() {
+            screencopy::run(state, &mut drm.renderer);
+        }
+        // Nothing of any client is on screen any more.
+        if let Some(locker) = state.locker.take() {
+            locker.lock();
+        }
+    });
+}
+
+fn draw(state: &mut Nexus, drm: &mut Drm, i: usize, now: Duration) {
+    let head = &mut drm.heads[i];
+    head.dirty = false;
+    let si = state.screen_index(&head.name);
+    let elements = render::frame(state, &mut drm.renderer, now, si);
+    let result = head
+        .surface
+        .render_frame(
+            &mut drm.renderer,
+            &elements,
+            WALLPAPER.to_f32(),
+            FrameFlags::DEFAULT,
+        )
+        .map(|frame| {
+            // Without fences the kernel cannot wait for the GPU for us.
+            if !frame.is_empty
+                && frame.needs_sync()
+                && let PrimaryPlaneElement::Swapchain(ref primary) = frame.primary_element
+                && primary.sync.wait().is_err()
+            {
+                tracing::warn!("waiting for the GPU was interrupted");
+            }
+            frame.is_empty
+        })
+        .map_err(|err| err.to_string());
+    render::snapshot::take(state, &drm.renderer);
+
+    let result = match result {
+        Ok(true) => {
+            // Nothing changed: answer frame callbacks a frame later, so a
+            // client committing without damage cannot spin us.
+            frames_later(state, si, frame_time(&head.output));
+            Ok(())
+        }
+        Ok(false) => {
+            let feedback = super::take_feedback(state, si);
+            head.surface
+                .queue_frame(feedback)
+                .map(|()| {
+                    head.pending = true;
+                    state.frames += 1;
+                    super::send_frames(state, si);
+                })
+                .map_err(|err| err.to_string())
+        }
+        Err(err) => Err(err),
+    };
+    match result {
+        Ok(()) => head.failures = 0,
+        Err(err) => {
+            head.failures += 1;
+            tracing::warn!(name = head.name, "frame failed: {err}");
+            if head.failures <= RETRIES {
+                let reset = head.surface.with_compositor(|c| c.reset_state());
+                if let Err(err) = reset {
+                    tracing::warn!("cannot reset the screen: {err}");
+                }
+                later(state, Duration::from_millis(100), Nexus::schedule_redraw);
+            }
+        }
+    }
+    // Carry animations on. A queued frame does that from its vblank.
+    if !head.pending && render::animating(state) {
+        state.schedule_redraw();
+    }
+}
+
+fn frame_time(output: &Output) -> Duration {
+    let refresh = output.current_mode().map_or(60_000, |m| m.refresh).max(1);
+    Duration::from_secs_f64(1000.0 / f64::from(refresh))
+}
+
+fn later(state: &mut Nexus, wait: Duration, f: impl Fn(&mut Nexus) + 'static) {
+    if let Err(err) = state
+        .handle
+        .insert_source(Timer::from_duration(wait), move |_, _, state| {
+            f(state);
+            TimeoutAction::Drop
+        })
+    {
+        tracing::error!("cannot set a timer: {err}");
+    }
+}
+
+fn frames_later(state: &mut Nexus, si: usize, wait: Duration) {
+    later(state, wait, move |state| super::send_frames(state, si));
+}
+
+fn vblank(state: &mut Nexus, crtc: crtc::Handle, metadata: Option<DrmEventMetadata>) {
+    let again = with(state, |state, drm| {
+        let Some(head) = drm.heads.iter_mut().find(|h| h.crtc == crtc) else {
+            return false;
+        };
+        head.pending = false;
+        match head.surface.frame_submitted() {
+            Ok(Some(mut feedback)) => {
+                let hardware = metadata.as_ref().and_then(|m| match m.time {
+                    DrmEventTime::Monotonic(t) if !t.is_zero() => Some(t),
+                    _ => None,
+                });
+                let sequence = metadata.as_ref().map_or(0, |m| m.sequence);
+                let mut flags = wp_presentation_feedback::Kind::Vsync;
+                let time = match hardware {
+                    Some(t) => {
+                        flags |= wp_presentation_feedback::Kind::HwClock
+                            | wp_presentation_feedback::Kind::HwCompletion;
+                        t.into()
+                    }
+                    None => state.clock.now(),
+                };
+                feedback.presented(
+                    time,
+                    Refresh::Fixed(frame_time(&head.output)),
+                    u64::from(sequence),
+                    flags,
+                );
+            }
+            Ok(None) => {}
+            Err(err) => tracing::warn!("frame was not shown: {err}"),
+        }
+        let dirty = head.dirty;
+        if !drm.shown {
+            drm.shown = true;
+            state.display_ready();
+        }
+        dirty
+    });
+    if again || render::animating(state) {
+        state.schedule_redraw();
+    }
+}
+
+/// Screens off (display power saving) and on again.
+pub fn set_screens(state: &mut Nexus, on: bool) {
+    with(state, |state, drm| {
+        if drm.screens_off != on || !drm.active {
+            return;
+        }
+        drm.screens_off = !on;
+        tracing::info!(on, "screens");
+        for head in &mut drm.heads {
+            head.pending = false;
+            head.failures = 0;
+            let result =
+                head.surface
+                    .with_compositor(|c| if on { c.reset_state() } else { c.clear() });
+            if let Err(err) = result {
+                tracing::warn!(name = head.name, "cannot switch the screen: {err}");
+            }
+            if on {
+                head.surface.reset_buffers();
+            }
+        }
+        if on {
+            state.schedule_redraw();
+        }
+    });
+}
+
+pub fn set_lid(state: &mut Nexus, closed: bool) {
+    with(state, |state, drm| {
+        drm.lid_closed = closed;
+        scan(state, drm);
+    });
+}
+
+pub fn change_vt(state: &mut Nexus, vt: i32) {
+    with(state, |_, drm| {
+        if let Err(err) = drm.session.change_vt(vt) {
+            tracing::warn!(vt, "cannot switch consoles: {err}");
+        }
+    });
+}
+
+pub fn set_leds(state: &mut Nexus, leds: LedState) {
+    with(state, |_, drm| {
+        for device in &mut drm.devices {
+            if device.has_capability(DeviceCapability::Keyboard) {
+                device.led_update(led_bits(leds));
+            }
+        }
+    });
+}
+
+/// Apply new monitor and pointer settings.
+pub fn reload(state: &mut Nexus) {
+    with(state, |state, drm| {
+        for device in &mut drm.devices {
+            configure(device, &state.config);
+        }
+        for head in &drm.heads {
+            let scale = state.config.scale_of(&head.name);
+            head.output
+                .change_current_state(None, None, Some(Scale::Fractional(scale)), None);
+        }
+        scan(state, drm);
+    });
+}

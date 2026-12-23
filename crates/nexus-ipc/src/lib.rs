@@ -126,6 +126,10 @@ pub enum Request {
         name: String,
     },
     ReloadConfig,
+    /// Turn the screens off, or on again. Any input also turns them on.
+    Screens {
+        on: bool,
+    },
     Test {
         input: TestInput,
     },

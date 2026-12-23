@@ -8,11 +8,7 @@ use smithay::{
         renderer::{ImportDma, damage::OutputDamageTracker, gles::GlesRenderer},
         winit::{self, WinitEvent, WinitGraphicsBackend},
     },
-    desktop::{
-        layer_map_for_output,
-        utils::{OutputPresentationFeedback, send_frames_surface_tree},
-    },
-    input::pointer::CursorImageStatus,
+    desktop::layer_map_for_output,
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::{
         calloop::{
@@ -149,7 +145,7 @@ fn redraw(state: &mut Nexus) {
     }
     if changed {
         state.frames += 1;
-        send_frames(state, true);
+        present(state);
     } else {
         // Nothing changed: still answer frame callbacks, but a frame later, so
         // a client committing without damage cannot spin us.
@@ -157,7 +153,9 @@ fn redraw(state: &mut Nexus) {
         if let Err(err) = state
             .handle
             .insert_source(Timer::from_duration(later), |_, _, state| {
-                send_frames(state, false);
+                for si in 0..state.screens.len() {
+                    super::send_frames(state, si);
+                }
                 TimeoutAction::Drop
             })
         {
@@ -210,56 +208,17 @@ fn draw(
     Ok(drawn)
 }
 
-/// Tell visible clients they may draw their next frame.
-fn send_frames(state: &mut Nexus, presented: bool) {
-    let time = state.now();
+/// Frame callbacks and presentation feedback; the window system has no vblank
+/// to wait for.
+fn present(state: &mut Nexus) {
     let clock = state.clock.now();
-    let overview = state.overview_open() || state.switcher.is_some();
-    for (si, screen) in state.screens.iter().enumerate() {
-        let output = screen.output.clone();
-        let each = |_: &_, _: &_| Some(output.clone());
-        let mut feedback = OutputPresentationFeedback::new(&output);
-        for w in state
-            .windows
-            .iter()
-            .filter(|w| w.screen == screen.name() && (state.visible(w) || (w.mapped && overview)))
-        {
-            w.inner.send_frame(&output, time, None, each);
-            w.inner.take_presentation_feedback(
-                &mut feedback,
-                |_, _| Some(output.clone()),
-                |_, _| wp_presentation_feedback::Kind::empty(),
-            );
-        }
-        for layer in layer_map_for_output(&output).layers() {
-            layer.send_frame(&output, time, None, each);
-        }
-        if let Some(lock) = &screen.lock_surface {
-            send_frames_surface_tree(lock.wl_surface(), &output, time, None, each);
-        }
-        if si == 0 {
-            if let CursorImageStatus::Surface(surface) = &state.cursor.status {
-                send_frames_surface_tree(surface, &output, time, None, each);
-            }
-            if let Some(icon) = &state.dnd_icon {
-                send_frames_surface_tree(icon, &output, time, None, each);
-            }
-            for x in &state.x_popups {
-                if let Some(surface) = smithay::wayland::seat::WaylandFocus::wl_surface(x) {
-                    send_frames_surface_tree(&surface, &output, time, None, each);
-                }
-            }
-        }
-        if presented {
-            feedback.presented(
-                clock,
-                Refresh::Fixed(Duration::from_micros(16_667)),
-                state.frames,
-                wp_presentation_feedback::Kind::Vsync,
-            );
-        }
-    }
-    if let Err(err) = state.display.flush_clients() {
-        tracing::warn!("flush failed: {err}");
+    for si in 0..state.screens.len() {
+        super::take_feedback(state, si).presented(
+            clock,
+            Refresh::Fixed(Duration::from_micros(16_667)),
+            state.frames,
+            wp_presentation_feedback::Kind::Vsync,
+        );
+        super::send_frames(state, si);
     }
 }

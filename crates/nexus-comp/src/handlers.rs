@@ -18,6 +18,7 @@ use smithay::{
     desktop::PopupKind,
     input::{
         Seat, SeatHandler, SeatState,
+        keyboard::LedState,
         pointer::{CursorImageStatus, PointerHandle},
     },
     output::Output,
@@ -153,6 +154,10 @@ impl SeatHandler for Nexus {
     fn cursor_image(&mut self, _: &Seat<Self>, image: CursorImageStatus) {
         self.cursor.status = image;
         self.schedule_redraw();
+    }
+
+    fn led_state_changed(&mut self, _: &Seat<Self>, leds: LedState) {
+        crate::backend::drm::set_leds(self, leds);
     }
 
     fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&Focus>) {

@@ -60,6 +60,7 @@ impl Nexus {
                 }
                 let command = std::mem::take(&mut state.startup);
                 state.spawn(&command);
+                state.notify_ready();
             })?;
         Ok(())
     }
@@ -95,11 +96,13 @@ impl XWaylandShellHandler for Nexus {
 
 impl XwmHandler for Nexus {
     fn xwm_state(&mut self, _: XwmId) -> &mut X11Wm {
-        // Only called for events of a running window manager.
-        match self.xwm.as_mut() {
-            Some(wm) => wm,
-            None => unreachable!("X11 event without a window manager"),
-        }
+        // Only called for events of a running window manager. Should that ever
+        // be untrue, say so and leave; the session starts a fresh compositor.
+        let Some(wm) = self.xwm.as_mut() else {
+            tracing::error!("X11 event without a window manager");
+            std::process::exit(70);
+        };
+        wm
     }
 
     fn new_window(&mut self, _: XwmId, _: X11Surface) {}
@@ -246,7 +249,7 @@ impl XwmHandler for Nexus {
         // Only while an X11 window holds the keyboard.
         matches!(
             self.keyboard_focus(),
-            Some(crate::focus::Focus::X11(x)) if x.xwm_id() == Some(xwm)
+            Some(crate::focus::Focus::X11(x, _)) if x.xwm_id() == Some(xwm)
         )
     }
 

@@ -199,6 +199,10 @@ impl Nexus {
                 Reply::Stats { stats }
             }
             Request::Subscribe => Reply::Ok,
+            Request::Screens { on } => {
+                crate::backend::drm::set_screens(self, on);
+                Reply::Ok
+            }
             Request::ReloadConfig => {
                 self.reload_config();
                 Reply::Ok

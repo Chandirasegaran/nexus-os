@@ -103,6 +103,15 @@ open_foot() {
 
 shot() { import -window root "$out/$1.png"; }
 differ() { compare -metric AE "$out/$1.png" "$out/$2.png" null: 2>&1 | awk '{printf "%d", $1}' || true; }
+# differ_in GEOMETRY A B: differing pixels inside one region of two shots.
+differ_in() {
+    convert "$out/$2.png" -crop "$1" +repage "$out/crop-a.png"
+    convert "$out/$3.png" -crop "$1" +repage "$out/crop-b.png"
+    local n
+    n=$(compare -metric AE "$out/crop-a.png" "$out/crop-b.png" null: 2>&1) || true
+    [[ $n =~ ^[0-9]+(\.[0-9]+)?(e\+?[0-9]+)?$ ]] || fail "cannot compare $2 and $3: $n"
+    awk -v n="$n" 'BEGIN { printf "%d", n }'
+}
 pixel() { convert "$out/$1.png" -format "%[hex:p{$2,$3}]" info:; }
 key() { xdotool key --clearmodifiers "$@"; sleep 0.15; }
 move() { xdotool mousemove "$1" "$2"; sleep 0.05; }
