@@ -390,6 +390,8 @@ Short, soft sounds made for NexusOS, with one family feel. We make them ourselve
   - One volume for effects, apart from music and calls, and one switch to mute them all.
   - Choose which speaker or earphone plays them.
   - Different notification sounds for each app.
+- **Chosen by the user:** start-up is "Dawn", a warm chord that opens slowly. Screenshot is "Click and bright note".
+- **More to choose from, all in the image:** start-up has Dawn, Ring, Drop, Veena, Tap, Sunrise, Sparkle and Ring in glass. Screenshot has Click and bright note, Camera, Paper snip and Wood tap. Settings lists them by name with a play button, next to "Your own file" and "None".
 - **Polite:** Do not disturb, full-screen games and screen recording silence them, except alarms and very low battery. Many events at once play one sound, not twenty. Start-up sound is quiet at night and can be off.
 - **For everyone:** the screen can flash instead of a sound, for people who do not hear well.
 - **How:** `nexus-sounds` inside the shell plays them through PipeWire with the `event` role. Schemes follow the freedesktop sound theme format, so other apps use the same sounds. Sounds are loaded on first use, and the player closes its stream when quiet, so idle cost is zero.
