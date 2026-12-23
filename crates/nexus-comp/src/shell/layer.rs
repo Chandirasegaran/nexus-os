@@ -1,15 +1,17 @@
 //! Panels, wallpapers and other layer-shell surfaces.
 
-use crate::state::Nexus;
+use crate::{focus::Focus, state::Nexus};
 use smithay::{
     delegate_layer_shell,
     desktop::{LayerSurface as DesktopLayer, PopupKind, WindowSurfaceType, layer_map_for_output},
+    output::Output,
     reexports::wayland_server::protocol::{wl_output::WlOutput, wl_surface::WlSurface},
     wayland::{
         compositor::with_states,
         shell::{
             wlr_layer::{
-                Layer, LayerSurface, LayerSurfaceData, WlrLayerShellHandler, WlrLayerShellState,
+                KeyboardInteractivity, Layer, LayerSurface, LayerSurfaceData, WlrLayerShellHandler,
+                WlrLayerShellState,
             },
             xdg::PopupSurface,
         },
@@ -24,13 +26,21 @@ impl WlrLayerShellHandler for Nexus {
     fn new_layer_surface(
         &mut self,
         surface: LayerSurface,
-        _: Option<WlOutput>,
+        wanted: Option<WlOutput>,
         _: Layer,
         namespace: String,
     ) {
-        let Some(output) = &self.output else { return };
+        let output = wanted.as_ref().and_then(Output::from_resource).or_else(|| {
+            self.screens
+                .get(self.current_screen())
+                .map(|s| s.output.clone())
+        });
+        let Some(output) = output else {
+            surface.send_close();
+            return;
+        };
         let layer = DesktopLayer::new(surface, namespace);
-        if let Err(err) = layer_map_for_output(output).map_layer(&layer) {
+        if let Err(err) = layer_map_for_output(&output).map_layer(&layer) {
             tracing::warn!("cannot map panel: {err}");
         }
     }
@@ -40,8 +50,8 @@ impl WlrLayerShellHandler for Nexus {
     }
 
     fn layer_destroyed(&mut self, surface: LayerSurface) {
-        if let Some(output) = self.output.clone() {
-            let mut map = layer_map_for_output(&output);
+        for screen in &self.screens {
+            let mut map = layer_map_for_output(&screen.output);
             let found = map
                 .layers()
                 .find(|l| l.layer_surface() == &surface)
@@ -57,15 +67,15 @@ impl WlrLayerShellHandler for Nexus {
 
 impl Nexus {
     pub fn layer_commit(&mut self, surface: &WlSurface) {
-        let Some(output) = &self.output else { return };
-        let mut map = layer_map_for_output(output);
-        let Some(layer) = map
-            .layer_for_surface(surface, WindowSurfaceType::TOPLEVEL)
-            .cloned()
-        else {
-            return;
-        };
-        map.arrange();
+        let found = self.screens.iter().find_map(|screen| {
+            let mut map = layer_map_for_output(&screen.output);
+            let layer = map
+                .layer_for_surface(surface, WindowSurfaceType::TOPLEVEL)
+                .cloned()?;
+            map.arrange();
+            Some(layer)
+        });
+        let Some(layer) = found else { return };
         let sent = with_states(surface, |states| {
             states
                 .data_map
@@ -76,7 +86,16 @@ impl Nexus {
         if !sent {
             layer.layer_surface().send_configure();
         }
-        drop(map);
+        // A launcher or search box that insists on the keyboard gets it.
+        let state = layer.cached_state();
+        if state.keyboard_interactivity == KeyboardInteractivity::Exclusive
+            && matches!(state.layer, Layer::Top | Layer::Overlay)
+        {
+            let target = Focus::Wayland(surface.clone());
+            if self.keyboard_focus().as_ref() != Some(&target) {
+                self.set_keyboard_focus(Some(target));
+            }
+        }
         self.sync_work_area();
     }
 }

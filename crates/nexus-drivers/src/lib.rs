@@ -82,6 +82,40 @@ pub fn resolve_packages(modaliases: &[&str], cpu_vendor: &str) -> Vec<&'static s
     pkgs.into_iter().collect()
 }
 
+/// Modalias strings of every PCI and USB device in this machine.
+pub fn system_modaliases() -> Vec<String> {
+    let mut all = Vec::new();
+    for bus in ["pci", "usb"] {
+        let Ok(dir) = std::fs::read_dir(format!("/sys/bus/{bus}/devices")) else { continue };
+        for entry in dir.flatten() {
+            if let Ok(text) = std::fs::read_to_string(entry.path().join("modalias")) {
+                all.push(text.trim().to_string());
+            }
+        }
+    }
+    all
+}
+
+/// An NVIDIA display controller (class 03), not just any NVIDIA device.
+pub fn has_nvidia_gpu(modaliases: &[String]) -> bool {
+    modaliases.iter().any(|m| {
+        matches!(parse_modalias(m), Some(Modalias::Pci { vendor, .. }) if vendor == "10de")
+            && m.to_ascii_lowercase().contains("bc03")
+    })
+}
+
+/// Packages the installed system should have for this machine. NVIDIA's own
+/// driver is included only when the user chose it and there is such a card.
+pub fn extra_packages(modaliases: &[String], cpu_vendor: &str, nvidia: bool) -> Vec<&'static str> {
+    let refs: Vec<&str> = modaliases.iter().map(String::as_str).collect();
+    let mut packages = resolve_packages(&refs, cpu_vendor);
+    packages.retain(|p| *p != "nvidia-driver");
+    if nvidia && has_nvidia_gpu(modaliases) {
+        packages.extend(["linux-headers-amd64", "nvidia-driver"]);
+    }
+    packages
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,5 +166,15 @@ mod tests {
         for expected in ["intel-microcode", "firmware-intel-graphics", "firmware-iwlwifi", "nvidia-driver", "firmware-mediatek", "firmware-realtek"] {
             assert!(pkgs.contains(&expected), "missing {expected}");
         }
+    }
+
+    #[test]
+    fn nvidia_only_when_chosen_and_present() {
+        let gpu = vec!["pci:v000010DEd00002684sv00001043sd000088E2bc03sc00i00".to_string()];
+        let audio = vec!["pci:v000010DEd000022BAsv00001043sd000088E2bc04sc03i00".to_string()];
+        assert!(has_nvidia_gpu(&gpu) && !has_nvidia_gpu(&audio));
+        assert!(!extra_packages(&gpu, "AuthenticAMD", false).contains(&"nvidia-driver"));
+        assert!(extra_packages(&gpu, "AuthenticAMD", true).contains(&"nvidia-driver"));
+        assert!(!extra_packages(&audio, "AuthenticAMD", true).contains(&"nvidia-driver"));
     }
 }

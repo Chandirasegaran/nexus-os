@@ -1,0 +1,376 @@
+//! The server side of `nexus-ipc`.
+
+use crate::{state::Nexus, window::Place};
+use nexus_ipc::{Event, MAX_LINE, OutputInfo, Rect, Reply, Request, Stats, TestInput, WindowInfo};
+use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic};
+use std::{
+    collections::HashMap,
+    ffi::OsStr,
+    io::{self, Read, Write},
+    os::unix::{
+        fs::PermissionsExt,
+        net::{UnixListener, UnixStream},
+    },
+    path::{Path, PathBuf},
+};
+
+const MAX_CLIENTS: usize = 32;
+
+struct Peer {
+    stream: UnixStream,
+    subscribed: bool,
+}
+
+pub struct Ipc {
+    path: PathBuf,
+    peers: HashMap<u64, Peer>,
+    next: u64,
+    published: (Vec<WindowInfo>, Vec<OutputInfo>),
+}
+
+impl Ipc {
+    pub fn new(
+        handle: &LoopHandle<'static, Nexus>,
+        display: &OsStr,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let path = nexus_ipc::socket_path(&display.to_string_lossy())
+            .ok_or("XDG_RUNTIME_DIR is not set")?;
+        // The Wayland socket name is ours, so any file here is a leftover.
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path)?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        listener.set_nonblocking(true)?;
+        handle.insert_source(
+            Generic::new(listener, Interest::READ, Mode::Level),
+            |_, listener, state: &mut Nexus| {
+                while let Ok((stream, _)) = listener.accept() {
+                    state.ipc_accept(stream);
+                }
+                Ok(PostAction::Continue)
+            },
+        )?;
+        Ok(Self {
+            path,
+            peers: HashMap::new(),
+            next: 0,
+            published: Default::default(),
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn send(&mut self, id: u64, line: &[u8]) {
+        let Some(peer) = self.peers.get_mut(&id) else {
+            return;
+        };
+        // A reader too slow to keep its socket buffer open is dropped rather
+        // than ever making the compositor wait.
+        if peer.stream.write_all(line).is_err() {
+            let _ = peer.stream.shutdown(std::net::Shutdown::Both);
+            self.peers.remove(&id);
+        }
+    }
+
+    fn broadcast(&mut self, event: &Event) {
+        let Ok(mut line) = serde_json::to_vec(event) else {
+            return;
+        };
+        line.push(b'\n');
+        let ids: Vec<u64> = self
+            .peers
+            .iter()
+            .filter(|(_, p)| p.subscribed)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            self.send(id, &line);
+        }
+    }
+
+    /// Forward a shortcut to the shell.
+    pub fn action(&mut self, name: &str) {
+        self.broadcast(&Event::Action { name: name.into() });
+    }
+}
+
+impl Drop for Ipc {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+fn same_user(stream: &UnixStream) -> bool {
+    rustix::net::sockopt::socket_peercred(stream).is_ok_and(|c| c.uid == rustix::process::getuid())
+}
+
+impl Nexus {
+    fn ipc_accept(&mut self, stream: UnixStream) {
+        if !same_user(&stream) || self.ipc.peers.len() >= MAX_CLIENTS {
+            return;
+        }
+        let (Ok(()), Ok(reader)) = (stream.set_nonblocking(true), stream.try_clone()) else {
+            return;
+        };
+        self.ipc.next += 1;
+        let id = self.ipc.next;
+        self.ipc.peers.insert(
+            id,
+            Peer {
+                stream,
+                subscribed: false,
+            },
+        );
+        let mut buffer = Vec::new();
+        let inserted = self.handle.insert_source(
+            Generic::new(reader, Interest::READ, Mode::Level),
+            move |_, stream, state: &mut Nexus| {
+                let mut chunk = [0u8; 4096];
+                let mut reader: &UnixStream = stream;
+                match reader.read(&mut chunk) {
+                    Ok(0) => {}
+                    Ok(n) => {
+                        buffer.extend_from_slice(&chunk[..n]);
+                        while let Some(end) = buffer.iter().position(|b| *b == b'\n') {
+                            let line: Vec<u8> = buffer.drain(..=end).collect();
+                            state.ipc_line(id, &line);
+                        }
+                        if buffer.len() <= MAX_LINE && state.ipc.peers.contains_key(&id) {
+                            return Ok(PostAction::Continue);
+                        }
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                        return Ok(PostAction::Continue);
+                    }
+                    Err(_) => {}
+                }
+                state.ipc.peers.remove(&id);
+                Ok(PostAction::Remove)
+            },
+        );
+        if inserted.is_err() {
+            self.ipc.peers.remove(&id);
+        }
+    }
+
+    fn ipc_line(&mut self, id: u64, line: &[u8]) {
+        let reply = match serde_json::from_slice::<Request>(line) {
+            Ok(Request::Subscribe) => {
+                if let Some(peer) = self.ipc.peers.get_mut(&id) {
+                    peer.subscribed = true;
+                }
+                Reply::Ok
+            }
+            Ok(request) => self.ipc_request(request),
+            Err(err) => Reply::Error {
+                message: err.to_string(),
+            },
+        };
+        if let Ok(mut out) = serde_json::to_vec(&reply) {
+            out.push(b'\n');
+            self.ipc.send(id, &out);
+        }
+    }
+
+    fn ipc_request(&mut self, request: Request) -> Reply {
+        let unknown = |id: u64| Reply::Error {
+            message: format!("no window {id}"),
+        };
+        match request {
+            Request::Windows => Reply::Windows {
+                windows: self.window_list(),
+            },
+            Request::Outputs => Reply::Outputs {
+                outputs: self.output_list(),
+            },
+            Request::Stats => {
+                let stats = Stats {
+                    frames: self.frames,
+                    windows: self.windows.len(),
+                    closing: self.closing.len(),
+                    overview: self.overview_open(),
+                    switcher: self.switcher.is_some(),
+                    locked: self.locked,
+                    show_desktop: !self.desktop_hidden.is_empty(),
+                    layout: self.layout_name(),
+                    xwayland_display: self.x_display,
+                };
+                Reply::Stats { stats }
+            }
+            Request::Subscribe => Reply::Ok,
+            Request::ReloadConfig => {
+                self.reload_config();
+                Reply::Ok
+            }
+            Request::Action { name } => match crate::shortcuts::Action::parse(&name) {
+                Some(action) if !self.locked => {
+                    self.run_action(&action);
+                    Reply::Ok
+                }
+                _ => Reply::Error {
+                    message: "bad action, or the screen is locked".into(),
+                },
+            },
+            Request::SwitchWorkspace { index } => {
+                let si = self.current_screen();
+                self.switch_workspace(si, index);
+                Reply::Ok
+            }
+            Request::SetIconRect { app_id, rect } => {
+                if self.icon_rects.len() < 256 || self.icon_rects.contains_key(&app_id) {
+                    self.icon_rects.insert(
+                        app_id,
+                        smithay::utils::Rectangle::new(
+                            (rect.x, rect.y).into(),
+                            (rect.w.clamp(1, 4096), rect.h.clamp(1, 4096)).into(),
+                        ),
+                    );
+                }
+                Reply::Ok
+            }
+            Request::Test { input } => {
+                if !self.config.test_input {
+                    return Reply::Error {
+                        message: "test input is off".into(),
+                    };
+                }
+                let time = self.now().as_millis() as u32;
+                match input {
+                    TestInput::SwipeBegin { fingers } => self.swipe_begin(fingers, time),
+                    TestInput::SwipeUpdate { dx, dy } => self.swipe_update(dx, dy, time),
+                    TestInput::SwipeEnd { cancelled } => self.swipe_end(cancelled, time),
+                }
+                Reply::Ok
+            }
+            Request::Focus { id } if self.window(id).is_some() && !self.locked => {
+                self.activate(id);
+                Reply::Ok
+            }
+            Request::Close { id } if self.window(id).is_some() => {
+                self.close_window(id);
+                Reply::Ok
+            }
+            Request::Minimize { id } if self.window(id).is_some() => {
+                self.set_minimized(id, true);
+                Reply::Ok
+            }
+            Request::Restore { id } if self.window(id).is_some() => {
+                self.set_minimized(id, false);
+                self.focus(Some(id));
+                Reply::Ok
+            }
+            Request::Maximize { id, on } if self.window(id).is_some() => {
+                self.set_maximized(id, on);
+                Reply::Ok
+            }
+            Request::Move { id, rect } if self.window(id).is_some() => {
+                let floor = self.minimum_size();
+                if let Some(w) = self.window_mut(id) {
+                    let top = w.top();
+                    let (min, max) = w.limits();
+                    let size = (
+                        crate::layout::clamp_len(rect.w, min.w.max(floor.w), max.w),
+                        crate::layout::clamp_len(rect.h.saturating_sub(top), min.h.max(1), max.h),
+                    );
+                    w.floating = smithay::utils::Rectangle::new(
+                        (
+                            rect.x.clamp(-16_000, 16_000),
+                            rect.y.clamp(-16_000, 16_000) + top,
+                        )
+                            .into(),
+                        size.into(),
+                    );
+                    w.place = Place::Floating;
+                }
+                self.arrange(id, true);
+                Reply::Ok
+            }
+            Request::MoveToWorkspace { id, index } if self.window(id).is_some() => {
+                self.move_to_workspace(id, index);
+                Reply::Ok
+            }
+            Request::Focus { id }
+            | Request::Close { id }
+            | Request::Minimize { id }
+            | Request::Restore { id }
+            | Request::Maximize { id, .. }
+            | Request::Move { id, .. }
+            | Request::MoveToWorkspace { id, .. } => unknown(id),
+        }
+    }
+
+    fn window_list(&self) -> Vec<WindowInfo> {
+        self.windows
+            .iter()
+            .filter(|w| w.mapped)
+            .map(|w| {
+                let r = w.outer();
+                let screen = &self.screens[self.screen_index(&w.screen)];
+                WindowInfo {
+                    id: w.id,
+                    title: w.title.clone(),
+                    app_id: w.app_id.clone(),
+                    output: w.screen.clone(),
+                    workspace: screen.workspaces.index_of(w.workspace).unwrap_or(0),
+                    rect: Rect {
+                        x: r.loc.x,
+                        y: r.loc.y,
+                        w: r.size.w,
+                        h: r.size.h,
+                    },
+                    state: match w.place {
+                        _ if w.fullscreen => "fullscreen".into(),
+                        Place::Floating => "floating".into(),
+                        Place::Maximized => "maximized".into(),
+                        Place::Snapped(z) => format!("snapped-{}", z.name()),
+                    },
+                    focused: self.focused == Some(w.id),
+                    minimized: w.minimized,
+                    above: w.above,
+                    x11: w.is_x11(),
+                    decorated: w.decorated(),
+                }
+            })
+            .collect()
+    }
+
+    fn output_list(&self) -> Vec<OutputInfo> {
+        let rect = |r: crate::layout::Rect| Rect {
+            x: r.loc.x,
+            y: r.loc.y,
+            w: r.size.w,
+            h: r.size.h,
+        };
+        self.screens
+            .iter()
+            .map(|s| OutputInfo {
+                name: s.name(),
+                rect: rect(s.rect()),
+                work_area: rect(s.work_area()),
+                scale: s.output.current_scale().fractional_scale(),
+                workspaces: s.workspaces.len(),
+                active_workspace: s.workspaces.active(),
+            })
+            .collect()
+    }
+
+    /// Tell subscribers when windows or outputs have changed.
+    pub fn publish(&mut self) {
+        if !self.ipc.peers.values().any(|p| p.subscribed) {
+            return;
+        }
+        let now = (self.window_list(), self.output_list());
+        if now.0 != self.ipc.published.0 {
+            self.ipc.broadcast(&Event::Windows {
+                windows: now.0.clone(),
+            });
+        }
+        if now.1 != self.ipc.published.1 {
+            self.ipc.broadcast(&Event::Outputs {
+                outputs: now.1.clone(),
+            });
+        }
+        self.ipc.published = now;
+    }
+}

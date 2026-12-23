@@ -11,6 +11,7 @@ members = [
     "crates/nexus-drivers",
     "crates/nexus-motion",
     "crates/nexus-comp",
+    "crates/nexus-ipc",
     "crates/nexus-shell",
     "apps/nexus-files",
     "apps/nexus-terminal",

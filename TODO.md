@@ -3,7 +3,7 @@
 A phase is ticked only after its check in [docs/PLAN.md](docs/PLAN.md) passes on a running system.
 
 - [x] Phase 0: prove the risky parts. iced stays: the task bar uses 8 MB with software drawing. The compositor uses 94 MB with software OpenGL; real graphics chips are not measured yet
-- [ ] Phase 1: a real window manager
+- [ ] Phase 1: a real window manager. Windows, snap, workspaces, overview, gestures, shortcuts, X11 apps and screen lock work in a test window. Running on a real screen is next
 - [ ] Phase 2: the shell
 - [ ] Phase 3: boot, login and lock
 - [ ] Phase 4: apps

@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# Workspaces, overview, Alt+Tab, show desktop, gestures and hot corners.
+source "$(dirname "$0")/lib.sh"
+
+active() { msg outputs | python3 -c 'import json,sys; o=json.load(sys.stdin)["outputs"][0]; print(o["active_workspace"], o["workspaces"])'; }
+swipe() { # fingers dx dy
+    msg "{\"cmd\":\"test\",\"input\":{\"type\":\"swipe-begin\",\"fingers\":$1}}" >/dev/null
+    for _ in 1 2 3 4; do
+        msg "{\"cmd\":\"test\",\"input\":{\"type\":\"swipe-update\",\"dx\":$2,\"dy\":$3}}" >/dev/null
+        sleep 0.06
+    done
+}
+release() { msg '{"cmd":"test","input":{"type":"swipe-end","cancelled":false}}' >/dev/null; sleep 0.5; }
+
+start_comp
+open_foot 1
+open_foot 2
+read -r x y w h <<<"$(rect 2)"
+drag $((x + 100)) $((y + 20)) 300 120
+
+key super+ctrl+d
+expect "new workspace" "1 2" active
+sleep 0.5
+shot ws2
+open_foot 3
+expect "opened on workspace 2" 1 field 3 workspace
+key super+ctrl+Left
+expect "Win+Ctrl+Left" "0 2" active
+key super+ctrl+Right
+expect "Win+Ctrl+Right" "1 2" active
+key super+ctrl+F4
+expect "close workspace" "0 1" active
+expect "its window moved" 0 field 3 workspace
+pass "new, switch and close workspace"
+
+msg '{"cmd":"move-to-workspace","id":3,"index":1}' >/dev/null
+expect "moved to a new workspace" 1 field 3 workspace
+expect "count" "0 2" active
+
+# Fingers: the slide follows, then settles.
+sleep 0.5
+move 640 400
+shot before-swipe
+swipe 3 -50 0
+sleep 0.3
+shot mid-swipe
+(($(differ before-swipe mid-swipe) > 10000)) || fail "workspaces did not follow the fingers"
+release
+expect "three-finger swipe" "1 2" active
+swipe 4 80 0
+release
+expect "four-finger swipe back" "0 2" active
+pass "three and four finger swipes follow and switch workspaces"
+
+swipe 3 0 -30
+sleep 0.3
+shot overview-mid
+release
+expect "swipe up" true stat_of overview
+shot overview
+(($(differ overview-mid overview) > 1000)) || fail "overview did not follow the fingers"
+swipe 3 0 50
+release
+expect "swipe down closes" false stat_of overview
+swipe 3 0 40
+release
+expect "swipe down shows desktop" true stat_of show_desktop
+sleep 0.6
+shot desktop
+key super+d
+expect "Win+D restores" false stat_of show_desktop
+pass "overview and show desktop by gesture"
+
+key super+Tab
+expect "Win+Tab" true stat_of overview
+sleep 0.6
+shot overview-keys
+key Escape
+expect "Esc closes overview" false stat_of overview
+sleep 0.5
+# Drag window 1's thumbnail to workspace 2 in the strip, then click the other.
+key super+Tab
+sleep 0.6
+# Two windows side by side: opening order, left to right.
+read -r sx sy < <(python3 -c 'print(640, 16 + 52)')
+drag 330 500 $sx $sy
+expect "drag to workspace" 1 field 1 workspace
+shot after-drag
+click 640 500
+expect "click closes overview" false stat_of overview
+expect "click focuses" true field 2 focused
+pass "overview: Win+Tab, Esc, drag to a workspace, click to choose"
+
+move 640 400
+move 0 0
+expect "hot corner" true stat_of overview
+sleep 0.4
+move 640 400
+key Escape
+expect "closed" false stat_of overview
+pass "top left hot corner opens the overview"
+
+msg '{"cmd":"move-to-workspace","id":1,"index":0}' >/dev/null
+msg focus 2 >/dev/null
+msg focus 1 >/dev/null
+sleep 0.4
+xdotool keydown alt
+xdotool key Tab
+sleep 0.6
+expect "switcher open" true stat_of switcher
+shot switcher
+xdotool keyup alt
+expect "switcher closed" false stat_of switcher
+expect "Alt+Tab goes to the previous window" true field 2 focused
+key alt+Tab
+expect "and back again" true field 1 focused
+pass "Alt+Tab switches in most-recent order"
+
+key super+m
+expect "Win+M" true field 1 minimized
+expect "all" true field 2 minimized
+key super+shift+m
+expect "Win+Shift+M" false field 1 minimized
+expect "all back" false field 2 minimized
+key super+d
+expect "Win+D" true stat_of show_desktop
+key super+d
+pass "minimize all, restore all, show desktop"
+stop_comp

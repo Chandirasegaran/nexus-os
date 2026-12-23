@@ -53,6 +53,8 @@ impl Bar {
     }
 }
 
+const FONT: &[u8] = include_bytes!("../../../assets/fonts/hanken-grotesk/HankenGrotesk.ttf");
+
 pub fn run() -> Result<(), iced_layershell::Error> {
     application(Bar::new, || String::from("nexus-shell"), update, view)
         .style(|_, _| iced::theme::Style {
@@ -62,6 +64,8 @@ pub fn run() -> Result<(), iced_layershell::Error> {
         .subscription(|_| Subscription::run(clock::minutes).map(|()| Message::Minute))
         .settings(Settings {
             default_text_size: 14.into(),
+            fonts: vec![FONT.into()],
+            default_font: Font::with_name("Hanken Grotesk"),
             antialiasing: true,
             layer_settings: LayerShellSettings {
                 anchor: Anchor::Bottom | Anchor::Left | Anchor::Right,
@@ -137,7 +141,7 @@ fn square<'a>(id: IconId) -> button::Button<'a, Message> {
 fn bold() -> Font {
     Font {
         weight: font::Weight::Semibold,
-        ..Font::DEFAULT
+        ..Font::with_name("Hanken Grotesk")
     }
 }
 

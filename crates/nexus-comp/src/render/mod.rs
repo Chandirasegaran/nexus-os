@@ -1,0 +1,1167 @@
+//! Turns window state into render elements, front to back.
+
+pub mod decor;
+pub mod overview;
+pub mod shaders;
+pub mod snapshot;
+
+use crate::{
+    layout::Rect,
+    state::Nexus,
+    window::{Place, RADIUS, Window, outer},
+};
+use decor::{Deco, Look, Painter};
+use shaders::{Rounded, Shaders};
+use shell_core::theme::{Color, Theme};
+use smithay::{
+    backend::renderer::{
+        Color32F, Renderer, Texture,
+        element::{
+            Element as _, Id, Kind,
+            memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
+            solid::SolidColorRenderElement,
+            surface::{
+                WaylandSurfaceRenderElement, WaylandSurfaceTexture,
+                render_elements_from_surface_tree,
+            },
+            texture::TextureRenderElement,
+            utils::{Relocate, RelocateRenderElement, RescaleRenderElement},
+        },
+        gles::{GlesRenderer, GlesTexture, Uniform, element::PixelShaderElement},
+    },
+    desktop::{PopupManager, layer_map_for_output},
+    input::pointer::CursorImageStatus,
+    reexports::wayland_server::protocol::wl_surface::WlSurface,
+    render_elements,
+    utils::{Logical, Physical, Point, Rectangle, Scale},
+    wayland::{compositor::with_states, shell::wlr_layer::Layer},
+};
+use std::{collections::HashMap, time::Duration};
+use tiny_skia::{Pixmap, Transform as SkTransform};
+
+render_elements! {
+    pub Part<=GlesRenderer>;
+    Surface=WaylandSurfaceRenderElement<GlesRenderer>,
+    Rounded=Rounded<WaylandSurfaceRenderElement<GlesRenderer>>,
+    Memory=MemoryRenderBufferRenderElement<GlesRenderer>,
+    Shader=PixelShaderElement,
+    Solid=SolidColorRenderElement,
+    Ghost=Rounded<TextureRenderElement<GlesTexture>>,
+}
+
+render_elements! {
+    pub Element<=GlesRenderer>;
+    Flat=Part,
+    Moved=RelocateRenderElement<RescaleRenderElement<Part>>,
+}
+
+/// GPU resources and caches that outlive a frame.
+#[derive(Default)]
+pub struct Graphics {
+    shaders: Option<Option<Shaders>>,
+    painter: Option<Painter>,
+    switcher: Option<(String, MemoryRenderBuffer)>,
+    strips: HashMap<String, (String, MemoryRenderBuffer)>,
+    /// Stable ids, so unchanged flat colours are not seen as damage.
+    solids: HashMap<String, (Id, [i32; 4])>,
+    commit: usize,
+}
+
+impl Graphics {
+    fn shaders(&mut self, renderer: &mut GlesRenderer) -> Option<Shaders> {
+        self.shaders
+            .get_or_insert_with(|| {
+                Shaders::compile(renderer)
+                    .inspect_err(|err| tracing::error!("shaders unavailable: {err}"))
+                    .ok()
+            })
+            .clone()
+    }
+
+    fn painter(&mut self) -> &mut Painter {
+        self.painter.get_or_insert_with(Painter::new)
+    }
+
+    fn solid(&mut self, key: String, rect: Rectangle<i32, Physical>, color: [f32; 4]) -> Part {
+        let bits = color.map(|c| c.to_bits() as i32);
+        let entry = self.solids.entry(key).or_insert_with(|| (Id::new(), bits));
+        if entry.1 != bits {
+            *entry = (Id::new(), bits);
+        }
+        let [r, g, b, a] = color;
+        Part::Solid(SolidColorRenderElement::new(
+            entry.0.clone(),
+            rect,
+            self.commit,
+            Color32F::from([r * a, g * a, b * a, a]),
+            Kind::Unspecified,
+        ))
+    }
+}
+
+/// Everything a drawing pass needs to know.
+struct Pass {
+    now: Duration,
+    /// Output scale.
+    s: f64,
+    /// Global position of the framebuffer's top left.
+    origin: Point<i32, Logical>,
+    shaders: Option<Shaders>,
+}
+
+impl Pass {
+    fn phys(&self, p: Point<i32, Logical>) -> Point<i32, Physical> {
+        (p - self.origin)
+            .to_f64()
+            .to_physical(self.s)
+            .to_i32_round()
+    }
+}
+
+/// How one window is placed this frame: its own geometry `from` shown at `to`.
+#[derive(Clone, Copy)]
+struct Placement {
+    from: Rect,
+    to: Rectangle<f64, Logical>,
+    alpha: f32,
+}
+
+impl Pass {
+    fn wrap(&self, part: Part, p: &Placement) -> Element {
+        let from = p.from.to_f64();
+        let scale = Scale::from((
+            p.to.size.w / from.size.w.max(1.0),
+            p.to.size.h / from.size.h.max(1.0),
+        ));
+        let shift: Point<i32, Physical> = (p.to.loc - from.loc).to_physical(self.s).to_i32_round();
+        Element::Moved(RelocateRenderElement::from_element(
+            RescaleRenderElement::from_element(part, self.phys(p.from.loc), scale),
+            shift,
+            Relocate::Relative,
+        ))
+    }
+}
+
+fn lerp_rect(
+    a: Rectangle<f64, Logical>,
+    b: Rectangle<f64, Logical>,
+    t: f64,
+) -> Rectangle<f64, Logical> {
+    let l = |x: f64, y: f64| x + (y - x) * t;
+    Rectangle::new(
+        (l(a.loc.x, b.loc.x), l(a.loc.y, b.loc.y)).into(),
+        (
+            l(a.size.w, b.size.w).max(1.0),
+            l(a.size.h, b.size.h).max(1.0),
+        )
+            .into(),
+    )
+}
+
+fn scaled_about_centre(r: Rectangle<f64, Logical>, k: f64) -> Rectangle<f64, Logical> {
+    let (w, h) = (r.size.w * k, r.size.h * k);
+    Rectangle::new(
+        (
+            r.loc.x + (r.size.w - w) / 2.0,
+            r.loc.y + (r.size.h - h) / 2.0,
+        )
+            .into(),
+        (w, h).into(),
+    )
+}
+
+fn surface_tree(
+    renderer: &mut GlesRenderer,
+    surface: &WlSurface,
+    at: Point<i32, Physical>,
+    s: f64,
+    alpha: f32,
+) -> Vec<WaylandSurfaceRenderElement<GlesRenderer>> {
+    render_elements_from_surface_tree(renderer, surface, at, s, alpha, Kind::Unspecified)
+}
+
+/// Uniforms that round a texture's corners to a window of size `win`.
+fn clip_uniforms(
+    rel: Point<f64, Logical>,
+    size: (f64, f64),
+    src: (f64, f64, f64, f64),
+    tex: (f64, f64),
+    win: (f64, f64),
+    radius: f64,
+) -> Vec<Uniform<'static>> {
+    let (sx, sy, sw, sh) = src;
+    let zw = (tex.0 / sw.max(1.0) * size.0, tex.1 / sh.max(1.0) * size.1);
+    let xy = (
+        rel.x - sx / sw.max(1.0) * size.0,
+        rel.y - sy / sh.max(1.0) * size.1,
+    );
+    vec![
+        Uniform::new("win", (win.0 as f32, win.1 as f32)),
+        Uniform::new("map", (xy.0 as f32, xy.1 as f32, zw.0 as f32, zw.1 as f32)),
+        Uniform::new("radius", radius as f32),
+    ]
+}
+
+/// A persistent pixel shader element, rebuilt only when its numbers change.
+fn pixel(
+    slot: &mut Option<(PixelShaderElement, [i32; 3])>,
+    program: &smithay::backend::renderer::gles::GlesPixelProgram,
+    area: Rectangle<i32, Logical>,
+    key: [i32; 3],
+    alpha: f32,
+    uniforms: Vec<Uniform<'static>>,
+) -> PixelShaderElement {
+    match slot {
+        Some((element, old)) if *old == key => {
+            element.resize(area, None);
+            element.clone()
+        }
+        _ => {
+            let element = PixelShaderElement::new(
+                program.clone(),
+                area,
+                None,
+                alpha,
+                uniforms,
+                Kind::Unspecified,
+            );
+            *slot = Some((element.clone(), key));
+            element
+        }
+    }
+}
+
+const SHADOW_SPREAD: i32 = 64;
+
+fn shadow(
+    deco: &mut Deco,
+    pass: &Pass,
+    rect: Rect,
+    radius: f64,
+    alpha: f32,
+) -> Option<PixelShaderElement> {
+    let program = &pass.shaders.as_ref()?.shadow;
+    let area = Rectangle::new(
+        rect.loc - pass.origin - Point::from((SHADOW_SPREAD, SHADOW_SPREAD)),
+        (
+            rect.size.w + 2 * SHADOW_SPREAD,
+            rect.size.h + 2 * SHADOW_SPREAD,
+        )
+            .into(),
+    );
+    Some(pixel(
+        &mut deco.shadow,
+        program,
+        area,
+        [
+            area.size.w * 8191 + area.size.h,
+            radius as i32,
+            alpha.to_bits() as i32,
+        ],
+        alpha,
+        vec![
+            Uniform::new("area", (area.size.w as f32, area.size.h as f32)),
+            Uniform::new(
+                "box_",
+                (
+                    SHADOW_SPREAD as f32,
+                    SHADOW_SPREAD as f32,
+                    rect.size.w as f32,
+                    rect.size.h as f32,
+                ),
+            ),
+            Uniform::new("radius", radius as f32),
+        ],
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn outline(
+    slot: &mut Option<(PixelShaderElement, [i32; 3])>,
+    pass: &Pass,
+    rect: Rect,
+    color: Color,
+    opacity: f32,
+    radius: f64,
+    width: f64,
+    alpha: f32,
+) -> Option<PixelShaderElement> {
+    let program = &pass.shaders.as_ref()?.ring;
+    let area = Rectangle::new(rect.loc - pass.origin, rect.size);
+    let [r, g, b, _] = color.to_f32();
+    Some(pixel(
+        slot,
+        program,
+        area,
+        [
+            area.size.w * 8191 + area.size.h,
+            radius as i32,
+            alpha.to_bits() as i32,
+        ],
+        alpha,
+        vec![
+            Uniform::new("area", (area.size.w as f32, area.size.h as f32)),
+            Uniform::new("color", (r, g, b, opacity)),
+            Uniform::new("radius", radius as f32),
+            Uniform::new("width", width as f32),
+        ],
+    ))
+}
+
+/// Popups, contents, title bar, ring and shadow of one window.
+#[allow(clippy::too_many_arguments)]
+fn window_parts(
+    renderer: &mut GlesRenderer,
+    pass: &Pass,
+    gfx_painter: &mut Painter,
+    w: &mut Window,
+    place: Placement,
+    active: bool,
+    out: &mut Vec<Element>,
+) {
+    let Some(surface) = w.surface() else {
+        return;
+    };
+    let square = w.place == Place::Maximized || w.fullscreen;
+    let radius = if square { 0.0 } else { RADIUS };
+    let outer = place.from;
+    let origin = pass.phys(w.surface_origin());
+    let s = pass.s;
+
+    for (popup, at) in PopupManager::popups_for_surface(&surface) {
+        let at = w.loc + at - popup.geometry().loc;
+        for e in surface_tree(renderer, popup.wl_surface(), pass.phys(at), s, place.alpha) {
+            out.push(pass.wrap(Part::Surface(e), &place));
+        }
+    }
+
+    if !w.fullscreen
+        && !square
+        && let Some(ring) = active
+            .then(|| {
+                outline(
+                    &mut w.deco.ring,
+                    pass,
+                    outer,
+                    Theme::LIGHT.accent,
+                    1.0,
+                    radius,
+                    2.0,
+                    place.alpha,
+                )
+            })
+            .flatten()
+    {
+        out.push(pass.wrap(Part::Shader(ring), &place));
+    }
+
+    let win_at = pass.phys(outer.loc);
+    let win = (f64::from(outer.size.w), f64::from(outer.size.h));
+    for e in surface_tree(renderer, &surface, origin, s, place.alpha) {
+        let part = match (&pass.shaders, e.texture()) {
+            (Some(shaders), WaylandSurfaceTexture::Texture(tex)) if radius > 0.0 => {
+                let g = e.geometry(Scale::from(s));
+                let src = e.src();
+                let size = tex.size();
+                let uniforms = clip_uniforms(
+                    (g.loc - win_at).to_f64().to_logical(s),
+                    (f64::from(g.size.w) / s, f64::from(g.size.h) / s),
+                    (src.loc.x, src.loc.y, src.size.w, src.size.h),
+                    (f64::from(size.w), f64::from(size.h)),
+                    win,
+                    radius,
+                );
+                let enabled = e.transform() == smithay::utils::Transform::Normal;
+                Part::Rounded(Rounded {
+                    inner: e,
+                    program: shaders.clip.clone(),
+                    uniforms,
+                    enabled,
+                })
+            }
+            _ => Part::Surface(e),
+        };
+        out.push(pass.wrap(part, &place));
+    }
+
+    if w.decorated() {
+        let look = Look {
+            width: outer.size.w,
+            active,
+            title: w.title.clone(),
+            app_id: w.app_id.clone(),
+            maximized: w.place == Place::Maximized,
+            radius: radius as i32,
+            hover: w.deco.hover,
+            pressed: w.deco.pressed,
+            scale: s.ceil() as i32,
+        };
+        if let Some(buffer) = w.deco.title(gfx_painter, look) {
+            match MemoryRenderBufferRenderElement::from_buffer(
+                renderer,
+                win_at.to_f64(),
+                buffer,
+                Some(place.alpha),
+                None,
+                None,
+                Kind::Unspecified,
+            ) {
+                Ok(e) => out.push(pass.wrap(Part::Memory(e), &place)),
+                Err(err) => tracing::warn!("title bar upload failed: {err}"),
+            }
+        }
+    }
+
+    if !w.fullscreen
+        && !square
+        && let Some(e) = shadow(&mut w.deco, pass, outer, radius, place.alpha)
+    {
+        out.push(pass.wrap(Part::Shader(e), &place));
+    }
+}
+
+/// The rectangle a window is shown at, or `None` if it is not on screen.
+fn placement(
+    state: &Nexus,
+    w: &Window,
+    now: Duration,
+    cells: &HashMap<u64, Rectangle<f64, Logical>>,
+) -> Option<Placement> {
+    if !w.mapped {
+        return None;
+    }
+    let screen = &state.screens[state.screen_index(&w.screen)];
+    let ws = &screen.workspaces;
+    let index = ws.index_of(w.workspace)?;
+    let offset = index as f64 - ws.position.value(now);
+    if offset.abs() >= 1.0 {
+        return None;
+    }
+    let hidden = w.hidden.value(now).clamp(0.0, 1.0);
+    if hidden >= 1.0 || (w.minimized && !w.hidden.moving(now)) {
+        return None;
+    }
+    let from = w.outer();
+    let mut to = w.presented(now);
+    let mut alpha = 1.0f32;
+    if let Some(a) = &w.anim {
+        to = scaled_about_centre(to, a.scale(now));
+        alpha *= a.alpha(now);
+    }
+    let overview = state.overview.value(now).clamp(0.0, 1.0);
+    if overview > 0.0
+        && let Some(cell) = cells.get(&w.id)
+    {
+        to = lerp_rect(to, *cell, overview);
+    }
+    if hidden > 0.0 {
+        let rect = screen.rect();
+        // Towards the task bar icon, or the middle of the bottom edge.
+        let target = state.icon_rects.get(&w.app_id).map_or_else(
+            || {
+                Rectangle::new(
+                    (
+                        rect.loc.x + rect.size.w / 2 - 20,
+                        rect.loc.y + rect.size.h - 8,
+                    )
+                        .into(),
+                    (40, 8).into(),
+                )
+            },
+            |r| *r,
+        );
+        if state
+            .config
+            .motion
+            .apply(nexus_motion::motion::MINIMIZE)
+            .scale
+            == 1.0
+            && state.config.motion == nexus_motion::Policy::Full
+        {
+            to = lerp_rect(to, target.to_f64(), hidden);
+        }
+        alpha *= (1.0 - hidden * hidden) as f32;
+    }
+    to.loc.x += offset * f64::from(screen.rect().size.w + 40);
+    Some(Placement { from, to, alpha })
+}
+
+/// Elements for the whole space, or for one screen when `only` is set.
+pub fn elements(
+    state: &mut Nexus,
+    renderer: &mut GlesRenderer,
+    now: Duration,
+    only: Option<usize>,
+    with_cursor: bool,
+) -> Vec<Element> {
+    let mut out: Vec<Element> = Vec::new();
+    let Some(first) = state.screens.get(only.unwrap_or(0)) else {
+        return out;
+    };
+    let origin = match only {
+        Some(_) => first.output.current_location(),
+        None => (0, 0).into(),
+    };
+    let s = first.output.current_scale().fractional_scale();
+    finish_animations(state, now);
+    let shaders = state.gfx.shaders(renderer);
+    let pass = Pass {
+        now,
+        s,
+        origin,
+        shaders,
+    };
+    let screens: Vec<usize> = match only {
+        Some(i) => vec![i],
+        None => (0..state.screens.len()).collect(),
+    };
+
+    if with_cursor {
+        cursor_elements(state, renderer, &pass, &mut out);
+    }
+    if state.locked {
+        for &si in &screens {
+            lock_elements(state, renderer, &pass, si, &mut out);
+        }
+        return out;
+    }
+    switcher_elements(state, renderer, &pass, &screens, &mut out);
+    for &si in &screens {
+        screen_elements(state, renderer, &pass, si, &mut out);
+    }
+    out
+}
+
+fn finish_animations(state: &mut Nexus, now: Duration) {
+    state.closing.retain(|c| !c.anim.is_done(now));
+    for w in &mut state.windows {
+        if w.anim.is_some_and(|a| a.is_done(now)) {
+            w.anim = None;
+        }
+        if w.geometry_anim.is_some_and(|a| a.is_done(now)) {
+            w.geometry_anim = None;
+        }
+    }
+}
+
+fn layer_elements(
+    state: &Nexus,
+    renderer: &mut GlesRenderer,
+    pass: &Pass,
+    si: usize,
+    wanted: &[Layer],
+    out: &mut Vec<Element>,
+) {
+    let screen = &state.screens[si];
+    let at = screen.output.current_location();
+    let map = layer_map_for_output(&screen.output);
+    for layer in wanted {
+        for surface in map.layers_on(*layer).rev() {
+            let Some(geo) = map.layer_geometry(surface) else {
+                continue;
+            };
+            for (popup, offset) in PopupManager::popups_for_surface(surface.wl_surface()) {
+                let loc = at + geo.loc + offset - popup.geometry().loc;
+                for e in surface_tree(renderer, popup.wl_surface(), pass.phys(loc), pass.s, 1.0) {
+                    out.push(Element::Flat(Part::Surface(e)));
+                }
+            }
+            for e in surface_tree(
+                renderer,
+                surface.wl_surface(),
+                pass.phys(at + geo.loc),
+                pass.s,
+                1.0,
+            ) {
+                out.push(Element::Flat(Part::Surface(e)));
+            }
+        }
+    }
+}
+
+fn screen_elements(
+    state: &mut Nexus,
+    renderer: &mut GlesRenderer,
+    pass: &Pass,
+    si: usize,
+    out: &mut Vec<Element>,
+) {
+    let now = pass.now;
+    let overview = state.overview.value(now).clamp(0.0, 1.0);
+    let rect = state.screens[si].rect();
+    let name = state.screens[si].name();
+
+    layer_elements(state, renderer, pass, si, &[Layer::Overlay], out);
+    for x in state.x_popups.iter().rev() {
+        let geo = x.geometry();
+        if rect.contains(geo.loc)
+            && let Some(surface) = x.wl_surface()
+        {
+            for e in surface_tree(renderer, &surface, pass.phys(geo.loc), pass.s, 1.0) {
+                out.push(Element::Flat(Part::Surface(e)));
+            }
+        }
+    }
+    if !state.has_fullscreen(si) && overview == 0.0 {
+        layer_elements(state, renderer, pass, si, &[Layer::Top], out);
+    }
+
+    // Closing windows are drawn over the remaining ones.
+    let painter = state.gfx.painter.get_or_insert_with(Painter::new);
+    for c in state.closing.iter_mut().rev().filter(|c| c.screen == name) {
+        let from = outer(c.rect, c.decorated);
+        let place = Placement {
+            from,
+            to: scaled_about_centre(from.to_f64(), c.anim.scale(now)),
+            alpha: c.anim.alpha(now),
+        };
+        tracing::debug!(
+            id = c.id,
+            kind = "close",
+            scale = c.anim.scale(now),
+            alpha = place.alpha,
+            "anim"
+        );
+        if c.decorated {
+            let look = c.deco.title.as_ref().map(|(look, _)| look.clone());
+            if let Some(look) = look
+                && let Some(buffer) = c.deco.title(painter, look)
+                && let Ok(e) = MemoryRenderBufferRenderElement::from_buffer(
+                    renderer,
+                    pass.phys(from.loc).to_f64(),
+                    buffer,
+                    Some(place.alpha),
+                    None,
+                    None,
+                    Kind::Unspecified,
+                )
+            {
+                out.push(pass.wrap(Part::Memory(e), &place));
+            }
+        }
+        for part in c.parts.iter().rev() {
+            let at = c.rect.loc + part.offset;
+            let e = TextureRenderElement::from_static_texture(
+                part.id.clone(),
+                renderer.context_id(),
+                pass.phys(at).to_f64(),
+                part.texture.clone(),
+                part.buffer_scale,
+                part.transform,
+                Some(place.alpha),
+                Some(part.src),
+                Some(part.size),
+                None,
+                Kind::Unspecified,
+            );
+            let size = part.texture.size();
+            let scale = f64::from(part.buffer_scale.max(1));
+            let uniforms = clip_uniforms(
+                (at - from.loc).to_f64(),
+                (f64::from(part.size.w), f64::from(part.size.h)),
+                (
+                    part.src.loc.x * scale,
+                    part.src.loc.y * scale,
+                    part.src.size.w * scale,
+                    part.src.size.h * scale,
+                ),
+                (f64::from(size.w), f64::from(size.h)),
+                (f64::from(from.size.w), f64::from(from.size.h)),
+                RADIUS,
+            );
+            match &pass.shaders {
+                Some(shaders) => out.push(pass.wrap(
+                    Part::Ghost(Rounded {
+                        inner: e,
+                        program: shaders.clip.clone(),
+                        uniforms,
+                        enabled: part.transform == smithay::utils::Transform::Normal,
+                    }),
+                    &place,
+                )),
+                None => break,
+            }
+        }
+        if let Some(e) = shadow(&mut c.deco, pass, from, RADIUS, place.alpha) {
+            out.push(pass.wrap(Part::Shader(e), &place));
+        }
+    }
+
+    // The snap preview sits just behind the window being dragged.
+    let dragged = state.grab.as_ref().and_then(|g| g.window());
+    let drawn_dragged = dragged.is_some_and(|id| {
+        state
+            .window(id)
+            .is_some_and(|w| w.screen == name && w.mapped)
+    });
+    if !drawn_dragged {
+        snap_hint_elements(state, pass, si, out);
+    }
+
+    let cells: HashMap<u64, Rectangle<f64, Logical>> = if overview > 0.0 {
+        overview::placements(state, &state.screens[si])
+            .into_iter()
+            .map(|(id, rect, _)| (id, rect))
+            .collect()
+    } else {
+        HashMap::new()
+    };
+    let focused = state.focused;
+    for i in (0..state.windows.len()).rev() {
+        if state.windows[i].screen != name {
+            continue;
+        }
+        let Some(place) = placement(state, &state.windows[i], now, &cells) else {
+            continue;
+        };
+        let w = &state.windows[i];
+        if let Some(a) = &w.anim {
+            tracing::debug!(
+                id = w.id,
+                kind = "open",
+                scale = a.scale(now),
+                alpha = a.alpha(now),
+                "anim"
+            );
+        }
+        if let Some(a) = &w.geometry_anim {
+            let r = a.value(now);
+            tracing::debug!(
+                id = w.id,
+                kind = "move",
+                x = r.loc.x,
+                y = r.loc.y,
+                w = r.size.w,
+                h = r.size.h,
+                "anim"
+            );
+        }
+        let painter = state.gfx.painter.get_or_insert_with(Painter::new);
+        let w = &mut state.windows[i];
+        let active = focused == Some(w.id);
+        window_parts(renderer, pass, painter, w, place, active, out);
+        if drawn_dragged && dragged == Some(state.windows[i].id) {
+            snap_hint_elements(state, pass, si, out);
+        }
+    }
+
+    if overview > 0.0 {
+        strip_elements(state, renderer, pass, si, overview as f32, out);
+        let phys = Rectangle::new(
+            pass.phys(rect.loc),
+            rect.size.to_f64().to_physical(pass.s).to_i32_round(),
+        );
+        let dim = [0.03, 0.094, 0.07, 0.62 * overview as f32];
+        state.gfx.commit += 1;
+        let part = state
+            .gfx
+            .solid(format!("dim-{name}-{}", phys.size.w), phys, dim);
+        out.push(Element::Flat(part));
+    }
+
+    layer_elements(
+        state,
+        renderer,
+        pass,
+        si,
+        &[Layer::Bottom, Layer::Background],
+        out,
+    );
+}
+
+fn snap_hint_elements(state: &mut Nexus, pass: &Pass, si: usize, out: &mut Vec<Element>) {
+    let Some(hint) = state.snap_hint else { return };
+    let r = hint.value(pass.now).to_i32_round::<i32>();
+    if state.screen_at(state.pointer_location()) != si || r.size.w < 4 || r.size.h < 4 {
+        return;
+    }
+    let mut border = None;
+    let mut fill = None;
+    let t = Theme::LIGHT;
+    if let Some(e) = outline(&mut border, pass, r, t.accent, 1.0, 14.0, 3.0, 1.0) {
+        out.push(Element::Flat(Part::Shader(e)));
+    }
+    if let Some(e) = outline(&mut fill, pass, r, t.surface, 0.35, 14.0, 1e5, 1.0) {
+        out.push(Element::Flat(Part::Shader(e)));
+    }
+}
+
+fn memory(
+    renderer: &mut GlesRenderer,
+    pass: &Pass,
+    buffer: &MemoryRenderBuffer,
+    at: Point<i32, Logical>,
+    alpha: f32,
+) -> Option<Element> {
+    MemoryRenderBufferRenderElement::from_buffer(
+        renderer,
+        pass.phys(at).to_f64(),
+        buffer,
+        Some(alpha),
+        None,
+        None,
+        Kind::Unspecified,
+    )
+    .ok()
+    .map(|e| Element::Flat(Part::Memory(e)))
+}
+
+/// A window drawn small inside `slot`, keeping its shape.
+#[allow(clippy::too_many_arguments)]
+fn thumbnail(
+    renderer: &mut GlesRenderer,
+    pass: &Pass,
+    painter: &mut Painter,
+    w: &mut Window,
+    slot: Rectangle<f64, Logical>,
+    out: &mut Vec<Element>,
+) {
+    let from = w.outer();
+    let k = (slot.size.w / f64::from(from.size.w.max(1)))
+        .min(slot.size.h / f64::from(from.size.h.max(1)))
+        .min(1.0);
+    let size = (f64::from(from.size.w) * k, f64::from(from.size.h) * k);
+    let to = Rectangle::new(
+        (
+            slot.loc.x + (slot.size.w - size.0) / 2.0,
+            slot.loc.y + (slot.size.h - size.1) / 2.0,
+        )
+            .into(),
+        size.into(),
+    );
+    let place = Placement {
+        from,
+        to,
+        alpha: 1.0,
+    };
+    // Thumbnails have no shadow or ring: those are sized for the real window.
+    let deco_shadow = w.deco.shadow.take();
+    let start = out.len();
+    window_parts(renderer, pass, painter, w, place, false, out);
+    // The shadow is drawn last by `window_parts`; drop it.
+    if pass.shaders.is_some() && !w.fullscreen && w.place != Place::Maximized && out.len() > start {
+        out.pop();
+    }
+    w.deco.shadow = deco_shadow;
+}
+
+fn strip_elements(
+    state: &mut Nexus,
+    renderer: &mut GlesRenderer,
+    pass: &Pass,
+    si: usize,
+    alpha: f32,
+    out: &mut Vec<Element>,
+) {
+    let screen = &state.screens[si];
+    let name = screen.name();
+    let slots = overview::strip_rects(screen);
+    let area = screen.work_area();
+    let active = screen.workspaces.active();
+    let count = screen.workspaces.len();
+    let ids: Vec<u64> = (0..count).filter_map(|i| screen.workspaces.id(i)).collect();
+
+    // Live windows of each workspace, in front of the boxes.
+    if alpha > 0.5 {
+        for (slot, ws) in slots.iter().zip(&ids) {
+            let k = f64::from(slot.size.w) / f64::from(area.size.w.max(1));
+            for i in (0..state.windows.len()).rev() {
+                let w = &state.windows[i];
+                if !w.mapped || w.minimized || w.screen != name || w.workspace != *ws {
+                    continue;
+                }
+                let r = w.outer();
+                let small = Rectangle::new(
+                    (
+                        f64::from(slot.loc.x) + f64::from(r.loc.x - area.loc.x) * k,
+                        f64::from(slot.loc.y) + f64::from(r.loc.y - area.loc.y) * k,
+                    )
+                        .into(),
+                    (f64::from(r.size.w) * k, f64::from(r.size.h) * k).into(),
+                );
+                let painter = state.gfx.painter.get_or_insert_with(Painter::new);
+                thumbnail(renderer, pass, painter, &mut state.windows[i], small, out);
+            }
+        }
+    }
+
+    let Some(first) = slots.first().copied() else {
+        return;
+    };
+    let width = slots.last().map_or(0, |l| l.loc.x + l.size.w) - first.loc.x;
+    let k = pass.s.ceil() as i32;
+    let key = format!("{count}/{active}/{width}x{}/{k}", first.size.h);
+    if state
+        .gfx
+        .strips
+        .get(&name)
+        .is_none_or(|(old, _)| *old != key)
+    {
+        let Some(mut pm) = Pixmap::new(((width + 8) * k) as u32, ((first.size.h + 8) * k) as u32)
+        else {
+            return;
+        };
+        let t = SkTransform::from_scale(k as f32, k as f32);
+        for (i, slot) in slots.iter().enumerate() {
+            let x = (slot.loc.x - first.loc.x) as f32;
+            let (w, h) = (slot.size.w as f32, slot.size.h as f32);
+            if i == active {
+                decor::fill_round(
+                    &mut pm,
+                    [x, 0.0, w + 8.0, h + 8.0],
+                    [11.0; 4],
+                    Theme::LIGHT.accent,
+                    t,
+                );
+            }
+            let fill = if i == count {
+                Color::rgba(0xFBFCFA, 90)
+            } else {
+                Color::rgb(0x2F5C4E)
+            };
+            decor::fill_round(&mut pm, [x + 4.0, 4.0, w, h], [8.0; 4], fill, t);
+            if i == count {
+                let (cx, cy) = (x + 4.0 + w / 2.0, 4.0 + h / 2.0);
+                let white = Theme::LIGHT.surface;
+                decor::fill_round(
+                    &mut pm,
+                    [cx - 10.0, cy - 1.5, 20.0, 3.0],
+                    [1.5; 4],
+                    white,
+                    t,
+                );
+                decor::fill_round(
+                    &mut pm,
+                    [cx - 1.5, cy - 10.0, 3.0, 20.0],
+                    [1.5; 4],
+                    white,
+                    t,
+                );
+            }
+        }
+        state
+            .gfx
+            .strips
+            .insert(name.clone(), (key, decor::upload(&pm, k)));
+    }
+    if let Some((_, buffer)) = state.gfx.strips.get(&name) {
+        out.extend(memory(
+            renderer,
+            pass,
+            buffer,
+            first.loc - Point::from((4, 4)),
+            alpha,
+        ));
+    }
+}
+
+const THUMB_W: i32 = 200;
+const THUMB_H: i32 = 140;
+const PANEL_PAD: i32 = 16;
+
+fn switcher_elements(
+    state: &mut Nexus,
+    renderer: &mut GlesRenderer,
+    pass: &Pass,
+    screens: &[usize],
+    out: &mut Vec<Element>,
+) {
+    let Some(sw) = state.switcher.clone() else {
+        return;
+    };
+    let si = state.current_screen();
+    if !screens.contains(&si) || sw.ids.is_empty() {
+        return;
+    }
+    let work = state.screens[si].work_area();
+    let cols = ((work.size.w - 4 * PANEL_PAD) / (THUMB_W + PANEL_PAD)).clamp(1, 8) as usize;
+    let n = sw.ids.len();
+    // Show the row around the selection when there are very many.
+    let max_rows = ((work.size.h - 80) / (THUMB_H + PANEL_PAD)).clamp(1, 4) as usize;
+    let first = (sw.selected / (cols * max_rows)) * cols * max_rows;
+    let shown = &sw.ids[first..n.min(first + cols * max_rows)];
+    let used = shown.len().min(cols);
+    let rows = shown.len().div_ceil(cols);
+    let w = used as i32 * (THUMB_W + PANEL_PAD) + PANEL_PAD;
+    let h = rows as i32 * (THUMB_H + PANEL_PAD) + PANEL_PAD + 32;
+    let at: Point<i32, Logical> = (
+        work.loc.x + (work.size.w - w) / 2,
+        work.loc.y + (work.size.h - h) / 2,
+    )
+        .into();
+    let cell = |i: usize| -> Point<i32, Logical> {
+        (
+            PANEL_PAD + (i % cols) as i32 * (THUMB_W + PANEL_PAD),
+            PANEL_PAD + (i / cols) as i32 * (THUMB_H + PANEL_PAD),
+        )
+            .into()
+    };
+
+    for (i, id) in shown.iter().enumerate() {
+        let slot = Rectangle::new(
+            (at + cell(i) + Point::from((6, 6))).to_f64(),
+            (f64::from(THUMB_W - 12), f64::from(THUMB_H - 12)).into(),
+        );
+        if let Some(index) = state.windows.iter().position(|w| w.id == *id) {
+            let painter = state.gfx.painter.get_or_insert_with(Painter::new);
+            thumbnail(
+                renderer,
+                pass,
+                painter,
+                &mut state.windows[index],
+                slot,
+                out,
+            );
+        }
+    }
+
+    let title = sw
+        .ids
+        .get(sw.selected)
+        .and_then(|id| state.window(*id))
+        .map(|w| w.title.clone())
+        .unwrap_or_default();
+    let k = pass.s.ceil() as i32;
+    let key = format!("{shown:?}/{}/{title}/{w}x{h}/{k}", sw.selected);
+    if state
+        .gfx
+        .switcher
+        .as_ref()
+        .is_none_or(|(old, _)| *old != key)
+    {
+        let Some(mut pm) = Pixmap::new((w * k) as u32, (h * k) as u32) else {
+            return;
+        };
+        let t = SkTransform::from_scale(k as f32, k as f32);
+        let theme = Theme::LIGHT;
+        decor::fill_round(
+            &mut pm,
+            [0.0, 0.0, w as f32, h as f32],
+            [16.0; 4],
+            theme.surface,
+            t,
+        );
+        let selected = cell(sw.selected - first);
+        for (inset, color) in [(0, theme.accent), (3, theme.panel)] {
+            decor::fill_round(
+                &mut pm,
+                [
+                    (selected.x + inset) as f32,
+                    (selected.y + inset) as f32,
+                    (THUMB_W - 2 * inset) as f32,
+                    (THUMB_H - 2 * inset) as f32,
+                ],
+                [(12 - inset) as f32; 4],
+                color,
+                t,
+            );
+        }
+        state.gfx.painter().text(
+            &mut pm,
+            &title,
+            14.0 * k as f32,
+            theme.ink,
+            (PANEL_PAD * k) as f32,
+            ((h - 24) * k) as f32,
+            ((w - 2 * PANEL_PAD) * k) as f32,
+        );
+        state.gfx.switcher = Some((key, decor::upload(&pm, k)));
+    }
+    if let Some((_, buffer)) = &state.gfx.switcher {
+        out.extend(memory(renderer, pass, buffer, at, 1.0));
+    }
+}
+
+fn lock_elements(
+    state: &mut Nexus,
+    renderer: &mut GlesRenderer,
+    pass: &Pass,
+    si: usize,
+    out: &mut Vec<Element>,
+) {
+    let screen = &state.screens[si];
+    let rect = screen.rect();
+    let name = screen.name();
+    if let Some(lock) = screen.lock_surface.clone() {
+        for e in surface_tree(
+            renderer,
+            lock.wl_surface(),
+            pass.phys(rect.loc),
+            pass.s,
+            1.0,
+        ) {
+            out.push(Element::Flat(Part::Surface(e)));
+        }
+    }
+    // A plain screen behind it, and in its place if the lock client dies.
+    let phys = Rectangle::new(
+        pass.phys(rect.loc),
+        rect.size.to_f64().to_physical(pass.s).to_i32_round(),
+    );
+    let part = state.gfx.solid(
+        format!("lock-{name}-{}x{}", phys.size.w, phys.size.h),
+        phys,
+        Theme::LIGHT.rail.to_f32(),
+    );
+    out.push(Element::Flat(part));
+}
+
+fn cursor_elements(
+    state: &mut Nexus,
+    renderer: &mut GlesRenderer,
+    pass: &Pass,
+    out: &mut Vec<Element>,
+) {
+    let pos = state.pointer_location();
+    if let Some(icon) = state
+        .dnd_icon
+        .clone()
+        .filter(smithay::utils::IsAlive::alive)
+    {
+        let at: Point<i32, Logical> = pos.to_i32_round();
+        for e in surface_tree(renderer, &icon, pass.phys(at), pass.s, 1.0) {
+            out.insert(0, Element::Flat(Part::Surface(e)));
+        }
+    }
+    match state.cursor.current() {
+        CursorImageStatus::Hidden => {}
+        CursorImageStatus::Surface(surface) if smithay::utils::IsAlive::alive(&surface) => {
+            let hotspot = with_states(&surface, |states| {
+                states
+                    .data_map
+                    .get::<smithay::input::pointer::CursorImageSurfaceData>()
+                    .and_then(|d| d.lock().ok().map(|a| a.hotspot))
+                    .unwrap_or_default()
+            });
+            let at: Point<i32, Logical> = pos.to_i32_round::<i32>() - hotspot;
+            for e in surface_tree(renderer, &surface, pass.phys(at), pass.s, 1.0) {
+                out.push(Element::Flat(Part::Surface(e)));
+            }
+        }
+        status => {
+            let icon = match status {
+                CursorImageStatus::Named(icon) => icon,
+                _ => Default::default(),
+            };
+            if let Some(image) = state.cursor.image(icon) {
+                let at: Point<i32, Logical> = pos.to_i32_round::<i32>() - image.hotspot;
+                out.extend(memory(renderer, pass, &image.buffer, at, 1.0));
+            }
+        }
+    }
+}
+
+/// Whether another frame is needed to carry an animation on.
+pub fn animating(state: &Nexus) -> bool {
+    let now = state.now();
+    !state.closing.is_empty()
+        || state.overview.moving(now)
+        || state
+            .screens
+            .iter()
+            .any(|s| s.workspaces.position.moving(now))
+        || state.snap_hint.is_some_and(|h| !h.is_done(now))
+        || state.windows.iter().any(|w| {
+            w.anim.is_some() || w.geometry_anim.is_some() || (w.mapped && w.hidden.moving(now))
+        })
+}

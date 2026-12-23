@@ -8,7 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     mesa-vulkan-drivers libgl1-mesa-dri libegl1 libgles2 \
     xvfb xauth xdotool imagemagick x11-utils libx11-6 libx11-xcb1 libxcursor1 libxi6 libxrandr2 libxkbcommon-x11-0 \
     foot weston wayland-utils wl-clipboard wtype xwayland x11-apps \
-    fonts-dejavu-core procps strace \
+    fonts-dejavu-core procps strace grim dmz-cursor-theme xterm firefox-esr python3 swaylock \
  && rm -rf /var/lib/apt/lists/*
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
 RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal -c clippy -c rustfmt --default-toolchain 1.100.1 \

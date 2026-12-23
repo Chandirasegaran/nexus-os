@@ -13,7 +13,21 @@ smithay = { version = "0.7.1", default-features = false, features = [
     "desktop",
     "backend_winit",
     "renderer_gl",
+    "xwayland",
 ] }
+nexus-ipc = { path = "../nexus-ipc" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+cosmic-text = { version = "0.15", default-features = false, features = ["std", "swash", "fontconfig"] }
+tiny-skia = "0.11"
+xcursor = "0.3"
+rustix = { version = "1", features = ["net", "process"] }
 calloop = { version = "0.14", features = ["signals"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# For `examples/chaos.rs`, the hostile client used by the smoke tests.
+[dev-dependencies]
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }

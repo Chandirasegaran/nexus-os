@@ -1,14 +1,20 @@
-//! Compositor state and window management.
+//! Compositor state: protocol globals, outputs and the frame clock.
 
 use crate::{
     backend::Backend,
     config::Config,
-    window::{Anim, Closing, TITLEBAR, Window},
+    cursor::Cursor,
+    focus::Focus,
+    gestures::Recognizer,
+    ipc::Ipc,
+    layout::{Rect, Split},
+    shortcuts::WinTap,
+    window::{Closing, Window},
+    workspaces::{Driven, Workspaces},
 };
-use nexus_motion::motion;
 use smithay::{
-    desktop::{self, PopupManager, layer_map_for_output},
-    input::{Seat, SeatState},
+    desktop::{PopupManager, layer_map_for_output},
+    input::{Seat, SeatState, keyboard::XkbConfig},
     output::Output,
     reexports::{
         calloop::{
@@ -16,30 +22,50 @@ use smithay::{
             generic::Generic,
             timer::{TimeoutAction, Timer},
         },
-        wayland_protocols::xdg::shell::server::xdg_toplevel,
         wayland_server::{
-            Display, DisplayHandle,
+            Client, Display, DisplayHandle,
             backend::{ClientData, ClientId, DisconnectReason},
-            protocol::wl_surface::WlSurface,
         },
     },
-    utils::{Logical, Point, Rectangle, SERIAL_COUNTER},
+    utils::{Clock, Logical, Monotonic, Point, Rectangle},
     wayland::{
         compositor::{CompositorClientState, CompositorState},
+        cursor_shape::CursorShapeManagerState,
         dmabuf::{DmabufGlobal, DmabufState},
+        foreign_toplevel_list::ForeignToplevelListState,
         fractional_scale::FractionalScaleManagerState,
+        idle_inhibit::IdleInhibitManagerState,
+        idle_notify::IdleNotifierState,
+        input_method::InputMethodManagerState,
+        keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitState,
         output::OutputManagerState,
-        selection::data_device::DataDeviceState,
+        pointer_constraints::PointerConstraintsState,
+        pointer_gestures::PointerGesturesState,
+        presentation::PresentationState,
+        relative_pointer::RelativePointerManagerState,
+        security_context::SecurityContextState,
+        selection::{
+            data_device::DataDeviceState, ext_data_control,
+            primary_selection::PrimarySelectionState, wlr_data_control,
+        },
+        session_lock::{LockSurface, SessionLockManagerState, SessionLocker},
         shell::{
             wlr_layer::WlrLayerShellState,
-            xdg::{ToplevelSurface, XdgShellState, decoration::XdgDecorationState},
+            xdg::{XdgShellState, decoration::XdgDecorationState},
         },
         shm::ShmState,
+        single_pixel_buffer::SinglePixelBufferState,
         socket::ListeningSocketSource,
+        text_input::TextInputManagerState,
         viewporter::ViewporterState,
+        virtual_keyboard::VirtualKeyboardManagerState,
+        xdg_activation::XdgActivationState,
+        xdg_foreign::XdgForeignState,
+        xwayland_shell::XWaylandShellState,
     },
 };
 use std::{
+    collections::{HashMap, HashSet},
     ffi::OsString,
     sync::Arc,
     time::{Duration, Instant},
@@ -51,6 +77,8 @@ const FRAME: Duration = Duration::from_micros(16_667);
 #[derive(Default)]
 pub struct ClientState {
     pub compositor: CompositorClientState,
+    /// Came through a security context: privileged globals are hidden.
+    pub sandboxed: bool,
 }
 
 impl ClientData for ClientState {
@@ -58,12 +86,54 @@ impl ClientData for ClientState {
     fn disconnected(&self, _: ClientId, _: DisconnectReason) {}
 }
 
-/// A window being moved by the pointer.
-pub struct Drag {
-    pub id: u64,
-    /// Window location minus pointer location.
-    pub grip: Point<f64, Logical>,
-    pub button: u32,
+/// Filter for privileged globals.
+pub fn trusted(client: &Client) -> bool {
+    client
+        .get_data::<ClientState>()
+        .is_none_or(|c| !c.sandboxed)
+}
+
+/// One monitor: its place in the global space and its workspaces.
+pub struct Screen {
+    pub output: Output,
+    pub workspaces: Workspaces,
+    /// Seam positions, per workspace id.
+    pub splits: HashMap<u64, Split>,
+    pub lock_surface: Option<LockSurface>,
+}
+
+impl Screen {
+    pub fn name(&self) -> String {
+        self.output.name()
+    }
+
+    pub fn rect(&self) -> Rect {
+        let size = self
+            .output
+            .current_mode()
+            .map(|m| {
+                m.size
+                    .to_f64()
+                    .to_logical(self.output.current_scale().fractional_scale())
+                    .to_i32_round()
+            })
+            .unwrap_or_default();
+        Rectangle::new(self.output.current_location(), size)
+    }
+
+    /// The screen minus what panels have reserved, in global coordinates.
+    pub fn work_area(&self) -> Rect {
+        let mut zone = layer_map_for_output(&self.output).non_exclusive_zone();
+        if zone.size.w <= 0 || zone.size.h <= 0 {
+            return self.rect();
+        }
+        zone.loc += self.output.current_location();
+        zone
+    }
+
+    pub fn split(&self, workspace: u64) -> Split {
+        self.splits.get(&workspace).copied().unwrap_or_default()
+    }
 }
 
 pub struct Nexus {
@@ -73,6 +143,7 @@ pub struct Nexus {
     pub loop_signal: LoopSignal,
     pub socket_name: OsString,
     started: Instant,
+    pub clock: Clock<Monotonic>,
 
     pub compositor_state: CompositorState,
     pub xdg_shell_state: XdgShellState,
@@ -81,30 +152,89 @@ pub struct Nexus {
     pub shm_state: ShmState,
     pub seat_state: SeatState<Nexus>,
     pub data_device_state: DataDeviceState,
+    pub primary_selection_state: PrimarySelectionState,
+    pub wlr_data_control_state: wlr_data_control::DataControlState,
+    pub ext_data_control_state: ext_data_control::DataControlState,
     pub dmabuf_state: DmabufState,
     pub dmabuf_global: Option<DmabufGlobal>,
-    pub _output_manager_state: OutputManagerState,
-    pub _viewporter_state: ViewporterState,
-    pub _fractional_scale_state: FractionalScaleManagerState,
+    pub activation_state: XdgActivationState,
+    pub idle_notifier_state: IdleNotifierState<Nexus>,
+    pub idle_inhibitors:
+        HashSet<smithay::reexports::wayland_server::protocol::wl_surface::WlSurface>,
+    pub session_lock_state: SessionLockManagerState,
+    pub foreign_list_state: ForeignToplevelListState,
+    pub xdg_foreign_state: XdgForeignState,
+    pub shortcuts_inhibit_state: KeyboardShortcutsInhibitState,
+    pub xwayland_shell_state: XWaylandShellState,
+    /// Globals that only need to stay alive.
+    pub _globals: Globals,
     pub popups: PopupManager,
     pub seat: Seat<Nexus>,
 
-    /// Set by the backend at start.
-    pub output: Option<Output>,
+    /// Set by the backend at start, left to right.
+    pub screens: Vec<Screen>,
     /// `None` only while the backend is drawing.
     pub backend: Option<Backend>,
 
     /// Stacking order, bottom first.
     pub windows: Vec<Window>,
+    /// Ids, most recently focused first.
+    pub mru: Vec<u64>,
+    pub focused: Option<u64>,
     pub closing: Vec<Closing>,
-    next_id: u64,
-    pub drag: Option<Drag>,
-    /// Work area at the last layout, to re-fit maximized windows.
-    work: Rectangle<i32, Logical>,
+    pub next_id: u64,
+    pub overview: Driven,
+    pub switcher: Option<crate::wm::Switcher>,
+    /// Windows hidden by "show desktop", to bring back.
+    pub desktop_hidden: Vec<u64>,
+    pub grab: Option<crate::pointer::Grab>,
+    pub snap_hint: Option<crate::window::RectAnim>,
+    pub icon_rects: HashMap<String, Rect>,
+    pub cursor: Cursor,
+    pub gestures: Recognizer,
+    pub win_tap: WinTap,
+    pub suppressed_keys: HashSet<u32>,
+    pub held_keys: HashSet<u32>,
+    pub corner_timer: Option<smithay::reexports::calloop::RegistrationToken>,
+    pub corner_at: Option<usize>,
+    pub last_click: Option<(Duration, Point<f64, Logical>, u64)>,
+    pub dnd_icon: Option<smithay::reexports::wayland_server::protocol::wl_surface::WlSurface>,
+
+    pub locked: bool,
+    pub locker: Option<SessionLocker>,
+
+    pub ipc: Ipc,
+    pub gfx: crate::render::Graphics,
+    /// Output and work areas at the last layout, to re-fit placed windows.
+    pub last_areas: Vec<(Rect, Rect)>,
+    pub xwm: Option<smithay::xwayland::X11Wm>,
+    pub x_display: Option<u32>,
+    /// Override-redirect X11 windows: menus and tooltips.
+    pub x_popups: Vec<smithay::xwayland::X11Surface>,
+    /// Command to start once X11 is ready.
+    pub startup: Vec<String>,
+    pub screencopies: Vec<crate::screencopy::Pending>,
 
     pub frames: u64,
     frame_pending: bool,
     last_frame: Duration,
+}
+
+pub struct Globals {
+    _output: OutputManagerState,
+    _viewporter: ViewporterState,
+    _fractional: FractionalScaleManagerState,
+    _relative: RelativePointerManagerState,
+    _constraints: PointerConstraintsState,
+    _gestures: PointerGesturesState,
+    _idle_inhibit: IdleInhibitManagerState,
+    _text_input: TextInputManagerState,
+    _input_method: InputMethodManagerState,
+    _virtual_keyboard: VirtualKeyboardManagerState,
+    _presentation: PresentationState,
+    _single_pixel: SinglePixelBufferState,
+    _cursor_shape: CursorShapeManagerState,
+    _security_context: SecurityContextState,
 }
 
 impl Nexus {
@@ -115,10 +245,20 @@ impl Nexus {
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let dh = display.handle();
         let handle = event_loop.handle();
+        let clock = Clock::<Monotonic>::new();
 
         let mut seat_state = SeatState::new();
         let mut seat: Seat<Nexus> = seat_state.new_wl_seat(&dh, "seat0");
-        seat.add_keyboard(Default::default(), 300, 30)?;
+        let xkb = XkbConfig {
+            layout: &config.keyboard.layout,
+            variant: &config.keyboard.variant,
+            options: config.keyboard.options.clone(),
+            ..Default::default()
+        };
+        if let Err(err) = seat.add_keyboard(xkb, 300, 30) {
+            tracing::warn!("bad keyboard settings, using defaults: {err}");
+            seat.add_keyboard(Default::default(), 300, 30)?;
+        }
         seat.add_pointer();
 
         let socket = ListeningSocketSource::new_auto()?;
@@ -142,34 +282,99 @@ impl Nexus {
             },
         )?;
 
+        let primary_selection_state = PrimarySelectionState::new::<Self>(&dh);
+        let wlr_data_control_state = wlr_data_control::DataControlState::new::<Self, _>(
+            &dh,
+            Some(&primary_selection_state),
+            trusted,
+        );
+        let ext_data_control_state = ext_data_control::DataControlState::new::<Self, _>(
+            &dh,
+            Some(&primary_selection_state),
+            trusted,
+        );
+        let globals = Globals {
+            _output: OutputManagerState::new_with_xdg_output::<Self>(&dh),
+            _viewporter: ViewporterState::new::<Self>(&dh),
+            _fractional: FractionalScaleManagerState::new::<Self>(&dh),
+            _relative: RelativePointerManagerState::new::<Self>(&dh),
+            _constraints: PointerConstraintsState::new::<Self>(&dh),
+            _gestures: PointerGesturesState::new::<Self>(&dh),
+            _idle_inhibit: IdleInhibitManagerState::new::<Self>(&dh),
+            _text_input: TextInputManagerState::new::<Self>(&dh),
+            _input_method: InputMethodManagerState::new::<Self, _>(&dh, trusted),
+            _virtual_keyboard: VirtualKeyboardManagerState::new::<Self, _>(&dh, trusted),
+            _presentation: PresentationState::new::<Self>(&dh, clock.id() as u32),
+            _single_pixel: SinglePixelBufferState::new::<Self>(&dh),
+            _cursor_shape: CursorShapeManagerState::new::<Self>(&dh),
+            _security_context: SecurityContextState::new::<Self, _>(&dh, trusted),
+        };
+        crate::screencopy::create_global(&dh);
+        let ipc = Ipc::new(&handle, &socket_name)?;
+
         Ok(Self {
-            config,
+            cursor: Cursor::load(),
             loop_signal: event_loop.get_signal(),
             socket_name,
             started: Instant::now(),
+            clock,
             compositor_state: CompositorState::new::<Self>(&dh),
             xdg_shell_state: XdgShellState::new::<Self>(&dh),
             _decoration_state: XdgDecorationState::new::<Self>(&dh),
-            layer_shell_state: WlrLayerShellState::new::<Self>(&dh),
+            layer_shell_state: WlrLayerShellState::new_with_filter::<Self, _>(&dh, trusted),
             shm_state: ShmState::new::<Self>(&dh, vec![]),
             data_device_state: DataDeviceState::new::<Self>(&dh),
+            primary_selection_state,
+            wlr_data_control_state,
+            ext_data_control_state,
             dmabuf_state: DmabufState::new(),
             dmabuf_global: None,
-            _output_manager_state: OutputManagerState::new_with_xdg_output::<Self>(&dh),
-            _viewporter_state: ViewporterState::new::<Self>(&dh),
-            _fractional_scale_state: FractionalScaleManagerState::new::<Self>(&dh),
+            activation_state: XdgActivationState::new::<Self>(&dh),
+            idle_notifier_state: IdleNotifierState::new(&dh, handle.clone()),
+            idle_inhibitors: HashSet::new(),
+            session_lock_state: SessionLockManagerState::new::<Self, _>(&dh, trusted),
+            foreign_list_state: ForeignToplevelListState::new_with_filter::<Self>(&dh, trusted),
+            xdg_foreign_state: XdgForeignState::new::<Self>(&dh),
+            shortcuts_inhibit_state: KeyboardShortcutsInhibitState::new::<Self>(&dh),
+            xwayland_shell_state: XWaylandShellState::new::<Self>(&dh),
+            _globals: globals,
             popups: PopupManager::default(),
             seat_state,
             seat,
             display: dh,
             handle,
-            output: None,
+            screens: Vec::new(),
             backend: None,
             windows: Vec::new(),
+            mru: Vec::new(),
+            focused: None,
             closing: Vec::new(),
             next_id: 1,
-            drag: None,
-            work: Rectangle::default(),
+            overview: Driven::new(0.0),
+            switcher: None,
+            desktop_hidden: Vec::new(),
+            grab: None,
+            snap_hint: None,
+            icon_rects: HashMap::new(),
+            gestures: Recognizer::default(),
+            win_tap: WinTap::default(),
+            suppressed_keys: HashSet::new(),
+            held_keys: HashSet::new(),
+            corner_timer: None,
+            corner_at: None,
+            last_click: None,
+            dnd_icon: None,
+            locked: false,
+            locker: None,
+            ipc,
+            gfx: Default::default(),
+            last_areas: Vec::new(),
+            xwm: None,
+            x_display: None,
+            x_popups: Vec::new(),
+            startup: Vec::new(),
+            screencopies: Vec::new(),
+            config,
             frames: 0,
             frame_pending: false,
             last_frame: Duration::ZERO,
@@ -181,16 +386,23 @@ impl Nexus {
         self.started.elapsed()
     }
 
+    pub fn keyboard_focus(&self) -> Option<Focus> {
+        self.seat.get_keyboard()?.current_focus()
+    }
+
     pub fn spawn(&self, command: &[String]) {
         let Some((program, args)) = command.split_first() else {
             return;
         };
-        match std::process::Command::new(program)
-            .args(args)
+        let mut cmd = std::process::Command::new(program);
+        cmd.args(args)
             .env("WAYLAND_DISPLAY", &self.socket_name)
-            .env_remove("DISPLAY")
-            .spawn()
-        {
+            .env(nexus_ipc::SOCKET_ENV, self.ipc.path());
+        match self.x_display {
+            Some(n) => cmd.env("DISPLAY", format!(":{n}")),
+            None => cmd.env_remove("DISPLAY"),
+        };
+        match cmd.spawn() {
             // Wait on a thread so the child never stays a zombie.
             Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
             Err(err) => tracing::error!("cannot start {program}: {err}"),
@@ -243,237 +455,114 @@ impl Nexus {
         let dead: Vec<u64> = self
             .windows
             .iter()
-            .filter(|w| !w.inner.toplevel().is_some_and(ToplevelSurface::alive))
+            .filter(|w| !smithay::utils::IsAlive::alive(&w.inner))
             .map(|w| w.id)
             .collect();
         for id in dead {
             self.remove_window(id);
         }
+        let before = self.x_popups.len();
+        self.x_popups.retain(|x| x.alive());
+        if before != self.x_popups.len() {
+            self.schedule_redraw();
+        }
         self.popups.cleanup();
-        if let Some(output) = &self.output {
-            let mut map = layer_map_for_output(output);
-            map.cleanup();
+        for screen in &self.screens {
+            layer_map_for_output(&screen.output).cleanup();
         }
         self.sync_work_area();
+        self.publish();
         if let Err(err) = self.display.flush_clients() {
             tracing::warn!("flush failed: {err}");
         }
     }
 
-    pub fn output_rect(&self) -> Rectangle<i32, Logical> {
-        let size = self
-            .output
-            .as_ref()
-            .and_then(|o| {
-                Some(
-                    o.current_mode()?
-                        .size
-                        .to_f64()
-                        .to_logical(o.current_scale().fractional_scale())
-                        .to_i32_round(),
-                )
-            })
-            .unwrap_or_default();
-        Rectangle::new((0, 0).into(), size)
-    }
-
-    /// The screen minus what panels have reserved.
-    pub fn work_area(&self) -> Rectangle<i32, Logical> {
-        match &self.output {
-            Some(output) => layer_map_for_output(output).non_exclusive_zone(),
-            None => self.output_rect(),
-        }
-    }
-
-    /// Re-fit maximized windows when a panel or the output changes.
-    pub fn sync_work_area(&mut self) {
-        let work = self.work_area();
-        if work == self.work {
-            return;
-        }
-        self.work = work;
-        for i in 0..self.windows.len() {
-            if self.windows[i].restore.is_some() {
-                self.fit_maximized(i);
-            }
-        }
-        self.schedule_redraw();
-    }
-
-    pub fn index_of_surface(&self, surface: &WlSurface) -> Option<usize> {
-        self.windows
-            .iter()
-            .position(|w| w.surface() == Some(surface))
-    }
-
-    pub fn add_window(&mut self, surface: ToplevelSurface) {
-        let id = self.next_id;
-        self.next_id += 1;
-        self.windows.push(Window {
-            id,
-            inner: desktop::Window::new_wayland_window(surface),
-            loc: (0, 0).into(),
-            mapped: false,
-            restore: None,
-            maximize_wanted: false,
-            anim: None,
-            frame: Default::default(),
-            snapshot: Vec::new(),
+    /// Add an output to the right of the existing ones.
+    pub fn add_screen(&mut self, output: Output) {
+        self.screens.push(Screen {
+            output,
+            workspaces: Workspaces::default(),
+            splits: HashMap::new(),
+            lock_surface: None,
         });
     }
 
-    /// First buffer arrived: place the window and animate it in.
-    pub fn map_window(&mut self, i: usize) {
-        let now = self.now();
-        let work = self.work_area();
-        let motion = self.config.motion(motion::WINDOW_OPEN);
-        let cascade = (self.windows.iter().filter(|w| w.mapped).count() % 8) as i32 * 32;
-        let w = &mut self.windows[i];
-        w.mapped = true;
-        let size = w.inner.geometry().size;
-        let top = if w.decorated() { TITLEBAR } else { 0 };
-        w.loc = (
-            work.loc.x + ((work.size.w - size.w) / 2 + cascade).max(0),
-            work.loc.y + ((work.size.h - size.h - top) / 2 + cascade).max(0) + top,
-        )
-            .into();
-        w.anim = Some(Anim::open(motion, now));
-        let id = w.id;
-        tracing::info!(id, ?size, loc = ?w.loc, "window opened");
-        if w.maximize_wanted {
-            self.set_maximized(id, true);
-        }
-        self.focus(Some(id));
-    }
-
-    /// The window left the screen: start the close animation.
-    pub fn unmap_window(&mut self, i: usize) {
-        let now = self.now();
-        let motion = self.config.motion(motion::WINDOW_CLOSE);
-        let w = &mut self.windows[i];
-        if !w.mapped {
-            return;
-        }
-        w.mapped = false;
-        let size = w.snapshot_size();
-        let decorated = w.decorated();
-        if !w.snapshot.is_empty() {
-            let anim = Anim::close(motion, now, w.anim.as_ref());
-            self.closing.push(Closing {
-                id: w.id,
-                rect: Rectangle::new(w.loc, size),
-                decorated,
-                frame: std::mem::take(&mut w.frame),
-                parts: std::mem::take(&mut w.snapshot),
-                anim,
-            });
-        }
-        w.anim = None;
-        tracing::info!(id = w.id, "window closed");
-        if self.drag.as_ref().is_some_and(|d| d.id == w.id) {
-            self.drag = None;
-        }
-        self.focus_top();
-        self.schedule_redraw();
-    }
-
-    pub fn remove_window(&mut self, id: u64) {
-        if let Some(i) = self.windows.iter().position(|w| w.id == id) {
-            self.unmap_window(i);
-            self.windows.remove(i);
-        }
-    }
-
-    pub fn focus_top(&mut self) {
-        let id = self.windows.iter().rev().find(|w| w.mapped).map(|w| w.id);
-        self.focus(id);
-    }
-
-    /// Raise a window and give it the keyboard.
-    pub fn focus(&mut self, id: Option<u64>) {
-        if let Some(i) = id.and_then(|id| self.windows.iter().position(|w| w.id == id)) {
-            let w = self.windows.remove(i);
-            self.windows.push(w);
-        }
-        for w in &self.windows {
-            w.inner.set_activated(Some(w.id) == id);
-            if let Some(t) = w.inner.toplevel()
-                && t.is_initial_configure_sent()
-            {
-                t.send_pending_configure();
-            }
-        }
-        let surface = id.and_then(|_| self.windows.last()?.surface().cloned());
-        if let Some(keyboard) = self.seat.get_keyboard() {
-            keyboard.set_focus(self, surface, SERIAL_COUNTER.next_serial());
-        }
-        self.schedule_redraw();
-    }
-
-    pub fn close_focused(&mut self) {
-        if let Some(t) = self
-            .windows
+    pub fn screen_index(&self, name: &str) -> usize {
+        self.screens
             .iter()
-            .rev()
-            .find(|w| w.mapped)
-            .and_then(|w| w.inner.toplevel())
-        {
-            t.send_close();
-        }
+            .position(|s| s.name() == name)
+            .unwrap_or(0)
     }
 
-    pub fn set_maximized(&mut self, id: u64, on: bool) {
-        let Some(i) = self.windows.iter().position(|w| w.id == id) else {
-            return;
-        };
-        let w = &mut self.windows[i];
-        if !w.mapped {
-            w.maximize_wanted = on;
-            return;
-        }
-        if on {
-            w.restore.get_or_insert(w.loc);
-            self.fit_maximized(i);
-        } else if let Some(loc) = w.restore.take() {
-            w.loc = loc;
-            if let Some(t) = w.inner.toplevel() {
-                t.with_pending_state(|s| {
-                    s.states.unset(xdg_toplevel::State::Maximized);
-                    s.size = None;
-                });
-                t.send_configure();
+    pub fn screen_at(&self, pos: Point<f64, Logical>) -> usize {
+        self.screens
+            .iter()
+            .position(|s| s.rect().to_f64().contains(pos))
+            .unwrap_or(0)
+    }
+
+    pub fn pointer_location(&self) -> Point<f64, Logical> {
+        self.seat
+            .get_pointer()
+            .map(|p| p.current_location())
+            .unwrap_or_default()
+    }
+
+    /// The screen new things should appear on.
+    pub fn current_screen(&self) -> usize {
+        self.screen_at(self.pointer_location())
+    }
+
+    pub fn window(&self, id: u64) -> Option<&Window> {
+        self.windows.iter().find(|w| w.id == id)
+    }
+
+    pub fn window_mut(&mut self, id: u64) -> Option<&mut Window> {
+        self.windows.iter_mut().find(|w| w.id == id)
+    }
+
+    pub fn index_of_surface(
+        &self,
+        surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+    ) -> Option<usize> {
+        self.windows
+            .iter()
+            .position(|w| w.surface().as_ref() == Some(surface))
+    }
+
+    /// Note activity for idle notification.
+    pub fn activity(&mut self) {
+        let seat = self.seat.clone();
+        self.idle_notifier_state.notify_activity(&seat);
+    }
+
+    pub fn reload_config(&mut self) {
+        let config = Config::load();
+        if let Some(keyboard) = self.seat.get_keyboard() {
+            let xkb = XkbConfig {
+                layout: &config.keyboard.layout,
+                variant: &config.keyboard.variant,
+                options: config.keyboard.options.clone(),
+                ..Default::default()
+            };
+            if let Err(err) = keyboard.set_xkb_config(self, xkb) {
+                tracing::warn!("bad keyboard settings, keeping the old ones: {err}");
             }
         }
-        self.schedule_redraw();
+        // The environment switches and output layout are fixed at start.
+        self.config.shortcuts = config.shortcuts;
+        self.config.hot_corners = config.hot_corners;
+        self.config.keyboard = config.keyboard;
+        tracing::info!("configuration reloaded");
     }
 
-    fn fit_maximized(&mut self, i: usize) {
-        let work = self.work_area();
-        let w = &mut self.windows[i];
-        let top = if w.decorated() { TITLEBAR } else { 0 };
-        w.loc = (work.loc.x, work.loc.y + top).into();
-        if let Some(t) = w.inner.toplevel() {
-            t.with_pending_state(|s| {
-                s.states.set(xdg_toplevel::State::Maximized);
-                s.size = Some((work.size.w, work.size.h - top).into());
-            });
-            t.send_configure();
-        }
-        tracing::info!(
-            id = w.id,
-            width = work.size.w,
-            height = work.size.h - top,
-            "maximized"
-        );
-    }
-}
-
-impl Window {
-    fn snapshot_size(&self) -> smithay::utils::Size<i32, Logical> {
-        let size = self.inner.geometry().size;
-        if size.w > 0 && size.h > 0 {
-            return size;
-        }
-        self.snapshot.first().map(|p| p.size).unwrap_or_default()
+    pub fn layout_name(&mut self) -> String {
+        let Some(keyboard) = self.seat.get_keyboard() else {
+            return String::new();
+        };
+        keyboard.with_xkb_state(self, |ctx| {
+            let xkb = ctx.xkb().lock().unwrap_or_else(|e| e.into_inner());
+            xkb.layout_name(xkb.active_layout()).to_owned()
+        })
     }
 }

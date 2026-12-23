@@ -1,69 +1,60 @@
-//! Keyboard and pointer, for any input backend.
+//! Keyboard, shortcuts, gestures and event dispatch for any input backend.
 
 use crate::{
-    state::{Drag, Nexus},
-    window::{CLOSE_W, TITLEBAR},
+    gestures::Step,
+    layout::{self, ArrowResult, Direction, Snap},
+    shortcuts::{Action, Mods},
+    state::Nexus,
+    window::Place,
 };
 use smithay::{
     backend::input::{
-        AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, InputBackend, InputEvent,
-        KeyState, KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent,
+        AbsolutePositionEvent, Axis, AxisSource, Event, GestureBeginEvent, GestureEndEvent,
+        GesturePinchUpdateEvent as _, GestureSwipeUpdateEvent as _, InputBackend, InputEvent,
+        KeyState, KeyboardKeyEvent, Keycode, PointerAxisEvent, PointerButtonEvent,
+        PointerMotionEvent,
     },
-    desktop::{WindowSurfaceType, layer_map_for_output},
     input::{
         keyboard::{FilterResult, Keysym},
-        pointer::{AxisFrame, ButtonEvent, MotionEvent},
+        pointer::{
+            AxisFrame, GestureHoldBeginEvent, GestureHoldEndEvent, GesturePinchBeginEvent,
+            GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent,
+            GestureSwipeEndEvent, GestureSwipeUpdateEvent,
+        },
     },
-    reexports::wayland_server::protocol::wl_surface::WlSurface,
-    utils::{Logical, Point, SERIAL_COUNTER, Serial},
-    wayland::shell::wlr_layer::{KeyboardInteractivity, Layer},
+    utils::SERIAL_COUNTER,
+    wayland::{keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitorSeat, seat::WaylandFocus},
 };
-
-const BTN_LEFT: u32 = 0x110;
-
-/// What is under the pointer.
-enum Hit {
-    Surface {
-        surface: WlSurface,
-        at: Point<f64, Logical>,
-        window: Option<u64>,
-        focusable: bool,
-    },
-    Titlebar {
-        window: u64,
-        close: bool,
-    },
-    Nothing,
-}
 
 impl Nexus {
     pub fn input<B: InputBackend>(&mut self, event: InputEvent<B>) {
+        self.activity();
         match event {
             InputEvent::Keyboard { event } => {
-                let Some(keyboard) = self.seat.get_keyboard() else {
-                    return;
-                };
-                let pressed = event.state() == KeyState::Pressed;
-                keyboard.input::<(), _>(
-                    self,
-                    event.key_code(),
-                    event.state(),
-                    SERIAL_COUNTER.next_serial(),
-                    event.time_msec(),
-                    |state, mods, key| {
-                        if pressed && mods.alt && key.modified_sym() == Keysym::F4 {
-                            state.close_focused();
-                            FilterResult::Intercept(())
-                        } else {
-                            FilterResult::Forward
-                        }
-                    },
-                );
+                self.key(event.key_code(), event.state(), event.time_msec());
+            }
+            InputEvent::PointerMotion { event } => {
+                self.pointer_relative(event.delta(), event.delta_unaccel(), event.time());
             }
             InputEvent::PointerMotionAbsolute { event } => {
-                let screen = self.output_rect().size;
-                let pos = event.position_transformed(screen);
-                self.pointer_moved(pos, event.time_msec());
+                // Spread the device over all screens.
+                let right = self
+                    .screens
+                    .iter()
+                    .map(|s| s.rect().loc.x + s.rect().size.w)
+                    .max()
+                    .unwrap_or(0);
+                let height = self
+                    .screens
+                    .iter()
+                    .map(|s| s.rect().size.h)
+                    .max()
+                    .unwrap_or(0);
+                let pos = event.position_transformed((right, height).into());
+                let delta = pos - self.pointer_location();
+                if delta.x != 0.0 || delta.y != 0.0 {
+                    self.pointer_relative(delta, delta, event.time());
+                }
             }
             InputEvent::PointerButton { event } => {
                 self.button(event.button_code(), event.state(), event.time_msec());
@@ -72,6 +63,7 @@ impl Nexus {
                 let Some(pointer) = self.seat.get_pointer() else {
                     return;
                 };
+                self.win_tap.cancel();
                 let source = event.source();
                 let mut frame = AxisFrame::new(event.time_msec()).source(source);
                 for axis in [Axis::Horizontal, Axis::Vertical] {
@@ -91,189 +83,343 @@ impl Nexus {
                 pointer.axis(self, frame);
                 pointer.frame(self);
             }
+            InputEvent::GestureSwipeBegin { event } => {
+                self.swipe_begin(event.fingers(), event.time_msec());
+            }
+            InputEvent::GestureSwipeUpdate { event } => {
+                self.swipe_update(event.delta_x(), event.delta_y(), event.time_msec());
+            }
+            InputEvent::GestureSwipeEnd { event } => {
+                self.swipe_end(event.cancelled(), event.time_msec());
+            }
+            InputEvent::GesturePinchBegin { event } => {
+                if let Some(pointer) = self.seat.get_pointer() {
+                    pointer.gesture_pinch_begin(
+                        self,
+                        &GesturePinchBeginEvent {
+                            serial: SERIAL_COUNTER.next_serial(),
+                            time: event.time_msec(),
+                            fingers: event.fingers(),
+                        },
+                    );
+                }
+            }
+            InputEvent::GesturePinchUpdate { event } => {
+                if let Some(pointer) = self.seat.get_pointer() {
+                    pointer.gesture_pinch_update(
+                        self,
+                        &GesturePinchUpdateEvent {
+                            time: event.time_msec(),
+                            delta: event.delta(),
+                            scale: event.scale(),
+                            rotation: event.rotation(),
+                        },
+                    );
+                }
+            }
+            InputEvent::GesturePinchEnd { event } => {
+                if let Some(pointer) = self.seat.get_pointer() {
+                    pointer.gesture_pinch_end(
+                        self,
+                        &GesturePinchEndEvent {
+                            serial: SERIAL_COUNTER.next_serial(),
+                            time: event.time_msec(),
+                            cancelled: event.cancelled(),
+                        },
+                    );
+                }
+            }
+            InputEvent::GestureHoldBegin { event } => {
+                if let Some(pointer) = self.seat.get_pointer() {
+                    pointer.gesture_hold_begin(
+                        self,
+                        &GestureHoldBeginEvent {
+                            serial: SERIAL_COUNTER.next_serial(),
+                            time: event.time_msec(),
+                            fingers: event.fingers(),
+                        },
+                    );
+                }
+            }
+            InputEvent::GestureHoldEnd { event } => {
+                if let Some(pointer) = self.seat.get_pointer() {
+                    pointer.gesture_hold_end(
+                        self,
+                        &GestureHoldEndEvent {
+                            serial: SERIAL_COUNTER.next_serial(),
+                            time: event.time_msec(),
+                            cancelled: event.cancelled(),
+                        },
+                    );
+                }
+            }
             _ => {}
         }
     }
 
-    fn pointer_moved(&mut self, pos: Point<f64, Logical>, time: u32) {
-        let Some(pointer) = self.seat.get_pointer() else {
+    pub fn swipe_begin(&mut self, fingers: u32, time: u32) {
+        let now = self.now();
+        let open = self.overview_open();
+        if !self.locked && self.gestures.begin(fingers, open, now) {
+            return;
+        }
+        if let Some(pointer) = self.seat.get_pointer() {
+            pointer.gesture_swipe_begin(
+                self,
+                &GestureSwipeBeginEvent {
+                    serial: SERIAL_COUNTER.next_serial(),
+                    time,
+                    fingers,
+                },
+            );
+        }
+    }
+
+    pub fn swipe_update(&mut self, dx: f64, dy: f64, time: u32) {
+        if self.gestures.active() {
+            let step = self.gestures.update(dx, dy, self.now());
+            self.gesture_step(step);
+        } else if let Some(pointer) = self.seat.get_pointer() {
+            pointer.gesture_swipe_update(
+                self,
+                &GestureSwipeUpdateEvent {
+                    time,
+                    delta: (dx, dy).into(),
+                },
+            );
+        }
+    }
+
+    pub fn swipe_end(&mut self, cancelled: bool, time: u32) {
+        if self.gestures.active() {
+            let step = self.gestures.end(cancelled);
+            self.gesture_step(step);
+        } else if let Some(pointer) = self.seat.get_pointer() {
+            pointer.gesture_swipe_end(
+                self,
+                &GestureSwipeEndEvent {
+                    serial: SERIAL_COUNTER.next_serial(),
+                    time,
+                    cancelled,
+                },
+            );
+        }
+    }
+
+    fn gesture_step(&mut self, step: Step) {
+        let si = self.current_screen();
+        match step {
+            Step::None => return,
+            Step::WorkspaceDrag(offset) => {
+                if let Some(s) = self.screens.get_mut(si) {
+                    s.workspaces.drag(offset);
+                }
+            }
+            Step::WorkspaceEnd(delta) => {
+                if let Some(s) = self.screens.get(si) {
+                    let to = (s.workspaces.active() as i32 + delta).max(0) as usize;
+                    self.switch_workspace(si, to);
+                }
+            }
+            Step::OverviewDrag(value) => {
+                self.switcher = None;
+                self.overview.hold(value);
+            }
+            Step::OverviewEnd(open) => self.overview_set(open),
+            Step::ShowDesktop => {
+                if self.desktop_hidden.is_empty() {
+                    self.toggle_show_desktop();
+                }
+            }
+        }
+        self.schedule_redraw();
+    }
+
+    pub fn key(&mut self, code: Keycode, state: KeyState, time: u32) {
+        let Some(keyboard) = self.seat.get_keyboard() else {
             return;
         };
+        let pressed = state == KeyState::Pressed;
+        let inhibited = self
+            .keyboard_focus()
+            .and_then(|f| f.wl_surface().map(|s| s.into_owned()))
+            .and_then(|s| self.seat.keyboard_shortcuts_inhibitor_for_surface(&s))
+            .is_some_and(|i| i.is_active());
         let serial = SERIAL_COUNTER.next_serial();
-        if let Some(drag) = &self.drag {
-            let loc = (pos + drag.grip).to_i32_round();
-            let id = drag.id;
-            if let Some(w) = self.windows.iter_mut().find(|w| w.id == id) {
-                w.loc = loc;
-            }
-            self.schedule_redraw();
-        }
-        let focus = match (self.drag.is_some(), self.hit(pos)) {
-            (false, Hit::Surface { surface, at, .. }) => Some((surface, at)),
-            _ => None,
-        };
-        pointer.motion(
+        let action = keyboard.input::<Option<Action>, _>(
             self,
-            focus,
-            &MotionEvent {
-                location: pos,
-                serial,
-                time,
+            code,
+            state,
+            serial,
+            time,
+            |state, modifiers, handle| {
+                let sym = handle
+                    .raw_latin_sym_or_raw_current_sym()
+                    .unwrap_or_else(|| handle.modified_sym());
+                let mods = Mods {
+                    logo: modifiers.logo,
+                    ctrl: modifiers.ctrl,
+                    alt: modifiers.alt,
+                    shift: modifiers.shift,
+                };
+                state.filter_key(code, sym, mods, pressed, inhibited)
             },
         );
-        pointer.frame(self);
-    }
-
-    fn button(&mut self, button: u32, state: ButtonState, time: u32) {
-        let Some(pointer) = self.seat.get_pointer() else {
-            return;
-        };
-        let serial = SERIAL_COUNTER.next_serial();
-        if state == ButtonState::Released && self.drag.as_ref().is_some_and(|d| d.button == button)
-        {
-            self.drag = None;
-            return;
+        if let Some(action) = action.flatten() {
+            self.run_action(&action);
         }
-        if state == ButtonState::Pressed && !pointer.is_grabbed() {
-            let pos = pointer.current_location();
-            let logo = self
-                .seat
-                .get_keyboard()
-                .is_some_and(|k| k.modifier_state().logo);
-            match self.hit(pos) {
-                Hit::Titlebar { window, close } => {
-                    self.focus(Some(window));
-                    if button == BTN_LEFT {
-                        if close {
-                            self.close_focused();
-                        } else {
-                            self.start_drag(window, pos, button);
-                        }
-                    }
-                    return;
-                }
-                Hit::Surface {
-                    window: Some(id), ..
-                } => {
-                    self.focus(Some(id));
-                    if logo && button == BTN_LEFT {
-                        self.start_drag(id, pos, button);
-                        // Take the pointer away from the client while dragging.
-                        self.pointer_moved(pos, time);
-                        return;
-                    }
-                }
-                Hit::Surface {
-                    surface,
-                    focusable: true,
-                    ..
-                } => {
-                    if let Some(keyboard) = self.seat.get_keyboard() {
-                        keyboard.set_focus(self, Some(surface), serial);
-                    }
-                }
-                _ => {}
-            }
-        }
-        pointer.button(
-            self,
-            &ButtonEvent {
-                button,
-                state,
-                serial,
-                time,
-            },
-        );
-        pointer.frame(self);
-    }
-
-    fn start_drag(&mut self, id: u64, pos: Point<f64, Logical>, button: u32) {
-        // Dragging a maximized window restores it under the pointer.
-        if self
-            .windows
-            .iter()
-            .any(|w| w.id == id && w.restore.is_some())
-        {
-            self.set_maximized(id, false);
-            if let Some(w) = self.windows.iter_mut().find(|w| w.id == id) {
-                w.loc = (pos.x as i32 - 100, pos.y as i32 + TITLEBAR / 2).into();
-            }
-        }
-        if let Some(w) = self.windows.iter().find(|w| w.id == id) {
-            self.drag = Some(Drag {
-                id,
-                grip: w.loc.to_f64() - pos,
-                button,
-            });
+        // Letting go of Alt picks the highlighted window.
+        if self.switcher.is_some() && !keyboard.modifier_state().alt {
+            self.switcher_commit();
         }
     }
 
-    /// A client with its own frame asks to be moved.
-    pub fn client_move(&mut self, surface: &WlSurface, serial: Serial) {
-        let Some(pointer) = self.seat.get_pointer() else {
-            return;
-        };
-        if !pointer.has_grab(serial) {
-            return;
+    fn filter_key(
+        &mut self,
+        code: Keycode,
+        sym: Keysym,
+        mods: Mods,
+        pressed: bool,
+        inhibited: bool,
+    ) -> FilterResult<Option<Action>> {
+        let raw = code.raw();
+        let is_super = matches!(sym, Keysym::Super_L | Keysym::Super_R);
+        let others = self.held_keys.iter().any(|k| *k != raw);
+        if pressed {
+            self.held_keys.insert(raw);
+        } else {
+            self.held_keys.remove(&raw);
         }
-        let Some(i) = self.index_of_surface(surface) else {
-            return;
-        };
-        let (id, pos) = (self.windows[i].id, pointer.current_location());
-        pointer.unset_grab(self, serial, 0);
-        self.start_drag(id, pos, BTN_LEFT);
-        self.pointer_moved(pos, 0);
-    }
-
-    fn hit(&self, pos: Point<f64, Logical>) -> Hit {
-        if let Some(hit) = self.hit_layer(pos, [Layer::Overlay, Layer::Top]) {
-            return hit;
+        // The client saw Win go down, so it must see the release: run the action
+        // on the side and forward the key.
+        if self.win_tap.key(is_super, pressed, others) && !inhibited && !self.locked {
+            tracing::info!(name = "start", "action");
+            self.ipc.action("start");
         }
-        for w in self.windows.iter().rev().filter(|w| w.mapped) {
-            let origin = w.surface_origin();
-            if let Some((surface, at)) = w
-                .inner
-                .surface_under(pos - origin.to_f64(), WindowSurfaceType::ALL)
-            {
-                return Hit::Surface {
-                    surface,
-                    at: (at + origin).to_f64(),
-                    window: Some(w.id),
-                    focusable: true,
-                };
-            }
-            let bar = w.outer();
-            if w.decorated() && bar.to_f64().contains(pos) && pos.y < f64::from(w.loc.y) {
-                return Hit::Titlebar {
-                    window: w.id,
-                    close: pos.x >= f64::from(bar.loc.x + bar.size.w - CLOSE_W),
-                };
-            }
-        }
-        self.hit_layer(pos, [Layer::Bottom, Layer::Background])
-            .unwrap_or(Hit::Nothing)
-    }
-
-    fn hit_layer(&self, pos: Point<f64, Logical>, wanted: [Layer; 2]) -> Option<Hit> {
-        let map = layer_map_for_output(self.output.as_ref()?);
-        for layer in wanted {
-            let Some(surface) = map.layer_under(layer, pos) else {
-                continue;
+        if !pressed {
+            return if self.suppressed_keys.remove(&raw) {
+                FilterResult::Intercept(None)
+            } else {
+                FilterResult::Forward
             };
-            let geo = map.layer_geometry(surface)?;
-            if let Some((found, at)) =
-                surface.surface_under(pos - geo.loc.to_f64(), WindowSurfaceType::ALL)
+        }
+        let mut action = None;
+        if sym == Keysym::Escape && self.switcher.is_some() {
+            self.switcher = None;
+            self.schedule_redraw();
+        } else if sym == Keysym::Escape && self.overview_open() {
+            self.overview_set(false);
+        } else {
+            action = self.config.shortcuts.get(mods, sym).cloned();
+            if let Some(a) = &action
+                && ((self.locked && !a.works_locked()) || (inhibited && !a.beats_inhibit()))
             {
-                let focusable =
-                    surface.cached_state().keyboard_interactivity != KeyboardInteractivity::None;
-                return Some(Hit::Surface {
-                    surface: found,
-                    at: (at + geo.loc).to_f64(),
-                    window: None,
-                    focusable,
-                });
+                action = None;
+            }
+            if action.is_none() {
+                return FilterResult::Forward;
             }
         }
-        None
+        self.suppressed_keys.insert(raw);
+        FilterResult::Intercept(action)
+    }
+
+    pub fn run_action(&mut self, action: &Action) {
+        if self.locked && !action.works_locked() {
+            return;
+        }
+        if !action.repeats_in_switcher() {
+            self.switcher = None;
+        }
+        let focused = self.focused;
+        match action {
+            Action::Close => self.close_focused(),
+            Action::SnapLeft => self.arrow(Direction::Left),
+            Action::SnapRight => self.arrow(Direction::Right),
+            Action::SnapUp => self.arrow(Direction::Up),
+            Action::SnapDown => self.arrow(Direction::Down),
+            Action::OutputLeft => {
+                if let Some(id) = focused {
+                    self.move_to_screen(id, -1);
+                }
+            }
+            Action::OutputRight => {
+                if let Some(id) = focused {
+                    self.move_to_screen(id, 1);
+                }
+            }
+            Action::ShowDesktop => self.toggle_show_desktop(),
+            Action::MinimizeAll => self.minimize_all(),
+            Action::RestoreAll => self.restore_all(),
+            Action::SwitchNext => self.switcher_step(true),
+            Action::SwitchPrevious => self.switcher_step(false),
+            Action::Overview => {
+                let open = !self.overview_open();
+                self.overview_set(open);
+            }
+            Action::WorkspaceNew => self.workspace_new(),
+            Action::WorkspaceClose => self.workspace_close(),
+            Action::WorkspaceLeft => self.workspace_relative(-1),
+            Action::WorkspaceRight => self.workspace_relative(1),
+            Action::NextLayout => {
+                if let Some(keyboard) = self.seat.get_keyboard() {
+                    keyboard.with_xkb_state(self, |mut ctx| ctx.cycle_next_layout());
+                    let layout = self.layout_name();
+                    tracing::info!(layout, "keyboard layout");
+                }
+            }
+            Action::Fullscreen => {
+                if let Some(id) = focused {
+                    let on = !self.window(id).is_some_and(|w| w.fullscreen);
+                    self.set_fullscreen(id, on);
+                }
+            }
+            Action::AlwaysOnTop => {
+                if let Some(id) = focused {
+                    let above = !self.window(id).is_some_and(|w| w.above);
+                    self.set_above(id, above);
+                }
+            }
+            Action::Shell(name) => {
+                tracing::info!(name, "action");
+                self.ipc.action(name);
+            }
+        }
+        self.schedule_redraw();
+    }
+
+    fn arrow(&mut self, dir: Direction) {
+        let Some(id) = self.focused else {
+            // Win+Down left nothing focused; Win+Up brings the window back.
+            if dir == Direction::Up
+                && let Some(id) = self
+                    .mru
+                    .iter()
+                    .copied()
+                    .find(|id| self.window(*id).is_some_and(|w| w.minimized))
+            {
+                self.activate(id);
+            }
+            return;
+        };
+        let Some(w) = self.window(id) else { return };
+        if w.fullscreen {
+            if dir == Direction::Down {
+                self.set_fullscreen(id, false);
+            }
+            return;
+        }
+        let current = match w.place {
+            Place::Floating => None,
+            Place::Maximized => Some(Snap::Maximize),
+            Place::Snapped(z) => Some(Snap::Zone(z)),
+        };
+        match layout::arrow(current, dir) {
+            ArrowResult::Snap(zone) => self.snap(id, zone),
+            ArrowResult::Maximize => self.set_place(id, Place::Maximized),
+            ArrowResult::Restore => self.set_place(id, Place::Floating),
+            ArrowResult::Minimize => self.set_minimized(id, true),
+            ArrowResult::Nothing => {}
+        }
     }
 }

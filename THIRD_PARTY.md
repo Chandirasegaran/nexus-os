@@ -1,8 +1,15 @@
 # Third-party code
 
+## Fonts
+
+`assets/fonts/hanken-grotesk` (Hanken Grotesk) and `assets/fonts/spline-sans-mono`
+(Spline Sans Mono) come from https://github.com/google/fonts, unmodified, under
+the SIL Open Font License 1.1. Each directory holds its `OFL.txt`.
+
 ## Smithay (smallvil and anvil examples)
 
-The event loop setup, initial configure handling and popup unconstraining in
+The event loop setup, initial configure handling, popup unconstraining and grabs,
+Xwayland window management and selection bridging, and protocol handler set-up in
 `crates/nexus-comp` follow the patterns of the Smithay example compositors,
 https://github.com/Smithay/smithay, under the MIT licence:
 
