@@ -1,0 +1,185 @@
+# NexusOS desktop build plan
+
+Written 23 December 2026. The look and behaviour to build are in [prototypes/desktop](../prototypes/desktop/README.md).
+
+## Goal
+
+A Debian-based system that boots with one continuous animation into our own desktop, written in Rust, with smooth motion throughout and low resource use.
+
+"From scratch" here means our own window manager, shell, apps, motion system and boot animation. The Linux kernel, graphics drivers, NetworkManager, PipeWire and systemd come from Debian. Rewriting those would take years and make the system less secure.
+
+## Where the code stands
+
+The 62 tests outside `nexus-desktop-gui` pass. They cover logic, not a working desktop. `TODO.md` marks everything as done, but these parts are missing:
+
+| Part | Today | Consequence |
+|---|---|---|
+| Window manager | Uses labwc, an existing C compositor | We cannot build our own window animations, overview or gestures on it |
+| `nexus-taskbar`, `nexus-greeter`, `nexus-session` | Print one line and exit | Choosing "NexusOS" at a login screen would end the session at once |
+| Desktop on screen | One GTK program that draws pretend windows inside itself | Other apps such as a browser cannot appear in it as real windows |
+| `nexus-terminal` | Text buffer only | Cannot run a shell |
+| `nexus-installer` | Plans partitions, does not install | The system cannot be installed |
+| Release ISO | Logs in automatically; password `nexus`; admin rights without a password | Fine for a live demo, unsafe if installed |
+| Boot animation | Theme exists, but the release ISO does not install Plymouth | It never plays |
+| Kernel manifest | Names packages that Debian does not have, and calls 7.3 "LTS" | kernel.org does not list 7.3 as long-term |
+| Face unlock | Settings use `pam_howdy` | Howdy is not in Debian 13 |
+
+Worth keeping as libraries: file operations, app search, notifications, `/proc` reading, calculator, driver matching, partition safety checks, the greetd message format and crash-restart logic.
+
+## Main decisions
+
+| Choice | Decision | Why |
+|---|---|---|
+| Base | Debian 13 now; Debian 14 after its release | 13 is the current stable. The first freeze for 14 starts on 15 March 2027, and it has no release date |
+| Kernel | Debian's 6.12 by default; backports 7.3 as the option for new hardware | Both are signed and patched by Debian, so we never build a kernel |
+| Window manager | New `nexus-comp`, built on Smithay 0.7 | Rust library also used by niri and COSMIC. It handles drivers and protocols; we write all behaviour and motion |
+| Interface | iced 0.14 with `iced_layershell`, wrapped in our own `nexus-ui` | Rust, supports panels, can draw without the GPU. The wrapper keeps it replaceable |
+| Login | greetd with our `nexus-greeter` | Small, already in Debian, and our message code exists |
+| Boot | Plymouth theme | Runs before the desktop and handles disk passwords |
+| Old apps | Xwayland, started only when needed | No memory cost until an X11 app opens |
+| Drivers | All of Debian's redistributable firmware and drivers in the ISO | Wi-Fi, Bluetooth, sound and graphics work at first start. NVIDIA's own driver is offered at install, since it depends on the card |
+| Installer | Our own `nexus-installer` in Rust | One simple flow with dual boot |
+| Hardware clock | Local time, always | Matches Windows when dual booting |
+| Packaging | `.deb` packages from our own signed repository | Updates arrive through normal `apt` |
+
+Fluent colours, the cyan accent and GTK go. The prototype's green and yellow tokens replace them in `shell-core`.
+
+## Structure
+
+```text
+Plymouth ─> greetd ─> nexus-greeter ─> nexus-session
+                                          ├─ nexus-comp    windows, workspaces, gestures, all window motion
+                                          ├─ nexus-shell   top bar, task bar, Start, search, quick settings, notifications
+                                          └─ nexus-*       apps, each its own process
+```
+
+- `nexus-comp` never waits for the shell. If `nexus-shell` crashes, windows stay open and the shell restarts.
+- The shell is one process, not one per panel, to save memory.
+- New library crates: `nexus-motion` (animation), `nexus-ui` (controls and theme), `nexus-ipc` (private socket between shell and window manager).
+- Smithay lists open windows to other programs but has no screen-capture support in 0.7.1. We need our own window control messages for the task bar, and must write the capture protocol for screenshots and screen sharing.
+
+## Motion
+
+Every animation comes from `nexus-motion`, so it all feels related. It uses springs, which can be interrupted: if you reverse a swipe halfway, the window follows from where it is.
+
+| Moment | Motion | Target length |
+|---|---|---|
+| Hover, press, switches | Colour and small movement | 120 ms |
+| Start, menus, quick settings | Rise 8 px and fade in | 160 ms |
+| Search | Scale from 98% and fade in | 160 ms |
+| Window open and close | Scale from 96% and fade; closing is faster | 200 / 140 ms |
+| Minimize and restore | Window travels to its task bar icon | 240 ms |
+| Maximize and snap | Edges move to the new position | 240 ms |
+| Workspace switch, overview | Follows the fingers, then settles with a spring | up to 300 ms |
+| Lock and unlock | Clock lifts away as the desktop appears | 300 ms |
+
+### Boot, as one shot
+
+1. **Start:** deep green screen (`#153A30`) with a small yellow point.
+2. **Loading:** lines grow out from the point and join into the Nexus mark. Real boot progress drives them, so nothing loops while waiting.
+3. **Login:** the mark moves up and the clock and user appear below it.
+4. **Desktop:** the mark shrinks into the Start button, the task bar rises, and the wallpaper opens behind it.
+
+Plymouth keeps its last picture on screen while our compositor starts, and the compositor's first frame is the same picture. This avoids a black flash where the graphics driver allows it. Some machines may still blink when the driver changes screen mode.
+
+The animation must never lengthen boot. If startup finishes early, it jumps to the end.
+
+### Keeping motion light
+
+- Draw only the part of the screen that changed, and draw nothing when nothing moves.
+- Animate position, scale and opacity on the GPU. Apps are not redrawn during window motion.
+- Draw shadows once and reuse them. No live blur by default.
+- Hand full-screen video and games straight to the display when the hardware can.
+- If frames are missed repeatedly, switch to simple fades. "Reduce motion" does the same on request.
+
+## Resource targets
+
+These are goals, not measurements. Phase 0 checks whether they are realistic.
+
+| Measure | Target |
+|---|---|
+| Memory for the whole system, idle at the desktop | under 600 MB |
+| `nexus-comp` and `nexus-shell` together | under 180 MB |
+| Processor use when idle | under 0.5% of one core, no screen redraws except the clock |
+| Animation | no missed frames at 60 Hz on Intel integrated graphics |
+| Desktop ready after the kernel starts, on an SSD | under 8 seconds |
+| Opening one of our apps | under 300 ms |
+
+Memory, idle processor use and app start time are measured in CI. Frame timing needs real hardware, because virtual machines do not show it accurately.
+
+## Phases
+
+Each phase ends with something you can run. A phase is done only when its check passes.
+
+### Phase 0: prove the risky parts
+
+- Build in a Debian 13 container, so programs match the target system.
+- Small `nexus-comp` that runs inside a window on the current desktop, showing one real app with an open and close animation.
+- One iced panel with the prototype's task bar. Measure memory with software and GPU drawing.
+- **Check:** decide on iced. If one panel needs more than 60 MB, compare Slint before going further.
+
+### Phase 1: a real window manager
+
+- Keyboard, mouse, trackpad, several monitors, fractional scaling.
+- Move, resize, snap, maximize, minimize, workspaces, clipboard, Xwayland.
+- `nexus-motion`, including three- and four-finger gestures and hot corners.
+- **Check:** log in to it from a text console and use Firefox and a terminal for a full day without a crash.
+
+### Phase 2: the shell
+
+- Top bar, task bar, Start, centred search, quick settings, notifications, workspace switcher, overview.
+- Live data from NetworkManager, BlueZ, PipeWire, UPower and logind.
+- `nexus-session` starts and restarts everything.
+- **Check:** connect to Wi-Fi, change volume and brightness, and suspend, all from the shell. Kill the shell and lose no windows.
+
+### Phase 3: boot, login and lock
+
+- Plymouth theme, greeter, lock screen, and the hand-offs between them.
+- Password and fingerprint. Face unlock waits, because Howdy is not in Debian 13.
+- **Check:** film a boot on a real computer and find no black frame between splash and desktop. If the lock screen crashes, the screen stays locked.
+
+### Phase 4: apps
+
+Order: Settings, Files, Terminal, Text editor, Task manager, Calculator, Photos, Music, Calendar, Weather, then the accessories: screenshot tool, clock and timers, disks, archive opener, printers, and an app store view for `.deb` packages.
+
+- Tabs and window buttons share one line, as in the prototype.
+- Terminal uses the `alacritty_terminal` library. Music uses GStreamer.
+- Weather needs an online service, so it asks before using location.
+- **Check:** every control in the prototype either works or has been removed. No fake data.
+
+### Phase 5: install and update
+
+- `.deb` packages and a signed repository.
+- ISO with Plymouth, greetd and the real session, replacing the labwc demo.
+- `nexus-installer`, our own in Rust, as easy as Windows setup: language, Wi-Fi, where to install, your account, install, restart.
+- "Install beside Windows" is one choice. It shrinks the Windows partition, keeps the Windows boot files, and adds both systems to the boot menu. It stops if BitLocker is on, Windows is hibernated, or the disk has errors.
+- The installer shows every disk change in plain words and writes nothing until the user confirms. Tests use virtual disks only.
+- The hardware clock uses local time (`timedatectl set-local-rtc 1`), so Windows and NexusOS show the same time.
+- The installed system has no default password and no password-free admin access.
+- **Check:** install in a virtual machine and beside Windows on a spare disk, then update both.
+
+### Phase 6: ready for others
+
+- Screen sharing, screenshots, file-picker portal, accessibility, languages and input methods.
+- Test on Intel, AMD and NVIDIA.
+- Security review of the lock screen, greeter and installer.
+- **Check:** the resource targets are met on real hardware.
+
+## Main risks
+
+| Risk | Response |
+|---|---|
+| The window manager is the hardest part | Build it first, and keep labwc as the fallback session until phase 2 passes |
+| iced uses too much memory, or lacks screen-reader support | Measure in phase 0; `nexus-ui` lets us switch |
+| NVIDIA graphics | Support Intel and AMD first; test NVIDIA in phase 6 |
+| Too many apps at once | Until ours are ready, include existing Debian apps |
+| "Done" without working | Mark work done only after its phase check passes on a running system |
+
+## First pieces of work
+
+1. Correct `TODO.md`, the README and the kernel manifest so they match reality.
+2. Add the Debian 13 build container and use it in CI.
+3. Move the prototype's colours, sizes and motion values into `shell-core`.
+4. Create `nexus-motion` with tests.
+5. Create `nexus-comp` running in a window, with one app and the open and close animation.
+6. Build the task bar panel and measure it.
