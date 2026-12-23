@@ -6,18 +6,18 @@ Chosen by the user on 23 December 2026. Everything is drawn in Rust
 
 ## Battery ("Solid")
 
-- Body `x 1, y 6.5, 19.5 x 11`, radius 3.5, ink at 30 %; cap at the right, ink
-  at 55 %. The fill is the same shape clipped to the level, at least 4 wide.
+- Body `x 1, y 6.5, 19.5 x 11`, radius 3.5, ink at 30%; cap at the right, ink
+  at 55%. The fill is the same shape clipped to the level, at least 4 wide.
 - A symbol sits on top with a clear gap of about 1.8 around it (cut out of the
   battery, not painted, so it works on any bar colour). Paths are around 0,0:
 
 | State | Fill (dark bar / light bar) | Symbol | Place |
 |---|---|---|---|
 | normal, full | ink | none | |
-| 20 % or less | `#FF7A66` / `#C93A28` | none | |
+| 20% or less | `#FF7A66` / `#C93A28` | none | |
 | charging | `#4CD07D` / `#1B7F43` | bolt, in ink | middle: 10.5, 12, scale 1 |
 | battery saver | `#F5A623` / `#A86200` | leaf, fill colour | low right: 18, 16.5, scale 0.72 |
-| held at the 80 % limit | green as charging | plug, fill colour | low right |
+| held at the 80% limit | green as charging | plug, fill colour | low right |
 | performance mode | `#6CB2FF` / `#1D63C4` | two up arrows, fill colour | low right |
 
 - bolt `M2-8.5L-5.5 1.2H-.8L-2 8.5 5.5-1.6H.8z`
@@ -35,7 +35,7 @@ Chosen by the user on 23 December 2026. Everything is drawn in Rust
 ## Wi-Fi and Ethernet ("Line")
 
 Stroke 1.8, round ends. Wi-Fi: dot 12, 18.5 r 1.7 and arcs of radius 5.5, 9.8
-and 14 around 12, 19 (90 degrees); parts beyond the strength at 28 %. Ethernet:
+and 14 around 12, 19 (90 degrees); parts beyond the strength at 28%. Ethernet:
 box `3,4 18x16 r3.5`, socket `M7 16v-5h2.5V8.5h5V11H17v5`, pins at 9.5, 12, 14.5.
 States: strengths, connecting (parts light up in turn), no internet (amber
 exclamation mark low right), off or unplugged (slash with a gap).
@@ -52,13 +52,16 @@ use, also over full screen apps, 1.5 s (charger 2.5 s) after the last change.
 | Output muted | bottom middle | the slash draws itself across the speaker; the bar goes grey |
 | Brightness | bottom middle | the sun's rays grow and turn with the level; same bar |
 | Microphone muted, on | bottom middle | slash draws or leaves; "Microphone off", "Microphone on" |
-| Caps Lock, Num Lock | bottom middle | a letter A or a 1 in the same rounded square, which fills or empties; "Caps Lock on", "Caps Lock off" |
+| Caps Lock, Num Lock | bottom middle | a rounded square with an A or a 1 fills or empties; "Caps Lock on", "Caps Lock off" |
 | Aeroplane mode | bottom middle | the plane flies in from the left when on, out to the right when off |
-| Charger connected | **top middle** | the pill grows out of the top edge; the bolt drops in, the battery fills from 0 to the level; "Charging, 64 %" and the time to full, or "Held at 80 %" |
-| Charger removed | **top middle** | the bolt leaves; "On battery, 64 %" and the time left |
+| Charger connected | **top middle** | the pill grows out of the top edge; the bolt drops in, the battery fills from 0 to the level; "Charging, 64%" and the time to full, or "Held at 80%" |
+| Charger removed | **top middle** | the bolt leaves; "On battery, 64%" and the time left |
 
 - A text notice is as wide as its longest line: 18 px, icon 32, gap 14, text,
   22 px. No empty space at the right. Only volume and brightness are fixed (300).
+- A text notice is as wide as its words (18 px, the 32 px icon, 14 px, the
+  longest line, 22 px), at most 420 px, then an ellipsis. Volume and brightness
+  stay 300 px wide.
 - Springs from `nexus-motion`, at the screen's own refresh rate; with reduced
   motion everything just fades.
 - Caps Lock and Num Lock come from the compositor's keyboard state, so any
@@ -95,7 +98,7 @@ use, also over full screen apps, 1.5 s (charger 2.5 s) after the last change.
 - Icon left of the name, one Line set in the 24 x 24 box, for: Wi-Fi, Ethernet,
   Bluetooth, hotspot, aeroplane mode, Do not disturb, dark mode, night light,
   power mode, VPN, screens, cast, screen recording, microphone, keyboard light,
-  80 % limit, battery saver. On and off differ by shape or fill, not only by the
+  80% limit, battery saver. On and off differ by shape or fill, not only by the
   tile's colour. A change plays its short animation once.
 - **Edit:** a pencil button at the panel's lower edge, or a long press or right
   click on a tile. The panel shows "Your tiles" and below it "More tiles".
@@ -112,8 +115,15 @@ use, also over full screen apps, 1.5 s (charger 2.5 s) after the last change.
   list of name and size. Unknown names are kept but not shown; a tile whose
   hardware is missing is hidden and keeps its place. New tiles of an update
   appear under "More tiles" and never move the user's own.
-- At least one tile stays. More tiles than fit: the tile area scrolls, sliders
-  and media stay in view.
+- At least one tile stays.
+- **Pages instead of scrolling for the tiles** (user): four rows a page. Swipe,
+  mouse wheel (one page a notch), Page Up and Down, or a click on the dots below
+  the tiles; the page follows the finger and springs into place. One page: no
+  dots. The panel keeps its height on every page, opens on page one, and the
+  sliders, music and battery line stay below, always in view.
+- While editing, holding a tile at the edge for half a second turns the page. A
+  wide tile never splits over two pages. "More tiles" is a list and scrolls.
+- Long lists (Wi-Fi networks, Bluetooth devices, sound outputs) still scroll.
 - Tests: move, add, remove, resize, reset, restart keeps the order, a broken
   list falls back to the default without losing the other settings.
 
