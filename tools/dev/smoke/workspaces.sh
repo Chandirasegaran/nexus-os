@@ -78,6 +78,25 @@ shot overview-keys
 key Escape
 expect "Esc closes overview" false stat_of overview
 sleep 0.5
+# Drag window 1's thumbnail to an empty place: it follows, stays, and the
+# window itself moves there too.
+key super+Tab
+sleep 0.6
+shot free-before
+read -r x0 y0 _ _ <<<"$(rect 1)"
+drag 330 500 420 540 free-held
+expect "still open after a free drop" true stat_of overview
+sleep 0.4
+shot free-dropped
+(($(differ free-before free-held) > 1000)) || fail "the window did not follow the pointer"
+(($(differ free-held free-dropped) < 40000)) || fail "the window did not stay where it was dropped"
+read -r x1 y1 _ _ <<<"$(rect 1)"
+[[ "$x0 $y0" != "$x1 $y1" ]] || fail "the window itself did not move"
+expect "same workspace" 0 field 1 workspace
+key Escape
+sleep 0.6
+shot free-after
+pass "overview: windows can be moved freely"
 # Drag window 1's thumbnail to workspace 2 in the strip, then click the other.
 key super+Tab
 sleep 0.6

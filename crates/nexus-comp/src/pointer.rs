@@ -23,7 +23,7 @@ use smithay::{
         shell::wlr_layer::{KeyboardInteractivity, Layer},
     },
 };
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 
 pub const BTN_LEFT: u32 = 0x110;
 pub const BTN_RIGHT: u32 = 0x111;
@@ -63,6 +63,8 @@ pub enum Grab {
     Overview {
         id: u64,
         start: Point<f64, Logical>,
+        /// Where in the window it is held, as a fraction of its size.
+        grip: Point<f64, Logical>,
         button: u32,
         moved: bool,
     },
@@ -576,6 +578,7 @@ impl Nexus {
             Grab::Overview {
                 id,
                 start,
+                grip,
                 button,
                 moved,
             } => {
@@ -583,9 +586,14 @@ impl Nexus {
                     self.grab = Some(Grab::Overview {
                         id,
                         start,
+                        grip,
                         button,
                         moved: true,
                     });
+                    self.raise(id);
+                }
+                if matches!(self.grab, Some(Grab::Overview { moved: true, .. })) {
+                    self.overview_drag(id, start, grip, pos);
                 }
             }
             Grab::Button { .. } => {}
@@ -740,23 +748,170 @@ impl Nexus {
                     }
                 }
             }
-            Grab::Overview { id, moved, .. } => {
-                if !moved {
+            Grab::Overview {
+                id, moved, grip, ..
+            } => {
+                if moved {
+                    self.overview_drop(id, grip, pos);
+                } else {
                     self.overview_set(false);
                     self.activate(id);
-                } else if let Hit::OverviewWorkspace { screen, index } = self.hit(pos)
-                    && let Some(name) = self.screens.get(screen).map(|s| s.name())
-                {
-                    if let Some(w) = self.window_mut(id) {
-                        w.screen = name;
-                    }
-                    self.move_to_workspace(id, index);
-                    self.arrange(id, false);
                 }
             }
             Grab::Seam { .. } => {}
         }
         self.schedule_redraw();
+    }
+
+    /// An overview window follows the pointer, onto other screens too, and gets
+    /// small on its way up to the workspace strip.
+    fn overview_drag(
+        &mut self,
+        id: u64,
+        start: Point<f64, Logical>,
+        grip: Point<f64, Logical>,
+        pos: Point<f64, Logical>,
+    ) {
+        let si = self.screen_at(pos);
+        let Some(screen) = self.screens.get(si) else {
+            return;
+        };
+        let (name, workspace) = (screen.name(), screen.workspaces.active_id());
+        let slot = overview::strip_rects(screen).first().copied();
+        self.overview_slides.remove(&id);
+        if let Some(w) = self.window_mut(id)
+            && w.screen != name
+        {
+            w.screen = name;
+            w.workspace = workspace;
+        }
+        let Some((outer, full)) = self.overview_scale(id) else {
+            return;
+        };
+        let scale = slot.map_or(full, |slot| {
+            let small = (f64::from(slot.size.w) * 0.9 / outer.w).min(full);
+            let bottom = f64::from(slot.loc.y + slot.size.h);
+            let from = start.y.min(bottom + 100.0);
+            if from <= bottom {
+                return full;
+            }
+            let t = ((pos.y - bottom) / (from - bottom)).clamp(0.0, 1.0);
+            small + (full - small) * t
+        });
+        self.overview_moved.insert(
+            id,
+            overview::Moved {
+                x: pos.x - grip.x * outer.w * scale,
+                y: pos.y - grip.y * outer.h * scale,
+                scale: Some(scale),
+            },
+        );
+    }
+
+    /// Size of a window and how much the overview shrinks it.
+    fn overview_scale(&self, id: u64) -> Option<(Size<f64, Logical>, f64)> {
+        let w = self.window(id)?;
+        let screen = self.screens.get(self.screen_index(&w.screen))?;
+        let (_, cell) = overview::grid(self, screen)
+            .into_iter()
+            .find(|(other, _)| *other == id)?;
+        Some((w.outer().size.to_f64(), cell.scale))
+    }
+
+    /// Let go of an overview window: on a workspace of the strip it goes there,
+    /// anywhere else it stays, and the window itself moves to match.
+    fn overview_drop(&mut self, id: u64, grip: Point<f64, Logical>, pos: Point<f64, Logical>) {
+        let before = self.overview_places();
+        let current = self
+            .window(id)
+            .map(|w| (self.screen_index(&w.screen), w.workspace));
+        let target = match self.hit(pos) {
+            Hit::OverviewWorkspace { screen, index } => Some((screen, index)),
+            _ => None,
+        };
+        if let Some((screen, index)) = target
+            && let Some(s) = self.screens.get(screen)
+            && current != s.workspaces.id(index).map(|ws| (screen, ws))
+        {
+            let name = s.name();
+            if let Some(w) = self.window_mut(id) {
+                w.screen = name;
+            }
+            self.overview_moved.remove(&id);
+            self.move_to_workspace(id, index);
+            self.clamp_floating(id);
+            self.arrange(id, false);
+        } else {
+            self.overview_put(id, grip, pos);
+        }
+        // Everything that now belongs elsewhere slides there.
+        let now = self.now();
+        let length = self.config.motion(motion::MAXIMIZE).duration;
+        self.overview_slides.clear();
+        for (id, to) in self.overview_places() {
+            if let Some(from) = before.get(&id)
+                && *from != to
+            {
+                let anim = RectAnim::new(*from, to.to_i32_round(), now, length);
+                self.overview_slides.insert(id, anim);
+            }
+        }
+    }
+
+    fn overview_places(&self) -> HashMap<u64, Rectangle<f64, Logical>> {
+        self.screens
+            .iter()
+            .flat_map(|s| overview::placements(self, s))
+            .map(|(id, rect, _)| (id, rect))
+            .collect()
+    }
+
+    fn overview_put(&mut self, id: u64, grip: Point<f64, Logical>, pos: Point<f64, Logical>) {
+        let Some((outer, scale)) = self.overview_scale(id) else {
+            self.overview_moved.remove(&id);
+            return;
+        };
+        let Some(w) = self.window(id) else { return };
+        let work = self.screens[self.screen_index(&w.screen)].work_area();
+        let (place, fullscreen, top) = (w.place, w.fullscreen, w.top());
+        let size = match place {
+            Place::Floating => w.inner.geometry().size,
+            _ => w.floating.size,
+        };
+        let thumb = Size::from((outer.w * scale, outer.h * scale));
+        let wanted = (pos.x - grip.x * thumb.w, pos.y - grip.y * thumb.h).into();
+        let (at, share) = layout::overview_put(wanted, thumb, work);
+        self.overview_moved.insert(
+            id,
+            overview::Moved {
+                x: at.x,
+                y: at.y,
+                scale: None,
+            },
+        );
+        // Maximized and full screen windows keep filling the screen.
+        if fullscreen || place == Place::Maximized {
+            self.arrange(id, false);
+            return;
+        }
+        let room = |work: i32, window: i32| f64::from((work - window).max(0));
+        let loc = Point::from((
+            work.loc.x + (share.x * room(work.size.w, size.w)) as i32,
+            work.loc.y + top + (share.y * room(work.size.h, size.h + top)) as i32,
+        ));
+        if let Some(w) = self.window_mut(id) {
+            w.place = Place::Floating;
+            w.floating.loc = loc;
+            if place == Place::Floating {
+                w.loc = loc;
+            }
+        }
+        if place == Place::Floating {
+            self.clamp_floating(id);
+        } else {
+            self.arrange(id, false);
+        }
+        tracing::info!(id, x = loc.x, y = loc.y, "placed in the overview");
     }
 
     /// Never let a title bar end up out of reach.
@@ -888,9 +1043,20 @@ impl Nexus {
                 true
             }
             Hit::OverviewWindow { window } => {
+                let si = self.screen_at(pos);
+                let grip = overview::placements(self, &self.screens[si])
+                    .into_iter()
+                    .find(|(id, ..)| *id == window)
+                    .map_or(Point::default(), |(_, r, _)| {
+                        Point::from((
+                            (pos.x - r.loc.x) / r.size.w.max(1.0),
+                            (pos.y - r.loc.y) / r.size.h.max(1.0),
+                        ))
+                    });
                 self.grab = Some(Grab::Overview {
                     id: window,
                     start: pos,
+                    grip,
                     button,
                     moved: false,
                 });

@@ -370,6 +370,31 @@ pub fn overview(windows: &[Rect], area: Rect) -> Vec<Cell> {
         .collect()
 }
 
+/// Where a window of size `thumb` dropped at `wanted` stays in the overview, and
+/// how far along the free room that is, from 0 to 1 each way.
+pub fn overview_put(
+    wanted: Point<f64, Logical>,
+    thumb: Size<f64, Logical>,
+    area: Rect,
+) -> (Point<f64, Logical>, Point<f64, Logical>) {
+    let along = |wanted: f64, start: i32, length: i32, size: f64| {
+        let room = (f64::from(length) - size).max(0.0);
+        let at = (wanted - f64::from(start)).clamp(0.0, room);
+        (
+            f64::from(start) + at,
+            if room > 0.0 { at / room } else { 0.0 },
+        )
+    };
+    let (x, fx) = along(wanted.x, area.loc.x, area.size.w, thumb.w);
+    let (y, fy) = along(
+        wanted.y,
+        area.loc.y + OVERVIEW_TOP,
+        area.size.h - OVERVIEW_TOP,
+        thumb.h,
+    );
+    ((x, y).into(), (fx, fy).into())
+}
+
 /// The workspace thumbnails along the top of the overview. The last entry is
 /// the "new workspace" button.
 pub fn strip(count: usize, area: Rect) -> Vec<Rect> {
@@ -401,6 +426,22 @@ mod tests {
     }
     const fn p(x: f64, y: f64) -> Point<f64, Logical> {
         Point::new(x, y)
+    }
+
+    #[test]
+    fn a_window_dropped_in_the_overview_stays_on_screen() {
+        let area = r(0, 32, 1000, 740);
+        let thumb = Size::from((200.0, 100.0));
+        let (at, share) = overview_put(p(400.0, 422.0), thumb, area);
+        assert_eq!((at, share), (p(400.0, 422.0), p(0.5, 0.5)));
+        // Under the strip, and off the edges.
+        let (at, share) = overview_put(p(-50.0, 40.0), thumb, area);
+        assert_eq!((at, share), (p(0.0, 172.0), p(0.0, 0.0)));
+        let (at, share) = overview_put(p(2000.0, 2000.0), thumb, area);
+        assert_eq!((at, share), (p(800.0, 672.0), p(1.0, 1.0)));
+        // Larger than the room.
+        let (at, share) = overview_put(p(5.0, 5.0), (1200.0, 900.0).into(), area);
+        assert_eq!((at, share), (p(0.0, 172.0), p(0.0, 0.0)));
     }
 
     #[test]

@@ -715,6 +715,10 @@ fn screen_elements(
         snap_hint_elements(state, pass, si, out);
     }
 
+    if overview == 0.0 && !state.overview_open() {
+        state.overview_moved.clear();
+        state.overview_slides.clear();
+    }
     let cells: HashMap<u64, Rectangle<f64, Logical>> = if overview > 0.0 {
         overview::placements(state, &state.screens[si])
             .into_iter()
@@ -913,12 +917,20 @@ fn strip_elements(
         }
     }
 
+    // The workspace a held window would go to.
+    let hot = match state.grab {
+        Some(crate::pointer::Grab::Overview { moved: true, .. }) => {
+            let at = state.pointer_location();
+            slots.iter().position(|slot| slot.to_f64().contains(at))
+        }
+        _ => None,
+    };
     let Some(first) = slots.first().copied() else {
         return;
     };
     let width = slots.last().map_or(0, |l| l.loc.x + l.size.w) - first.loc.x;
     let k = pass.s.ceil() as i32;
-    let key = format!("{count}/{active}/{width}x{}/{k}", first.size.h);
+    let key = format!("{count}/{active}/{hot:?}/{width}x{}/{k}", first.size.h);
     if state
         .gfx
         .strips
@@ -933,14 +945,13 @@ fn strip_elements(
         for (i, slot) in slots.iter().enumerate() {
             let x = (slot.loc.x - first.loc.x) as f32;
             let (w, h) = (slot.size.w as f32, slot.size.h as f32);
-            if i == active {
-                decor::fill_round(
-                    &mut pm,
-                    [x, 0.0, w + 8.0, h + 8.0],
-                    [11.0; 4],
-                    Theme::LIGHT.accent,
-                    t,
-                );
+            if i == active || hot == Some(i) {
+                let ring = if hot == Some(i) {
+                    Theme::LIGHT.surface
+                } else {
+                    Theme::LIGHT.accent
+                };
+                decor::fill_round(&mut pm, [x, 0.0, w + 8.0, h + 8.0], [11.0; 4], ring, t);
             }
             let fill = if i == count {
                 Color::rgba(0xFBFCFA, 90)
@@ -1205,6 +1216,7 @@ pub fn animating(state: &Nexus) -> bool {
     !state.closing.is_empty()
         || state.intro.as_ref().is_some_and(intro::Intro::playing)
         || state.overview.moving(now)
+        || state.overview_slides.values().any(|a| !a.is_done(now))
         || state
             .screens
             .iter()

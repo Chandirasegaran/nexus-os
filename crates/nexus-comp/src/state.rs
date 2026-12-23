@@ -199,6 +199,10 @@ pub struct Nexus {
     pub closing: Vec<Closing>,
     pub next_id: u64,
     pub overview: Driven,
+    /// Windows the user has put somewhere in the overview, until it closes.
+    pub overview_moved: HashMap<u64, crate::render::overview::Moved>,
+    /// Overview windows on their way to a new place.
+    pub overview_slides: HashMap<u64, crate::window::RectAnim>,
     pub switcher: Option<crate::wm::Switcher>,
     /// Windows hidden by "show desktop", to bring back.
     pub desktop_hidden: Vec<u64>,
@@ -373,6 +377,8 @@ impl Nexus {
             closing: Vec::new(),
             next_id: 1,
             overview: Driven::new(0.0),
+            overview_moved: HashMap::new(),
+            overview_slides: HashMap::new(),
             switcher: None,
             desktop_hidden: Vec::new(),
             grab: None,

@@ -5,14 +5,24 @@ use crate::{
     state::{Nexus, Screen},
 };
 use smithay::utils::{Logical, Rectangle};
+use std::collections::HashMap;
 
 /// The workspace thumbnails of a screen; the last is "new workspace".
 pub fn strip_rects(screen: &Screen) -> Vec<Rect> {
     layout::strip(screen.workspaces.len(), screen.work_area())
 }
 
-/// Each window of the active workspace with its place in the grid, bottom first.
-pub fn placements(state: &Nexus, screen: &Screen) -> Vec<(u64, Rectangle<f64, Logical>, Cell)> {
+/// A window the user has moved in the overview.
+#[derive(Debug, Clone, Copy)]
+pub struct Moved {
+    pub x: f64,
+    pub y: f64,
+    /// While it is held; afterwards the grid's scale applies.
+    pub scale: Option<f64>,
+}
+
+/// Each window of the active workspace with its cell in the grid.
+pub fn grid(state: &Nexus, screen: &Screen) -> Vec<(u64, Cell)> {
     let name = screen.name();
     let mut windows: Vec<_> = state
         .windows
@@ -23,20 +33,33 @@ pub fn placements(state: &Nexus, screen: &Screen) -> Vec<(u64, Rectangle<f64, Lo
     windows.sort_by_key(|w| w.id);
     let outers: Vec<Rect> = windows.iter().map(|w| w.outer()).collect();
     let cells = layout::overview(&outers, screen.work_area());
-    windows
+    windows.iter().map(|w| w.id).zip(cells).collect()
+}
+
+/// Where each window of the active workspace is shown now, bottom first.
+pub fn placements(state: &Nexus, screen: &Screen) -> Vec<(u64, Rectangle<f64, Logical>, Cell)> {
+    let now = state.now();
+    let mut cells: HashMap<u64, Cell> = grid(state, screen).into_iter().collect();
+    state
+        .windows
         .iter()
-        .zip(outers)
-        .zip(cells)
-        .map(|((w, outer), cell)| {
-            let rect = Rectangle::new(
+        .filter_map(|w| {
+            let mut cell = cells.remove(&w.id)?;
+            if let Some(m) = state.overview_moved.get(&w.id) {
+                (cell.x, cell.y) = (m.x, m.y);
+                cell.scale = m.scale.unwrap_or(cell.scale);
+            }
+            let outer = w.outer().size.to_f64();
+            let mut rect = Rectangle::new(
                 (cell.x, cell.y).into(),
-                (
-                    f64::from(outer.size.w) * cell.scale,
-                    f64::from(outer.size.h) * cell.scale,
-                )
-                    .into(),
+                (outer.w * cell.scale, outer.h * cell.scale).into(),
             );
-            (w.id, rect, cell)
+            if let Some(slide) = state.overview_slides.get(&w.id)
+                && !slide.is_done(now)
+            {
+                rect = slide.value(now);
+            }
+            Some((w.id, rect, cell))
         })
         .collect()
 }
