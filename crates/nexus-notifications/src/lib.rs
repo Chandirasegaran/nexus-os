@@ -104,6 +104,7 @@ impl NotificationCenter {
 }
 
 #[cfg(test)]
+#[allow(clippy::field_reassign_with_default)] // reads better step by step
 mod tests {
     use super::*;
 

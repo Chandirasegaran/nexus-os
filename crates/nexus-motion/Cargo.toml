@@ -1,0 +1,8 @@
+[package]
+name = "nexus-motion"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Animation maths for NexusOS. No clock and no graphics dependencies."
+
+[dependencies]

@@ -122,7 +122,7 @@ pub fn filter_and_sort<'a>(
     if sort_by_size {
         list.sort_by(|a, b| b.size_kb.cmp(&a.size_kb).then_with(|| a.name.cmp(&b.name)));
     } else {
-        list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        list.sort_by_key(|a| a.name.to_lowercase());
     }
     list
 }

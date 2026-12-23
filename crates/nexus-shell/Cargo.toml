@@ -1,0 +1,23 @@
+[package]
+name = "nexus-shell"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "NexusOS task bar (and, later, the rest of the shell)"
+
+[features]
+# GPU drawing. Off by default: the software renderer needs far less memory.
+wgpu = ["iced/wgpu"]
+
+[dependencies]
+shell-core = { path = "../shell-core" }
+iced = { version = "0.14", default-features = false, features = [
+    "tiny-skia",
+    "svg",
+    "smol",
+    "wayland",
+] }
+# Cargo.lock holds winit-core and winit-common at 0.31.0-beta.2: beta.5 breaks
+# the build of iced_layershell 0.19.1. Keep that when running `cargo update`.
+iced_layershell = { version = "0.19", default-features = false }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }

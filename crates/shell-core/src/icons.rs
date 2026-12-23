@@ -1,4 +1,4 @@
-//! Ground-up, background-free, outline-free Fluent SVG icons embedded via `include_bytes!`.
+//! Flat SVG icons drawn as in the desktop prototype, embedded via `include_bytes!`.
 //! Total bundle size is ~12 KB for zero-I/O startup in `nexus-greeter`, `nexus-taskbar`, and `nexus-files`.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -12,6 +12,10 @@ pub enum IconId {
     Sysmon,
     Calculator,
     Trash,
+    Photos,
+    Music,
+    Calendar,
+    Weather,
     // Files & Folders
     Folder,
     Doc,
@@ -42,6 +46,10 @@ impl IconId {
         Self::Sysmon,
         Self::Calculator,
         Self::Trash,
+        Self::Photos,
+        Self::Music,
+        Self::Calendar,
+        Self::Weather,
         Self::Folder,
         Self::Doc,
         Self::Code,
@@ -71,6 +79,10 @@ impl IconId {
             Self::Sysmon => include_bytes!("../../../assets/icons/apps/sysmon.svg"),
             Self::Calculator => include_bytes!("../../../assets/icons/apps/calculator.svg"),
             Self::Trash => include_bytes!("../../../assets/icons/apps/trash.svg"),
+            Self::Photos => include_bytes!("../../../assets/icons/apps/photos.svg"),
+            Self::Music => include_bytes!("../../../assets/icons/apps/music.svg"),
+            Self::Calendar => include_bytes!("../../../assets/icons/apps/calendar.svg"),
+            Self::Weather => include_bytes!("../../../assets/icons/apps/weather.svg"),
             Self::Folder => include_bytes!("../../../assets/icons/files/folder.svg"),
             Self::Doc => include_bytes!("../../../assets/icons/files/doc.svg"),
             Self::Code => include_bytes!("../../../assets/icons/files/code.svg"),
@@ -100,6 +112,10 @@ impl IconId {
             Self::Sysmon => "sysmon",
             Self::Calculator => "calculator",
             Self::Trash => "trash",
+            Self::Photos => "photos",
+            Self::Music => "music",
+            Self::Calendar => "calendar",
+            Self::Weather => "weather",
             Self::Folder => "folder",
             Self::Doc => "doc",
             Self::Code => "code",
@@ -130,7 +146,7 @@ mod tests {
 
     #[test]
     fn all_icons_are_valid_lightweight_svgs() {
-        assert_eq!(IconId::ALL.len(), 24);
+        assert_eq!(IconId::ALL.len(), 28);
         for icon in IconId::ALL {
             let text = std::str::from_utf8(icon.svg_bytes()).expect("valid utf-8 SVG");
             assert!(text.starts_with("<svg"), "{} missing <svg root", icon.name());

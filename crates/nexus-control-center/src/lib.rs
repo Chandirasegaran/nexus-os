@@ -30,7 +30,7 @@ impl Default for ControlCenterState {
             volume: 72,
             muted: false,
             brightness: 100,
-            accent_hex: "#4cc2ff".into(),
+            accent_hex: "#f4c430".into(),
         }
     }
 }
@@ -88,6 +88,7 @@ impl ControlCenterState {
 }
 
 #[cfg(test)]
+#[allow(clippy::field_reassign_with_default)] // reads better step by step
 mod tests {
     use super::*;
 

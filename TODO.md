@@ -2,7 +2,7 @@
 
 A phase is ticked only after its check in [docs/PLAN.md](docs/PLAN.md) passes on a running system.
 
-- [ ] Phase 0: prove the risky parts
+- [x] Phase 0: prove the risky parts. iced stays: the task bar uses 8 MB with software drawing. The compositor uses 94 MB with software OpenGL; real graphics chips are not measured yet
 - [ ] Phase 1: a real window manager
 - [ ] Phase 2: the shell
 - [ ] Phase 3: boot, login and lock

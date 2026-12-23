@@ -1,0 +1,19 @@
+[package]
+name = "nexus-comp"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "NexusOS window manager"
+
+[dependencies]
+nexus-motion = { path = "../nexus-motion" }
+shell-core = { path = "../shell-core" }
+smithay = { version = "0.7.1", default-features = false, features = [
+    "wayland_frontend",
+    "desktop",
+    "backend_winit",
+    "renderer_gl",
+] }
+calloop = { version = "0.14", features = ["signals"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

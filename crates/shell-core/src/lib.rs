@@ -1,4 +1,4 @@
-//! Shared core primitives for NexusOS: Fluent Glass icons, theme tokens, and config.
+//! Shared core primitives for NexusOS: icons, theme tokens, and config.
 
 pub mod config;
 pub mod icons;

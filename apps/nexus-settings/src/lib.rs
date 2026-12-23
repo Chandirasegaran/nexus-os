@@ -77,7 +77,7 @@ impl Default for UserSettings {
     fn default() -> Self {
         Self {
             appearance: Appearance::Dark,
-            accent_hex: "#4cc2ff".into(),
+            accent_hex: "#f4c430".into(),
             wallpaper: "bloom".into(),
             taskbar_align: TaskbarAlign::Center,
             animations: true,
@@ -125,6 +125,7 @@ impl UserSettings {
 }
 
 #[cfg(test)]
+#[allow(clippy::field_reassign_with_default)] // reads better step by step
 mod tests {
     use super::*;
 
@@ -146,12 +147,12 @@ mod tests {
         let noisy = "# comment\nbadline\nscale_pct=999\naccent_hex=nope\n";
         let parsed = UserSettings::from_ini(noisy);
         assert_eq!(parsed.scale_pct, 250); // clamped high
-        assert_eq!(parsed.accent_hex, "#4cc2ff"); // fallback kept
+        assert_eq!(parsed.accent_hex, "#f4c430"); // fallback kept
 
         let low_and_bad_hex = "scale_pct=50\naccent_hex=#zzzzzz\nwallpaper=bad\x00name\ndefault_shell=\x07zsh\n";
         let parsed2 = UserSettings::from_ini(low_and_bad_hex);
         assert_eq!(parsed2.scale_pct, 100); // clamped low
-        assert_eq!(parsed2.accent_hex, "#4cc2ff"); // non-hex rejected
+        assert_eq!(parsed2.accent_hex, "#f4c430"); // non-hex rejected
         assert_eq!(parsed2.wallpaper, "bloom"); // control char rejected
         assert_eq!(parsed2.default_shell, "/usr/bin/zsh"); // control char rejected
     }

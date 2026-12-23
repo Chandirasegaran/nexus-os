@@ -9,6 +9,9 @@ members = [
     "crates/nexus-notifications",
     "crates/nexus-session",
     "crates/nexus-drivers",
+    "crates/nexus-motion",
+    "crates/nexus-comp",
+    "crates/nexus-shell",
     "apps/nexus-files",
     "apps/nexus-terminal",
     "apps/nexus-calc",
@@ -23,3 +26,8 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

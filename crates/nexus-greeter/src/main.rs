@@ -1,5 +1,5 @@
 use nexus_greeter::{BioMethod, GreeterMode, GreeterState};
-use shell_core::{icons::IconId, theme::ThemeTokens, GREETER_NAME, OS_NAME};
+use shell_core::{icons::IconId, theme::Theme, GREETER_NAME, OS_NAME};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -9,7 +9,7 @@ fn main() {
         GreeterMode::Login
     };
     let mut g = GreeterState::new(mode, vec!["user".into()]);
-    let theme = ThemeTokens::DARK;
+    let theme = Theme::DARK;
     let face_ready = g.start_biometric_scan(BioMethod::IrFace);
 
     println!(
@@ -19,6 +19,6 @@ fn main() {
         face_ready,
         IconId::ALL.len(),
         IconId::total_bundle_bytes(),
-        theme.accent_hex
+        theme.accent.hex()
     );
 }

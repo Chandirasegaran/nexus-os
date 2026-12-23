@@ -104,6 +104,7 @@ pub fn complete_prefix<'a>(prefix: &str, candidates: &'a [&str]) -> Vec<&'a str>
 }
 
 #[cfg(test)]
+#[allow(clippy::field_reassign_with_default)] // reads better step by step
 mod tests {
     use super::*;
 
