@@ -27,6 +27,7 @@ args=(--rm --init --memory 3g
   -v "$root/distro":/src/distro:ro
   -v "$root/config":/src/config:ro
   -v "$root/assets":/src/assets:ro
+  -v "$root/apps/nexus-terminal/data":/src/apps/nexus-terminal/data:ro
   -v "$root/tools/iso":/src/tools/iso:ro
   -v nexusos-iso:/build
   -e VERSION="$version")
