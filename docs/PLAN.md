@@ -160,6 +160,51 @@ A small card appears when known earphones connect, with their picture and batter
 
 "Connected" means the internet was reached, not just the router. Without internet the icon shows a small warning.
 
+## Screens, laptops and desktops
+
+One system for both. It looks at the hardware at start and shows only what fits: no battery icon on a desktop, no trackpad page without a trackpad.
+
+### Screens and HDR
+
+| Feature | Plan | Phase |
+|---|---|---|
+| High refresh rate | Each monitor runs at its own best rate, such as 60 Hz beside 165 Hz | 1 |
+| Scaling | Sharp at 100% to 300% in 25% steps, different on each monitor | 1 |
+| Night light | Warmer colours on a schedule or at sunset | 2 |
+| Variable refresh rate | For full-screen games and video, on by choice | 4 |
+| 10-bit colour and monitor profiles | Correct colours from ICC profiles or the monitor's own data | 6 |
+| HDR | HDR10 video and games in full screen first, then in windows beside normal apps | 6 |
+
+HDR needs three parts that Smithay 0.7.1 does not have: the Wayland colour management protocol, drawing with a wider colour range, and sending HDR details to the monitor. We write them ourselves.
+
+- HDR turns on only when the monitor and graphics chip both support it. One switch for each monitor, off at first.
+- Normal apps keep their usual look, with a slider for their brightness while HDR is on.
+- Screenshots of HDR content are converted so they look right elsewhere.
+- Support depends on the driver. AMD and Intel come first, then NVIDIA.
+- Virtual machines have no HDR, so a real HDR monitor must confirm it.
+
+### Laptops
+
+- **Battery:** time left, health, charge limit where the maker's driver allows it (such as stop at 80%), and warnings at 20% and 10%. It saves work and sleeps before the battery is empty.
+- **Power modes:** Saver, Balanced and Performance, switching with the charger. Saver lowers the refresh rate, shortens animations and pauses background work.
+- **Lid and sleep:** closing the lid sleeps, unless an external monitor is connected. The screen locks before sleep, never after.
+- **Hibernate:** offered when there is enough swap and Secure Boot allows it.
+- **Trackpad:** tap, two-finger scrolling, natural scrolling, palm rejection, gestures and speed.
+- **Keys:** brightness, keyboard light, microphone mute, airplane mode and Fn keys.
+- **Two graphics chips:** the desktop uses the efficient one. Right-click an app to run it on the powerful one.
+- **Docking:** connecting a dock restores its monitor layout. Windows return to where they were.
+- **Touch and 2-in-1:** touch, pen, screen rotation and an on-screen keyboard. Phase 6.
+
+### Desktops
+
+- Several monitors, each with its own wallpaper, scale, workspaces and task bar choice.
+- Full power by default, with no sleep while something plays or downloads.
+- Monitor brightness from Quick settings, over the cable (DDC/CI), when the monitor supports it.
+- Mouse speed and acceleration, extra mouse buttons, game controllers, and wake from keyboard or network.
+- Works without Wi-Fi, Bluetooth or a camera.
+
+Laptop battery, power modes, lid and keys belong to phase 2. Two graphics chips and docking belong to phase 4. **Check before release:** at least one Intel laptop, one AMD laptop, one laptop with two graphics chips and one desktop with two monitors. Laptop battery life is compared with Debian GNOME on the same machine.
+
 ## Network boost
 
 Uses several internet connections at the same time: Ethernet, Wi-Fi, USB or Bluetooth phone tethering, and mobile data. The idea comes from [Plexo](https://github.com/anmolkapil/plexo) (MIT licence), which joins connections for its own downloads. Ours covers the whole system, with our own Rust code.
@@ -316,6 +361,7 @@ Order: Settings, Files, Terminal, Text editor, Task manager, Calculator, Photos,
 | The window manager is the hardest part | Build it first, and keep labwc as the fallback session until phase 2 passes |
 | iced uses too much memory, or lacks screen-reader support | Measure in phase 0; `nexus-ui` lets us switch |
 | NVIDIA graphics | Support Intel and AMD first; test NVIDIA in phase 6 |
+| HDR depends on new code and drivers | Last phase, off by default; normal colours never depend on it |
 | Too many apps at once | Until ours are ready, include existing Debian apps |
 | "Done" without working | Mark work done only after its phase check passes on a running system |
 
