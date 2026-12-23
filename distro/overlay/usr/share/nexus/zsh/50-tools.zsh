@@ -42,3 +42,14 @@ fi
 
 # Unknown command: say which package has it.
 (( NEXUS_ZSH_NOTFOUND )) && [[ -r /etc/zsh_command_not_found ]] && source /etc/zsh_command_not_found
+
+# The small logo when the window is narrow. Own arguments are left alone.
+if (( $+commands[fastfetch] )); then
+  fastfetch() {
+    if (( $# == 0 && COLUMNS < 84 )); then
+      command fastfetch --logo /usr/share/nexus/fastfetch/logo-small.txt
+    else
+      command fastfetch "$@"
+    fi
+  }
+fi

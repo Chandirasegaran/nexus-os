@@ -231,5 +231,7 @@ cabextract
 # and notify-send for scripts.
 wtype
 unicode-data
+# system overview with our logo
+fastfetch
 curl
 libnotify-bin
