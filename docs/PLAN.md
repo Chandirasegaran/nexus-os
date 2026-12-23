@@ -35,7 +35,7 @@ Worth keeping as libraries: file operations, app search, notifications, `/proc` 
 | Window manager | New `nexus-comp`, built on Smithay 0.7 | Rust library also used by niri and COSMIC. It handles drivers and protocols; we write all behaviour and motion |
 | Interface | iced 0.14 with `iced_layershell`, wrapped in our own `nexus-ui` | Rust, supports panels, can draw without the GPU. The wrapper keeps it replaceable |
 | Login | greetd with our `nexus-greeter` | Small, already in Debian, and our message code exists |
-| Boot | Plymouth theme | Runs before the desktop and handles disk passwords |
+| Boot and shutdown picture | `nexus-splash`, our own Rust program, instead of Plymouth | Draws in step with the screen, follows the theme, handles disk passwords, and shows real shutdown steps |
 | Old apps | Xwayland, started only when needed | No memory cost until an X11 app opens |
 | Drivers | All of Debian's redistributable firmware and drivers in the ISO | Wi-Fi, Bluetooth, sound and graphics work at first start. NVIDIA's own driver is offered at install, since it depends on the card |
 | Installer | Our own `nexus-installer` in Rust | One simple flow with dual boot |
@@ -47,7 +47,7 @@ Fluent colours, the cyan accent and GTK go. The prototype's green and yellow tok
 ## Structure
 
 ```text
-Plymouth ─> greetd ─> nexus-greeter ─> nexus-session
+nexus-splash ─> greetd ─> nexus-greeter ─> nexus-session
                                           ├─ nexus-comp    windows, workspaces, gestures, all window motion
                                           ├─ nexus-shell   top bar, task bar, Start, search, quick settings, notifications
                                           └─ nexus-*       apps, each its own process
@@ -80,7 +80,7 @@ Every animation comes from `nexus-motion`, so it all feels related. It uses spri
 3. **Login:** the mark moves up and the clock and user appear below it.
 4. **Desktop:** the mark shrinks into the Start button, the task bar rises, and the wallpaper opens behind it.
 
-Plymouth keeps its last picture on screen while our compositor starts, and the compositor's first frame is the same picture. This avoids a black flash where the graphics driver allows it. Some machines may still blink when the driver changes screen mode.
+`nexus-splash` keeps its last picture on screen while our compositor starts, and the compositor's first frame is the same picture. This avoids a black flash where the graphics driver allows it.
 
 The animation must never lengthen boot. If startup finishes early, it jumps to the end.
 
@@ -329,6 +329,30 @@ Double-click a file in Files, or drop it on Settings. One window shows the app's
 - The installer and Settings, Fonts have one button, "Get Microsoft fonts". It shows Microsoft's licence, then downloads Arial, Times New Roman, Verdana, Georgia and the others that Microsoft released for the web.
 - On a dual-boot PC, Settings offers to use the fonts from the user's own Windows, including Calibri and Segoe UI. They are read from there, not copied into our files. The user confirms that their Windows licence allows it.
 
+## Boot and shutdown screens
+
+Plymouth draws on its own clock, so its pictures can never match the screen. `nexus-splash` replaces it. The Plymouth theme stays in the repository until the new program has passed every test.
+
+**Smooth.** The kernel tells the program when the screen has shown a picture (page flip), and only then the next one is drawn. So it runs at the screen's own rate: 60, 120, 144 or 240 Hz. The ring is drawn as a curve at any angle, not from ready-made pictures, and moves by time, not by frame count. Only the square around the ring is redrawn.
+
+**Honest progress that never jumps.** The ring follows real boot steps. The times of the last boot are kept, so between two steps the ring moves on slowly towards the next one, but never passes it. At the end it speeds up softly and closes. A first boot uses built-in times.
+
+**Theme colours.** The dot, the ring and the background follow the chosen accent and theme. A disk cannot be read this early, above all an encrypted one, so the colours travel in a tiny extra start-up file, `/boot/nexus-splash.img`, that GRUB loads before the normal one. Changing the theme rewrites only this file of about 1 KB, by a small system service that accepts nothing but colours. A missing or broken file means the normal colours. The compositor's hand-over uses the same colours.
+
+**Shutdown, restart and sign out, with live text.** Like the messages of the Windows XP days, but true:
+
+1. **In the desktop:** the screen dims to the splash colour and the ring appears, full. Apps are asked to close one by one: "Closing Firefox". A line goes when its window is really gone. An app with unsaved work can show its question: "Notes is waiting for an answer", with Cancel, Go back to it, and Close anyway. Nothing is ever forced without a click, except in a shutdown at critical battery level.
+2. **After the desktop:** the same picture stays, and `nexus-splash` takes over the screen. It listens to systemd and names the work that is really stopping: "Saving settings", "Disconnecting from Wi-Fi", "Stopping Bluetooth", "Stopping the printer service", "Writing files to disk", "Closing the encrypted disk", "Turning off". Unknown services show their own description. A step that takes over 5 seconds shows its time and limit, such as "Waiting for Docker, 12 of 90 seconds".
+3. **The ring runs backwards** with the number of services still to stop, until only the dot is left. The dot fades and the PC turns off.
+
+Updates use the same screen: "Installing update 3 of 8. Do not turn off the computer", with a real count.
+
+Texts are short and in the system language, English and Tamil at first. Joined scripts need text shaping, so the text is drawn with the same library as the terminal. Escape shows the full technical list, and again hides it.
+
+**Safety.** If no graphics card is ready, the program waits without holding up the start, and uses the firmware's picture (simpledrm) until the real driver loads. If it crashes, boot and shutdown go on, and disk passwords fall back to plain text. It never delays a shutdown: the picture follows the work.
+
+**Checks:** in QEMU, frame times are logged from page flips and 99 of 100 must come exactly one refresh apart at 60 and 120 Hz; two different accents; encrypted boot with right, wrong and slow passwords; a service that hangs on purpose; an app with unsaved work; every shown line is compared with systemd's own log; no black frame in ten starts and ten shutdowns; start-up grows by less than 0.1 seconds.
+
 ## Sound effects
 
 Short, soft sounds made for NexusOS, with one family feel. We make them ourselves, so there are no licence problems.
@@ -465,7 +489,7 @@ Each phase ends with something you can run. A phase is done only when its check 
 
 ### Phase 3: boot, login and lock
 
-- Plymouth theme, greeter, lock screen, and the hand-offs between them.
+- `nexus-splash`, greeter, lock screen, and the hand-offs between them.
 - Password, PIN, fingerprint and infrared face unlock, all in the ISO. See "Fingerprint and face unlock".
 - **Check:** film a boot on a real computer and find no black frame between splash and desktop. If the lock screen crashes, the screen stays locked.
 

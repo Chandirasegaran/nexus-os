@@ -61,6 +61,7 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 
 - [ ] New logo, Power ring: files, Start button and boot animation are made, not yet seen on an ISO. Trademark search before the release
 - [ ] Shell: Start, search, top bar, notifications, clipboard history, emoji, wallpapers, shared look for apps
+- [ ] `nexus-splash`: boot ring in step with the screen, theme colours, shutdown screen with live text
 - [ ] `nexus-terminal`, with every feature of Ubuntu's terminal
 
 ## Pending
