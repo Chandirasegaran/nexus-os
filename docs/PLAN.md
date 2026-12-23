@@ -116,7 +116,8 @@ Windows shortcuts work the same way here. The window manager owns them, so they 
 | Win+. | Emoji and symbols | 2 |
 | Win+R | Run a command | 2 |
 | Win+X | Power menu | 2 |
-| Win+P, Win+K | Project to a screen, connect a device | 2 |
+| Win+P | Screens: this one only, duplicate, extend, second only | 2 |
+| Win+K | Connect a device | 2 |
 | Win+L | Lock | 3 |
 | Ctrl+Alt+Delete | Lock, sign out, task manager | 3 |
 | Ctrl+Shift+Esc | Task manager | 4 |
@@ -133,6 +134,60 @@ Windows shortcuts work the same way here. The window manager owns them, so they 
 - **Emoji panel:** search, recent, skin tones, symbols. Types into the app you were using.
 - **Snip:** part, freehand shape, window or full screen, with an optional delay. Copies at once, then offers marking up, blurring and saving.
 - **Screen recorder:** part, window or full screen, with optional system sound, microphone and pointer. Uses the graphics chip to encode when it can. A red mark stays in the top bar while recording.
+
+## Quick settings and status icons
+
+Quick settings (Win+A, or a click on the status icons) handles daily jobs without opening Settings.
+
+- **Sound:** choose output and input, volume for each app, and switch by itself when headphones connect. The choice is remembered for each device.
+- **Screens:** the same four choices as Win+P, with a small picture of the layout. A change goes back after 15 seconds unless confirmed. Layouts are remembered for each set of monitors.
+- **Network:** Wi-Fi list, Ethernet, phone tethering, VPN, and Network boost.
+- **Bluetooth devices:** picture, name and battery level. Earphones show left, right and case when the device reports them. Otherwise one level, or none; we never guess a number.
+
+Battery levels come from BlueZ and UPower. Left, right and case levels use maker-specific messages, so they need work for each brand. AirPods and Google Fast Pair devices come first.
+
+A small card appears when known earphones connect, with their picture and battery, then moves into the status icon.
+
+**Animated icons.** Each plays once when the state changes, then stays still, so an idle screen draws nothing. The only repeating one is "connecting", which stops after 30 seconds.
+
+| Icon | Connecting | Connected | Lost |
+|---|---|---|---|
+| Ethernet | Dots travel along the cable | Plug clicks in, short yellow glow | Plug slides out |
+| Wi-Fi | Arcs fill one by one | Arcs settle at signal strength | Arcs fade, small cross |
+| Bluetooth | Two waves move outwards | Mark joins the device's picture | Mark dims |
+| Battery | | Bolt drops in when charging starts | Colour change at 20% and 10% |
+| Network boost | Lines run towards one point | Lines join, like the Nexus mark | Line drops off, the rest stay |
+
+"Connected" means the internet was reached, not just the router. Without internet the icon shows a small warning.
+
+## Network boost
+
+Uses several internet connections at the same time: Ethernet, Wi-Fi, USB or Bluetooth phone tethering, and mobile data. The idea comes from [Plexo](https://github.com/anmolkapil/plexo) (MIT licence), which joins connections for its own downloads. Ours covers the whole system, with our own Rust code.
+
+**No kernel change is needed.** Debian's kernel already includes routing by policy, multipath routes, eBPF and Multipath TCP. A changed kernel would lose Debian's signature and quick security fixes, and would not add speed.
+
+**The limit.** One ordinary connection, such as a single video call or game, cannot be split over two networks, because the server at the other end sees two different addresses. No kernel can change that alone; the other end must help. So Boost has three levels:
+
+| Level | What gets faster | How |
+|---|---|---|
+| 1. Share | Many things at once: tabs, updates, torrents, several people or apps | `nexus-netd` gives each new connection to a network, by measured speed and load, using nftables marks and a routing table for each network |
+| 2. Split downloads | One large file, close to the sum of the networks | `nexus-get` fetches parts over every network and joins them. It works when the server allows partial downloads. The browser, Files and the app store use it |
+| 3. Full join | Nearly everything, even one connection | Multipath TCP directly where the server supports it. Otherwise through a relay server the user provides. Off by default |
+
+**Rules that keep it reliable**
+
+- One website stays on one network for a while, because banks and logins may refuse an address that changes.
+- Calls and games stay on the network with the lowest delay.
+- Local devices, VPN traffic and Wi-Fi sign-in pages are never spread. When a VPN is on, Boost turns off unless the user says otherwise.
+- If a network fails, new connections move at once. Existing ones on it break and reconnect, except at level 3.
+- Each network keeps its own DNS. Firewall rules apply to all of them.
+- Phone data is not used until the user allows it, with a monthly limit and a counter.
+- Two networks behind the same router give no gain. We detect this by comparing public addresses and say so.
+- Quick settings shows the live speed of each network and one switch.
+
+**Checks:** in a virtual test network with two limited links (50 and 30 Mbit/s), a split download reaches at least 85% of the sum. With Share on, 20 parallel downloads reach at least 80%. Pulling one link never stops new connections. Turning Boost off restores the exact earlier routes.
+
+Quick settings, icons and battery levels belong to phase 2. Boost levels 1 and 2 belong to phase 4, level 3 to phase 6.
 
 ## Zsh first
 
@@ -215,7 +270,7 @@ Each phase ends with something you can run. A phase is done only when its check 
 
 ### Phase 2: the shell
 
-- Top bar, task bar, Start, centred search, quick settings, notifications, workspace switcher, overview, clipboard history, emoji panel.
+- Top bar, task bar, Start, centred search, quick settings, notifications, workspace switcher, overview, clipboard history, emoji panel, animated status icons, device batteries, and screens (Win+P).
 - Live data from NetworkManager, BlueZ, PipeWire, UPower and logind.
 - `nexus-session` starts and restarts everything.
 - **Check:** connect to Wi-Fi, change volume and brightness, and suspend, all from the shell. Kill the shell and lose no windows.
@@ -228,7 +283,7 @@ Each phase ends with something you can run. A phase is done only when its check 
 
 ### Phase 4: apps
 
-Order: Settings, Files, Terminal, Text editor, Task manager, Calculator, Photos, Music, Calendar, Weather, then the accessories: snip and screen recorder, clock and timers, disks, archive opener, printers, and an app store view for `.deb` packages.
+Order: Settings, Files, Terminal, Text editor, Task manager, Calculator, Photos, Music, Calendar, Weather, then Network boost (levels 1 and 2) and the accessories: snip and screen recorder, clock and timers, disks, archive opener, printers, and an app store view for `.deb` packages.
 
 - Tabs and window buttons share one line, as in the prototype.
 - Terminal uses the `alacritty_terminal` library. Music uses GStreamer.
