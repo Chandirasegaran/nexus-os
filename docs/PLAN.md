@@ -31,7 +31,7 @@ Worth keeping as libraries: file operations, app search, notifications, `/proc` 
 | Choice | Decision | Why |
 |---|---|---|
 | Base | Debian 13 now; Debian 14 after its release | 13 is the current stable. The first freeze for 14 starts on 15 March 2027, and it has no release date |
-| Kernel | Debian's 6.12 by default; backports 7.3 as the option for new hardware | Both are signed and patched by Debian, so we never build a kernel |
+| Kernel | 7.3 from Debian backports, with matching firmware | Newer hardware support. Built, signed and patched by Debian, so we never build a kernel. Backports moves on to newer versions, so each update is tested in QEMU before our users get it |
 | Window manager | New `nexus-comp`, built on Smithay 0.7 | Rust library also used by niri and COSMIC. It handles drivers and protocols; we write all behaviour and motion |
 | Interface | iced 0.14 with `iced_layershell`, wrapped in our own `nexus-ui` | Rust, supports panels, can draw without the GPU. The wrapper keeps it replaceable |
 | Login | greetd with our `nexus-greeter` | Small, already in Debian, and our message code exists |
@@ -290,6 +290,36 @@ Double-click a file in Files, or drop it on Settings. One window shows the app's
 - The installer and Settings, Fonts have one button, "Get Microsoft fonts". It shows Microsoft's licence, then downloads Arial, Times New Roman, Verdana, Georgia and the others that Microsoft released for the web.
 - On a dual-boot PC, Settings offers to use the fonts from the user's own Windows, including Calibri and Segoe UI. They are read from there, not copied into our files. The user confirms that their Windows licence allows it.
 
+## Terminal
+
+It should look and feel at least as good as the terminal in Ubuntu 26.10. We compare the two side by side at the same size and scale.
+
+- **Look:** Spline Sans Mono at 12 points, roomy line spacing and edges, soft colours that follow light and dark mode, thin yellow cursor. Tabs share the line with the window buttons.
+- **Smooth:** scrolling by pixel, not by line, with trackpad momentum. The cursor glides to its new place. Resizing re-wraps text without flicker.
+- **Text:** ligatures by choice, emoji in colour, and Tamil and other joined scripts drawn as whole words, not squeezed into cells.
+- **Everyday:** split panes, search, clickable links and file paths, drag in files, a warning before pasting several lines, a notice when a long command ends, zoom with Ctrl+plus, and tabs that return after a restart.
+- **Copy and paste:** Ctrl+Shift+C and V, and Ctrl+C copies when text is selected.
+- **Safe signs:** the title line changes colour for administrator and SSH sessions.
+
+**Everything Ubuntu's terminal (Ptyxis 50) does, ours does too.** The list comes from the version on the developer's PC, and each line gets a test.
+
+| Area | Features |
+|---|---|
+| Tabs | New, close, close others, undo close, move left and right, detach into a window, pin, rename, open beside or at the end, middle-click closes, overview of all tabs (Ctrl+Shift+O), Alt+1 to Alt+0, icon and colour that show what is running |
+| Windows | New window, full screen (F11), remembers size, restores tabs after a restart |
+| Profiles | Name, colour palette, opacity, own command, login shell, scrollback length or no limit, scroll on output or key press, what happens when the program ends, keep the folder in new tabs, Backspace and Delete behaviour, custom links |
+| Text | System or own font, line height and letter width, bold as bright, blinking text, cursor shape and blink, zoom with keys and Ctrl+scroll, which characters count as part of a word |
+| Selecting | Copy, paste, select all or none, "Copied" notice, find with next, previous, match case, whole word and patterns |
+| Colours | Light, dark or follow the system, many palettes with a preview |
+| Containers | Open a tab inside Docker, Podman or Distrobox, and new tabs stay in that container |
+| Safety | Asks before closing while something runs, keeps the PC from signing out by accident, read-only tabs, colour marks for administrator, SSH and containers |
+| Alerts | Sound or flash for the bell, a notice when a long command ends |
+| Other | Reset, reset and clear, tab details, every shortcut can be changed, a list of shortcuts (Ctrl+?), opened by `x-terminal-emulator` and other apps, works with a screen reader |
+
+The same shortcuts work, so nothing has to be learned again. We write our own code; Ptyxis is GPL, so none of it is copied.
+
+**Checks:** a key shows on screen within 15 ms, `cat` of a 100 MB file keeps scrolling without missed frames, and memory stays under 40 MB with one tab. Until it is ready, `foot` stands in with our font, spacing and colours.
+
 ## Zsh first
 
 Zsh is the shell for every account, in our terminal, on the text console and over SSH. It works fully at first start, with nothing to install and no first-run questions.
@@ -384,7 +414,7 @@ Each phase ends with something you can run. A phase is done only when its check 
 
 ### Phase 4: apps
 
-Order: Settings, Files, Terminal, Text editor, Task manager, Calculator, Photos, Music, Calendar, Weather, then Network boost and the accessories: snip and screen recorder, clock and timers, disks, archive opener and printers. The app manager and store come right after Files.
+Order: Terminal, Settings, Files, Text editor, Task manager, Calculator, Photos, Music, Calendar, Weather, then Network boost and the accessories: snip and screen recorder, clock and timers, disks, archive opener and printers. The app manager and store come right after Files.
 
 - Tabs and window buttons share one line, as in the prototype.
 - Terminal uses the `alacritty_terminal` library. Music uses GStreamer.
