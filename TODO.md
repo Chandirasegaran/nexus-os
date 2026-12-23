@@ -1,19 +1,122 @@
 # Progress
 
-A phase is ticked only after its check in [docs/PLAN.md](docs/PLAN.md) passes on a running system.
+Last updated: 23 December 2026, on branch `claude-version`. The design is in [docs/PLAN.md](docs/PLAN.md).
 
-- [x] Phase 0: prove the risky parts. iced stays: the task bar uses 8 MB with software drawing. The compositor uses 94 MB with software OpenGL; real graphics chips are not measured yet
-- [ ] Phase 1: a real window manager. The live ISO boots into our desktop in QEMU: windows, snap, workspaces, second monitor, Firefox and crash recovery pass `tools/iso/test-desktop.sh`. Open: a black flash of about one frame at boot in some runs, and a day of real use on real hardware
-- [ ] Phase 2: the shell
-- [ ] Phase 3: boot, login and lock
-- [ ] Phase 4: apps
-- [ ] Phase 5: install and update
-- [ ] Phase 6: ready for others
+"Done" means it passed a test in a virtual machine or on a virtual screen. **Nothing has run on a real computer yet.**
 
-## Logic that exists but is not connected to anything yet
+| Phase | State |
+|---|---|
+| 0. Prove the risky parts | Done |
+| 1. Window manager | Nearly done: one boot flaw and real hardware left |
+| 2. Shell | Being built |
+| 3. Boot, login, lock | Boot animation done, rest not started |
+| 4. Apps | Terminal being built, rest not started |
+| 5. Install and update | Installer engine works, no screens yet |
+| 6. Ready for others | Not started |
 
-These have unit tests. Their programs only print a line and exit.
+## Completed
 
-- `nexus-files`, `nexus-calc`, `nexus-taskman`, `nexus-settings`, `nexus-apps`, `nexus-accessories`, `nexus-terminal`
-- `nexus-launcher`, `nexus-taskbar`, `nexus-control-center`, `nexus-notifications`
-- `nexus-greeter`, `nexus-session`, `nexus-drivers`, `nexus-installer`
+### Window manager (`nexus-comp`, `nexus-motion`, `nexus-ipc`, `nexus-session`)
+
+- [x] Windows with title bars, shadows, rounded corners, open and close animations
+- [x] Move, resize, snap to halves and quarters, shared edge between two snapped windows
+- [x] Workspaces, overview, Alt+Tab, hot corners, show desktop
+- [x] Phase 1 Windows shortcuts, with a file to change them
+- [x] Trackpad gesture logic, tested with made-up input
+- [x] Firefox and older X11 programs
+- [x] Clipboard, screen capture, and a screen lock that holds if the lock program crashes
+- [x] Runs on a screen without another desktop under it, second monitor plug and unplug, console switching
+- [x] Restarts itself and the task bar after a crash; windows survive a task bar crash
+- [x] Draws nothing when idle
+
+### System image
+
+- [x] Boots in QEMU with UEFI, BIOS and Secure Boot, into our desktop
+- [x] Boot animation
+- [x] Debian's redistributable firmware for Wi-Fi, Bluetooth, sound and graphics
+- [x] Zsh with suggestions, colours, history search and our own prompt
+- [x] Hardware clock in local time, for dual boot
+- [x] No default password; live user exists only in the live session
+- [x] Boots from a USB stick image
+
+### Installer engine (`nexus-installer`, commands only)
+
+- [x] Erase a disk, encrypted disk, use free space, choose partitions by hand
+- [x] Install beside a pretend Windows: files unchanged, both systems start
+- [x] Refuses BitLocker, hibernated, damaged or too full Windows disks without writing anything
+
+### Measured in QEMU (software graphics)
+
+| Measure | Result | Target |
+|---|---|---|
+| Memory, whole system idle at the desktop | 402 MB | under 600 MB |
+| Window manager and shell | 107 MB | under 180 MB |
+| Kernel start to desktop | 5.1 s | under 8 s |
+| Frames drawn when idle | 0 | 0 |
+
+## In progress
+
+- [ ] Shell: Start, search, top bar, notifications, clipboard history, emoji, wallpapers, shared look for apps
+- [ ] `nexus-terminal`, with every feature of Ubuntu's terminal
+- [ ] New ISO: kernel 7.3.4, developer tools, Tamil and office fonts, installer engine. Written, boot test not done yet
+- [ ] Firefox minimize and maximize buttons. Fix written, check on the ISO not done yet
+
+## Pending
+
+### Known problems
+
+- [ ] Black flash of under 20 ms between boot animation and desktop, in some runs
+- [ ] A power cut while Windows is being shrunk can leave its disk needing `chkdsk`. Files were unharmed in the test. The installer must refuse on battery and ask for a backup
+- [ ] No dots appear while typing the disk password at boot
+- [ ] The console login still says "Debian GNU/Linux 13"
+- [ ] X11 support starts with the desktop instead of on first use, about 39 MB
+- [ ] A window manager stress test levels off at 85 to 174 MB. Check on a real graphics chip
+
+### Phase 2: shell, second part
+
+- [ ] Quick settings: sound output, volume for each app, Wi-Fi, Bluetooth, VPN
+- [ ] Animated status icons, earphone battery levels
+- [ ] Screens with Win+P
+- [ ] Laptop battery, power modes, lid, brightness and other keys, night light
+
+### Phase 3: boot, login and lock
+
+- [ ] Login screen and lock screen in our look
+- [ ] Fingerprint set-up and unlock
+- [ ] Face unlock with an infrared camera
+
+### Phase 4: apps
+
+- [ ] Settings, Files
+- [ ] App manager: `.deb`, AppImage and archives, updates, uninstall, store
+- [ ] Text editor, Task manager, Calculator, Photos, Music, Calendar, Weather
+- [ ] Snip, screen recorder, clock, disks, archive opener, printers
+- [ ] Network boost, with the browser add-on
+- [ ] Variable refresh rate, two graphics chips, docking
+
+### Phase 5: install and update
+
+- [ ] Installer screens, as easy as Windows
+- [ ] Get Microsoft fonts, or use the ones from the user's Windows
+- [ ] Repeat all install tests on the ISO with the desktop
+- [ ] `.deb` packages and a signed update repository
+
+### Phase 6: ready for others
+
+- [ ] HDR, 10-bit colour, monitor profiles
+- [ ] Touch, pen, rotation, on-screen keyboard
+- [ ] Screen sharing, screen reader, magnifier, Tamil translation of our apps
+- [ ] Security review of lock, login, face unlock and installer
+
+### Needs a real computer
+
+- [ ] Intel, AMD and NVIDIA graphics
+- [ ] Wi-Fi, Bluetooth, sound, webcam, printer
+- [ ] Trackpad, sleep, lid, battery life
+- [ ] Fingerprint reader and infrared camera
+- [ ] HDR monitor
+- [ ] Dual boot with a real Windows, on a spare disk, after a backup
+
+## Final goal
+
+- [ ] The full ISO boots and installs in QEMU, alone and beside Windows, with everything above in phases 2 to 5
