@@ -8,7 +8,9 @@ import json
 import os
 import sys
 
-OUT_DIR = "/home/antigravity/nexus-os/assets/icon-library/NexusOS-Icons"
+OUT_DIR = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "..", "..", "assets", "icon-library", "NexusOS-Icons")
+)
 CATEGORIES = [
     "actions",
     "apps",
