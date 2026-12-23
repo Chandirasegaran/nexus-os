@@ -69,7 +69,9 @@ impl Table {
 
     fn find(&self, unit: &str) -> Option<&Entry> {
         self.0.iter().find(|e| match e.pattern.split_once('*') {
-            Some((a, b)) => unit.len() >= a.len() + b.len() && unit.starts_with(a) && unit.ends_with(b),
+            Some((a, b)) => {
+                unit.len() >= a.len() + b.len() && unit.starts_with(a) && unit.ends_with(b)
+            }
             None => e.pattern == unit,
         })
     }
@@ -78,7 +80,9 @@ impl Table {
 /// Only these stop with work worth naming and counting.
 fn counts(job: &Job) -> bool {
     job.stop
-        && [".service", ".scope", ".mount", ".swap"].iter().any(|s| job.unit.ends_with(s))
+        && [".service", ".scope", ".mount", ".swap"]
+            .iter()
+            .any(|s| job.unit.ends_with(s))
         && !job.unit.starts_with("nexus-splash")
 }
 
@@ -122,7 +126,11 @@ impl Tracker {
     }
 
     pub fn update(&mut self, jobs: &[Job]) -> Option<Said> {
-        let now: HashSet<String> = jobs.iter().filter(|j| counts(j)).map(|j| j.unit.clone()).collect();
+        let now: HashSet<String> = jobs
+            .iter()
+            .filter(|j| counts(j))
+            .map(|j| j.unit.clone())
+            .collect();
         for gone in self.open.difference(&now) {
             self.done.insert(gone.clone());
         }
@@ -144,13 +152,23 @@ impl Tracker {
                 .iter()
                 .find(|j| Some(&j.unit) == self.current.as_ref())
                 .copied()
-                .or_else(|| running.iter().filter(|j| self.table.find(&j.unit).is_some()).max_by(older).copied())
+                .or_else(|| {
+                    running
+                        .iter()
+                        .filter(|j| self.table.find(&j.unit).is_some())
+                        .max_by(older)
+                        .copied()
+                })
                 .or_else(|| running.iter().max_by(older).copied())
         })?;
         let same = self.current.as_deref() == Some(&job.unit);
         self.current = Some(job.unit.clone());
         let entry = self.table.find(&job.unit);
-        let description = if job.description.is_empty() { &job.unit } else { &job.description };
+        let description = if job.description.is_empty() {
+            &job.unit
+        } else {
+            &job.description
+        };
         let text = if job.age >= SLOW {
             let name = entry.map_or(description.as_str(), |e| e.name.as_str());
             match job.limit {
@@ -272,11 +290,13 @@ fn watch(send: mpsc::Sender<News>) {
         let mut failures = 0;
         loop {
             if systemd.is_none() {
-                systemd = Watcher::connect().map_err(|e| {
-                    if failures == 0 {
-                        log(&format!("cannot reach systemd: {e}"));
-                    }
-                }).ok();
+                systemd = Watcher::connect()
+                    .map_err(|e| {
+                        if failures == 0 {
+                            log(&format!("cannot reach systemd: {e}"));
+                        }
+                    })
+                    .ok();
             }
             let news = systemd.as_mut().and_then(|s: &mut Watcher| {
                 s.jobs()
@@ -342,20 +362,29 @@ impl Show {
     /// One turn of the loop: move, draw, wait. `goal` is how much of the work
     /// is done. Returns the keys typed.
     fn turn(&mut self, goal: f64, forwards: bool, fading: bool) -> Vec<u8> {
-        let t = self.screens.next_time().saturating_sub(self.start).as_secs_f64();
+        let t = self
+            .screens
+            .next_time()
+            .saturating_sub(self.start)
+            .as_secs_f64();
         let dt = (t - self.last).max(0.0);
         self.last = t.max(self.last);
         if self.screens.shown() {
             self.spring.advance(goal, dt);
         }
-        self.scene.ring = if forwards { self.spring.x } else { 1.0 - self.spring.x };
+        self.scene.ring = if forwards {
+            self.spring.x
+        } else {
+            1.0 - self.spring.x
+        };
         if fading {
             self.scene.mark_alpha = (self.scene.mark_alpha - dt / 0.4).max(0.0);
         }
         let moving = !self.spring.settled(goal)
             || self.scene.moving(self.last)
             || (fading && self.scene.mark_alpha > 0.0);
-        self.screens.submit(&self.scene, &self.fonts, self.last, moving);
+        self.screens
+            .submit(&self.scene, &self.fonts, self.last, moving);
         if self.screens.shown() {
             // Keep the console out of the way, and the keyboard ours.
             if let Some(vt) = &self.vt
@@ -495,8 +524,21 @@ pub fn run() {
                 restarting = Some(false);
             }
         }
-        let title = if restarting == Some(true) { words.restarting } else { words.shutting_down };
-        show.scene.title = restarting.map(|_| (title.to_string(), if before > 0.0 { 1.0 } else { (t / 0.2).min(1.0) }));
+        let title = if restarting == Some(true) {
+            words.restarting
+        } else {
+            words.shutting_down
+        };
+        show.scene.title = restarting.map(|_| {
+            (
+                title.to_string(),
+                if before > 0.0 {
+                    1.0
+                } else {
+                    (t / 0.2).min(1.0)
+                },
+            )
+        });
         if !finished
             && let Some(said) = tracker.update(&jobs)
             // Do not flicker through steps that take no time.
@@ -533,7 +575,11 @@ pub fn run() {
         let keys = show.turn(goal, false, over);
         if keys.contains(&0x1B) {
             expanded = !expanded;
-            log(if expanded { "details shown" } else { "details hidden" });
+            log(if expanded {
+                "details shown"
+            } else {
+                "details hidden"
+            });
         }
         if debug && show.seconds() - reported > 1.0 {
             reported = show.seconds();
@@ -562,7 +608,11 @@ fn summary(frames: &[String]) -> String {
     let good = frames
         .iter()
         .filter(|l| {
-            let f: Vec<f64> = l.split(' ').skip(2).filter_map(|v| v.parse().ok()).collect();
+            let f: Vec<f64> = l
+                .split(' ')
+                .skip(2)
+                .filter_map(|v| v.parse().ok())
+                .collect();
             f.len() == 2 && (f[0] - f[1]).abs() < f[1] * 0.25
         })
         .count();
@@ -576,7 +626,9 @@ pub fn updates() {
     let (send, news) = mpsc::channel();
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
-            let mut fields = line.split_ascii_whitespace().filter_map(|f| f.parse::<u32>().ok());
+            let mut fields = line
+                .split_ascii_whitespace()
+                .filter_map(|f| f.parse::<u32>().ok());
             if let (Some(n), Some(total)) = (fields.next(), fields.next())
                 && total > 0
                 && send.send(Some((n.min(total), total))).is_err()
@@ -639,7 +691,10 @@ mod tests {
         assert_eq!(t.update(&jobs).unwrap().text, "Stopping The odd.service");
         assert!((t.share() - 1.0 / 3.0).abs() < 1e-9);
         jobs[0].age = 6.4;
-        assert_eq!(t.update(&jobs).unwrap().text, "Waiting for The odd.service, 6 of 90 seconds");
+        assert_eq!(
+            t.update(&jobs).unwrap().text,
+            "Waiting for The odd.service, 6 of 90 seconds"
+        );
         jobs.clear();
         assert_eq!(t.update(&jobs), None);
         assert_eq!(t.share(), 1.0);
@@ -655,8 +710,14 @@ mod tests {
     #[test]
     fn last_messages() {
         let line = |m: &str| final_line(m, &ENGLISH).map(|l| l.0);
-        assert_eq!(line("6,1,2,-;systemd-shutdown[1]: Syncing filesystems and block devices."), Some("Writing files to disk"));
-        assert_eq!(line("6,1,2,-;systemd-shutdown[1]: Powering off."), Some("Turning off"));
+        assert_eq!(
+            line("6,1,2,-;systemd-shutdown[1]: Syncing filesystems and block devices."),
+            Some("Writing files to disk")
+        );
+        assert_eq!(
+            line("6,1,2,-;systemd-shutdown[1]: Powering off."),
+            Some("Turning off")
+        );
         assert_eq!(line("6,1,2,-;Powering off."), None);
     }
 }

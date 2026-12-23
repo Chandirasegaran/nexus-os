@@ -9,8 +9,8 @@ use crate::colours::Colours;
 use drm::Device as _;
 use drm::buffer::{Buffer as _, DrmFourcc};
 use drm::control::{
-    Device as _, Event, Mode, ModeTypeFlags, PageFlipFlags, connector, crtc, dumbbuffer::DumbMapping,
-    framebuffer,
+    Device as _, Event, Mode, ModeTypeFlags, PageFlipFlags, connector, crtc,
+    dumbbuffer::DumbMapping, framebuffer,
 };
 use std::collections::HashMap;
 use std::fs::File;
@@ -33,8 +33,14 @@ struct Surface<'a> {
 
 impl Surface<'_> {
     fn fill(&mut self, rect: Rect, c: crate::colours::Rgb) {
-        let (x0, x1) = (rect.x.max(0) as usize, ((rect.x + rect.w as i32).max(0) as usize).min(self.w as usize));
-        let (y0, y1) = (rect.y.max(0) as usize, ((rect.y + rect.h as i32).max(0) as usize).min(self.h as usize));
+        let (x0, x1) = (
+            rect.x.max(0) as usize,
+            ((rect.x + rect.w as i32).max(0) as usize).min(self.w as usize),
+        );
+        let (y0, y1) = (
+            rect.y.max(0) as usize,
+            ((rect.y + rect.h as i32).max(0) as usize).min(self.h as usize),
+        );
         if x0 >= x1 {
             return;
         }
@@ -53,7 +59,12 @@ impl Surface<'_> {
             if to_y < 0 || to_y >= self.h as i32 {
                 continue;
             }
-            for (to, from) in row.as_chunks_mut::<4>().0.iter_mut().zip(line.as_chunks::<4>().0) {
+            for (to, from) in row
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(line.as_chunks::<4>().0)
+            {
                 to.copy_from_slice(&[from[2], from[1], from[0], 255]);
             }
             let skip = (-rect.x).max(0) as usize;
@@ -70,7 +81,12 @@ impl Surface<'_> {
         let colours = scene.colours;
         let mut changed = false;
         if painted.background != Some(colours) {
-            let all = Rect { x: 0, y: 0, w: self.w, h: self.h };
+            let all = Rect {
+                x: 0,
+                y: 0,
+                w: self.w,
+                h: self.h,
+            };
             self.fill(all, colours.background);
             painted.items.clear();
             painted.background = Some(colours);
@@ -148,7 +164,12 @@ impl Output {
     fn paint(&mut self, index: usize, scene: &Scene, fonts: &Fonts, t: f64) -> bool {
         let (w, h) = self.size();
         let b = &mut self.buffers[index];
-        let mut surface = Surface { pixels: &mut b.map, pitch: b.pitch, w, h };
+        let mut surface = Surface {
+            pixels: &mut b.map,
+            pitch: b.pitch,
+            w,
+            h,
+        };
         surface.paint(&mut b.painted, scene, fonts, t)
     }
 
@@ -159,9 +180,9 @@ impl Output {
         let items = scene::items(scene, w, h, t);
         painted.background != Some(scene.colours)
             || painted.items.len() != items.len()
-            || items.iter().any(|i| {
-                painted.items.get(&i.id) != Some(&(i.rect, i.key(&scene.colours)))
-            })
+            || items
+                .iter()
+                .any(|i| painted.items.get(&i.id) != Some(&(i.rect, i.key(&scene.colours))))
     }
 }
 
@@ -185,7 +206,11 @@ struct Kms {
 
 impl Kms {
     fn open(path: &str) -> Option<Self> {
-        let file = std::fs::OpenOptions::new().read(true).write(true).open(path).ok()?;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .ok()?;
         let card = Card(file);
         let res = card.resource_handles().ok()?;
         let mut outputs = Vec::new();
@@ -197,7 +222,10 @@ impl Kms {
             if info.state() != connector::State::Connected || info.modes().is_empty() {
                 continue;
             }
-            let current = info.current_encoder().and_then(|e| card.get_encoder(e).ok()).and_then(|e| e.crtc());
+            let current = info
+                .current_encoder()
+                .and_then(|e| card.get_encoder(e).ok())
+                .and_then(|e| e.crtc());
             let crtc = current.filter(|c| !used.contains(c)).or_else(|| {
                 info.encoders()
                     .iter()
@@ -214,7 +242,12 @@ impl Kms {
                 .and_then(|c| c.mode())
                 .filter(|m| info.modes().contains(m));
             // A mode asked for on the kernel command line wins.
-            let of_type = |t| info.modes().iter().find(|m| m.mode_type().contains(t)).copied();
+            let of_type = |t| {
+                info.modes()
+                    .iter()
+                    .find(|m| m.mode_type().contains(t))
+                    .copied()
+            };
             let mode = of_type(ModeTypeFlags::USERDEF)
                 .or(kept)
                 .or_else(|| of_type(ModeTypeFlags::PREFERRED))
@@ -254,7 +287,9 @@ impl Kms {
     }
 
     fn buffer(card: &Card, size: (u32, u32)) -> Option<Buffer> {
-        let dumb = card.create_dumb_buffer(size, DrmFourcc::Xrgb8888, 32).ok()?;
+        let dumb = card
+            .create_dumb_buffer(size, DrmFourcc::Xrgb8888, 32)
+            .ok()?;
         let fb = card.add_framebuffer(&dumb, 24, 32).ok()?;
         let pitch = dumb.pitch() as usize;
         // Lives as long as the card stays open.
@@ -282,7 +317,11 @@ struct FbDev {
 
 impl FbDev {
     fn open() -> Option<Self> {
-        let file = std::fs::OpenOptions::new().read(true).write(true).open("/dev/fb0").ok()?;
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open("/dev/fb0")
+            .ok()?;
         let mut var = [0u32; 40];
         let mut fix = [0u8; 80];
         // SAFETY: the buffers are as large as fb_var_screeninfo and
@@ -323,7 +362,13 @@ impl FbDev {
     fn paint(&mut self, scene: &Scene, fonts: &Fonts, t: f64) {
         // SAFETY: the mapping is `length` bytes and only this struct uses it.
         let pixels = unsafe { std::slice::from_raw_parts_mut(self.pixels, self.length) };
-        Surface { pixels, pitch: self.pitch, w: self.w, h: self.h }.paint(&mut self.painted, scene, fonts, t);
+        Surface {
+            pixels,
+            pitch: self.pitch,
+            w: self.w,
+            h: self.h,
+        }
+        .paint(&mut self.painted, scene, fonts, t);
     }
 }
 
@@ -384,7 +429,15 @@ impl Screens {
                 let what: Vec<String> = kms
                     .outputs
                     .iter()
-                    .map(|o| format!("{} {}x{} {:.3} Hz", o.name, o.size().0, o.size().1, 1.0 / o.period))
+                    .map(|o| {
+                        format!(
+                            "{} {}x{} {:.3} Hz",
+                            o.name,
+                            o.size().0,
+                            o.size().1,
+                            1.0 / o.period
+                        )
+                    })
                     .collect();
                 log(&format!("screen {path}: {}", what.join(", ")));
                 self.cards.push(kms);
@@ -446,7 +499,10 @@ impl Screens {
                 if !o.lit {
                     o.paint(o.front, scene, fonts, t);
                     let fb = o.buffers[o.front].fb;
-                    match kms.card.set_crtc(o.crtc, Some(fb), (0, 0), &[o.connector], Some(o.mode)) {
+                    match kms
+                        .card
+                        .set_crtc(o.crtc, Some(fb), (0, 0), &[o.connector], Some(o.mode))
+                    {
                         Ok(()) => o.lit = true,
                         Err(err) => log(&format!("cannot set {}: {err}", o.name)),
                     }
@@ -492,7 +548,9 @@ impl Screens {
         };
         let mut ready = false;
         for event in events {
-            let Event::PageFlip(flip) = event else { continue };
+            let Event::PageFlip(flip) = event else {
+                continue;
+            };
             let Some(o) = kms.outputs.iter_mut().find(|o| o.crtc == flip.crtc) else {
                 continue;
             };
@@ -555,7 +613,10 @@ impl Screens {
 
     /// Whether every screen has been given the latest picture.
     pub fn flushed(&self) -> bool {
-        self.cards.iter().flat_map(|k| &k.outputs).all(|o| !o.pending)
+        self.cards
+            .iter()
+            .flat_map(|k| &k.outputs)
+            .all(|o| !o.pending)
     }
 
     /// Gives up the right to set the screens but keeps the buffers, so the

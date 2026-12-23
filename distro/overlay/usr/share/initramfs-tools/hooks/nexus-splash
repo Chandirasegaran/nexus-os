@@ -1,0 +1,36 @@
+#!/bin/sh
+# Puts the NexusOS splash into the initramfs, where it draws on the firmware's
+# framebuffer (no graphics drivers, see zz-nexus-slim), and lets it ask for
+# disk passwords.
+set -e
+
+# After cryptsetup's hook, whose password program we wrap.
+PREREQ="cryptroot"
+prereqs() { echo "$PREREQ"; }
+case "$1" in
+	prereqs) prereqs; exit 0 ;;
+esac
+
+[ -x /usr/bin/nexus-splash ] || exit 0
+. /usr/share/initramfs-tools/hook-functions
+
+copy_exec /usr/bin/nexus-splash /usr/bin
+
+fonts=/usr/share/fonts/truetype/nexusos
+mkdir -p "$DESTDIR$fonts" "$DESTDIR/etc/nexus" "$DESTDIR/etc/default"
+for font in HankenGrotesk.ttf AnekTamil.ttf; do
+	cp "$fonts/$font" "$DESTDIR$fonts/"
+done
+# The layout's name for the password screen, and the system language.
+[ ! -r /etc/default/keyboard ] || cp /etc/default/keyboard "$DESTDIR/etc/default/"
+cat /etc/locale.conf /etc/default/locale 2>/dev/null | grep -m1 '^LANG=' \
+	>"$DESTDIR/etc/nexus/splash-lang" || true
+
+# Disk passwords on the splash. Debian's prompt stays and takes over if the
+# splash cannot ask.
+askpass="$DESTDIR/lib/cryptsetup/askpass"
+if [ -x "$askpass" ]; then
+	mv "$askpass" "$askpass.debian"
+	cp /usr/share/nexus/splash/askpass "$askpass"
+	chmod 755 "$askpass"
+fi

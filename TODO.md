@@ -106,6 +106,10 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 
 ### Phase 3: boot, login and lock
 
+- [x] No blank screen at boot: start-up file 218 MB to 49 MB, boot menu in our look, hidden unless needed. Tested in QEMU with BIOS, UEFI, Secure Boot, live, installed, encrypted
+- [ ] Splash: 2 to 3 late frames in some runs (test "main" passes only sometimes); 0.03 s black when the graphics driver takes over in QEMU
+- [ ] Boot menu with other systems: choose an entry in a test and look at it
+
 - [ ] Login screen and lock screen in our look
 - [ ] Fingerprint set-up and unlock
 - [ ] Face unlock with an infrared camera

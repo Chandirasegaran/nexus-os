@@ -38,9 +38,21 @@ pub fn cpio(conf: &str, times: Option<&str>) -> Vec<u8> {
     let mut out = Vec::new();
     entry(&mut out, 1, "etc", 0o040_755, b"");
     entry(&mut out, 2, "etc/nexus", 0o040_755, b"");
-    entry(&mut out, 3, "etc/nexus/splash.conf", 0o100_644, conf.as_bytes());
+    entry(
+        &mut out,
+        3,
+        "etc/nexus/splash.conf",
+        0o100_644,
+        conf.as_bytes(),
+    );
     if let Some(times) = times {
-        entry(&mut out, 4, "etc/nexus/splash-times", 0o100_644, times.as_bytes());
+        entry(
+            &mut out,
+            4,
+            "etc/nexus/splash-times",
+            0o100_644,
+            times.as_bytes(),
+        );
     }
     entry(&mut out, 0, "TRAILER!!!", 0, b"");
     out.resize(out.len().next_multiple_of(512), 0);
@@ -86,7 +98,10 @@ mod tests {
         assert!(a.len() <= 1024);
         assert!(a.starts_with(b"070701"));
         for needle in ["etc/nexus/splash.conf\0", "splash-times\0", "TRAILER!!!\0"] {
-            assert!(a.windows(needle.len()).any(|w| w == needle.as_bytes()), "{needle}");
+            assert!(
+                a.windows(needle.len()).any(|w| w == needle.as_bytes()),
+                "{needle}"
+            );
         }
     }
 }

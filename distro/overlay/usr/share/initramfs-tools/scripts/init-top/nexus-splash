@@ -1,0 +1,18 @@
+#!/bin/sh
+# Starts the boot screen as early as there is: it draws on the firmware's
+# framebuffer and moves to the graphics driver when that loads. A failure never
+# stops the boot.
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in
+	prereqs) prereqs; exit 0 ;;
+esac
+
+splash=
+for argument in $(cat /proc/cmdline); do
+	case "$argument" in
+		splash) splash=1 ;;
+		nosplash) splash= ; break ;;
+	esac
+done
+[ -z "$splash" ] || /usr/bin/nexus-splash boot || true

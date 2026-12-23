@@ -91,7 +91,9 @@ impl Vt {
             libc::ioctl(self.fd, KDSETMODE, KD_GRAPHICS);
             let mut t: libc::termios = std::mem::zeroed();
             if libc::tcgetattr(self.fd, &mut t) == 0 {
-                let mut saved = SAVED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut saved = SAVED
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 saved.get_or_insert(t);
                 t.c_lflag &= !(libc::ICANON | libc::ECHO | libc::ISIG | libc::IEXTEN);
                 t.c_iflag &= !(libc::IXON | libc::ICRNL);
@@ -150,6 +152,10 @@ pub fn restore(text: bool) {
             libc::tcsetattr(fd, libc::TCSANOW, &t);
         }
         if text {
+            // Through graphics, also when the login service has set text mode
+            // already: only the change to text draws the console again, and
+            // without it the screen can stay black.
+            libc::ioctl(fd, KDSETMODE, KD_GRAPHICS);
             libc::ioctl(fd, KDSETMODE, KD_TEXT);
         }
     }

@@ -38,24 +38,72 @@ chroot "$rootfs" dpkg-query -W -f='${Installed-Size} ${Package}\n' | sort -rn >"
 kernel="$(ls "$rootfs"/boot/vmlinuz-* | sort -V | tail -1)"
 cp "$kernel" "$iso/live/vmlinuz"
 cp "$rootfs/boot/initrd.img-${kernel##*/vmlinuz-}" "$iso/live/initrd.img"
+# The splash's colours, in the tiny archive GRUB loads before the initramfs.
+early=""
+if [ -x "$rootfs/usr/bin/nexus-splash" ]; then
+  chroot "$rootfs" /usr/bin/nexus-splash set-colours --out /splash.img
+  mv "$rootfs/splash.img" "$iso/live/nexus-splash.img"
+  early="/live/nexus-splash.img "
+fi
+# The boot menu in the boot screen's look. Without the program there is a plain menu.
+theme=""
+if [ -x "$rootfs/usr/bin/nexus-splash" ]; then
+  # Written outside the image's own files.
+  mkdir -p "$rootfs/theme"
+  chroot "$rootfs" /usr/bin/nexus-splash set-colours --grub /theme
+  mkdir -p "$iso/boot/grub/themes"
+  mv "$rootfs/theme" "$iso/boot/grub/themes/nexus"
+  theme=1
+fi
 mksquashfs "$rootfs" "$iso/live/filesystem.squashfs" -noappend -no-progress \
   -comp zstd -Xcompression-level 19 -b 1M -mem 1G -processors 8 \
   -wildcards -e 'boot/initrd.img-*' 'proc/*' 'sys/*' 'dev/*' 'run/*' 'tmp/*'
 
-# vt.default_*: the text console gets the splash's colour, so switching the screen
-# from the splash to the desktop never flashes black.
+# The BIOS GRUB has no font inside; Secure Boot's signed GRUB has its own.
+cp /usr/share/grub/unicode.pf2 "$iso/boot/grub/unicode.pf2"
+
+# The menu is hidden: one still picture and a short wait, in which Esc opens it
+# (or Shift held down).
 cat >"$iso/boot/grub/grub.cfg" <<CFG
 set default=0
-set timeout=3
 search --no-floppy --set=root --file /live/filesystem.squashfs
 insmod all_video
+set gfxmode=auto
 set gfxpayload=keep
+set nexus=(\$root)/boot/grub/themes/nexus
+set graphics=
+if loadfont unicode; then
+  set graphics=1
+elif loadfont (\$root)/boot/grub/unicode.pf2; then
+  set graphics=1
+fi
+set timeout_style=hidden
+set timeout=1
+if [ "\$graphics" = 1 -a -s \$nexus/colours.cfg ]; then
+  insmod gfxterm
+  insmod gfxterm_background
+  insmod gfxmenu
+  insmod png
+  insmod keystatus
+  source \$nexus/colours.cfg
+  terminal_output gfxterm
+  background_image -m stretch \$nexus/boot.png
+  # Draws the screen now; GRUB would otherwise leave it black until it boots.
+  clear
+  set theme=\$nexus/menu.txt
+  if keystatus --shift; then
+    set timeout_style=menu
+    set timeout=-1
+  fi
+fi
 menuentry "Start NexusOS $VERSION (live)" {
-  linux /live/vmlinuz boot=live quiet splash loglevel=3 vt.global_cursor_default=0 vt.default_red=21 vt.default_grn=58 vt.default_blu=48
-  initrd /live/initrd.img
+  clear
+  linux /live/vmlinuz boot=live quiet splash loglevel=3 vt.global_cursor_default=0 \$nexus_vt
+  initrd $early/live/initrd.img
 }
 menuentry "Start NexusOS (safe graphics)" {
-  linux /live/vmlinuz boot=live nomodeset
+  clear
+  linux /live/vmlinuz boot=live nomodeset \$nexus_vt
   initrd /live/initrd.img
 }
 CFG
@@ -80,7 +128,7 @@ mkdir -p "$iso/EFI"; mcopy -s -i "$esp" ::/EFI/BOOT ::/EFI/debian "$iso/EFI/"
 
 # BIOS: GRUB El Torito image.
 grub-mkstandalone -O i386-pc-eltorito -o "$iso/boot/grub/bios.img" \
-  --install-modules="linux normal iso9660 biosdisk search search_fs_file configfile all_video gfxterm test echo" \
+  --install-modules="linux normal iso9660 biosdisk search search_fs_file configfile all_video gfxterm gfxterm_background gfxmenu png font keystatus test echo" \
   --modules="linux normal iso9660 biosdisk search search_fs_file configfile all_video" --locales="" --fonts="" --themes="" \
   "boot/grub/grub.cfg=$work/esp.cfg"
 

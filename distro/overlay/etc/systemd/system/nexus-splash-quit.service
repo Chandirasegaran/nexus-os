@@ -1,7 +1,11 @@
 [Unit]
 Description=End the boot splash once the desktop is on screen
-After=plymouth-quit.service
+After=systemd-user-sessions.service nexus-splash-user-sessions.service
+ConditionPathExists=/run/nexus-splash/pid
 
 [Service]
 Type=exec
 ExecStart=/usr/libexec/nexus/splash-quit
+
+[Install]
+WantedBy=multi-user.target

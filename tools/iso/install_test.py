@@ -43,7 +43,7 @@ class Scenario:
         ok = bool(self.results) and all(self.results)
         print(f"{'PASS' if ok else 'FAIL'} {self.name}  {sum(self.results)}/{len(self.results)} checks,"
               f" {time.monotonic() - self.start:.0f} s, screens and logs in {self.dir}")
-        if ok:
+        if ok and not os.environ.get("NEXUS_KEEP"):
             for image in glob.glob(self.path("*.qcow2")):
                 os.unlink(image)
         return ok
@@ -249,6 +249,15 @@ grep -E '^menuentry|^submenu' /boot/grub/grub.cfg | cut -d"'" -f2 | sed 's/^/gru
         s.check("sudo needs the password", has("sudo-n=refused") and has("sudo-pw=0"))
         s.check("fstab verified, by UUID", has("fstab=verified") and has("/swapfile none swap sw 0 0")
                 and has("swap=/swapfile") and not re.search(r"^/dev/", out, re.M))
+        # A start-up file made on this computer, as after a kernel update.
+        _, out2 = vm.sh("""update-initramfs -u >/dev/null 2>&1; echo "update=$?"
+k=$(uname -r); echo "initrd=$(stat -c %s /boot/initrd.img-$k)"
+lsinitramfs /boot/initrd.img-$k | grep -E '/(drivers/(gpu|net/wireless|bluetooth|media)|sound|firmware/(amdgpu|i915|xe|nvidia|radeon|iwlwifi|intel/sof|ath|rtw|brcm))' | head -5""", 200)
+        size = re.search(r"initrd=(\d+)", out2)
+        s.note("| " + out2.replace("\n", " | "))
+        s.check("the start-up file stays small after an update", "update=0" in out2 and size
+                and int(size[1]) < 60_000_000, f"{int(size[1]) / 1e6:.1f} MB" if size else out2[-300:])
+        s.check("no graphics, wireless or sound drivers in it", not re.search(r"(drivers|firmware)/", out2))
         if encrypt:
             s.check("root is on the encrypted volume", has("root-src=/dev/mapper/nexus-root,ext4"))
         if firmware == "secureboot":

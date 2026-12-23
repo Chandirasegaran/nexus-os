@@ -42,16 +42,20 @@ pub fn cmdline_has(word: &str) -> bool {
 
 /// The system's language is Tamil.
 pub fn tamil() -> bool {
-    ["/etc/nexus/splash-lang", "/etc/locale.conf", "/etc/default/locale"]
-        .iter()
-        .filter_map(|p| std::fs::read_to_string(p).ok())
-        .find_map(|text| {
-            text.lines().find_map(|l| {
-                l.strip_prefix("LANG=")
-                    .map(|v| v.trim_matches('"').starts_with("ta"))
-            })
+    [
+        "/etc/nexus/splash-lang",
+        "/etc/locale.conf",
+        "/etc/default/locale",
+    ]
+    .iter()
+    .filter_map(|p| std::fs::read_to_string(p).ok())
+    .find_map(|text| {
+        text.lines().find_map(|l| {
+            l.strip_prefix("LANG=")
+                .map(|v| v.trim_matches('"').starts_with("ta"))
         })
-        .unwrap_or(false)
+    })
+    .unwrap_or(false)
 }
 
 /// poll() on a few file descriptors; returns which are ready.
@@ -70,6 +74,13 @@ pub fn poll(fds: &[i32], timeout: Option<Duration>) -> Vec<bool> {
     });
     let ts = ts.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
     // SAFETY: the set and the timespec outlive the call.
-    unsafe { libc::ppoll(set.as_mut_ptr(), set.len() as libc::nfds_t, ts, std::ptr::null()) };
+    unsafe {
+        libc::ppoll(
+            set.as_mut_ptr(),
+            set.len() as libc::nfds_t,
+            ts,
+            std::ptr::null(),
+        )
+    };
     set.iter().map(|p| p.revents != 0).collect()
 }

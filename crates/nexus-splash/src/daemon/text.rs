@@ -98,7 +98,10 @@ impl Fonts {
                 face.outline_glyph(ttf_parser::GlyphId(info.glyph_id as u16), &mut outline);
                 if let Some(path) = outline.0.finish() {
                     // Font units point up, pixels down.
-                    paths.push((path, Transform::from_row(k, 0.0, 0.0, -k, x, -(at.y_offset as f32) * k)));
+                    paths.push((
+                        path,
+                        Transform::from_row(k, 0.0, 0.0, -k, x, -(at.y_offset as f32) * k),
+                    ));
                 }
                 pen += at.x_advance as f32;
             }
@@ -134,7 +137,13 @@ impl Fonts {
         let x = if left { centre } else { centre - width / 2.0 };
         let paint = crate::mark::paint(colour, alpha);
         for (path, t) in paths {
-            target.fill_path(&path, &paint, FillRule::Winding, t.post_translate(x, baseline), None);
+            target.fill_path(
+                &path,
+                &paint,
+                FillRule::Winding,
+                t.post_translate(x, baseline),
+                None,
+            );
         }
     }
 }
@@ -145,7 +154,10 @@ mod tests {
 
     #[test]
     fn scripts_are_split() {
-        assert_eq!(runs("Caps Lock இயக்கம் 3"), [(false, "Caps Lock "), (true, "இயக்கம் 3")]);
+        assert_eq!(
+            runs("Caps Lock இயக்கம் 3"),
+            [(false, "Caps Lock "), (true, "இயக்கம் 3")]
+        );
         assert_eq!(runs("12 of 90"), [(false, "12 of 90")]);
     }
 }

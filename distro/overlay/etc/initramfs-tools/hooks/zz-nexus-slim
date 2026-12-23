@@ -1,0 +1,53 @@
+#!/bin/sh
+# Keeps the start-up file small, so it loads fast from a USB stick or a slow
+# disk. It only has to find the disk, ask for its password and draw the boot
+# screen on the firmware's picture; graphics, network and sound drivers and
+# their firmware load from the disk a moment later.
+# Hooks in /etc run after those of the packages, so this sees all they added.
+case "$1" in
+	prereqs) echo; exit 0 ;;
+esac
+
+# The hooks before this one only queue their modules; mkinitramfs copies them
+# after the last hook. Copy them now, or they would arrive after the clean-up.
+. /usr/share/initramfs-tools/hook-functions
+apply_add_modules
+hidden_dep_add_modules
+
+modules="$DESTDIR/usr/lib/modules/$version"
+[ -d "$modules" ] || modules="$DESTDIR/lib/modules/$version"
+
+for part in drivers/gpu drivers/net drivers/media drivers/infiniband \
+	drivers/bluetooth drivers/isdn net/bluetooth net/wireless net/mac80211 sound \
+	drivers/hid/intel-ish-hid drivers/soundwire; do
+	rm -rf "${modules:?}/kernel/$part"
+done
+
+# Of the firmware, only what a driver that is still here may ask for.
+firmware="$DESTDIR/usr/lib/firmware"
+[ -d "$firmware" ] || firmware="$DESTDIR/lib/firmware"
+[ -d "$firmware" ] || exit 0
+wanted=$(mktemp) || exit 0
+{
+	find "$modules" -name '*.ko*' -exec modinfo -F firmware {} +
+	# Drivers built into the kernel.
+	tr '\0' '\n' <"/lib/modules/$version/modules.builtin.modinfo" | sed -n 's/^[^=]*\.firmware=//p'
+} | sort -u >"$wanted"
+(
+	cd "$firmware" || exit 0
+	# Names may hold wildcards. Links keep what they point to.
+	keep=$(mktemp) || exit 0
+	while read -r name; do
+		for file in $name $name.xz $name.zst; do
+			[ -e "$file" ] || continue
+			echo "./$file"
+			[ -L "$file" ] && echo "./$(realpath --relative-to=. "$file")"
+		done
+	done <"$wanted" | sort -u >"$keep"
+	find . \( -type f -o -type l \) | sort | comm -23 - "$keep" | while read -r file; do
+		rm -f "$file"
+	done
+	find . -mindepth 1 -type d -empty -delete
+	rm -f "$keep"
+)
+rm -f "$wanted"

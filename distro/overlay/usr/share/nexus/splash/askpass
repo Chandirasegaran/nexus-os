@@ -1,0 +1,5 @@
+#!/bin/sh
+# In the initramfs this stands where cryptsetup's askpass is: ask on the
+# splash, else on the console as before.
+/usr/bin/nexus-splash ask-password "$1" && exit 0
+exec /lib/cryptsetup/askpass.debian "$@"

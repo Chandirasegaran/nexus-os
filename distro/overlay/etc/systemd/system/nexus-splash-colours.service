@@ -1,0 +1,20 @@
+[Unit]
+Description=NexusOS splash colour service
+
+[Service]
+Type=dbus
+BusName=org.nexusos.Splash1
+ExecStart=/usr/bin/nexus-splash colour-service
+# It writes two small files and needs nothing else.
+ProtectSystem=strict
+ReadWritePaths=/var/lib -/boot
+StateDirectory=nexus
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native

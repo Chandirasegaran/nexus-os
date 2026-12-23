@@ -1,13 +1,12 @@
 [Unit]
 Description=Boot splash milestone: user-sessions
 DefaultDependencies=no
-After=systemd-user-sessions.service plymouth-start.service
-Before=plymouth-quit.service
-ConditionKernelCommandLine=splash
+After=systemd-user-sessions.service
+ConditionPathExists=/run/nexus-splash/pid
 
 [Service]
 Type=oneshot
-ExecStart=-/usr/bin/plymouth update --status=nexus-user-sessions
+ExecStart=-/usr/bin/nexus-splash milestone user-sessions
 
 [Install]
 WantedBy=systemd-user-sessions.service

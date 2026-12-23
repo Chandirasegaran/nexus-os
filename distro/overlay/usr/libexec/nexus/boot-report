@@ -25,7 +25,8 @@ awk '/^MemTotal/{t=$2} /^MemAvailable/{a=$2} END{printf "NEXUS_MEM_USED_MIB=%d o
 echo "NEXUS_TIMEDATECTL $(timedatectl | grep 'RTC in local TZ' | sed 's/^ *//')"
 echo "NEXUS_ANALYZE $(systemd-analyze time 2>&1 | head -1)"
 echo "NEXUS_SECUREBOOT $(mokutil --sb-state 2>&1 | head -1)"
-echo "NEXUS_PLYMOUTH_THEME $(plymouth-set-default-theme)"
+# From the kernel's buffer: the journal does not take a program's lines from it.
+echo "NEXUS_SPLASH $(dmesg | grep -c 'nexus-splash: screen') screens"
 if runuser -u "$user" -- sudo -n true 2>/dev/null; then echo "NEXUS_LIVE_SUDO=yes"; else echo "NEXUS_LIVE_SUDO=no"; fi
 echo "NEXUS_FIREWALL $(nft list chains 2>/dev/null | grep -c 'policy drop') drop-chains"
 echo NEXUS_REPORT_END

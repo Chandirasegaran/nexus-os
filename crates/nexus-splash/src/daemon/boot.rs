@@ -78,7 +78,9 @@ fn graphics_event(fd: &OwnedFd) -> bool {
         if n <= 0 {
             return found;
         }
-        found |= buffer[..n as usize].split(|&b| b == 0).any(|f| f == b"SUBSYSTEM=drm");
+        found |= buffer[..n as usize]
+            .split(|&b| b == 0)
+            .any(|f| f == b"SUBSYSTEM=drm");
     }
 }
 
@@ -141,7 +143,10 @@ impl Daemon {
 
     /// Time as the progress sees it.
     fn boot_time(&self) -> f64 {
-        let held = self.asking.as_ref().map_or(0.0, |a| self.seconds() - a.since);
+        let held = self
+            .asking
+            .as_ref()
+            .map_or(0.0, |a| self.seconds() - a.since);
         (self.seconds() - self.waited - held).max(0.0)
     }
 
@@ -170,7 +175,8 @@ impl Daemon {
                 let _ = stream.write_all(b"ok\n");
             }
             "newroot" => {
-                let ok = std::os::unix::fs::chroot(rest).is_ok() && std::env::set_current_dir("/").is_ok();
+                let ok = std::os::unix::fs::chroot(rest).is_ok()
+                    && std::env::set_current_dir("/").is_ok();
                 self.rooted |= ok;
                 let _ = stream.write_all(if ok { b"ok\n" } else { b"fail\n" });
             }
@@ -204,7 +210,11 @@ impl Daemon {
                 return false;
             }
             "ping" => {
-                let _ = stream.write_all(if self.screens.shown() { b"shown\n" } else { b"waiting\n" });
+                let _ = stream.write_all(if self.screens.shown() {
+                    b"shown\n"
+                } else {
+                    b"waiting\n"
+                });
             }
             _ => {
                 let _ = stream.write_all(b"fail\n");
@@ -270,6 +280,10 @@ impl Daemon {
             self.release();
         }
         if text {
+            // Close the graphics card first: the console sets the screen up
+            // again when it turns back to text, and only then. Kept open, our
+            // pictures would go away afterwards and leave the screen black.
+            self.screens = Screens::default();
             vt::restore(true);
         }
         log("quit");
@@ -295,15 +309,24 @@ impl Daemon {
         let request = self.queue.remove(0);
         let wrong = self.answered.contains(&request.message);
         let t = self.seconds();
-        let label = if request.message.contains("unlock disk") || request.message.contains("passphrase") {
-            self.words.disk_password.to_string()
+        let label =
+            if request.message.contains("unlock disk") || request.message.contains("passphrase") {
+                self.words.disk_password.to_string()
+            } else {
+                request.message.trim_end_matches([' ', ':']).to_string()
+            };
+        log(if wrong {
+            "wrong password, asking again"
         } else {
-            request.message.trim_end_matches([' ', ':']).to_string()
-        };
-        log(if wrong { "wrong password, asking again" } else { "asking for a password" });
+            "asking for a password"
+        });
         self.scene.prompt = Some(Prompt {
             label,
-            status: if wrong { self.words.wrong_password.into() } else { String::new() },
+            status: if wrong {
+                self.words.wrong_password.into()
+            } else {
+                String::new()
+            },
             layout: keyboard_label(self.words),
             shake: wrong.then_some(t),
             ..Prompt::default()
@@ -320,7 +343,9 @@ impl Daemon {
         let mut input = zeroize::Zeroizing::new([0u8; 128]);
         let n = vt.read(&mut input[..]);
         let t = self.seconds();
-        let Some(asking) = &mut self.asking else { return };
+        let Some(asking) = &mut self.asking else {
+            return;
+        };
         if n == 0 {
             return;
         }
@@ -348,7 +373,11 @@ impl Daemon {
     /// The model up to the moment the next picture is shown. Returns whether
     /// anything is in motion.
     fn advance(&mut self) -> bool {
-        let t = self.screens.next_time().saturating_sub(self.start).as_secs_f64();
+        let t = self
+            .screens
+            .next_time()
+            .saturating_sub(self.start)
+            .as_secs_f64();
         let dt = t - self.last;
         self.last = t.max(self.last);
         let goal = self.boot.goal(self.boot_time());
@@ -357,7 +386,8 @@ impl Daemon {
             self.spring.advance(goal, dt);
         }
         self.scene.ring = self.spring.x;
-        if let (Some(vt), Some(p), true) = (&self.vt, &mut self.scene.prompt, self.asking.is_some()) {
+        if let (Some(vt), Some(p), true) = (&self.vt, &mut self.scene.prompt, self.asking.is_some())
+        {
             let caps = vt.caps_lock();
             let (on, wrong) = (self.words.caps_lock, self.words.wrong_password);
             let both = format!("{wrong} · {on}");
@@ -385,7 +415,8 @@ pub fn run(listener: UnixListener, ready: impl FnOnce()) {
     let begun = now();
     guard_console();
     let _ = listener.set_nonblocking(true);
-    let colours = Colours::parse_conf(&load(&["/etc/nexus/splash.conf", crate::CONF])).unwrap_or_default();
+    let colours =
+        Colours::parse_conf(&load(&["/etc/nexus/splash.conf", crate::CONF])).unwrap_or_default();
     let times = Times::parse(&load(&["/etc/nexus/splash-times", crate::TIMES])).unwrap_or_default();
     let vt = Vt::open();
     if let Some(vt) = &vt {
@@ -422,10 +453,7 @@ pub fn run(listener: UnixListener, ready: impl FnOnce()) {
         rooted: false,
         heard: 0.0,
     };
-    log(&format!(
-        "started in {} ms",
-        (now() - begun).as_millis()
-    ));
+    log(&format!("started in {} ms", (now() - begun).as_millis()));
     ready();
     let mut scanned = now();
     loop {
@@ -438,7 +466,9 @@ pub fn run(listener: UnixListener, ready: impl FnOnce()) {
         if !daemon.released {
             moving = daemon.advance();
             let t = daemon.last;
-            daemon.screens.submit(&daemon.scene, &daemon.fonts, t, moving);
+            daemon
+                .screens
+                .submit(&daemon.scene, &daemon.fonts, t, moving);
             if !daemon.letting_go.is_empty()
                 && ((daemon.spring.x >= 1.0 && daemon.screens.flushed())
                     || daemon.seconds() - daemon.letting_go_since > 1.2
@@ -454,11 +484,19 @@ pub fn run(listener: UnixListener, ready: impl FnOnce()) {
                 return;
             }
         }
-        let card_fds = if daemon.released { Vec::new() } else { daemon.screens.fds() };
+        let card_fds = if daemon.released {
+            Vec::new()
+        } else {
+            daemon.screens.fds()
+        };
         let mut fds = vec![
             listener.as_raw_fd(),
             netlink.as_ref().map_or(-1, AsRawFd::as_raw_fd),
-            daemon.vt.as_ref().filter(|_| daemon.asking.is_some()).map_or(-1, Vt::fd),
+            daemon
+                .vt
+                .as_ref()
+                .filter(|_| daemon.asking.is_some())
+                .map_or(-1, Vt::fd),
         ];
         fds.extend(&card_fds);
         let mut wait = if daemon.released {
@@ -487,7 +525,10 @@ pub fn run(listener: UnixListener, ready: impl FnOnce()) {
         {
             daemon.screens.scan();
         }
-        if !daemon.released && !daemon.screens.shown() && now() - scanned > Duration::from_millis(250) {
+        if !daemon.released
+            && !daemon.screens.shown()
+            && now() - scanned > Duration::from_millis(250)
+        {
             scanned = now();
             daemon.screens.scan();
         }

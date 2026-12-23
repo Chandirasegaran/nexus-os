@@ -1,0 +1,33 @@
+#!/bin/sh
+# The boot menu in the boot screen's look (nexus-splash set-colours writes the
+# theme). A start without a choice shows one still picture: the splash's
+# background with the mark where the splash draws it first. Esc opens the menu,
+# Shift held down shows it at once. Runs last, so that it has the last word.
+set -e
+[ -s /boot/grub/themes/nexus/menu.txt ] || exit 0
+
+cat <<'CFG'
+insmod all_video
+insmod gfxterm
+insmod gfxterm_background
+insmod gfxmenu
+insmod png
+insmod keystatus
+if [ -s $prefix/themes/nexus/colours.cfg ]; then
+  source $prefix/themes/nexus/colours.cfg
+  terminal_output gfxterm
+  background_image -m stretch $prefix/themes/nexus/boot.png
+  # Draws the screen now; GRUB would otherwise leave it black until it boots.
+  clear
+  set theme=$prefix/themes/nexus/menu.txt
+  export theme
+fi
+CFG
+if [ "${GRUB_TIMEOUT_STYLE:-}" = hidden ]; then
+	cat <<'CFG'
+if keystatus --shift; then
+  set timeout_style=menu
+  set timeout=-1
+fi
+CFG
+fi

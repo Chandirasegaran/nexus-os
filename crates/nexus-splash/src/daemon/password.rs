@@ -67,7 +67,9 @@ impl Secret {
                         self.clear();
                     } else {
                         i += 1;
-                        while i + 1 < input.len() && !(input[i + 1].is_ascii_alphabetic() || input[i + 1] == b'~') {
+                        while i + 1 < input.len()
+                            && !(input[i + 1].is_ascii_alphabetic() || input[i + 1] == b'~')
+                        {
                             i += 1;
                         }
                         i += 1;
@@ -150,7 +152,9 @@ pub fn pending_agent_request(done: &[PathBuf]) -> Option<Request> {
         .flatten()
         .map(|e| e.path())
         .filter(|p| {
-            p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("ask.")) && !done.contains(p)
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("ask."))
+                && !done.contains(p)
         })
         .collect();
     files.sort();
@@ -178,7 +182,10 @@ mod tests {
         assert_eq!(s.bytes(), b"pw");
         let before = s.bytes().as_ptr();
         s.keys(&[b'a'; 2000]);
-        assert_eq!((s.bytes().len(), s.bytes().as_ptr()), (CAPACITY - 1, before));
+        assert_eq!(
+            (s.bytes().len(), s.bytes().as_ptr()),
+            (CAPACITY - 1, before)
+        );
     }
 
     #[test]

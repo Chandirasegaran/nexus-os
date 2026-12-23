@@ -1,0 +1,12 @@
+[Unit]
+Description=Show the console instead of the boot splash
+DefaultDependencies=no
+Before=emergency.service rescue.service
+ConditionPathExists=/run/nexus-splash/pid
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/bin/nexus-splash quit --text
+
+[Install]
+WantedBy=emergency.target rescue.target

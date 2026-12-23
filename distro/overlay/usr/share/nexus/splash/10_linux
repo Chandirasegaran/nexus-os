@@ -1,0 +1,5 @@
+#!/bin/sh
+# Debian's 10_linux (diverted by the image build) without its "Loading Linux"
+# lines, which would be text on the boot screen: each becomes a clear screen,
+# which also removes GRUB's own "Booting" line after a choice in the menu.
+sh /usr/share/grub/10_linux.debian "$@" | sed 's/^\([[:space:]]*\)echo[[:space:]].*/\1clear/'

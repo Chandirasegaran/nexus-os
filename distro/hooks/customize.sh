@@ -16,10 +16,6 @@ printf 'NexusOS %s \\n \\l\n\n' "$VERSION" >"$root/etc/issue"
 install -m 755 "$src/config/security/nftables.conf" "$root/etc/nftables.conf"
 install -m 644 "$src/config/security/50unattended-upgrades-nexus" "$root/etc/apt/apt.conf.d/"
 
-theme="$root/usr/share/plymouth/themes/nexusos"
-mkdir -p "$theme"
-cp "$src"/assets/plymouth/nexusos/{*.png,*.plymouth,*.script} "$theme/"
-
 if compgen -G '/bins/nexus-*' >/dev/null; then
   for f in /bins/nexus-*; do
     [ -f "$f" ] && [ -x "$f" ] || continue
@@ -69,14 +65,17 @@ chroot "$root" usermod --shell /usr/bin/zsh root
 # Database for the "which package has this command" answer.
 chroot "$root" apt-get update -q
 chroot "$root" update-command-not-found
-chroot "$root" plymouth-set-default-theme nexusos
 chroot "$root" systemctl enable nftables.service apparmor.service greetd.service \
   nexus-live-setup.service nexus-boot-report.service \
   nexus-splash-local-fs.service nexus-splash-sysinit.service \
-  nexus-splash-basic.service nexus-splash-user-sessions.service
+  nexus-splash-basic.service nexus-splash-user-sessions.service \
+  nexus-splash-quit.service nexus-splash-fail.service nexus-splash-shutdown.service nexus-splash-end.service
 # greetd owns the first console.
 chroot "$root" systemctl mask getty@tty1.service
 chroot "$root" systemctl set-default graphical.target
+# The boot menu's entries without their text (see the script).
+chroot "$root" dpkg-divert --add --rename --divert /usr/share/grub/10_linux.debian /etc/grub.d/10_linux
+install -m 755 "$root/usr/share/nexus/splash/10_linux" "$root/etc/grub.d/10_linux"
 chroot "$root" update-initramfs -u -k all
 
 # Each machine makes its own identity on first start.

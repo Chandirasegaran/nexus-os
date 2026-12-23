@@ -1,0 +1,9 @@
+#!/bin/sh
+# Something went wrong: the shell that follows needs the console.
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in
+	prereqs) prereqs; exit 0 ;;
+esac
+
+[ ! -e /run/nexus-splash/pid ] || /usr/bin/nexus-splash quit --text || true

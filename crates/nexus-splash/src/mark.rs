@@ -4,9 +4,7 @@
 //! dot sits.
 
 use crate::colours::{Colours, Rgb};
-use tiny_skia::{
-    FillRule, LineCap, Paint, PathBuilder, Pixmap, Stroke, Transform,
-};
+use tiny_skia::{FillRule, LineCap, Paint, PathBuilder, Pixmap, Stroke, Transform};
 
 /// Size of the mark's square on a screen of scale 1, in pixels.
 pub const SIZE: u32 = 192;
@@ -94,7 +92,14 @@ mod tests {
 
     fn render(fraction: f32) -> Pixmap {
         let mut p = Pixmap::new(SIZE, SIZE).unwrap();
-        draw(&mut p, (0.0, 0.0), SIZE as f32, fraction, &Colours::default(), 1.0);
+        draw(
+            &mut p,
+            (0.0, 0.0),
+            SIZE as f32,
+            fraction,
+            &Colours::default(),
+            1.0,
+        );
         p
     }
 

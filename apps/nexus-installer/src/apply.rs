@@ -545,7 +545,7 @@ impl Ctx<'_> {
             ("hidden", 1)
         };
         write("etc/default/grub", &format!(
-            "GRUB_DEFAULT=0\nGRUB_TIMEOUT_STYLE={style}\nGRUB_TIMEOUT={timeout}\nGRUB_DISTRIBUTOR=\"NexusOS\"\nGRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash loglevel=3 vt.global_cursor_default=0 vt.default_red=21 vt.default_grn=58 vt.default_blu=48\"\nGRUB_CMDLINE_LINUX=\"\"\nGRUB_DISABLE_OS_PROBER=false\n"
+            "GRUB_DEFAULT=0\nGRUB_TIMEOUT_STYLE={style}\nGRUB_TIMEOUT={timeout}\nGRUB_DISTRIBUTOR=\"NexusOS\"\nGRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash loglevel=3 vt.global_cursor_default=0 \\$nexus_vt\"\nGRUB_GFXMODE=auto\nGRUB_GFXPAYLOAD_LINUX=keep\nGRUB_CMDLINE_LINUX=\"\"\nGRUB_EARLY_INITRD_LINUX_CUSTOM=\"nexus-splash.img\"\nGRUB_DISABLE_OS_PROBER=false\n"
         ))
     }
 
@@ -710,6 +710,10 @@ impl Ctx<'_> {
         let l = &self.plan.layout;
         self.step("bootloader", 92, "Installing the boot menu");
         self.state = "NexusOS is copied but its boot menu is unfinished. If this computer does not start your other system, choose it in the firmware's boot menu.".into();
+        // The splash's colour file must exist before the menu that names it.
+        if Path::new(&format!("{TARGET}/usr/bin/nexus-splash")).exists() {
+            chroot(&["nexus-splash", "set-colours"])?;
+        }
         if !l.uefi {
             // The menu exists before the MBR points at it.
             fs::create_dir_all(format!("{TARGET}/boot/grub")).map_err(|e| e.to_string())?;

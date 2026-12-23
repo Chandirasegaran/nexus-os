@@ -95,9 +95,26 @@ impl Scene {
 /// equal.
 #[derive(Debug, Hash, Clone)]
 pub enum Op {
-    Mark { ring: u16, alpha: u8 },
-    Text { text: String, size: i32, weight: u16, colour: (u8, u8, u8), alpha: u8, x: i32, y: i32, left: bool },
-    Disc { x: i32, y: i32, r: i32, colour: (u8, u8, u8) },
+    Mark {
+        ring: u16,
+        alpha: u8,
+    },
+    Text {
+        text: String,
+        size: i32,
+        weight: u16,
+        colour: (u8, u8, u8),
+        alpha: u8,
+        x: i32,
+        y: i32,
+        left: bool,
+    },
+    Disc {
+        x: i32,
+        y: i32,
+        r: i32,
+        colour: (u8, u8, u8),
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,7 +155,10 @@ fn rgb(c: Rgb) -> (u8, u8, u8) {
 /// The rectangles of a screen of `w` by `h` pixels at time `now`.
 pub fn items(scene: &Scene, w: u32, h: u32, now: f64) -> Vec<Item> {
     let s = f64::from(mark::scale_for(h));
-    let (cx, cy) = (i32::try_from(w / 2).unwrap_or(0), i32::try_from(h / 2).unwrap_or(0));
+    let (cx, cy) = (
+        i32::try_from(w / 2).unwrap_or(0),
+        i32::try_from(h / 2).unwrap_or(0),
+    );
     let px = |v: f64| (v * s).round() as i32;
     let size = mark::SIZE * mark::scale_for(h);
     let mut out = Vec::new();
@@ -168,7 +188,14 @@ pub fn items(scene: &Scene, w: u32, h: u32, now: f64) -> Vec<Item> {
     };
     let mid = f64::from(full) / 2.0;
     // `base` is the baseline below the centre of the screen, `top` the band's.
-    let text = |text: &str, size: f64, weight: u16, colour: Rgb, alpha: f64, base: f64, top: f64, dx: f64| Op::Text {
+    let text = |text: &str,
+                size: f64,
+                weight: u16,
+                colour: Rgb,
+                alpha: f64,
+                base: f64,
+                top: f64,
+                dx: f64| Op::Text {
         text: text.to_string(),
         size: q(size * s),
         weight,
@@ -185,14 +212,30 @@ pub fn items(scene: &Scene, w: u32, h: u32, now: f64) -> Vec<Item> {
             let t = ((now - since) / SHAKE).clamp(0.0, 1.0);
             (t * std::f64::consts::PI * 6.0).sin() * 14.0 * (1.0 - t)
         });
-        add(1, band(126.0, 34.0), vec![text(&prompt.label, 18.0, 500, c.ring, 1.0, 151.0, 126.0, dx)]);
+        add(
+            1,
+            band(126.0, 34.0),
+            vec![text(
+                &prompt.label,
+                18.0,
+                500,
+                c.ring,
+                1.0,
+                151.0,
+                126.0,
+                dx,
+            )],
+        );
         let mut ops = Vec::new();
         if let Some(shown) = &prompt.shown {
             ops.push(text(shown, 20.0, 400, c.ring, 1.0, 186.0, 162.0, dx));
         } else {
             let n = prompt.dots.min(32);
             for i in 0..n {
-                let x = mid + (f64::from(u32::try_from(i).unwrap_or(0)) * 18.0 - (n as f64 - 1.0) * 9.0 + dx) * s;
+                let x = mid
+                    + (f64::from(u32::try_from(i).unwrap_or(0)) * 18.0 - (n as f64 - 1.0) * 9.0
+                        + dx)
+                        * s;
                 ops.push(Op::Disc {
                     x: q(x),
                     y: q(18.0 * s),
@@ -202,8 +245,34 @@ pub fn items(scene: &Scene, w: u32, h: u32, now: f64) -> Vec<Item> {
             }
         }
         add(2, band(162.0, 36.0), ops);
-        add(3, band(198.0, 34.0), vec![text(&prompt.status, 17.0, 500, c.ring, 1.0, 221.0, 198.0, 0.0)]);
-        add(4, band(232.0, 30.0), vec![text(&prompt.layout, 14.0, 400, c.soft(), 1.0, 252.0, 232.0, 0.0)]);
+        add(
+            3,
+            band(198.0, 34.0),
+            vec![text(
+                &prompt.status,
+                17.0,
+                500,
+                c.ring,
+                1.0,
+                221.0,
+                198.0,
+                0.0,
+            )],
+        );
+        add(
+            4,
+            band(232.0, 30.0),
+            vec![text(
+                &prompt.layout,
+                14.0,
+                400,
+                c.soft(),
+                1.0,
+                252.0,
+                232.0,
+                0.0,
+            )],
+        );
         return out;
     }
 
@@ -211,18 +280,49 @@ pub fn items(scene: &Scene, w: u32, h: u32, now: f64) -> Vec<Item> {
         add(
             1,
             band(128.0, 60.0),
-            vec![text(title, 36.0, 600, c.ring, *alpha * scene.words_alpha, 172.0, 128.0, 0.0)],
+            vec![text(
+                title,
+                36.0,
+                600,
+                c.ring,
+                *alpha * scene.words_alpha,
+                172.0,
+                128.0,
+                0.0,
+            )],
         );
         let line = &scene.line;
-        let u = if line.moving { ((now - line.since) / SWAP).clamp(0.0, 1.0) } else { 1.0 };
+        let u = if line.moving {
+            ((now - line.since) / SWAP).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
         let rise = 1.0 - (1.0 - ((u - 0.4) / 0.6).clamp(0.0, 1.0)).powi(3);
         let leave = (u / 0.4).clamp(0.0, 1.0);
         let mut ops = Vec::new();
         if u < 0.4 && !line.old.is_empty() {
-            ops.push(text(&line.old, 26.0, 400, c.soft(), (1.0 - leave) * scene.words_alpha, 218.0 - 8.0 * leave, 188.0, 0.0));
+            ops.push(text(
+                &line.old,
+                26.0,
+                400,
+                c.soft(),
+                (1.0 - leave) * scene.words_alpha,
+                218.0 - 8.0 * leave,
+                188.0,
+                0.0,
+            ));
         }
         if !line.new.is_empty() {
-            ops.push(text(&line.new, 26.0, 400, c.soft(), rise * scene.words_alpha, 218.0 + 10.0 * (1.0 - rise), 188.0, 0.0));
+            ops.push(text(
+                &line.new,
+                26.0,
+                400,
+                c.soft(),
+                rise * scene.words_alpha,
+                218.0 + 10.0 * (1.0 - rise),
+                188.0,
+                0.0,
+            ));
         }
         add(2, band(188.0, 48.0), ops);
     }
@@ -265,7 +365,16 @@ pub fn render(item: &Item, colours: &Colours, fonts: &Fonts) -> Option<Pixmap> {
                 colours,
                 f32::from(*alpha) / 255.0,
             ),
-            Op::Text { text, size, weight, colour, alpha, x, y, left } => fonts.draw(
+            Op::Text {
+                text,
+                size,
+                weight,
+                colour,
+                alpha,
+                x,
+                y,
+                left,
+            } => fonts.draw(
                 &mut p,
                 text,
                 px(*size),

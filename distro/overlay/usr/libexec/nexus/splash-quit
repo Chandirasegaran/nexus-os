@@ -4,7 +4,7 @@
 #   we let go of the screen (the last picture stays) and say so,
 #   it writes nexus-display-ready once its first frame is on screen,
 #   we end the splash.
-# A login that starts no desktop by itself needs the splash gone at once.
+# A login that starts no desktop by itself needs the console at once.
 
 # Wait up to 30 s for one of the named files in a user's runtime directory.
 await() {
@@ -21,13 +21,17 @@ await() {
   return 1
 }
 
+release() {
+  /usr/bin/nexus-splash deactivate
+  : >/run/nexus-splash-released
+}
+
 if grep -qs '^\[initial_session\]' /etc/greetd/config.toml; then
   await nexus-display-wanted nexus-display-ready
-  /usr/bin/plymouth deactivate
-  : >/run/nexus-splash-released
-  await nexus-display-ready
-else
-  /usr/bin/plymouth deactivate
-  : >/run/nexus-splash-released
+  release
+  # No desktop after all: show the console.
+  await nexus-display-ready || exec /usr/bin/nexus-splash quit --text
+  exec /usr/bin/nexus-splash quit
 fi
-exec /usr/bin/plymouth quit --retain-splash
+release
+exec /usr/bin/nexus-splash quit --text

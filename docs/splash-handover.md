@@ -91,3 +91,20 @@ writes `/var/lib/nexus/splash.conf` and `/boot/nexus-splash.img`.
 
 Run `nexus-splash --updates` as root and write `number total` lines to it, one
 for each step; it ends at end of input.
+
+## Before the splash: GRUB and the start-up file
+
+- The initramfs holds no graphics, network, Bluetooth or sound drivers or
+  their firmware (`etc/initramfs-tools/hooks/zz-nexus-slim`); about 49 MB
+  instead of 218 MB. The splash draws on the firmware's framebuffer until the
+  real driver loads from the disk.
+- GRUB: a start without a choice is one still picture (`boot.png`, stretched;
+  on an installed system made at the screen's own size with the mark, on the
+  live image the colour alone) and a 1 s wait in which Esc opens the menu.
+  `clear` after `background_image` is what draws the screen. Debian's
+  `10_linux` is diverted so that its "Loading Linux" lines do not show.
+- On a BIOS computer Debian's GRUB prints "Welcome to GRUB!" before anything
+  can be drawn.
+- Not done: the installed system's login screen is still the text prompt of
+  `agreety`; `nexus-greeter` is not written.
+- Checks: `tools/iso/test-splash.sh chain`.

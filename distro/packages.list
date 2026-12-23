@@ -145,11 +145,10 @@ gdisk
 fdisk
 e2fsprogs
 
-# --- login, fingerprint, boot splash
+# --- login, fingerprint (the boot screen is our own nexus-splash)
 greetd
 fprintd
 libpam-fprintd
-plymouth
 
 # --- printing and scanning
 cups

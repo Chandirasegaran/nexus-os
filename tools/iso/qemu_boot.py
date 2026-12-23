@@ -136,7 +136,7 @@ def main(mode, iso, out):
         "live session reached": any(l.startswith("NEXUS_LIVE_REACHED user=live") for l in report),
         "no failed units": "NEXUS_FAILED_UNITS=0" in report,
         "RTC in local time": "NEXUS_TIMEDATECTL RTC in local TZ: yes" in report,
-        "boot splash seen": bool(splashes) and "NEXUS_PLYMOUTH_THEME nexusos" in report,
+        "boot splash seen": bool(splashes) and any(l.startswith("NEXUS_SPLASH ") and l != "NEXUS_SPLASH 0 screens" for l in report),
         "live user has sudo": "NEXUS_LIVE_SUDO=yes" in report,
     }
     if mode == "secureboot":

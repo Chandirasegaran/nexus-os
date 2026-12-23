@@ -1,0 +1,2 @@
+# Smaller to read from a slow disk; unpacking is as fast at any level.
+COMPRESSLEVEL=19

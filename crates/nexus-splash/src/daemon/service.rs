@@ -30,7 +30,7 @@ pub fn store(colours: &Colours) -> std::io::Result<()> {
         )?;
     }
     if Path::new("/boot").is_dir() {
-        crate::grub::write(Path::new(crate::grub::DIR), colours)?;
+        crate::grub::write(Path::new(crate::grub::DIR), colours, true)?;
     }
     Ok(())
 }
@@ -53,11 +53,17 @@ impl Splash {
         #[zbus(connection)] bus: &zbus::Connection,
     ) -> zbus::fdo::Result<()> {
         use zbus::fdo::Error;
-        *self.heard.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Instant::now();
-        let (Some(accent), Some(background)) = (Rgb::parse(accent), Background::parse(background)) else {
+        *self
+            .heard
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Instant::now();
+        let (Some(accent), Some(background)) = (Rgb::parse(accent), Background::parse(background))
+        else {
             return Err(Error::InvalidArgs("expected two colours".into()));
         };
-        let sender = header.sender().ok_or_else(|| Error::AccessDenied("no sender".into()))?;
+        let sender = header
+            .sender()
+            .ok_or_else(|| Error::AccessDenied("no sender".into()))?;
         let subject = (
             "system-bus-name",
             HashMap::from([("name", Value::from(sender.as_str()))]),
@@ -77,10 +83,15 @@ impl Splash {
             .deserialize()
             .map_err(|e| Error::AccessDenied(format!("polkit: {e}")))?;
         if !allowed {
-            return Err(Error::AccessDenied("only for the person at this computer".into()));
+            return Err(Error::AccessDenied(
+                "only for the person at this computer".into(),
+            ));
         }
         {
-            let mut written = self.written.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut written = self
+                .written
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if written.is_some_and(|w| w.elapsed() < Duration::from_secs(1)) {
                 return Err(Error::LimitsExceeded("try again in a second".into()));
             }

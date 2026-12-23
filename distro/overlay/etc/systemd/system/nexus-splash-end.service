@@ -1,0 +1,18 @@
+# Stopped first at shutdown, before the session and the greeter (see
+# session-.scope.d/nexus-splash.conf): it holds them back until the shutdown
+# screen is up, so the desktop does not give way to a dark screen.
+[Unit]
+Description=NexusOS shutdown screen before the session ends
+After=greetd.service seatd.service systemd-user-sessions.service
+ConditionKernelCommandLine=splash
+ConditionFileIsExecutable=/usr/bin/nexus-splash
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=-/usr/bin/nexus-splash await-shutdown-screen
+TimeoutStopSec=3
+
+[Install]
+WantedBy=multi-user.target

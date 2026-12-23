@@ -139,7 +139,11 @@ impl Boot {
 
     fn place(&self, i: usize) -> f64 {
         let end = self.expected.0[STEPS.len() - 1];
-        if i == 0 { 0.0 } else { self.expected.0[i - 1] / end }
+        if i == 0 {
+            0.0
+        } else {
+            self.expected.0[i - 1] / end
+        }
     }
 
     pub fn goal(&self, t: f64) -> f64 {
@@ -203,8 +207,18 @@ mod tests {
     fn monotonic_smooth_and_never_past_the_next_step() {
         let cases: [&[(&str, f64)]; 3] = [
             // Early, late and all at once.
-            &[("root", 0.2), ("local-fs", 0.3), ("sysinit", 0.4), ("basic", 0.5)],
-            &[("root", 4.0), ("local-fs", 9.0), ("sysinit", 9.1), ("basic", 14.0)],
+            &[
+                ("root", 0.2),
+                ("local-fs", 0.3),
+                ("sysinit", 0.4),
+                ("basic", 0.5),
+            ],
+            &[
+                ("root", 4.0),
+                ("local-fs", 9.0),
+                ("sysinit", 9.1),
+                ("basic", 14.0),
+            ],
             &[("basic", 2.0)],
         ];
         for steps in cases {
@@ -237,7 +251,11 @@ mod tests {
     fn times_round_trip_and_reject_nonsense() {
         let t = Times::default();
         assert_eq!(Times::parse(&t.to_text()), Some(t));
-        for bad in ["", "root 1\n", "root 5\nlocal-fs 4\nsysinit 6\nbasic 7\nuser-sessions 8\n"] {
+        for bad in [
+            "",
+            "root 1\n",
+            "root 5\nlocal-fs 4\nsysinit 6\nbasic 7\nuser-sessions 8\n",
+        ] {
             assert_eq!(Times::parse(bad), None, "{bad:?}");
         }
     }

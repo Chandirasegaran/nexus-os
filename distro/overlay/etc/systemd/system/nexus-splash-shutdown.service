@@ -1,0 +1,16 @@
+[Unit]
+Description=NexusOS shutdown screen
+# No ordering: it starts at once and takes the screen when the session lets go.
+# Nothing waits for it, and systemd leaves it running to the end.
+DefaultDependencies=no
+IgnoreOnIsolate=yes
+SurviveFinalKillSignal=yes
+ConditionKernelCommandLine=splash
+ConditionFileIsExecutable=/usr/bin/nexus-splash
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/nexus-splash shutdown
+
+[Install]
+WantedBy=poweroff.target reboot.target halt.target kexec.target

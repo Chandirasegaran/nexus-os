@@ -1,0 +1,11 @@
+#!/bin/sh
+# The real root is mounted: the splash moves there.
+PREREQ="udev"
+prereqs() { echo "$PREREQ"; }
+case "$1" in
+	prereqs) prereqs; exit 0 ;;
+esac
+
+[ -e /run/nexus-splash/pid ] || exit 0
+/usr/bin/nexus-splash newroot "${rootmnt}" || true
+/usr/bin/nexus-splash milestone root || true

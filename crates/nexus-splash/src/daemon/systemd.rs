@@ -92,12 +92,16 @@ impl<'a> Cursor<'a> {
 
     pub fn u32(&mut self) -> io::Result<u32> {
         self.align(4);
-        Ok(u32::from_le_bytes(self.take(4)?.try_into().map_err(|_| broken())?))
+        Ok(u32::from_le_bytes(
+            self.take(4)?.try_into().map_err(|_| broken())?,
+        ))
     }
 
     pub fn u64(&mut self) -> io::Result<u64> {
         self.align(8);
-        Ok(u64::from_le_bytes(self.take(8)?.try_into().map_err(|_| broken())?))
+        Ok(u64::from_le_bytes(
+            self.take(8)?.try_into().map_err(|_| broken())?,
+        ))
     }
 
     pub fn string(&mut self) -> io::Result<String> {
@@ -136,7 +140,12 @@ fn jobs(body: &[u8]) -> io::Result<Vec<Unit>> {
         let (name, kind, state) = (c.string()?, c.string()?, c.string()?);
         c.string()?;
         let path = c.string()?;
-        out.push(Unit { name, kind, state, path });
+        out.push(Unit {
+            name,
+            kind,
+            state,
+            path,
+        });
     }
     Ok(out)
 }
@@ -177,9 +186,16 @@ impl Systemd {
     }
 
     /// Returns the body of the answer.
-    fn ask(&mut self, path: &str, interface: &str, member: &str, args: &[&str]) -> io::Result<Vec<u8>> {
+    fn ask(
+        &mut self,
+        path: &str,
+        interface: &str,
+        member: &str,
+        args: &[&str],
+    ) -> io::Result<Vec<u8>> {
         self.serial += 1;
-        self.stream.write_all(&call(self.serial, path, interface, member, args))?;
+        self.stream
+            .write_all(&call(self.serial, path, interface, member, args))?;
         // Signals come in between.
         let until = std::time::Instant::now() + Duration::from_secs(2);
         while std::time::Instant::now() < until {
@@ -210,7 +226,12 @@ impl Systemd {
     }
 
     pub fn list_jobs(&mut self) -> io::Result<Vec<Unit>> {
-        let body = self.ask("/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "ListJobs", &[])?;
+        let body = self.ask(
+            "/org/freedesktop/systemd1",
+            "org.freedesktop.systemd1.Manager",
+            "ListJobs",
+            &[],
+        )?;
         jobs(&body)
     }
 
@@ -218,7 +239,12 @@ impl Systemd {
     pub fn property(&mut self, path: &str, interface: &str, name: &str) -> Option<Value> {
         let interface = format!("org.freedesktop.systemd1.{interface}");
         let body = self
-            .ask(path, "org.freedesktop.DBus.Properties", "Get", &[&interface, name])
+            .ask(
+                path,
+                "org.freedesktop.DBus.Properties",
+                "Get",
+                &[&interface, name],
+            )
             .ok()?;
         let mut c = Cursor::new(&body);
         match c.signature().ok()?.as_str() {
@@ -285,7 +311,14 @@ mod tests {
         pad(&mut body, 8);
         body.extend_from_slice(&entry);
         let list = jobs(&body).unwrap();
-        assert_eq!((list[0].name.as_str(), list[0].kind.as_str(), list[0].path.as_str()), ("a.service", "stop", "/unit/a"));
+        assert_eq!(
+            (
+                list[0].name.as_str(),
+                list[0].kind.as_str(),
+                list[0].path.as_str()
+            ),
+            ("a.service", "stop", "/unit/a")
+        );
     }
 
     #[test]

@@ -311,7 +311,9 @@ mod tests {
 
     #[test]
     fn a_free_accent_gets_a_deep_shade_of_its_hue() {
-        for accent in ["#FF0000", "#00AEEF", "#8A2BE2", "#777777", "#000000", "#FFFFFF"] {
+        for accent in [
+            "#FF0000", "#00AEEF", "#8A2BE2", "#777777", "#000000", "#FFFFFF",
+        ] {
             let accent = Rgb::parse(accent).unwrap();
             let c = Colours::new(accent, Background::Follow);
             readable_on(c);

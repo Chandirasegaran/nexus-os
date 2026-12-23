@@ -1,7 +1,7 @@
 //! `nexus-splash`: see `nexus-splash help`.
 
 use nexus_splash::colours::{Background, Colours, Rgb};
-use nexus_splash::daemon::{self, boot, shutdown, service, vt};
+use nexus_splash::daemon::{self, boot, service, shutdown, vt};
 use nexus_splash::{image, ipc};
 use std::io::{Read, Write};
 use std::os::fd::FromRawFd;
@@ -85,7 +85,10 @@ fn ask_password(prompt: &str) -> ExitCode {
         return ExitCode::FAILURE;
     };
     let prompt = prompt.replace(['\n', '\r'], " ");
-    if stream.write_all(format!("ask {prompt}\n").as_bytes()).is_err() {
+    if stream
+        .write_all(format!("ask {prompt}\n").as_bytes())
+        .is_err()
+    {
         return ExitCode::FAILURE;
     }
     // Room for the header and the longest answer, never reallocated.
@@ -133,7 +136,8 @@ fn set_colours(args: &[String]) -> Result<(), String> {
         match arg.as_str() {
             "--accent" => accent = Some(Rgb::parse(value).ok_or("the accent is not #RRGGBB")?),
             "--background" => {
-                background = Some(Background::parse(value).ok_or("follow, black, green or #RRGGBB")?);
+                background =
+                    Some(Background::parse(value).ok_or("follow, black, green or #RRGGBB")?);
             }
             "--out" => out = Some(value.clone()),
             "--grub" => theme = Some(value.clone()),
@@ -144,7 +148,10 @@ fn set_colours(args: &[String]) -> Result<(), String> {
     let colours = if accent.is_none() && background.is_none() {
         old
     } else {
-        Colours::new(accent.unwrap_or(old.accent), background.unwrap_or(Background::Follow))
+        Colours::new(
+            accent.unwrap_or(old.accent),
+            background.unwrap_or(Background::Follow),
+        )
     };
     let write = || -> std::io::Result<()> {
         // Files for an image being built, or else this system's own.
@@ -155,7 +162,7 @@ fn set_colours(args: &[String]) -> Result<(), String> {
             image::write_atomic(path.as_ref(), &image::cpio(&colours.to_conf(), None))?;
         }
         if let Some(dir) = &theme {
-            nexus_splash::grub::write(dir.as_ref(), &colours)?;
+            nexus_splash::grub::write(dir.as_ref(), &colours, false)?;
         }
         Ok(())
     };
@@ -165,7 +172,10 @@ fn set_colours(args: &[String]) -> Result<(), String> {
 /// Root daemons with `@` as the first letter of their name are left alone at
 /// the very end of a shutdown.
 fn survive_the_end() {
-    if std::env::args_os().next().is_some_and(|a| a.as_encoded_bytes().starts_with(b"@")) {
+    if std::env::args_os()
+        .next()
+        .is_some_and(|a| a.as_encoded_bytes().starts_with(b"@"))
+    {
         return;
     }
     let err = std::process::Command::new("/proc/self/exe")
