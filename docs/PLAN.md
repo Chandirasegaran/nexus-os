@@ -235,6 +235,48 @@ It is part of the system's networking, not an app. `nexus-netd` works beside Net
 
 Quick settings, icons and battery levels belong to phase 2. Network boost belongs to phase 4.
 
+## Apps: install, update, remove
+
+One place for every app, whatever file it came from: **Settings, Apps**. It works like Windows: a searchable list with icon, name, version, size, install date and source, and buttons to open, update or uninstall. Right-clicking an app in Start or the task bar also offers Uninstall.
+
+### Installing
+
+Double-click a file in Files, or drop it on Settings. One window shows the app's name, icon, version, size, source and what it needs, with one Install button.
+
+| File | How it is installed | Updates |
+|---|---|---|
+| `.deb` | Through `apt`, so needed packages come along. Shows what will be added or removed first | From its repository if it has one. If a newer `.deb` is opened, the button says Upgrade |
+| AppImage | Copied to the user's apps folder, made runnable, and added to Start with its icon. No administrator password | From the update address inside the file, when it has one |
+| `.tar.gz`, `.tar.xz`, `.zip` with a ready program | Unpacked to the user's apps folder. We find the program, icon and name, and ask when unsure | Opening a newer archive replaces the old version and keeps settings |
+| Archive with source code | Not installed. We say it is source code and open it as a folder | |
+| `.rpm`, `.exe`, `.msi` | Not supported. We explain why, and look for the same app in the store | |
+| Store apps | Debian's packages, with search, pictures and categories | With system updates |
+
+### Updating
+
+- The Updates page lists apps and system updates together, with sizes and what changed. Update one, or all.
+- `.deb` files without a repository, such as some downloaded apps, are marked "Does not update by itself".
+- Security updates install by themselves. Others follow the user's choice.
+- Never restarts by itself. It says when a restart is needed.
+
+### Uninstalling
+
+- Uninstall shows what goes and how much space comes back. Settings and data of the app stay unless "Also delete its data" is ticked, and we list those folders first.
+- Parts of the system, such as the desktop, kernel and login, cannot be removed here. If removing an app would take system parts with it, we stop and say so.
+- Leftover packages that nothing needs are offered for clean-up, never removed silently.
+- Uninstalled AppImage and archive apps go to Trash, so a mistake can be undone.
+
+### Safety
+
+- `nexus-appd` is a small system service that does the administrator work. The window itself never runs as administrator. Each request is checked and needs the user's password or fingerprint.
+- A downloaded `.deb` gets full control while installing, so the window says so, and shows whether its source is known.
+- AppImage and archive apps never get administrator rights. Archives are checked for paths that try to escape the folder.
+- Only one install runs at a time. After a power cut, the next start repairs unfinished installs.
+
+`nexus-apps` already has the package list reader and safe uninstall rules, so we build on it. This belongs to phase 4, right after Settings and Files.
+
+**Checks:** install, upgrade and remove one of each kind in a virtual machine and find no leftovers beyond the ones we list. Try a broken `.deb`, a harmful archive, a full disk, and a power cut during install. Try to remove the desktop and be refused.
+
 ## Zsh first
 
 Zsh is the shell for every account, in our terminal, on the text console and over SSH. It works fully at first start, with nothing to install and no first-run questions.
@@ -329,7 +371,7 @@ Each phase ends with something you can run. A phase is done only when its check 
 
 ### Phase 4: apps
 
-Order: Settings, Files, Terminal, Text editor, Task manager, Calculator, Photos, Music, Calendar, Weather, then Network boost and the accessories: snip and screen recorder, clock and timers, disks, archive opener, printers, and an app store view for `.deb` packages.
+Order: Settings, Files, Terminal, Text editor, Task manager, Calculator, Photos, Music, Calendar, Weather, then Network boost and the accessories: snip and screen recorder, clock and timers, disks, archive opener and printers. The app manager and store come right after Files.
 
 - Tabs and window buttons share one line, as in the prototype.
 - Terminal uses the `alacritty_terminal` library. Music uses GStreamer.
