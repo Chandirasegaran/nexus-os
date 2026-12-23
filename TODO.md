@@ -122,3 +122,5 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 ## Final goal
 
 - [ ] The full ISO boots and installs in QEMU, alone and beside Windows, with everything above in phases 2 to 5
+- [ ] Video tour of the finished system, recorded from the final ISO
+- [ ] GitHub release with the ISO, its checksum, the video and release notes. No GitHub Actions run
