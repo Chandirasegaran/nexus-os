@@ -439,11 +439,11 @@ key ctrl+shift+a; key ctrl+alt+n
 conf '[general]' 'default_profile = "Own"' "$KEYS" '[[profile]]' 'name = "Own"' \
     'command = ["sh", "-c", "echo OWN-$((6*7)); sleep 60"]' 'palette = "Dracula"' 'on_exit = "hold"' \
     '[[profile]]' 'name = "Default"'
-click_at $(($(st "int(w['plus_x'])") + 48)) 22
+click_at $(($(st "int(w['width'])") - 123)) 23
 expect "menu" menu st "w['overlay']"
 shot 12-menu
 # Menu rows: New window, All tabs, then one per profile.
-click_at $(($(st "int(w['plus_x'])") + 120)) $((42 + 10 + 2 * 31 + 15))
+click_at $(($(st "int(w['width'])") - 330)) $((42 + 10 + 2 * 31 + 15))
 expect "profile tab" Own st "p['profile']"
 waittext 'OWN-42' "own command"
 ok "profiles: name and own command"
@@ -663,14 +663,14 @@ ok "colours: palettes with a preview (menu and preferences)"
 # Positions are for the default window size.
 expect "default window" 948 st "int(w['width'])"
 setting() { sed -n "s/^$1 = //p" "$conf" | head -n 1; }
-click_at 719 141
+click_at 719 157
 expect "toggle restore" false setting restore_session
-click_at 719 141
+click_at 719 157
 expect "toggle back" true setting restore_session
-click_at 719 445
+click_at 719 461
 expect "flash off" false setting visual_bell
-click_at 719 445
-click_at 313 99
+click_at 719 461
+click_at 313 115
 shot 19-prefs-text
 click_at 723 196
 expect "size up" 13.0 setting font_size

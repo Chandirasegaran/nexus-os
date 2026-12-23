@@ -28,10 +28,14 @@ pub const TAB_WIDTH: f32 = 180.0;
 pub const PINNED_WIDTH: f32 = 46.0;
 pub const TAB_GAP: f32 = 3.0;
 pub const STRIP_LEFT: f32 = 8.0;
-/// New tab, menu, a stretch to drag by, and the three window buttons.
+/// The menu's right edge, below its button, from the window's right edge.
+const MENU_RIGHT: f32 = 107.0;
+const MENU_WIDTH: f32 = 330.0;
+/// New tab, a stretch to drag by, the menu and the three window buttons.
 const STRIP_RIGHT: f32 = 34.0 * 2.0 + 40.0 + 34.0 * 3.0 + 16.0;
 const SHIELD: &str = "M12 3l7 3v5c0 4.500-3 8-7 10-4-2-7-5.500-7-10V6z";
 const BOX: &str = "M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9";
+const GEAR: &str = "M10.21 5.54L10.44 2.93L13.56 2.93L13.79 5.54L15.3 6.17L17.31 4.49L19.51 6.69L17.83 8.7L18.46 10.21L21.07 10.44L21.07 13.56L18.46 13.79L17.83 15.3L19.51 17.31L17.31 19.51L15.3 17.83L13.79 18.46L13.56 21.07L10.44 21.07L10.21 18.46L8.7 17.83L6.69 19.51L4.49 17.31L6.17 15.3L5.54 13.79L2.93 13.56L2.93 10.44L5.54 10.21L6.17 8.7L4.49 6.69L6.69 4.49L8.7 6.17zM12 9a3 3 0 1 0 .01 0z";
 const PLAY: &str = "M8 6l10 6-10 6z";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -180,6 +184,19 @@ fn icon_box<'a>(path: &'static str, size: f32, color: Color, message: Msg) -> El
     .into()
 }
 
+/// An icon in the title line, level with the text of the tabs, which stand on
+/// the line's lower edge.
+fn strip_icon<'a>(path: &'static str, size: f32, color: Color, message: Msg) -> Element<'a, Msg> {
+    container(icon_box(path, size, color, message))
+        .height(STRIP)
+        .padding(Padding {
+            bottom: 2.0,
+            ..Padding::ZERO
+        })
+        .align_y(Alignment::End)
+        .into()
+}
+
 fn mix(a: Color, b: Color, t: f32) -> Color {
     Color {
         r: a.r + (b.r - a.r) * t,
@@ -304,29 +321,24 @@ fn strip<'a>(app: &'a App, win: &'a Win, c: &Colours) -> Element<'a, Msg> {
         }
         bar = bar.push(container(area).height(STRIP).align_bottom(STRIP));
     }
-    bar = bar.push(icon_box(
+    bar = bar.push(strip_icon(
         glyph::PLUS,
         17.0,
         c.ink,
         Msg::Tab(id, TabEvent::New),
-    ));
-    bar = bar.push(icon_box(
-        glyph::CHEVRON_DOWN,
-        17.0,
-        c.ink,
-        Msg::Do(id, Action::Menu),
     ));
     bar = bar.push(
         mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
             .on_press(Msg::Tab(id, TabEvent::Drag))
             .on_double_click(Msg::Tab(id, TabEvent::Maximize)),
     );
+    bar = bar.push(strip_icon(GEAR, 17.0, c.ink, Msg::Do(id, Action::Menu)));
     for (path, event) in [
         (glyph::MINIMIZE, TabEvent::Minimize),
         (glyph::MAXIMIZE, TabEvent::Maximize),
         (glyph::CLOSE, TabEvent::CloseWindow),
     ] {
-        bar = bar.push(icon_box(path, 17.0, c.ink, Msg::Tab(id, event)));
+        bar = bar.push(strip_icon(path, 17.0, c.ink, Msg::Tab(id, event)));
     }
     bar = bar.push(Space::new().width(4));
     container(bar)
@@ -1353,11 +1365,12 @@ fn prefs<'a>(app: &'a App, win: &'a Win, page: Page, capture: Option<Action>) ->
 fn overlay<'a>(app: &'a App, win: &'a Win, o: &'a Overlay) -> Element<'a, Msg> {
     let (ui, id) = (app.ui(), win.id);
     match o {
-        Overlay::Menu => {
-            let used: f32 = tab_widths(win).iter().map(|w| w + TAB_GAP).sum();
-            let x = (STRIP_LEFT + used).min(win.size.width - 340.0);
-            popup(win, x, STRIP + 2.0, menu(app, win))
-        }
+        Overlay::Menu => popup(
+            win,
+            win.size.width - MENU_RIGHT - MENU_WIDTH,
+            STRIP + 2.0,
+            menu(app, win),
+        ),
         Overlay::Context { at, pane, link } => {
             let x = at.x.min(win.size.width - 280.0);
             let y = at.y.min(win.size.height - 430.0);
