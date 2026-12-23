@@ -16,6 +16,8 @@ members = [
     "crates/nexus-comp",
     "crates/nexus-ipc",
     "crates/nexus-shell",
+    "crates/nexus-system",
+    "crates/nexus-splash",
     "apps/nexus-files",
     "apps/nexus-terminal",
     "apps/nexus-calc",
@@ -35,6 +37,9 @@ license = "MIT"
 lto = "thin"
 codegen-units = 4
 strip = true
+
+# Cargo.lock holds `blocking` at 1.6.2: 1.7.0 never ends idle pool threads, which
+# then wake twice a second in every zbus program. Do not let it move up.
 
 # Transparent software surfaces; see crates/vendor/softbuffer/NEXUS.md.
 [patch.crates-io]

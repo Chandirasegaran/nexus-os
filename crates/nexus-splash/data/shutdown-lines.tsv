@@ -1,0 +1,33 @@
+# What the shutdown screen says for a unit that is stopping. Tab separated:
+# unit pattern (one * allowed), short name (English), line (English), short name (Tamil), line (Tamil).
+# The first match wins. A unit that matches nothing shows its own description.
+user@*.service	your session	Saving your settings	உங்கள் அமர்வு	அமைப்புகள் சேமிக்கப்படுகின்றன
+session-*.scope	your apps	Closing apps	செயலிகள்	செயலிகள் மூடப்படுகின்றன
+user-runtime-dir@*.service	your session	Ending your session	உங்கள் அமர்வு	அமர்வு முடிக்கப்படுகிறது
+greetd.service	the desktop	Closing the desktop	மேசைத்தளம்	மேசைத்தளம் மூடப்படுகிறது
+NetworkManager.service	the network	Disconnecting from the network	பிணையம்	பிணைய இணைப்பு துண்டிக்கப்படுகிறது
+wpa_supplicant*.service	Wi-Fi	Disconnecting from Wi-Fi	Wi-Fi	Wi-Fi துண்டிக்கப்படுகிறது
+ModemManager.service	mobile broadband	Disconnecting mobile broadband	மொபைல் இணையம்	மொபைல் இணையம் துண்டிக்கப்படுகிறது
+bluetooth.service	Bluetooth	Stopping Bluetooth	Bluetooth	Bluetooth நிறுத்தப்படுகிறது
+cups*.service	the printer service	Stopping the printer service	அச்சுப்பொறிச் சேவை	அச்சுப்பொறிச் சேவை நிறுத்தப்படுகிறது
+docker.service	Docker	Stopping Docker	Docker	Docker நிறுத்தப்படுகிறது
+containerd.service	containers	Stopping containers	கொள்கலன்கள்	கொள்கலன்கள் நிறுத்தப்படுகின்றன
+avahi-daemon.service	network discovery	Stopping network discovery	பிணையக் கண்டறிதல்	பிணையக் கண்டறிதல் நிறுத்தப்படுகிறது
+upower.service	power monitoring	Stopping power monitoring	மின்கலக் கண்காணிப்பு	மின்கலக் கண்காணிப்பு நிறுத்தப்படுகிறது
+power-profiles-daemon.service	power settings	Saving power settings	மின் அமைப்புகள்	மின் அமைப்புகள் சேமிக்கப்படுகின்றன
+udisks2.service	the disk service	Stopping the disk service	வட்டுச் சேவை	வட்டுச் சேவை நிறுத்தப்படுகிறது
+fwupd.service	firmware updates	Stopping firmware updates	நிலைபொருள் புதுப்பிப்பு	நிலைபொருள் புதுப்பிப்பு நிறுத்தப்படுகிறது
+unattended-upgrades.service	updates	Finishing updates	புதுப்பிப்புகள்	புதுப்பிப்புகள் முடிக்கப்படுகின்றன
+systemd-timesyncd.service	the clock	Saving the time	கடிகாரம்	நேரம் சேமிக்கப்படுகிறது
+systemd-random-seed.service	security data	Saving security data	பாதுகாப்புத் தரவு	பாதுகாப்புத் தரவு சேமிக்கப்படுகிறது
+systemd-journal*.service	the system log	Saving the system log	அமைப்புப் பதிவு	அமைப்புப் பதிவு சேமிக்கப்படுகிறது
+alsa-*.service	sound settings	Saving sound settings	ஒலி அமைப்புகள்	ஒலி அமைப்புகள் சேமிக்கப்படுகின்றன
+rtkit-daemon.service	sound	Stopping sound	ஒலி	ஒலி நிறுத்தப்படுகிறது
+polkit.service	permissions	Stopping the permission service	அனுமதிகள்	அனுமதிச் சேவை நிறுத்தப்படுகிறது
+nftables.service	the firewall	Stopping the firewall	தீச்சுவர்	தீச்சுவர் நிறுத்தப்படுகிறது
+apparmor.service	app protection	Stopping app protection	செயலிப் பாதுகாப்பு	செயலிப் பாதுகாப்பு நிறுத்தப்படுகிறது
+systemd-udevd.service	device handling	Stopping device handling	கருவிகள்	கருவிக் கையாளுதல் நிறுத்தப்படுகிறது
+systemd-logind.service	sign-in	Stopping sign-in	உள்நுழைவு	உள்நுழைவுச் சேவை நிறுத்தப்படுகிறது
+systemd-cryptsetup@*.service	the encrypted disk	Closing the encrypted disk	மறையாக்க வட்டு	மறையாக்க வட்டு மூடப்படுகிறது
+*.swap	swap space	Turning off swap space	இடமாற்று நினைவகம்	இடமாற்று நினைவகம் அணைக்கப்படுகிறது
+*.mount	disks	Writing files to disk	வட்டுகள்	கோப்புகள் வட்டில் எழுதப்படுகின்றன

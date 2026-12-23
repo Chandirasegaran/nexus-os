@@ -1,0 +1,25 @@
+[package]
+name = "nexus-splash"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "NexusOS boot and shutdown screen"
+
+[features]
+default = ["daemon"]
+# The screen program. Others (compositor, settings) use the library with
+# default-features = false: colours, the ring and the state files.
+daemon = ["dep:drm", "dep:rustybuzz", "dep:zbus", "dep:zeroize"]
+
+[dependencies]
+libc = "0.2"
+tiny-skia = "0.11"
+drm = { version = "0.14", optional = true }
+rustybuzz = { version = "0.20", optional = true }
+zbus = { version = "5", optional = true }
+zeroize = { version = "1", optional = true }
+
+[[bin]]
+name = "nexus-splash"
+path = "src/main.rs"
+required-features = ["daemon"]
