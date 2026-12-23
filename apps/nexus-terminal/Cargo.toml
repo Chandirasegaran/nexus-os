@@ -6,9 +6,9 @@ license.workspace = true
 description = "NexusOS Terminal"
 
 [features]
-default = ["wgpu"]
-# GPU drawing. Linked in but only started when a profile asks for opacity or
-# the settings say so; the software renderer needs far less memory.
+default = []
+# GPU drawing. Off: cargo would switch it on for every iced program built in the
+# same run, and the shell would grow from 13 to 138 MB.
 wgpu = ["iced/wgpu"]
 
 [dependencies]

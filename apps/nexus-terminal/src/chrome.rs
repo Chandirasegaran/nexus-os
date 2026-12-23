@@ -897,26 +897,28 @@ fn prefs<'a>(app: &'a App, win: &'a Win, page: Page, capture: Option<Action>) ->
                     g.ignore_program_title,
                     |c| c.general.ignore_program_title ^= true,
                 ))
-                .push(setting(
-                    ui,
-                    "Drawing (restart to change)",
-                    chip(
+                .push(cfg!(feature = "wgpu").then(|| {
+                    setting(
                         ui,
-                        match g.renderer {
-                            RendererChoice::Auto => "Automatic",
-                            RendererChoice::Software => "Software",
-                            RendererChoice::Gpu => "Graphics chip",
-                        },
-                        false,
-                        set(&|c| {
-                            c.general.renderer = match c.general.renderer {
-                                RendererChoice::Auto => RendererChoice::Software,
-                                RendererChoice::Software => RendererChoice::Gpu,
-                                RendererChoice::Gpu => RendererChoice::Auto,
-                            }
-                        }),
-                    ),
-                ));
+                        "Drawing (restart to change)",
+                        chip(
+                            ui,
+                            match g.renderer {
+                                RendererChoice::Auto => "Automatic",
+                                RendererChoice::Software => "Software",
+                                RendererChoice::Gpu => "Graphics chip",
+                            },
+                            false,
+                            set(&|c| {
+                                c.general.renderer = match c.general.renderer {
+                                    RendererChoice::Auto => RendererChoice::Software,
+                                    RendererChoice::Software => RendererChoice::Gpu,
+                                    RendererChoice::Gpu => RendererChoice::Auto,
+                                }
+                            }),
+                        ),
+                    )
+                }));
         }
         Page::Text => {
             let stepper = |label: &'a str, value: String, down: Msg, up: Msg| {
