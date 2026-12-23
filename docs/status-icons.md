@@ -88,6 +88,33 @@ use, also over full screen apps, 1.5 s (charger 2.5 s) after the last change.
   (udev `uaccess` rule), no root helper that takes free commands.
 - **Every tile has an icon**, not only Do not disturb, from the same Line set.
 
+### Tiles: icons, edit and rearrange (like Android)
+
+- Icon left of the name, one Line set in the 24 x 24 box, for: Wi-Fi, Ethernet,
+  Bluetooth, hotspot, aeroplane mode, Do not disturb, dark mode, night light,
+  power mode, VPN, screens, cast, screen recording, microphone, keyboard light,
+  80 % limit, battery saver. On and off differ by shape or fill, not only by the
+  tile's colour. A change plays its short animation once.
+- **Edit:** a pencil button at the panel's lower edge, or a long press or right
+  click on a tile. The panel shows "Your tiles" and below it "More tiles".
+- **Drag to rearrange:** the tile lifts and follows the pointer or finger, the
+  others spring aside, and it settles where it is dropped. Dragging between the
+  two parts adds or removes; so does the + or - in the tile's corner.
+- **Two sizes:** wide (icon, name, state) and small (icon only, two in the place
+  of one), changed with the handle at the tile's edge.
+- **Done** and **Reset** (asks first). Esc ends editing and keeps the changes.
+  While editing, a tile does not switch anything.
+- Keyboard: arrows choose, Space picks up and puts down, arrows move, Delete
+  removes, + adds. Each move is read out by screen readers.
+- Saved at once under `[quick_settings] tiles` in `settings.toml` as an ordered
+  list of name and size. Unknown names are kept but not shown; a tile whose
+  hardware is missing is hidden and keeps its place. New tiles of an update
+  appear under "More tiles" and never move the user's own.
+- At least one tile stays. More tiles than fit: the tile area scrolls, sliders
+  and media stay in view.
+- Tests: move, add, remove, resize, reset, restart keeps the order, a broken
+  list falls back to the default without losing the other settings.
+
 ## Prototypes
 
 `prototypes/status/osd.html` is the confirmed motion of the notices (user: "Build
