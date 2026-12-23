@@ -1,0 +1,74 @@
+Terminal
+<div class="app" style="height: {{h}}; display: flex; flex-direction: column; background: {{th.bg}}; color: {{th.fg}}; --hover: color-mix(in oklab, currentColor 14%, transparent)">
+<div class="bar" onPointerDown="{{grab}}" onDoubleClick="{{grow}}" style="display: flex; align-items: center; gap: 4px; height: 40px; padding: 4px 0 0 8px; background: {{th.bar}}; flex: none; cursor: default"><div class="noscroll" role="tablist" aria-label="Terminals" style="display: flex; gap: 4px; min-width: 0; flex: 0 1 auto"><sc-for list="{{tabs}}" as="t" hint-placeholder-count="1"><div style="display: flex; align-items: center; flex: 0 1 auto; width: 190px; min-width: 90px; border-radius: 8px 8px 0 0; background: {{t.bg}}"><button role="tab" aria-selected="{{t.on}}" onClick="{{t.go}}" style="flex: 1; min-width: 0; height: 36px; padding: 0 0 0 12px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{t.name}}</button><button class="i" aria-label="Close terminal" onClick="{{t.close}}" style="width: 30px; height: 30px"><svg class="g" viewBox="0 0 24 24" style="width: 16px; height: 16px"><path d="M7 7l10 10M17 7L7 17"></path></svg></button></div></sc-for></div><button class="i" aria-label="New terminal" title="New terminal" onClick="{{newTab}}"><svg class="g" viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"></path></svg></button><button class="i" aria-label="Terminal appearance" aria-haspopup="menu" title="Appearance" onClick="{{look}}"><svg class="g" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"></path></svg></button><span style="flex: 1 0 24px"></span>
+@CHROME@
+</div>
+<div class="scroll" ref="{{box}}" onPointerDown="{{lookOff}}" onClick="{{focus}}" style="flex: 1; min-height: 0; user-select: text; font: 400 {{fz}}px/1.55 var(--mono); padding: 12px 16px">
+<sc-for list="{{lines}}" as="l" hint-placeholder-count="4"><div style="white-space: pre-wrap; overflow-wrap: anywhere; color: {{l.c}}; min-height: 1.55em">{{l.t}}</div></sc-for>
+<label style="display: flex; gap: 10px"><span style="color: {{th.pr}}; white-space: nowrap">{{path}}</span><input ref="{{inp}}" aria-label="Command" autocomplete="off" spellcheck="false" value="{{cmd}}" onChange="{{type}}" onKeyDown="{{key}}" style="flex: 1; min-width: 0; border: 0; padding: 0; background: none; outline: none"></label>
+</div>
+<sc-if value="{{looking}}" hint-placeholder-val="{{ false }}"><div class="pop" role="dialog" aria-label="Appearance" style="left: 8px; top: 44px; width: 248px; padding: 14px; border-radius: 12px; color: var(--ink); z-index: 4"><div style="display: flex; align-items: center; justify-content: space-between"><span style="font-weight: 600">Text size</span><span style="display: flex; align-items: center"><button class="i" aria-label="Smaller text" onClick="{{less}}"><svg class="g" viewBox="0 0 24 24"><path d="M7 12h10"></path></svg></button><span style="min-width: 24px; text-align: center">{{fz}}</span><button class="i" aria-label="Larger text" onClick="{{more}}"><svg class="g" viewBox="0 0 24 24"><path d="M7 12h10M12 7v10"></path></svg></button></span></div><div style="font-weight: 600; margin: 8px 0">Colours</div><div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px"><sc-for list="{{themes}}" as="c" hint-placeholder-count="4"><button aria-pressed="{{c.on}}" onClick="{{c.go}}" style="height: 44px; border-radius: 8px; background: {{c.bg}}; color: {{c.fg}}; box-shadow: {{c.ring}}">{{c.t}}</button></sc-for></div></div></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"fs":{"editor":null},"onFs":{"editor":null},"onOpen":{"editor":null},"onApp":{"editor":null},"onSet":{"editor":null},"h":{"editor":null},"w":{"editor":null},"$preview":{"width":760,"height":460}}'>
+class Component extends DCLogic {
+  fresh(id) { return { id, at: 'home', cmd: '', past: [], hi: -1, lines: [{ t: 'Nexus shell. Type help to see what works here.', c: 'dim' }] }; }
+  state = { tabs: [this.fresh(1)], cur: 1, own: null, fz: 14, th: 0 };
+  cur() { return this.state.tabs.find(t => t.id === this.state.cur) || this.state.tabs[0]; }
+  put_(p) { const id = this.cur().id; this.setState(s => ({ tabs: s.tabs.map(t => t.id === id ? { ...t, ...p } : t) })); }
+  open_ = () => { const id = Date.now(); this.setState(s => ({ tabs: [...s.tabs, { ...this.fresh(id), at: this.cur().at }], cur: id })); setTimeout(() => this.i && this.i.focus({ preventScroll: true }), 30); };
+  shut(id) { if (this.state.tabs.length === 1 && this.props.win) { this.props.win.close(); return; } this.setState(s => { const rest = s.tabs.filter(t => t.id !== id); if (!rest.length) return { tabs: [this.fresh(Date.now())] }; return { tabs: rest, cur: s.cur === id ? rest[rest.length - 1].id : s.cur }; }); }
+@SEED@
+  fs() { return this.props.fs || this.state.own || (this.base = this.base || this.seed()); }
+  put(fs) { if (this.props.onFs) this.props.onFs(fs); else this.setState({ own: fs }); }
+  box = el => { this.b = el; };
+  inp = el => { this.i = el; };
+  focus = () => { const s = window.getSelection(); if (this.i && !(s && String(s) && this.b && this.b.contains(s.anchorNode))) this.i.focus({ preventScroll: true }); };
+  componentDidUpdate(p, s) { if (this.b && s && s.tabs !== this.state.tabs) this.b.scrollTop = this.b.scrollHeight; }
+  path(id) { const o = []; while (id && id !== 'home') { const n = this.fs().find(x => x.id === id); if (!n) return '~'; o.unshift(n.name); id = n.parent; } return ['~', ...o].join('/'); }
+  find(arg, from) {
+    let id = /^[~/]/.test(arg) ? 'home' : from;
+    for (const part of arg.replace(/^~?\/?/, '').split('/').filter(Boolean)) {
+      if (part === '.') continue;
+      if (part === '..') { const n = this.fs().find(x => x.id === id); id = n ? n.parent : 'home'; continue; }
+      const n = this.fs().find(x => x.parent === id && !x.trash && x.name.toLowerCase() === part.toLowerCase());
+      if (!n) return null; id = n.id;
+    }
+    return id;
+  }
+  run(line) {
+    const st = this.cur(), fs = this.fs(), [c, ...r] = line.trim().split(/\s+/), arg = r.join(' ').replace(/^["']|["']$/g, ''), out = [], P = (t, c) => out.push({ t, c: c || 'fg' }), bad = t => P(t, 'err');
+    let at = st.at; const node = arg ? this.find(arg, at) : null, n = fs.find(x => x.id === node), today = new Date().toISOString().slice(0, 10);
+    const apps = { files: 'files', settings: 'settings', calculator: 'calculator', editor: 'editor', photos: 'photos', music: 'music', calendar: 'calendar', monitor: 'monitor', weather: 'weather', terminal: 'terminal' };
+    if (c === 'clear') { this.put_({ lines: [], cmd: '', past: [line, ...st.past], hi: -1 }); return; }
+    if (c === 'help') P('ls  cd  pwd  cat     look around\ntree  history  whoami   more to look at\nmkdir  touch  rm  mv     change files\ntab  exit            open or close a tab\nopen <file or app>   open it in a window\ntheme dark | light   switch the look\ndate  echo  clear');
+    else if (c === 'ls') { const t = arg ? node : at; if (!t) bad('ls: no folder called ' + arg); else fs.filter(x => x.parent === t && !x.trash).forEach(x => P(x.name + (x.kind === 'folder' ? '/' : ''), x.kind === 'folder' ? 'dir' : null)); }
+    else if (c === 'cd') { const t = arg ? node : 'home'; if (t && (t === 'home' || n.kind === 'folder')) at = t; else bad('cd: no folder called ' + arg); }
+    else if (c === 'pwd') P(this.path(at));
+    else if (c === 'cat') { if (n && n.kind === 'text') P(n.body); else bad(n ? 'cat: ' + arg + ' isn’t a text file' : 'cat: no file called ' + (arg || 'that')); }
+    else if (c === 'mkdir' || c === 'touch') { if (!arg) bad(c + ': add a name, like ' + c + ' notes'); else if (n) bad(c + ': ' + arg + ' already exists'); else this.put([...fs, { id: 'u' + Date.now(), parent: at, name: arg, kind: c === 'mkdir' ? 'folder' : 'text', size: 0, date: today, body: '' }]); }
+    else if (c === 'rm') { if (n) { this.put(fs.map(x => x.id === n.id ? { ...x, trash: true } : x)); P('Moved ' + n.name + ' to trash'); } else bad('rm: no file called ' + (arg || 'that')); }
+    else if (c === 'open') { const a = apps[arg.toLowerCase()]; if (n && n.kind !== 'folder') { if (this.props.onOpen) this.props.onOpen(n.id); } else if (a) { if (this.props.onApp) this.props.onApp(a); } else bad('open: no file or app called ' + (arg || 'that')); }
+    else if (c === 'theme') { if (/^(dark|light)$/.test(arg)) { if (this.props.onSet) this.props.onSet('dark', arg === 'dark'); P('Switched to ' + arg); } else bad('theme: choose dark or light'); }
+    else if (c === 'tree') { const w = (id, d) => fs.filter(x => x.parent === id && !x.trash).forEach(x => { P('  '.repeat(d) + x.name + (x.kind === 'folder' ? '/' : ''), x.kind === 'folder' ? 'dir' : null); if (x.kind === 'folder') w(x.id, d + 1); }); w(at, 0); }
+    else if (c === 'history') [...st.past].reverse().forEach((p, i) => P(String(i + 1).padStart(3) + '  ' + p));
+    else if (c === 'whoami') P('nexus');
+    else if (c === 'mv') { const a = this.find(r[0] || '', at), b = this.find(r[1] || '', at), A = r[0] && fs.find(x => x.id === a), B = fs.find(x => x.id === b); if (!A || !r[1]) bad('mv: use mv <file> <new name or folder>'); else { let up = b, loop = false; while (up && up !== 'home') { if (up === A.id) loop = true; const n = fs.find(x => x.id === up); up = n && n.parent; } if (loop) bad('mv: can’t move a folder into itself'); else this.put(fs.map(x => x.id === A.id ? (b === 'home' || (B && B.kind === 'folder') ? { ...x, parent: b } : { ...x, name: r[1] }) : x)); } }
+    else if (c === 'tab') { this.put_({ cmd: '' }); this.open_(); return; }
+    else if (c === 'exit') { this.shut(st.id); return; }
+    else if (c === 'date') P(new Date().toString());
+    else if (c === 'echo') P(arg);
+    else if (c) bad(c + ': command not found. Type help for the list.');
+    this.put_({ at, cmd: '', hi: -1, past: c ? [line, ...st.past] : st.past, lines: [...st.lines, { t: this.path(st.at) + '  ' + line, c: 'dim' }, ...out].slice(-200) });
+  }
+  renderVals() {
+    const st = this.state, t = this.cur(), ALL = [['Pine', '#10261F', '#0B1915', '#DCE9E2', '#9DBBAE', '#F4C430', '#FFB39E'], ['Ink', '#141B2D', '#0D1322', '#E2E8F5', '#9BA9C9', '#7CC4E8', '#FFA9A0'], ['Paper', '#F7F9F5', '#E4EBE3', '#14261F', '#55685F', '#1F6B55', '#A3341F'], ['Plum', '#291B30', '#1D1223', '#F1E6F4', '#BFA6C7', '#F5A3C0', '#FFB39E']], TH = ALL[st.th], col = { fg: TH[3], dim: TH[4], dir: TH[5], err: TH[6] };
+    return { grab: e => { if (this.props.win && !e.target.closest('button')) this.props.win.drag(e); }, grow: e => { if (this.props.win && !e.target.closest('button')) this.props.win.max(); }, win: this.props.win, h: this.props.h || '460px', box: this.box, inp: this.inp, focus: this.focus, fz: st.fz, less: () => this.setState({ fz: Math.max(10, st.fz - 1) }), more: () => this.setState({ fz: Math.min(26, st.fz + 1) }), look: () => this.setState({ look: !st.look }), looking: !!st.look, lookOff: () => { if (st.look) this.setState({ look: false }); }, themes: ALL.map((c, i) => ({ t: c[0], bg: c[1], fg: c[3], on: i === st.th, ring: i === st.th ? '0 0 0 3px var(--accent)' : 'inset 0 0 0 1px var(--line)', go: () => this.setState({ th: i }) })), th: { name: TH[0], bg: TH[1], bar: TH[2], fg: TH[3], pr: TH[5] },
+      tabs: st.tabs.map(x => ({ on: x.id === t.id, name: this.path(x.at), bg: x.id === t.id ? TH[1] : 'transparent', go: () => { this.setState({ cur: x.id }); setTimeout(() => this.i && this.i.focus({ preventScroll: true }), 30); }, close: () => this.shut(x.id) })), newTab: this.open_,
+      lines: t.lines.map(l => ({ t: l.t, c: col[l.c] || TH[3] })), path: this.path(t.at), cmd: t.cmd, type: e => this.put_({ cmd: e.target.value }),
+      key: e => { if (e.key === 'Enter') this.run(t.cmd); if (e.key === 'Tab' && t.cmd) { e.preventDefault(); const w = t.cmd.split(/\s+/).pop(), hit = this.fs().find(x => x.parent === t.at && !x.trash && x.name.toLowerCase().startsWith(w.toLowerCase())); if (w && hit) this.put_({ cmd: t.cmd.slice(0, t.cmd.length - w.length) + hit.name }); } if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); const hi = Math.max(-1, Math.min(t.past.length - 1, t.hi + (e.key === 'ArrowUp' ? 1 : -1))); this.put_({ hi, cmd: hi < 0 ? '' : t.past[hi] }); } } };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+  calc(src) {
+    const s = src.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-').replace(/[\s,]/g, '');
+    let i = 0;
+    const ex = () => { let v = tm(); while (s[i] === '+' || s[i] === '-') { const o = s[i++], r = tm(); v = o === '+' ? v + r : v - r; } return v; };
+    const tm = () => { let v = un(); while (s[i] === '*' || s[i] === '/') { const o = s[i++], r = un(); v = o === '*' ? v * r : v / r; } return v; };
+    const un = () => { if (s[i] === '-') { i++; return -un(); } return pw(); };
+    const pw = () => { const b = pf(); if (s[i] === '^') { i++; return Math.pow(b, un()); } return b; };
+    const pf = () => { let v = at(); while (s[i] === '%') { i++; v /= 100; } return v; };
+    const at = () => {
+      if (s[i] === '(') { i++; const v = ex(); if (s[i] === ')') i++; return v; }
+      if (s[i] === 'π') { i++; return Math.PI; }
+      if (s[i] === '√') { i++; return Math.sqrt(at()); }
+      const fn = /^(sin|cos|tan|ln|log)/.exec(s.slice(i));
+      if (fn) { i += fn[0].length; const x = at(), d = x * Math.PI / 180; return { sin: Math.sin(d), cos: Math.cos(d), tan: Math.tan(d), ln: Math.log(x), log: Math.log10(x) }[fn[0]]; }
+      const m = /^(\d+\.?\d*|\.\d+)/.exec(s.slice(i));
+      if (!m) throw new Error('incomplete');
+      i += m[0].length; return parseFloat(m[0]);
+    };
+    const v = ex();
+    if (i < s.length) throw new Error('unexpected');
+    return Math.abs(v) < 1e-12 ? 0 : Number(v.toPrecision(12));
+  }
+  fmt(v) { return !isFinite(v) ? 'Can’t divide by zero' : Math.abs(v) >= 1e15 ? v.toExponential(8) : v.toLocaleString('en-US', { maximumFractionDigits: 10 }); }

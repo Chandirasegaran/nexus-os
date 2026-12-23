@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Weather</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./nexus.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;500;600&family=Hanken+Grotesk:wght@400;500;600&family=Spline+Sans+Mono:wght@400;500&display=swap">
+<style>body{margin:0}</style>
+</helmet>
+<div class="app scroll" style="height: {{h}}; display: flex; flex-direction: column">
+<section aria-label="Now" style="position: relative; flex: none; background: {{sky.a}}; color: {{sky.t}}; overflow: hidden; padding: 16px 20px 26px">
+<svg aria-hidden="true" viewBox="0 0 600 260" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%"><path d="M0 150C120 110 210 180 330 140S520 110 600 140V260H0Z" fill="{{sky.b}}"></path><path d="M0 196C140 160 240 224 370 188S540 170 600 190V260H0Z" fill="{{sky.c}}"></path><path d="M0 232C150 210 280 250 400 226S560 220 600 230V260H0Z" fill="{{sky.d}}"></path></svg>
+<div style="position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px"><div style="flex: 1 1 180px; position: relative"><input class="f" aria-label="Find a city" placeholder="Find a city" value="{{q}}" onChange="{{setQ}}" onFocus="{{openQ}}" onKeyDown="{{qKey}}" style="width: 100%; max-width: 260px; background: var(--surface); color: var(--ink)"></div><div style="display: flex; gap: 4px"><button class="{{cCls}}" aria-pressed="{{isC}}" aria-label="Celsius" onClick="{{toC}}" style="color: {{cInk}}">°C</button><button class="{{fCls}}" aria-pressed="{{isF}}" aria-label="Fahrenheit" onClick="{{toF}}" style="color: {{fInk}}">°F</button></div></div>
+<div style="position: relative; display: flex; align-items: center; gap: 20px; margin-top: 18px"><svg aria-hidden="true" viewBox="0 0 40 40" style="width: 104px; height: 104px; flex: none"><path d="{{now.p1}}" fill="{{now.c1}}"></path><path d="{{now.p2}}" fill="{{now.c2}}"></path></svg><div><h3 style="margin: 0; font-size: 17px; font-weight: 600">{{city}}</h3><div style="font: 500 72px/1 var(--display); letter-spacing: -.03em">{{now.t}}</div><div style="font-weight: 600">{{now.n}}, feels like {{now.feels}}</div></div></div>
+</section>
+<sc-if value="{{listing}}" hint-placeholder-val="{{ false }}"><div class="pop" style="left: 20px; top: 58px; width: 260px; max-width: calc(100% - 40px); padding: 6px; border-radius: 12px; z-index: 4"><sc-for list="{{cities}}" as="c" hint-placeholder-count="4"><button class="{{c.cls}}" onClick="{{c.go}}"><span style="flex: 1">{{c.name}}</span><span>{{c.t}}</span></button></sc-for><sc-if value="{{noCity}}" hint-placeholder-val="{{ false }}"><p class="m" style="margin: 0; padding: 10px 12px">The prototype knows eight cities. Clear the box to see them.</p></sc-if></div></sc-if>
+<div style="padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 24px">
+<section><div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px"><h4 style="margin: 0; font-size: 15px; font-weight: 600">Next 24 hours</h4><div style="display: flex; gap: 4px"><sc-for list="{{mets}}" as="m" hint-placeholder-count="3"><button class="{{m.cls}}" aria-pressed="{{m.on}}" onClick="{{m.go}}" style="min-height: 32px">{{m.t}}</button></sc-for></div></div>
+<div style="position: relative; margin-top: 10px"><svg role="img" aria-label="{{chartL}}" viewBox="0 0 800 100" preserveAspectRatio="none" style="position: absolute; left: 0; top: 24px; width: 100%; height: 76px"><path d="{{area}}" fill="{{mc}}" opacity=".17"></path><path d="{{line}}" fill="none" stroke="{{mc}}" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path></svg>
+<div style="position: relative; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr))"><sc-for list="{{hours}}" as="h" hint-placeholder-count="8"><div style="text-align: center; min-width: 0"><div style="height: 104px; position: relative"><span style="position: absolute; left: 0; right: 0; top: {{h.y}}px; font-weight: 600; font-variant-numeric: tabular-nums">{{h.v}}</span></div><svg aria-hidden="true" viewBox="0 0 40 40" style="width: 28px; height: 28px"><path d="{{h.p1}}" fill="{{h.c1}}"></path><path d="{{h.p2}}" fill="{{h.c2}}"></path></svg><div class="m" style="font-size: 13px; white-space: nowrap">{{h.t}}</div></div></sc-for></div></div></section>
+<section><h4 style="margin: 0 0 4px; font-size: 15px; font-weight: 600">Seven days</h4><sc-for list="{{days}}" as="d" hint-placeholder-count="7"><div style="display: grid; grid-template-columns: 84px 28px 42px 34px minmax(40px, 1fr) 34px; align-items: center; gap: 10px; padding: 7px 0; border-top: {{d.line}}"><span style="font-weight: 600">{{d.name}}</span><svg role="img" aria-label="{{d.n}}" viewBox="0 0 40 40" style="width: 28px; height: 28px"><path d="{{d.p1}}" fill="{{d.c1}}"></path><path d="{{d.p2}}" fill="{{d.c2}}"></path></svg><span class="m" title="Chance of rain" style="font-size: 13px; text-align: right">{{d.rain}}</span><span class="m" style="text-align: right">{{d.lo}}</span><span aria-hidden="true" style="height: 6px; border-radius: 3px; background: var(--panel); position: relative"><span style="position: absolute; top: 0; bottom: 0; left: {{d.x}}%; width: {{d.w}}%; border-radius: 3px; background: var(--accent)"></span></span><span style="font-weight: 600; text-align: right">{{d.hi}}</span></div></sc-for></section>
+<section style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 18px 24px"><sc-for list="{{facts}}" as="f" hint-placeholder-count="6"><div><div class="m">{{f.k}}</div><div style="font: 500 22px/1.3 var(--display)">{{f.v}}</div><div class="m" style="font-size: 13px">{{f.s}}</div></div></sc-for></section>
+<div class="m" style="font-size: 13px">Sample weather for the prototype, not a live forecast.</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"s":{"editor":null},"onSet":{"editor":null},"h":{"editor":null},"w":{"editor":null},"$preview":{"width":570,"height":570}}'>
+class Component extends DCLogic {
+  WX = { London: ['rain', 9, 6, 11, 5, 82, 19, 1, '08:04', '15:53'], Lisbon: ['partly', 15, 15, 17, 10, 68, 12, 2, '07:51', '17:19'], Mumbai: ['sun', 29, 31, 32, 21, 58, 11, 6, '07:08', '18:06'], Kyoto: ['cloud', 6, 4, 9, 1, 61, 7, 2, '07:02', '16:50'], Nairobi: ['partly', 23, 23, 26, 14, 52, 14, 9, '06:25', '18:36'], Reykjavik: ['snow', -2, -8, 0, -5, 78, 28, 0, '11:22', '15:31'], 'New York': ['fog', 4, 1, 6, 0, 88, 9, 1, '07:17', '16:32'], Sydney: ['storm', 24, 25, 28, 19, 74, 22, 8, '05:42', '20:06'] };
+  WNAME = { sun: 'Sunny', partly: 'Partly cloudy', cloud: 'Cloudy', rain: 'Light rain', storm: 'Thunderstorms', snow: 'Snow showers', fog: 'Foggy' };
+  wicon(c) {
+    const cl = 'M11 29a7 7 0 0 1 0-14 10 10 0 0 1 19-1 7.500 7.500 0 0 1 0 15z', up = 'M11 25a7 7 0 0 1 0-14 10 10 0 0 1 19-1 7.500 7.500 0 0 1 0 15z';
+    const v = { sun: ['M20 10a10 10 0 1 0 .01 0z', '#F4C430', 'M19 1h2v5h-2zM19 34h2v5h-2zM1 19h5v2H1zM34 19h5v2h-5zM6 7.500l1.500-1.500 3.500 3.500-1.500 1.500zM29 30.500l1.500-1.500 3.500 3.500-1.500 1.500zM32.500 6l1.500 1.500-3.500 3.500-1.500-1.500zM9.500 29l1.500 1.500-3.500 3.500L6 32.500z', '#F4C430'],
+      partly: ['M27 5a8 8 0 1 0 .01 0z', '#F4C430', cl, '#A9C3CF'], cloud: ['M24 9a9 9 0 0 1 9 9v4H18z', '#7F9DAC', cl, '#A9C3CF'],
+      rain: [up, '#8FB0C0', 'M12 28h3l-3 8H9zM20 28h3l-3 8h-3zM28 28h3l-3 8h-3z', '#4C8FC0'], storm: [up, '#7F9DAC', 'M20 22h7l-4 6h5l-11 11 3-8h-5z', '#F4C430'],
+      snow: [up, '#8FB0C0', 'M12 29a2 2 0 1 0 .01 0zM20 32a2 2 0 1 0 .01 0zM28 29a2 2 0 1 0 .01 0z', '#7CC4E8'], fog: [up, '#8FB0C0', 'M7 28h26v3H7zM11 33h18v3H11z', '#8FB0C0'] }[c];
+    return { p1: v[0], c1: v[1], p2: v[2], c2: v[3] };
+  }
+  deg(t, u) { return Math.round(u === 'F' ? t * 9 / 5 + 32 : t) + '°'; }
+  TZ = { London: 'Europe/London', Lisbon: 'Europe/Lisbon', Mumbai: 'Asia/Kolkata', Kyoto: 'Asia/Tokyo', Nairobi: 'Africa/Nairobi', Reykjavik: 'Atlantic/Reykjavik', 'New York': 'America/New_York', Sydney: 'Australia/Sydney' };
+  state = { own: { city: 'London', unit: 'C', h24: true }, q: '', list: false, met: 't' };
+  renderVals() {
+    const st = this.state, s = this.props.s || st.own, set = (k, v) => this.props.onSet ? this.props.onSet(k, v) : this.setState(x => ({ own: { ...x.own, [k]: v } }));
+    const city = this.WX[s.city] ? s.city : 'London', w = this.WX[city], u = s.unit, [cond, T, feels, hi, lo, hum, wind, uv, rise, down] = w, seed = city.length * 7 + city.charCodeAt(1);
+    const SKY = { sun: ['#1F6F8B', '#2F8A8A', '#24695F', '#153A30', '#FFFFFF'], partly: ['#2B6A86', '#3A7F8C', '#2A655F', '#17403A', '#FFFFFF'], cloud: ['#48626F', '#54727C', '#3B5760', '#22393F', '#FFFFFF'], rain: ['#2C4A5E', '#365C70', '#264655', '#142C38', '#FFFFFF'], storm: ['#33344F', '#434663', '#2E3049', '#191A2C', '#FFFFFF'], snow: ['#4A6684', '#5B7894', '#8FA9BF', '#DCE6EE', '#FFFFFF'], fog: ['#53626A', '#62737B', '#4A5A61', '#33424A', '#FFFFFF'] }[cond];
+    const local = Number(new Intl.DateTimeFormat('en-GB', { hour: '2-digit', hourCycle: 'h23', timeZone: this.TZ[city] }).format(new Date())), day = Number(rise.slice(0, 2)), night = Number(down.slice(0, 2)) + 1;
+    const hr = h => s.h24 === false ? (h % 12 || 12) + (h < 12 ? ' AM' : ' PM') : String(h).padStart(2, '0') + ':00';
+    const wet = { rain: 74, storm: 82, snow: 58, cloud: 26, fog: 18, partly: 12, sun: 4 }[cond], isF = u === 'F';
+    const H = Array.from({ length: 8 }, (_, i) => { const h = (local + i * 3) % 24, c = lo + (hi - lo) * (0.5 + 0.5 * Math.cos((h - 14) / 24 * 2 * Math.PI)); return { h, t: i === 0 ? T : i === 1 ? (T + c) / 2 : c, r: Math.max(0, Math.min(98, Math.round(wet + 18 * Math.sin(i * 1.3 + seed) - (i > 5 ? 14 : 0)))), w: Math.max(2, Math.round(wind + wind * 0.3 * Math.sin(i * 0.9 + seed))) }; });
+    const val = x => st.met === 't' ? x.t : st.met === 'r' ? x.r : x.w, vs = H.map(val), mn = st.met === 't' ? Math.min(...vs) - 1 : 0, mx = st.met === 'r' ? 100 : Math.max(...vs) + 1, y = v => 88 - (v - mn) / (mx - mn) * 62, P = H.map((x, i) => [50 + i * 100, y(val(x))]), line = 'M0 ' + P[0][1].toFixed(1) + 'L' + P.map(p => p[0] + ' ' + p[1].toFixed(1)).join('L') + 'L800 ' + P[7][1].toFixed(1);
+    const kinds = ['partly', 'cloud', cond, 'rain', 'sun', cond, 'cloud'], cold = hi < 3, nm = c => cold && (c === 'rain') ? 'snow' : c, dn = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], tdy = dn.indexOf(new Intl.DateTimeFormat('en-GB', { weekday: 'long', timeZone: this.TZ[city] }).format(new Date()));
+    const D = Array.from({ length: 7 }, (_, i) => { const c = i ? nm(kinds[(i + seed) % 7]) : cond, a = i ? Math.round(3 * Math.sin(i * 1.9 + seed)) : 0; return { c, hi: hi + a, lo: lo + Math.round(a * 0.6), rain: Math.max(0, ({ rain: 74, storm: 82, snow: 58, cloud: 26, fog: 18, partly: 12, sun: 4 }[c]) - (i % 3) * 3) }; });
+    const a = Math.min(...D.map(d => d.lo)), b = Math.max(...D.map(d => d.hi)), q = st.q.trim().toLowerCase(), hits = Object.keys(this.WX).filter(c => c.toLowerCase().includes(q)), pick = c => { set('city', c); this.setState({ q: '', list: false }); };
+    const mc = { t: '#C2643F', r: '#4C7FC0', w: '#2F8F74' }[st.met];
+    return {
+      h: this.props.h || '570px', sky: { a: SKY[0], b: SKY[1], c: SKY[2], d: SKY[3], t: SKY[4] }, city, now: { ...this.wicon(cond), t: this.deg(T, u), n: this.WNAME[cond], feels: this.deg(feels, u) },
+      q: st.q, setQ: e => this.setState({ q: e.target.value, list: true }), openQ: () => this.setState({ list: true }), qKey: e => { if (e.key === 'Enter' && hits[0]) pick(hits[0]); if (e.key === 'Escape') { e.stopPropagation(); this.setState({ list: false, q: '' }); } }, listing: st.list, noCity: !hits.length,
+      cities: hits.map(c => ({ name: c, t: this.deg(this.WX[c][1], u), cls: 'r' + (c === city ? ' on' : ''), go: () => pick(c) })),
+      isC: !isF, isF, cCls: 'b' + (isF ? '' : ' solid'), fCls: 'b' + (isF ? ' solid' : ''), cInk: isF ? 'var(--ink)' : 'var(--on-accent)', fInk: isF ? 'var(--on-accent)' : 'var(--ink)', toC: () => set('unit', 'C'), toF: () => set('unit', 'F'),
+      mets: [['t', 'Temperature'], ['r', 'Rain'], ['w', 'Wind']].map(m => ({ t: m[1], on: st.met === m[0], cls: 'b' + (st.met === m[0] ? ' solid' : ''), go: () => this.setState({ met: m[0] }) })), mc, line, area: line + 'L800 100L0 100Z',
+      chartL: { t: 'Temperature', r: 'Chance of rain', w: 'Wind in km/h' }[st.met] + ' for the next 24 hours', hours: H.map((x, i) => { const dark = x.h < day || x.h >= night, c = x.r > 45 ? cond : i > 4 && cond === 'rain' ? 'cloud' : cond; return { ...this.wicon(dark && (c === 'sun' || c === 'partly') ? 'cloud' : c), t: i ? hr(x.h) : 'Now', y: 24 + P[i][1] * 0.76 - 23, v: st.met === 't' ? this.deg(x.t, u) : st.met === 'r' ? x.r + '%' : String(x.w) }; }),
+      days: D.map((d, i) => ({ ...this.wicon(d.c), n: this.WNAME[d.c], name: i ? dn[(tdy + i) % 7].slice(0, i === 1 ? 0 : undefined) || 'Tomorrow' : 'Today', rain: d.rain + '%', lo: this.deg(d.lo, u), hi: this.deg(d.hi, u), x: (d.lo - a) / (b - a) * 100, w: (d.hi - d.lo) / (b - a) * 100, line: i ? '1px solid var(--line)' : '0' })),
+      facts: [['Wind', wind + ' km/h', wind > 20 ? 'Strong enough to sway trees' : 'Light to moderate'], ['Humidity', hum + '%', hum > 75 ? 'The air feels damp' : 'Comfortable'], ['UV index', String(uv), uv > 5 ? 'Cover up around midday' : 'No protection needed'], ['Sunrise', rise, 'Local time'], ['Sunset', down, 'Local time'], ['Chance of rain', wet + '%', wet > 50 ? 'Take a coat' : 'Likely to stay dry']].map(f => ({ k: f[0], v: f[1], s: f[2] }))
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+  DEF = { dark: false, accent: '#F4C430', wall: 0, gap: 12, radius: 12, ring: true, snap: true, motion: true, contrast: false, glass: false,
+    wifi: true, net: 'Riverside', known: ['Riverside'], auto: true, air: false, hotspot: false, vpn: false, bt: true, btOn: ['Desk mouse'], night: false, warm: 45, dnd: false, toasts: true, vol: 60, bright: 100, power: 'Balanced', out: 'Speakers', mono: false,
+    topbar: true, maps: 'When switching', h24: true, showDate: true, wsN: 4, barSize: 'Medium', barAlign: 'Centre', barStyle: 'Full width', barHide: false, barLabels: false, barSearch: true, barWeather: true, barJoin: true, pins: ['files', 'editor', 'terminal', 'photos', 'music', 'calendar', 'settings'], stPins: ['files', 'settings', 'music', 'weather', 'calendar', 'photos', 'editor', 'terminal', 'calculator', 'monitor'], stRecent: true,
+    hcTL: 'Overview', hcTR: 'Nothing', hcBL: 'Nothing', hcBR: 'Show desktop', gSide: true, gNatural: true, gUp: 'Overview', gDown: 'Show desktop', gIn: 'Start menu', gOut: 'Show desktop',
+    city: 'London', unit: 'C', loc: true, cam: true, mic: true, startup: ['nexus-sync', 'clipboard'] };

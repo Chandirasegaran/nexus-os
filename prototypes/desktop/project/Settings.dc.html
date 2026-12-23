@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./nexus.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;500;600&family=Hanken+Grotesk:wght@400;500;600&family=Spline+Sans+Mono:wght@400;500&display=swap">
+<style>body{margin:0}</style>
+</helmet>
+<div class="app" style="height: {{h}}; display: flex; flex-direction: {{dir}}">
+<nav class="noscroll" aria-label="Settings sections" style="width: {{navW}}; flex: none; background: var(--panel); padding: 12px 10px; display: flex; flex-direction: {{dirNav}}; gap: 2px">
+<sc-if value="{{wide}}" hint-placeholder-val="{{ true }}"><div style="display: flex; align-items: center; gap: 12px; padding: 4px 6px 14px"><span aria-hidden="true" style="width: 48px; height: 48px; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; font: 500 24px/1 var(--display)">N</span><span><span style="font-weight: 600; display: block">nexus</span><span class="m">Local account</span></span></div></sc-if>
+<input class="f" aria-label="Find a setting" placeholder="Find a setting" value="{{q}}" onChange="{{setQ}}" style="background: var(--surface); margin-bottom: 8px; flex: none">
+<sc-for list="{{tabs}}" as="t" hint-placeholder-count="10"><button class="{{t.cls}}" onClick="{{t.go}}" style="width: {{tabW}}; white-space: nowrap; flex: none"><svg class="g" aria-hidden="true" viewBox="0 0 24 24"><path d="{{t.d}}"></path></svg><span>{{t.name}}</span></button></sc-for></nav>
+<div class="scroll" style="flex: 1; min-width: 0; min-height: 0; padding: 20px 28px 32px">
+<div style="max-width: 760px; display: flex; flex-direction: column; gap: 20px">
+<h3 style="margin: 0; font: 500 30px/1.1 var(--display); letter-spacing: -.01em">{{title}}</h3>
+
+<sc-if value="{{is.system}}" hint-placeholder-val="{{ true }}"><div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: center"><svg aria-hidden="true" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" style="width: 150px; height: 94px; border-radius: 10px; background: {{cur.c0}}; flex: none"><g fill="none"><path d="{{cur.d}}" stroke="{{cur.c1}}" stroke-width="640"></path><path d="{{cur.d}}" stroke="{{cur.c2}}" stroke-width="510"></path><path d="{{cur.d}}" stroke="{{cur.c3}}" stroke-width="390"></path><path d="{{cur.d}}" stroke="{{cur.c4}}" stroke-width="280"></path><path d="{{cur.d}}" stroke="{{cur.c5}}" stroke-width="184"></path><path d="{{cur.d}}" stroke="{{cur.c6}}" stroke-width="100"></path><path d="{{cur.d}}" stroke="{{cur.c7}}" stroke-width="16"></path></g></svg><div style="flex: 1 1 140px"><div style="font: 500 22px/1.2 var(--display)">nexus</div><div class="m">NexusOS design prototype</div></div><button class="b" onClick="{{toNet}}" style="min-height: 52px">Wi-Fi: {{netName}}</button><button class="b" onClick="{{toUpd}}" style="min-height: 52px">Updates</button></div></sc-if>
+
+<sc-if value="{{is.look}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 10px"><div style="font-weight: 600">Wallpaper</div><div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px"><sc-for list="{{walls}}" as="w" hint-placeholder-count="4"><button aria-pressed="{{w.on}}" onClick="{{w.pick}}" style="padding: 0; text-align: left"><svg aria-hidden="true" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" style="display: block; width: 100%; aspect-ratio: 16 / 10; border-radius: 10px; background: {{w.c0}}; outline: {{w.ring}}; outline-offset: 2px"><g fill="none"><path d="{{w.d}}" stroke="{{w.c1}}" stroke-width="640"></path><path d="{{w.d}}" stroke="{{w.c2}}" stroke-width="510"></path><path d="{{w.d}}" stroke="{{w.c3}}" stroke-width="390"></path><path d="{{w.d}}" stroke="{{w.c4}}" stroke-width="280"></path><path d="{{w.d}}" stroke="{{w.c5}}" stroke-width="184"></path><path d="{{w.d}}" stroke="{{w.c6}}" stroke-width="100"></path><path d="{{w.d}}" stroke="{{w.c7}}" stroke-width="16"></path></g></svg><span style="display: block; margin-top: 8px">{{w.name}}</span></button></sc-for></div></div>
+<div style="display: flex; flex-direction: column; gap: 10px"><div style="font-weight: 600">Accent colour</div><div style="display: flex; flex-wrap: wrap; gap: 12px"><sc-for list="{{accents}}" as="a" hint-placeholder-count="8"><button aria-label="{{a.name}}" title="{{a.name}}" aria-pressed="{{a.on}}" onClick="{{a.pick}}" style="width: 44px; height: 44px; border-radius: 50%; background: {{a.c}}; outline: {{a.ring}}; outline-offset: 3px"></button></sc-for></div></div>
+</sc-if>
+
+<sc-if value="{{is.net}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; align-items: center; gap: 16px; background: var(--panel); border-radius: 12px; padding: 16px 18px"><svg class="g" aria-hidden="true" viewBox="0 0 24 24" style="width: 40px; height: 40px"><path d="M3 9a13 13 0 0 1 18 0M6.500 13a8 8 0 0 1 11 0M10 17a3 3 0 0 1 4 0"></path></svg><div style="flex: 1"><div style="font: 500 20px/1.2 var(--display)">{{netName}}</div><div class="m">{{netState}}</div></div><button class="{{wifiCls}}" role="switch" aria-checked="{{wifiOn}}" aria-label="Wi-Fi" onClick="{{flipWifi}}"></button></div>
+<sc-if value="{{wifiOn}}" hint-placeholder-val="{{ true }}"><div><div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px"><div style="font-weight: 600">Networks nearby</div><button class="b" onClick="{{scan}}">{{scanT}}</button></div>
+<div style="border-radius: 12px; background: var(--panel); padding: 4px"><sc-for list="{{nets}}" as="n" hint-placeholder-count="6"><div style="border-radius: 9px; background: {{n.bg}}"><button class="r" onClick="{{n.open}}" aria-expanded="{{n.isOpen}}" style="min-height: 52px"><svg class="g" aria-hidden="true" viewBox="0 0 24 24"><path d="{{n.icon}}"></path></svg><span style="flex: 1"><span style="font-weight: 600; display: block">{{n.name}}</span><span class="m">{{n.sub}}</span></span></button>
+<sc-if value="{{n.isOpen}}" hint-placeholder-val="{{ false }}"><div style="padding: 4px 12px 14px 44px; display: flex; flex-direction: column; gap: 10px">
+<sc-if value="{{n.ask}}" hint-placeholder-val="{{ false }}"><label>Password for {{n.name}}<input class="f" type="{{pwType}}" autocomplete="off" value="{{pw}}" onChange="{{setPw}}" onKeyDown="{{n.key}}" style="display: block; width: 100%; margin-top: 6px; background: var(--surface)"></label><div class="m">{{pwHelp}}</div></sc-if>
+<sc-if value="{{n.live}}" hint-placeholder-val="{{ false }}"><div style="display: grid; grid-template-columns: 130px 1fr; gap: 4px 12px"><span class="m">Address</span><span>192.168.1.24</span><span class="m">Router</span><span>192.168.1.1</span><span class="m">DNS</span><span>192.168.1.1</span><span class="m">Band</span><span>5 GHz, channel 44</span><span class="m">Security</span><span>WPA3 Personal</span></div></sc-if>
+<div style="display: flex; flex-wrap: wrap; gap: 8px"><button class="b solid" onClick="{{n.go}}" disabled="{{busy}}">{{n.goT}}</button><sc-if value="{{n.ask}}" hint-placeholder-val="{{ false }}"><button class="b" onClick="{{showPw}}">{{showT}}</button></sc-if><sc-if value="{{n.known}}" hint-placeholder-val="{{ false }}"><button class="b" onClick="{{n.forget}}">Forget network</button></sc-if></div></div></sc-if></div></sc-for></div></div></sc-if>
+</sc-if>
+
+<sc-if value="{{is.dev}}" hint-placeholder-val="{{ false }}"><div><div style="font-weight: 600; margin-bottom: 8px">Bluetooth devices</div><div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px"><sc-for list="{{devs}}" as="d" hint-placeholder-count="4"><div style="background: var(--panel); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 10px"><svg class="g" aria-hidden="true" viewBox="0 0 24 24" style="width: 30px; height: 30px"><path d="{{d.d}}"></path></svg><div><div style="font-weight: 600">{{d.name}}</div><div class="m">{{d.sub}}</div></div><button class="b" onClick="{{d.go}}" disabled="{{d.off}}" style="background: var(--surface)">{{d.t}}</button></div></sc-for></div></div></sc-if>
+
+<sc-if value="{{is.input}}" hint-placeholder-val="{{ false }}"><div style="display: flex; flex-direction: column; gap: 10px"><div style="font-weight: 600">Hot corners</div><div class="m">Push the pointer into a corner of the screen to run its action. Select a corner to change it.</div>
+<div style="position: relative; width: 100%; max-width: 520px; aspect-ratio: 16 / 8; border-radius: 14px; background: {{cur.c4}}; overflow: hidden"><sc-for list="{{corners}}" as="c" hint-placeholder-count="4"><button onClick="{{c.pick}}" aria-pressed="{{c.on}}" style="position: absolute; top: {{c.top}}; bottom: {{c.bottom}}; left: {{c.left}}; right: {{c.right}}; min-width: 38%; min-height: 48px; padding: 0 14px; border-radius: {{c.rad}}; background: {{c.bg}}; color: {{c.fg}}; font-weight: 600">{{c.v}}</button></sc-for></div>
+<div style="display: flex; flex-wrap: wrap; gap: 6px"><sc-for list="{{cornerOpts}}" as="o" hint-placeholder-count="7"><button class="{{o.cls}}" aria-pressed="{{o.on}}" onClick="{{o.go}}">{{o.t}}</button></sc-for></div></div></sc-if>
+
+<sc-if value="{{is.store}}" hint-placeholder-val="{{ false }}"><div><div style="display: flex; justify-content: space-between; margin-bottom: 8px"><span style="font-weight: 600">System disk</span><span class="m">182 GB used of 512 GB</span></div><div role="img" aria-label="Apps 64 GB, pictures 48 GB, projects 41 GB, system 29 GB, 330 GB free" style="display: flex; gap: 2px; height: 18px; border-radius: 4px; overflow: hidden; background: var(--panel)"><span style="width: 12.5%; background: #2F8F74"></span><span style="width: 9.4%; background: #E0A81E"></span><span style="width: 8%; background: #4C7FC0"></span><span style="width: 5.7%; background: #C2643F"></span></div><div style="display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 10px"><span style="display: flex; align-items: center; gap: 8px"><span style="width: 10px; height: 10px; border-radius: 3px; background: #2F8F74"></span>Apps, 64 GB</span><span style="display: flex; align-items: center; gap: 8px"><span style="width: 10px; height: 10px; border-radius: 3px; background: #E0A81E"></span>Pictures, 48 GB</span><span style="display: flex; align-items: center; gap: 8px"><span style="width: 10px; height: 10px; border-radius: 3px; background: #4C7FC0"></span>Projects, 41 GB</span><span style="display: flex; align-items: center; gap: 8px"><span style="width: 10px; height: 10px; border-radius: 3px; background: #C2643F"></span>System, 29 GB</span></div></div></sc-if>
+
+<sc-if value="{{is.apps}}" hint-placeholder-val="{{ false }}"><div style="border-radius: 12px; background: var(--panel); padding: 6px 16px"><sc-for list="{{appRows}}" as="a" hint-placeholder-count="10"><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 0"><span style="flex: 1 1 130px; font-weight: 600">{{a.name}}</span><button class="{{a.c1}}" aria-pressed="{{a.p1}}" onClick="{{a.g1}}">Task bar</button><button class="{{a.c2}}" aria-pressed="{{a.p2}}" onClick="{{a.g2}}">Start</button><button class="b" onClick="{{a.open}}" style="background: var(--surface)">Open</button></div></sc-for></div></sc-if>
+
+<sc-if value="{{is.upd}}" hint-placeholder-val="{{ false }}"><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; background: var(--panel); border-radius: 12px; padding: 18px"><div style="flex: 1 1 200px"><div style="font: 500 20px/1.2 var(--display)">{{updT}}</div><div class="m">{{updS}}</div></div><button class="b solid" onClick="{{check}}" disabled="{{checking}}">Check for updates</button></div></sc-if>
+
+<sc-for list="{{groups}}" as="g" hint-placeholder-count="3"><section><h4 style="margin: 0 0 8px; font-size: 15px; font-weight: 600">{{g.name}}</h4><div style="border-radius: 12px; background: var(--panel); padding: 2px 16px"><sc-for list="{{g.rows}}" as="r" hint-placeholder-count="3"><div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 24px; padding: 12px 0; border-top: {{r.line}}"><div style="flex: 1 1 200px"><div style="font-weight: 600">{{r.name}}</div><div class="m">{{r.help}}</div></div>
+<sc-if value="{{r.tog}}" hint-placeholder-val="{{ true }}"><button class="{{r.cls}}" role="switch" aria-checked="{{r.v}}" aria-label="{{r.name}}" onClick="{{r.flip}}"></button></sc-if>
+<sc-if value="{{r.range}}" hint-placeholder-val="{{ false }}"><div style="display: flex; align-items: center; gap: 12px; flex: 0 1 250px"><input class="s" type="range" aria-label="{{r.name}}" min="{{r.min}}" max="{{r.max}}" value="{{r.v}}" onChange="{{r.slide}}"><span style="width: 48px; text-align: right; font-variant-numeric: tabular-nums">{{r.v}}{{r.unit}}</span></div></sc-if>
+<sc-if value="{{r.drop}}" hint-placeholder-val="{{ false }}"><button class="b" aria-expanded="{{r.isOpen}}" onClick="{{r.toggle}}" style="background: var(--surface); min-width: 150px; justify-content: space-between">{{r.v}}<svg class="g" aria-hidden="true" viewBox="0 0 24 24" style="width: 16px; height: 16px"><path d="M6 9l6 6 6-6"></path></svg></button></sc-if>
+<sc-if value="{{r.act}}" hint-placeholder-val="{{ false }}"><button class="b" onClick="{{r.go}}" style="background: var(--surface)">{{r.act}}</button></sc-if>
+<sc-if value="{{r.info}}" hint-placeholder-val="{{ false }}"><span>{{r.info}}</span></sc-if>
+<sc-if value="{{r.pick}}" hint-placeholder-val="{{ false }}"><div style="display: flex; flex-wrap: wrap; gap: 6px"><sc-for list="{{r.opts}}" as="o" hint-placeholder-count="3"><button class="{{o.cls}}" aria-pressed="{{o.on}}" onClick="{{o.go}}" style="background: {{o.bg}}">{{o.t}}</button></sc-for></div></sc-if>
+</div></sc-for></div></section></sc-for>
+<sc-if value="{{noHit}}" hint-placeholder-val="{{ false }}"><p class="m" style="margin: 0">No setting matches “{{q}}”. Try a word like “volume” or “corner”.</p></sc-if>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"s":{"editor":null},"onSet":{"editor":null},"page":{"editor":null},"onApp":{"editor":null},"h":{"editor":null},"w":{"editor":null},"$preview":{"width":1000,"height":660}}'>
+class Component extends DCLogic {
+  DEF = { dark: false, accent: '#F4C430', wall: 0, gap: 12, radius: 12, ring: true, snap: true, motion: true, contrast: false, glass: false,
+    wifi: true, net: 'Riverside', known: ['Riverside'], auto: true, air: false, hotspot: false, vpn: false, bt: true, btOn: ['Desk mouse'], night: false, warm: 45, dnd: false, toasts: true, vol: 60, bright: 100, power: 'Balanced', out: 'Speakers', mono: false,
+    topbar: true, maps: 'When switching', h24: true, showDate: true, wsN: 4, barSize: 'Medium', barAlign: 'Centre', barStyle: 'Full width', barHide: false, barLabels: false, barSearch: true, barWeather: true, barJoin: true, pins: ['files', 'editor', 'terminal', 'photos', 'music', 'calendar', 'settings'], stPins: ['files', 'settings', 'music', 'weather', 'calendar', 'photos', 'editor', 'terminal', 'calculator', 'monitor'], stRecent: true,
+    hcTL: 'Overview', hcTR: 'Nothing', hcBL: 'Nothing', hcBR: 'Show desktop', gSide: true, gNatural: true, gUp: 'Overview', gDown: 'Show desktop', gIn: 'Start menu', gOut: 'Show desktop',
+    city: 'London', unit: 'C', loc: true, cam: true, mic: true, startup: ['nexus-sync', 'clipboard'] };
+  walls() {
+    const A = 'M-200 140C420 120 620 640 1700 560M-200 900C300 940 760 700 1700 560';
+    const B = 'M760 -160C760 260 220 420 -160 1000M760 -160C740 300 640 600 800 1100M760 -160C780 240 1180 420 1660 880';
+    const C = 'M-160 700C240 700 300 250 620 250S1000 700 1640 330M620 250C700 40 900 -40 1100 -160';
+    const w = (name, d, c) => ({ name, d, c0: c[0], c1: c[1], c2: c[2], c3: c[3], c4: c[4], c5: c[5], c6: c[6], c7: c[7] });
+    return [
+      w('Confluence', A, ['#D5E4DF', '#BBD5CB', '#97BFAF', '#6A9F8C', '#417A68', '#24574A', '#153A30', '#F4C430']),
+      w('Delta', B, ['#F4DCC8', '#F0C2A4', '#E39E80', '#C97567', '#9C4F58', '#6A3349', '#3D2036', '#FFD9A0']),
+      w('Passage', C, ['#DDE6F1', '#C2D2E6', '#9DB5D4', '#728FBA', '#4C6A9B', '#304A77', '#1B2D50', '#F2F6FB']),
+      w('Night water', A, ['#0B1915', '#0F241E', '#143129', '#1A4035', '#225345', '#2D6A58', '#3B8570', '#F4C430'])
+    ];
+  }
+  state = { tab: 'system', q: '', own: this.DEF, open: null, net: null, pw: '', show: false, busy: null, err: '', corner: 'hcTL', scan: false, upd: 'idle' };
+  jump() { const p = String(this.props.page || '').split('#')[0]; if (p) this.setState({ tab: p, q: '' }); }
+  componentDidMount() { this.jump(); }
+  componentDidUpdate(p) { if (p && p.page !== this.props.page) this.jump(); }
+  componentWillUnmount() { clearTimeout(this.t1); clearTimeout(this.t2); clearTimeout(this.t3); }
+  renderVals() {
+    const st = this.state, s = this.props.s || st.own, wide = (this.props.w || 1000) >= 640, q = st.q.trim().toLowerCase(), tab = st.tab;
+    const set = (k, v) => this.props.onSet ? this.props.onSet(k, v) : this.setState(x => ({ own: k === '__reset' ? this.DEF : { ...x.own, [k]: v } }));
+    const T = (k, name, help) => ({ name, help, tog: true, v: !!s[k], cls: 't' + (s[k] ? ' on' : ''), flip: () => set(k, !s[k]) });
+    const R = (k, name, help, min, max, unit) => ({ name, help, range: true, v: s[k], min, max, unit, slide: e => set(k, Number(e.target.value)) });
+    const opt = (k, v, t) => ({ t: t || v, on: s[k] === v, cls: 'b' + (s[k] === v ? ' solid' : ''), bg: s[k] === v ? 'var(--accent)' : 'var(--surface)', go: () => { set(k, v); this.setState({ open: null }); } });
+    const P = (k, name, help, list) => list.length <= 3 ? { name, help, pick: true, opts: list.map(v => opt(k, v)) } : { name, help, drop: true, v: String(s[k]), isOpen: st.open === k, toggle: () => this.setState({ open: st.open === k ? null : k }), pick: st.open === k, opts: list.map(v => opt(k, v)) };
+    const I = (name, info, help) => ({ name, info, help: help || '' }), A = (name, help, act, go) => ({ name, help, act, go });
+    const X = ['Overview', 'Start menu', 'Search', 'Show desktop', 'Notifications', 'Quick settings', 'Lock screen', 'Nothing'], unit = { ...P('unit', 'Temperature', 'Used by Weather and the task bar.', ['C', 'F']) };
+    const boots = [['nexus-sync', 'File sync'], ['clipboard', 'Clipboard history'], ['music', 'Music'], ['weather', 'Weather']];
+    const pages = [
+      ['system', 'System', 'M3 5h18v12H3zM9 21h6M12 17v4', [
+        ['Display', [R('bright', 'Brightness', 'Dims the whole screen.', 30, 100, '%'), T('night', 'Night light', 'Warms the screen to make evenings easier on your eyes.'), R('warm', 'Night light strength', 'Higher is warmer.', 10, 80, '%')]],
+        ['Sound', [R('vol', 'Volume', 'Applies to every app.', 0, 100, '%'), P('out', 'Play sound through', 'Choose an output.', ['Speakers', 'Headphones', 'HDMI']), T('mono', 'Mono sound', 'Plays the same sound on the left and right.')]],
+        ['Notifications', [T('dnd', 'Do not disturb', 'Holds messages in the notification list.'), T('toasts', 'Show pop-up messages', 'Appear at the bottom right for a few seconds.')]],
+        ['Power and battery', [P('power', 'Power mode', 'Trade speed for battery life.', ['Saver', 'Balanced', 'Fast']), I('Battery', '84%', 'About 5 hours left.')]],
+        ['About', [I('Computer name', 'nexus'), I('Display server', 'Wayland'), I('Shell', 'nexus-shell'), A('Reset all settings', 'Puts every setting on this computer back to how it started.', 'Reset', () => set('__reset', true))]]]],
+      ['net', 'Network and internet', 'M3 9a13 13 0 0 1 18 0M6.500 13a8 8 0 0 1 11 0M10 17a3 3 0 0 1 4 0', [
+        ['Wi-Fi', [T('wifi', 'Wi-Fi', 'Find and join wireless networks.'), T('auto', 'Join known networks', 'Connects when a saved network is in range.')]],
+        ['More connections', [T('air', 'Airplane mode', 'Turns off Wi-Fi and Bluetooth together.'), T('hotspot', 'Mobile hotspot', 'Shares this connection with your other devices.'), T('vpn', 'VPN', 'Sends traffic through your private network.'), I('Ethernet', 'No cable')]]]],
+      ['dev', 'Bluetooth and devices', 'M7 8l10 8-5 4V4l5 4L7 16', [['Bluetooth', [T('bt', 'Bluetooth', 'Connect mice, keyboards and headphones.')]]]],
+      ['input', 'Gestures and corners', 'M8 13V6a2 2 0 0 1 4 0v5l5 1.500a2.500 2.500 0 0 1 2 3L18 21H9l-4-6a1.800 1.800 0 0 1 3-2z', [
+        ['Trackpad swipes', [T('gSide', 'Swipe sideways to change workspace', 'Slide left or right over the desktop or any window.'), T('gNatural', 'Natural direction', 'Workspaces follow your fingers.'), P('gUp', 'Swipe up', 'Over the wallpaper.', X), P('gDown', 'Swipe down', 'Over the wallpaper.', X)]],
+        ['Trackpad pinch', [P('gIn', 'Pinch fingers together', 'Works anywhere.', X), P('gOut', 'Spread fingers apart', 'Works anywhere.', X)]]]],
+      ['look', 'Personalization', 'M12 3a9 9 0 1 0 0 18c2 0 1-3 2.500-4H18a3 3 0 0 0 3-3c0-6-4-11-9-11zM8 9v.5M13 7v.5M7 14v.5', [
+        ['Look', [T('dark', 'Dark mode', 'Use dark surfaces in every app.'), T('glass', 'See-through bars', 'Lets the wallpaper show through the bars.')]]]],
+      ['bar', 'Task bar and Start', 'M3 5h18v14H3zM3 15h18M7 17v.5M11 17v.5', [
+        ['Task bar', [P('barAlign', 'Icon position', 'Where Start and your apps sit.', ['Left', 'Centre']), P('barSize', 'Size', 'Height of the bar and its icons.', ['Small', 'Medium', 'Large']), P('barStyle', 'Shape', 'Attached to the edge, or lifted off it.', ['Full width', 'Floating']), T('barHide', 'Hide automatically', 'Slides away until you reach the bottom edge.'), T('barLabels', 'Show names of open apps', 'Adds the app name beside its icon.')]],
+        ['Task bar items', [T('barSearch', 'Search', 'Opens search in the middle of the screen. Ctrl Space does too.'), T('barWeather', 'Weather', 'Current conditions for your city.'), T('barJoin', 'Join windows', 'Locks the windows on a workspace together.')]],
+        ['Start', [T('stRecent', 'Recent files', 'Lists files you changed lately under your pinned apps.'), A('Pinned apps', 'Drag icons in Start or on the task bar to reorder them, or choose them here.', 'Choose apps', () => this.setState({ tab: 'apps', q: '' }))]],
+        ['Top bar', [T('topbar', 'Top bar', 'When off, the clock and status move to the task bar.'), T('showDate', 'Show the date', 'Beside the clock.')]]]],
+      ['win', 'Windows and workspaces', 'M4 4h7v16H4zM15 4h5v6h-5zM15 14h5v6h-5z', [
+        ['Windows', [T('snap', 'Snap to edges', 'Drag a window to an edge or corner to fit it there.'), R('gap', 'Gap between windows', 'Applies to joined and snapped windows.', 0, 32, ' px'), R('radius', 'Corner radius', 'How round window corners are.', 0, 24, ' px'), T('ring', 'Outline the active window', 'Draws the accent colour around the window you’re using.')]],
+        ['Workspaces', [R('wsN', 'Number of workspaces', 'Windows on a removed workspace move to the last one.', 2, 6, ''), P('maps', 'Workspace maps', 'Always sit in the top bar, or appear only while you switch or drag.', ['Always', 'When switching', 'Hidden'])]]]],
+      ['apps', 'Apps', 'M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM14 14h5v5h-5z', [['Start with the computer', boots.map(b => { const on = s.startup.includes(b[0]); return { name: b[1], help: '', tog: true, v: on, cls: 't' + (on ? ' on' : ''), flip: () => set('startup', on ? s.startup.filter(x => x !== b[0]) : [...s.startup, b[0]]) }; })]]],
+      ['store', 'Storage', 'M4 6h16v5H4zM4 13h16v5H4zM7 8.500v.5M7 15.500v.5', []],
+      ['time', 'Time and region', 'M12 3a9 9 0 1 0 .01 0zM12 7v5l3 2', [['Clock', [T('h24', '24-hour clock', 'Shows 15:30 instead of 3:30 PM.')]], ['Region', [P('city', 'City', 'Used by Weather.', ['London', 'Lisbon', 'Mumbai', 'Kyoto', 'Nairobi', 'Reykjavik', 'New York', 'Sydney']), unit]]]],
+      ['acc', 'Accessibility', 'M12 3.500a1.500 1.500 0 1 0 .01 0zM5 8.500l7 1.500 7-1.500M12 10v5l-3 6M12 15l3 6', [['Seeing', [T('contrast', 'Stronger contrast', 'Darkens secondary text and dividers.'), T('motion', 'Animations', 'Turn off to make windows and panels appear at once.')]]]],
+      ['priv', 'Privacy', 'M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z', [['Let apps use', [T('loc', 'Location', 'Weather uses this to find your city.'), T('cam', 'Camera', 'Applies to every app.'), T('mic', 'Microphone', 'Applies to every app.')]]]],
+      ['upd', 'Updates', 'M5 12a7 7 0 0 1 12-5l2 2M19 5v4h-4M19 12a7 7 0 0 1-12 5l-2-2M5 19v-4h4', []]
+    ];
+    const cur = pages.find(p => p[0] === tab) || pages[0];
+    const line = rows => rows.map((r, i) => ({ ...r, line: i ? '1px solid var(--line)' : '0' }));
+    const groups = q ? pages.map(p => ({ name: p[1], rows: line(p[3].flatMap(g => g[1]).filter(r => (r.name + ' ' + r.help).toLowerCase().includes(q))) })).filter(g => g.rows.length) : cur[3].map(g => ({ name: g[0] === 'Wi-Fi' ? 'Saved networks' : g[0], rows: line(g[1].filter(r => r.name !== 'Wi-Fi')) }));
+    const NETS = [['Riverside', 4, 1], ['Workshop', 4, 1], ['Nimbus 5G', 3, 1], ['Guest', 3, 0], ['Platform 9', 2, 1], ['Lighthouse', 1, 1]];
+    const bars = n => ['M10 17a3 3 0 0 1 4 0', 'M8 15a6 6 0 0 1 8 0M10 17.500a3 3 0 0 1 4 0', 'M6.500 13a8 8 0 0 1 11 0M10 17a3 3 0 0 1 4 0', 'M3 9a13 13 0 0 1 18 0M6.500 13a8 8 0 0 1 11 0M10 17a3 3 0 0 1 4 0'][n - 1];
+    const join = (n, pw) => { if (pw && st.pw.length < 8) { this.setState({ err: 'Passwords have at least 8 characters.' }); return; } this.setState({ busy: n, err: '' }); clearTimeout(this.t1); this.t1 = setTimeout(() => { set('net', n); if (!s.known.includes(n)) set('known', [...s.known, n]); this.setState({ busy: null, pw: '', show: false }); }, 1200); };
+    const cn = { hcTL: 'Top left', hcTR: 'Top right', hcBL: 'Bottom left', hcBR: 'Bottom right' };
+    const pinB = (k, id) => ({ c: 'b' + (s[k].includes(id) ? ' solid' : ''), p: s[k].includes(id), g: () => set(k, s[k].includes(id) ? s[k].filter(x => x !== id) : [...s[k], id]) });
+    const is = {}; if (!q) is[cur[0]] = true;
+    return {
+      h: this.props.h || '660px', wide, dir: wide ? 'row' : 'column', dirNav: wide ? 'column' : 'row', navW: wide ? '244px' : '100%', tabW: wide ? '100%' : 'auto', q: st.q, setQ: e => this.setState({ q: e.target.value }),
+      tabs: pages.map(p => ({ name: p[1], d: p[2], cls: 'r' + (p[0] === cur[0] && !q ? ' on' : ''), go: () => this.setState({ tab: p[0], q: '', open: null }) })), title: q ? 'Results' : cur[1], is, groups, noHit: !!q && !groups.length,
+      cur: this.walls()[s.wall], walls: this.walls().map((w, i) => ({ ...w, on: s.wall === i, ring: s.wall === i ? '3px solid var(--accent)' : 'none', pick: () => set('wall', i) })),
+      accents: [['Pollen', '#F4C430'], ['Tangerine', '#FFAA5C'], ['Coral', '#FF9478'], ['Rose', '#F5A3C0'], ['Lilac', '#C9A9F2'], ['Sky', '#7CC4E8'], ['Mint', '#7FD8BE'], ['Leaf', '#A5D67A']].map(a => ({ name: a[0], c: a[1], on: s.accent === a[1], ring: s.accent === a[1] ? '3px solid var(--ink)' : 'none', pick: () => set('accent', a[1]) })),
+      toNet: () => this.setState({ tab: 'net' }), toUpd: () => this.setState({ tab: 'upd' }), wifiOn: s.wifi, wifiCls: 't' + (s.wifi ? ' on' : ''), flipWifi: () => set('wifi', !s.wifi), netName: !s.wifi ? 'Off' : s.net || 'Not connected', netState: !s.wifi ? 'Turn on Wi-Fi to see networks nearby.' : st.busy ? 'Connecting to ' + st.busy + '…' : s.net ? 'Connected, secured' : 'Choose a network below.',
+      scan: () => { this.setState({ scan: true }); clearTimeout(this.t2); this.t2 = setTimeout(() => this.setState({ scan: false }), 1200); }, scanT: st.scan ? 'Looking…' : 'Refresh',
+      busy: !!st.busy, pw: st.pw, setPw: e => this.setState({ pw: e.target.value, err: '' }), pwType: st.show ? 'text' : 'password', pwHelp: st.err || 'This is a prototype, so make one up. Any 8 characters work.', showPw: () => this.setState({ show: !st.show }), showT: st.show ? 'Hide password' : 'Show password',
+      nets: NETS.sort((a, b) => (b[0] === s.net) - (a[0] === s.net)).map(n => { const live = s.net === n[0], known = s.known.includes(n[0]), isOpen = st.net === n[0], ask = !!n[2] && !known; return { name: n[0], icon: bars(n[1]), isOpen, live, known, ask, bg: isOpen ? 'var(--hover)' : 'transparent', sub: st.busy === n[0] ? 'Connecting…' : live ? 'Connected' : known ? 'Saved' : n[2] ? 'Secured' : 'Open, anyone nearby can see your traffic', open: () => this.setState({ net: isOpen ? null : n[0], pw: '', err: '', show: false }), key: e => { if (e.key === 'Enter') join(n[0], ask); }, go: () => live ? set('net', '') : join(n[0], ask), goT: live ? 'Disconnect' : 'Connect', forget: () => { set('known', s.known.filter(x => x !== n[0])); if (live) set('net', ''); } }; }),
+      devs: [['Desk mouse', 'M12 3a6 6 0 0 0-6 6v6a6 6 0 0 0 12 0V9a6 6 0 0 0-6-6zM12 7v3', '72%'], ['Studio headphones', 'M4 14v-2a8 8 0 0 1 16 0v2M4 14h3v6H4zM17 14h3v6h-3z', '90%'], ['Travel keyboard', 'M3 7h18v10H3zM7 11v.5M11 11v.5M15 11v.5M8 14h8', '55%'], ['Kitchen speaker', 'M7 3h10v18H7zM12 7v.5M12 12a2.500 2.500 0 1 0 .01 0z', '']].map(d => { const on = s.bt && s.btOn.includes(d[0]); return { name: d[0], d: d[1], sub: !s.bt ? 'Bluetooth is off' : on ? 'Connected' + (d[2] ? ', battery ' + d[2] : '') : 'Not connected', off: !s.bt, t: on ? 'Disconnect' : 'Connect', go: () => set('btOn', on ? s.btOn.filter(x => x !== d[0]) : [...s.btOn, d[0]]) }; }),
+      corners: Object.keys(cn).map(k => { const T = k[2] === 'T', L = k[3] === 'L', on = st.corner === k; return { v: s[k], on, top: T ? '0' : 'auto', bottom: T ? 'auto' : '0', left: L ? '0' : 'auto', right: L ? 'auto' : '0', rad: T ? (L ? '0 0 14px 0' : '0 0 0 14px') : L ? '0 14px 0 0' : '14px 0 0 0', bg: on ? 'var(--accent)' : 'var(--surface)', fg: on ? 'var(--on-accent)' : 'var(--ink)', pick: () => this.setState({ corner: k }) }; }),
+      cornerOpts: X.map(v => ({ t: v, on: s[st.corner] === v, cls: 'b' + (s[st.corner] === v ? ' solid' : ''), go: () => set(st.corner, v) })),
+      appRows: [['files', 'Files'], ['settings', 'Settings'], ['music', 'Music'], ['weather', 'Weather'], ['calendar', 'Calendar'], ['photos', 'Photos'], ['editor', 'Text editor'], ['terminal', 'Terminal'], ['calculator', 'Calculator'], ['monitor', 'Task manager']].map(a => { const x = pinB('pins', a[0]), y = pinB('stPins', a[0]); return { name: a[1], c1: x.c, p1: x.p, g1: x.g, c2: y.c, p2: y.p, g2: y.g, open: () => { if (this.props.onApp) this.props.onApp(a[0]); } }; }),
+      updT: st.upd === 'busy' ? 'Checking for updates…' : 'You’re up to date', updS: st.upd === 'done' ? 'Checked just now.' : 'Checked earlier today.', checking: st.upd === 'busy', check: () => { this.setState({ upd: 'busy' }); clearTimeout(this.t3); this.t3 = setTimeout(() => this.setState({ upd: 'done' }), 1600); }
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Calendar</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./nexus.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;500;600&family=Hanken+Grotesk:wght@400;500;600&family=Spline+Sans+Mono:wght@400;500&display=swap">
+<style>body{margin:0}</style>
+</helmet>
+<div class="app" style="height: {{h}}; display: flex">
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 10px 16px 16px; gap: 10px">
+<div style="display: flex; align-items: center; gap: 4px"><h3 style="margin: 0; flex: 1; font: 500 28px/1.1 var(--display); letter-spacing: -.01em">{{month}}</h3><button class="b" onClick="{{today}}">Today</button><button class="i" aria-label="Previous month" onClick="{{prev}}"><svg class="g" viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6"></path></svg></button><button class="i" aria-label="Next month" onClick="{{next}}"><svg class="g" viewBox="0 0 24 24"><path d="M10 6l6 6-6 6"></path></svg></button></div>
+<div class="m" style="display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px"><span style="padding-left: 8px">Mon</span><span style="padding-left: 8px">Tue</span><span style="padding-left: 8px">Wed</span><span style="padding-left: 8px">Thu</span><span style="padding-left: 8px">Fri</span><span style="padding-left: 8px">Sat</span><span style="padding-left: 8px">Sun</span></div>
+<div style="flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 4px"><sc-for list="{{days}}" as="d" hint-placeholder-count="35"><button aria-label="{{d.label}}" aria-pressed="{{d.on}}" onClick="{{d.go}}" style="min-width: 0; padding: 6px; border-radius: 8px; background: {{d.bg}}; color: {{d.fg}}; box-shadow: {{d.ring}}; display: flex; flex-direction: column; gap: 3px; align-items: stretch; text-align: left; overflow: hidden"><span style="font-weight: {{d.wt}}; padding: 0 2px">{{d.n}}</span><sc-for list="{{d.ev}}" as="e" hint-placeholder-count="0"><span style="font-size: 12px; line-height: 18px; padding: 0 6px; border-radius: 4px; background: {{e.c}}; color: #14261F; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none">{{e.t}}</span></sc-for></button></sc-for></div>
+</div>
+<sc-if value="{{wide}}" hint-placeholder-val="{{ true }}"><aside aria-label="Selected day" style="width: 220px; flex: none; background: var(--panel); padding: 16px; display: flex; flex-direction: column; gap: 10px"><h4 style="margin: 0; font-size: 16px; font-weight: 600">{{dayName}}</h4><sc-for list="{{dayEv}}" as="e" hint-placeholder-count="1"><div style="display: flex; align-items: center; gap: 4px; background: var(--surface); border-radius: 8px; padding: 6px 2px 6px 12px"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 50%; background: {{e.c}}; flex: none; margin-right: 6px"></span><span style="flex: 1; min-width: 0; overflow-wrap: anywhere">{{e.t}}</span><button class="i" aria-label="Delete event" onClick="{{e.del}}"><svg class="g" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"></path></svg></button></div></sc-for><sc-if value="{{free}}" hint-placeholder-val="{{ false }}"><p class="m" style="margin: 0">Nothing planned.</p></sc-if><input class="f" aria-label="New event" placeholder="New event" value="{{draft}}" onChange="{{type}}" onKeyDown="{{key}}" style="background: var(--surface); width: 100%"><button class="b solid" onClick="{{add}}" disabled="{{noDraft}}">Add event</button></aside></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"h":{"editor":null},"w":{"editor":null},"$preview":{"width":860,"height":580}}'>
+class Component extends DCLogic {
+  iso(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  rel(n) { const d = new Date(); d.setDate(d.getDate() + n); return this.iso(d); }
+  state = { y: new Date().getFullYear(), m: new Date().getMonth(), sel: this.rel(0), draft: '', ev: [{ id: 1, d: this.rel(0), t: 'Shell review', c: '#F4C430' }, { id: 2, d: this.rel(2), t: 'Icon pass', c: '#A9D3DF' }, { id: 3, d: this.rel(-4), t: 'Ferry at 9:40', c: '#FFB39E' }, { id: 4, d: this.rel(6), t: 'Test on laptop', c: '#A9D9A0' }, { id: 5, d: this.rel(-9), t: 'Dentist', c: '#FFB39E' }] };
+  renderVals() {
+    const st = this.state, first = new Date(st.y, st.m, 1), lead = (first.getDay() + 6) % 7, len = new Date(st.y, st.m + 1, 0).getDate(), cells = Math.ceil((lead + len) / 7) * 7, now = this.iso(new Date());
+    const move = d => () => { const x = new Date(st.y, st.m + d, 1); this.setState({ y: x.getFullYear(), m: x.getMonth() }); };
+    const add = () => { const t = st.draft.trim(); if (t) this.setState({ draft: '', ev: [...st.ev, { id: Date.now(), d: st.sel, t, c: '#F4C430' }] }); };
+    const sel = new Date(st.sel + 'T12:00'), dayEv = st.ev.filter(e => e.d === st.sel);
+    return {
+      h: this.props.h || '580px', wide: (this.props.w || 860) >= 640, month: first.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }), prev: move(-1), next: move(1), today: () => { const d = new Date(); this.setState({ y: d.getFullYear(), m: d.getMonth(), sel: now }); },
+      days: Array.from({ length: cells }, (_, i) => { const d = new Date(st.y, st.m, i - lead + 1), k = this.iso(d), inM = d.getMonth() === st.m, t = k === now; return { n: d.getDate(), label: d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }), on: k === st.sel, bg: t ? 'color-mix(in oklab, var(--accent), var(--surface) 60%)' : inM ? 'var(--panel)' : 'transparent', fg: inM ? 'var(--ink)' : 'var(--mute)', wt: t ? 600 : 400, ring: k === st.sel ? 'inset 0 0 0 2px var(--ink)' : 'none', ev: st.ev.filter(e => e.d === k).slice(0, 2), go: () => this.setState({ sel: k }) }; }),
+      dayName: sel.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }), dayEv: dayEv.map(e => ({ ...e, del: () => this.setState({ ev: st.ev.filter(x => x.id !== e.id) }) })), free: !dayEv.length, draft: st.draft, noDraft: !st.draft.trim(), type: e => this.setState({ draft: e.target.value }), key: e => { if (e.key === 'Enter') add(); }, add
+    };
+  }
+}
+</script>
+</body>
+</html>

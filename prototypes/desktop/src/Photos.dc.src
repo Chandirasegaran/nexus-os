@@ -1,0 +1,22 @@
+Photos
+<div class="app" style="height: {{h}}; display: flex; flex-direction: column">
+<div style="flex: 1; min-height: 0; position: relative; background: var(--panel)"><svg role="img" aria-label="{{cur.name}}" viewBox="0 0 100 100" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%"><path d="M0 0H100V100H0Z" fill="{{cur.c0}}"></path><ellipse cx="{{cur.cx}}" cy="{{cur.cy}}" rx="{{cur.rx}}" ry="{{cur.r}}" fill="{{cur.c1}}"></ellipse><path d="{{cur.d1}}" fill="{{cur.c2}}"></path><path d="{{cur.d2}}" fill="{{cur.c3}}"></path><path d="{{cur.d3}}" fill="{{cur.c4}}"></path></svg></div>
+<div style="display: flex; align-items: center; gap: 4px; padding: 8px 12px"><div style="flex: 1; min-width: 0"><span style="font-weight: 600">{{cur.name}}</span> <span class="m">{{cur.when}}</span></div><button class="i" aria-label="Previous photo" onClick="{{prev}}"><svg class="g" viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6"></path></svg></button><button class="i" aria-label="Next photo" onClick="{{next}}"><svg class="g" viewBox="0 0 24 24"><path d="M10 6l6 6-6 6"></path></svg></button></div>
+<div class="noscroll" style="display: flex; gap: 8px; padding: 4px 12px 14px; flex: none"><sc-for list="{{all}}" as="n" hint-placeholder-count="6"><button aria-label="{{n.name}}" onClick="{{n.go}}" style="padding: 0; flex: 1 0 76px; max-width: 140px; height: 60px; border-radius: 8px; overflow: hidden; outline: {{n.ring}}; outline-offset: 2px"><svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none" style="width: 100%; height: 100%; display: block"><path d="M0 0H100V100H0Z" fill="{{n.c0}}"></path><ellipse cx="{{n.cx}}" cy="{{n.cy}}" rx="{{n.rx}}" ry="{{n.r}}" fill="{{n.c1}}"></ellipse><path d="{{n.d1}}" fill="{{n.c2}}"></path><path d="{{n.d2}}" fill="{{n.c3}}"></path><path d="{{n.d3}}" fill="{{n.c4}}"></path></svg></button></sc-for></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"fs":{"editor":null},"photo":{"editor":null},"onPhoto":{"editor":null},"h":{"editor":null},"w":{"editor":null},"$preview":{"width":820,"height":560}}'>
+class Component extends DCLogic {
+  state = { id: 'p1' };
+@SEED@
+  renderVals() {
+    const fs = this.props.fs || (this.base = this.base || this.seed()), id = this.props.photo || this.state.id, pick = v => this.props.onPhoto ? this.props.onPhoto(v) : this.setState({ id: v });
+    let list = fs.filter(n => n.kind === 'image' && !n.trash); if (!list.length) list = this.seed().filter(n => n.kind === 'image');
+    const i = Math.max(0, list.findIndex(n => n.id === id)), go = d => () => pick(list[(i + d + list.length) % list.length].id);
+    const look = (n, k) => { const s = this.scene(n); return { ...s, rx: s.r * k, name: n.name.replace(/\.\w+$/, '') }; };
+    return { h: this.props.h || '560px', cur: { ...look(list[i], 0.55), when: new Date(list[i].date + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }) }, prev: go(-1), next: go(1), all: list.map((n, k) => ({ ...look(n, 0.55), go: () => pick(n.id), ring: k === i ? '3px solid var(--accent)' : 'none' })) };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+  seed() {
+    const f = (id, parent, name) => ({ id, parent, name, kind: 'folder', size: 0, date: '2026-12-20' });
+    const t = (id, parent, name, date, body) => ({ id, parent, name, kind: 'text', size: body.length, date, body });
+    const p = (id, name, date, size, v, c) => ({ id, parent: 'pic', name, kind: 'image', size, date, v, c });
+    const a = (id, name, size) => ({ id, parent: 'mus', name, kind: 'audio', size, date: '2026-11-02' });
+    return [
+      f('doc', 'home', 'Documents'), f('pic', 'home', 'Pictures'), f('mus', 'home', 'Music'), f('prj', 'home', 'Projects'), f('dow', 'home', 'Downloads'),
+      t('n1', 'home', 'Welcome.txt', '2026-12-23', 'Welcome to NexusOS\n\nDrag a window to a screen edge to snap it.\nWorkspace maps appear while you drag. Drop the window on one to send it there.\nSwipe sideways with two fingers to change workspace.\nPress the join button and every window on the workspace locks together. Drag the round nexus between them to resize them all at once.'),
+      t('n2', 'doc', 'Packing list.txt', '2026-12-18', 'Rain jacket\nWalking boots\nCamera and spare battery\nPaper map\nTea'),
+      t('n3', 'doc', 'Meeting notes.md', '2026-12-21', '# Window manager review\n\n- Seams feel right at 12 px\n- Try the nexus with three windows\n- Task bar at the bottom, workspace maps only when needed'),
+      t('n4', 'doc', 'Reading list.txt', '2026-12-09', 'The Design of Everyday Things\nA Pattern Language\nThe Timeless Way of Building'),
+      f('nx', 'prj', 'nexus-shell'),
+      t('n5', 'nx', 'layout.conf', '2026-12-22', '# Window layout\nmode = joined\ngap = 12\ncorner_radius = 12\nfocus_outline = true\n\n[workspace.2]\nsplit_x = 0.56\nsplit_y = 0.58'),
+      t('n6', 'nx', 'README.md', '2026-12-22', '# nexus-shell\n\nThe top bar, task bar and window layout for NexusOS.'),
+      p('p1', 'River bend.png', '2026-10-04', 4210000, 0, ['#BFDCE0', '#F9E7A8', '#7FA99B', '#3F7464', '#173F35']),
+      p('p2', 'First light.png', '2026-10-05', 3880000, 1, ['#F6C9A6', '#FFF1CF', '#D98A6C', '#8E4B52', '#43263B']),
+      p('p3', 'Salt flats.png', '2026-10-11', 2950000, 2, ['#DCE6F2', '#FFFFFF', '#B9C7DE', '#8095BB', '#47598A']),
+      p('p4', 'Night ferry.png', '2026-11-15', 3120000, 1, ['#122A3F', '#F4C430', '#1D4259', '#12303F', '#081A24']),
+      p('p5', 'Orchard.png', '2026-11-20', 5010000, 0, ['#E9EDC4', '#F08A5D', '#B4C66A', '#6E9142', '#36591F']),
+      p('p6', 'Red ridge.png', '2026-12-01', 4440000, 2, ['#F3D9C4', '#E5533D', '#D9785A', '#A4413A', '#561F2B']),
+      a('a1', 'Low tide.flac', 28400000), a('a2', 'Paper lanterns.flac', 31200000), a('a3', 'Second platform.flac', 24700000), a('a4', 'Moss.flac', 35900000),
+      t('n7', 'dow', 'release-notes.txt', '2026-12-16', 'NexusOS prototype\n\nNew in this build:\nJoined windows\nOverview, gestures and hot corners\nA calculator that keeps its history')
+    ];
+  }
+  scene(n) {
+    const v = [
+      ['M0 62C30 46 58 70 100 52V100H0Z', 'M0 78C24 60 50 88 100 66V100H0Z', 'M0 92C40 74 66 98 100 82V100H0Z', 70, 28, 11],
+      ['M0 60L22 40L40 58L66 32L100 62V100H0Z', 'M0 76L30 58L54 76L80 56L100 72V100H0Z', 'M0 88C30 80 70 94 100 84V100H0Z', 34, 26, 9],
+      ['M0 54H100V100H0Z', 'M0 66C36 62 62 72 100 64V100H0Z', 'M0 86C30 72 60 92 100 78V100H0Z', 50, 50, 17]
+    ][n.v || 0];
+    return { c0: n.c[0], c1: n.c[1], c2: n.c[2], c3: n.c[3], c4: n.c[4], d1: v[0], d2: v[1], d3: v[2], cx: v[3], cy: v[4], r: v[5] };
+  }

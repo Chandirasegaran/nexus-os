@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Task manager</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./nexus.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;500;600&family=Hanken+Grotesk:wght@400;500;600&family=Spline+Sans+Mono:wght@400;500&display=swap">
+<style>body{margin:0}</style>
+</helmet>
+<div class="app" style="height: {{h}}; display: flex; flex-direction: {{dir}}">
+<nav class="noscroll" aria-label="Task manager sections" style="flex: none; width: {{navW}}; padding: 10px; background: var(--panel); display: flex; flex-direction: {{dirNav}}; gap: 2px"><sc-for list="{{tabs}}" as="t" hint-placeholder-count="4"><button class="{{t.cls}}" onClick="{{t.go}}" style="width: {{tabW}}; flex: none; white-space: nowrap"><svg class="g" aria-hidden="true" viewBox="0 0 24 24"><path d="{{t.d}}"></path></svg>{{t.name}}</button></sc-for></nav>
+<div style="flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column">
+
+<sc-if value="{{is.procs}}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 16px; flex: none"><input class="f" aria-label="Find a process" placeholder="Find a process" value="{{q}}" onChange="{{setQ}}" style="flex: 1 1 160px; max-width: 300px"><span style="flex: 1"></span><button class="b" onClick="{{group}}">{{groupT}}</button><button class="b solid" onClick="{{end}}" disabled="{{noSel}}">End task</button></div>
+<div class="scroll" style="flex: 1; min-height: 0; padding: 0 16px 8px"><table class="tb"><thead><tr><sc-for list="{{heads}}" as="c" hint-placeholder-count="5"><th scope="col" aria-sort="{{c.aria}}" style="text-align: {{c.al}}; padding-top: 0"><button onClick="{{c.go}}" style="padding: 0; text-align: {{c.al}}"><span style="display: block; font: 500 18px/1.3 var(--display); color: var(--ink)">{{c.top}}</span>{{c.t}}</button></th></sc-for></tr></thead><tbody><sc-for list="{{procs}}" as="p" hint-placeholder-count="8"><tr onClick="{{p.pick}}"><th scope="row" style="position: static; color: var(--ink); background: {{p.bg}}"><button onClick="{{p.pick}}" aria-pressed="{{p.on}}" style="padding: 0; text-align: left; font-weight: {{p.wt}}">{{p.name}}</button></th><sc-for list="{{p.cells}}" as="x" hint-placeholder-count="4"><td style="text-align: right; font-variant-numeric: tabular-nums; background: {{x.bg}}">{{x.t}}</td></sc-for></tr></sc-for></tbody></table>
+<sc-if value="{{noProcs}}" hint-placeholder-val="{{ false }}"><p class="m" style="padding: 8px 12px">No process matches “{{q}}”.</p></sc-if></div>
+</sc-if>
+
+<sc-if value="{{is.perf}}" hint-placeholder-val="{{ false }}">
+<div style="flex: 1; min-height: 0; display: flex; flex-direction: {{dir}}">
+<div class="noscroll" style="flex: none; width: {{listW}}; padding: 12px 8px; display: flex; flex-direction: {{dirNav}}; gap: 4px"><sc-for list="{{mets}}" as="m" hint-placeholder-count="5"><button aria-pressed="{{m.on}}" onClick="{{m.go}}" class="tile" style="flex-direction: row; gap: 12px; padding: 8px 10px; text-align: left; flex: none; background: {{m.bg}}"><svg aria-hidden="true" viewBox="0 0 100 40" preserveAspectRatio="none" style="width: 62px; height: 38px; flex: none; background: var(--panel); border-radius: 4px"><path d="{{m.area}}" fill="{{m.wash}}"></path><path d="{{m.line}}" fill="none" stroke="{{m.c}}" stroke-width="1.500" vector-effect="non-scaling-stroke"></path></svg><span><span style="display: block; font-weight: 600">{{m.name}}</span><span class="m" style="font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap">{{m.now}}</span></span></button></sc-for></div>
+<div class="scroll" style="flex: 1; min-width: 0; padding: 16px 20px"><div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px"><h3 style="margin: 0; font: 500 26px/1.1 var(--display)">{{big.name}}</h3><span style="font: 500 22px/1 var(--display)">{{big.now}}</span></div><div class="m" style="margin: 4px 0 12px">{{big.sub}}</div>
+<div onPointerMove="{{hover}}" onPointerLeave="{{leave}}"><svg role="img" aria-label="{{big.label}}" viewBox="0 0 100 40" preserveAspectRatio="none" style="display: block; width: 100%; height: 210px"><path d="M0 1H100M0 10.600H100M0 20.200H100M0 29.900H100M0 39.500H100" stroke="var(--line)" stroke-width="1" vector-effect="non-scaling-stroke" fill="none"></path><path d="{{big.area}}" fill="{{big.wash}}"></path><path d="{{big.line}}" fill="none" stroke="{{big.c}}" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path><path d="{{cross}}" stroke="var(--ink)" stroke-width="1" vector-effect="non-scaling-stroke"></path></svg><div class="m" style="display: flex; justify-content: space-between; font-size: 13px; margin-top: 4px"><span>1 minute ago</span><span style="color: var(--ink)">{{at}}</span><span>Now</span></div></div>
+<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 14px; margin-top: 18px"><sc-for list="{{big.facts}}" as="f" hint-placeholder-count="6"><div><div class="m" style="font-size: 13px">{{f.k}}</div><div style="font: 500 19px/1.3 var(--display)">{{f.v}}</div></div></sc-for></div></div>
+</div>
+</sc-if>
+
+<sc-if value="{{is.boot}}" hint-placeholder-val="{{ false }}"><div class="scroll" style="flex: 1; min-height: 0; padding: 16px"><p class="m" style="margin: 0 12px 10px">These open when you sign in. Turning off slow ones makes the computer ready sooner.</p><table class="tb"><thead><tr><th scope="col">Name</th><th scope="col">Effect on start-up</th><th scope="col" style="text-align: right">Opens at sign-in</th></tr></thead><tbody><sc-for list="{{boots}}" as="b" hint-placeholder-count="4"><tr><th scope="row" style="position: static; color: var(--ink)">{{b.name}}</th><td>{{b.cost}}</td><td style="text-align: right"><button class="{{b.cls}}" role="switch" aria-checked="{{b.on}}" aria-label="{{b.name}}" onClick="{{b.flip}}"></button></td></tr></sc-for></tbody></table></div></sc-if>
+
+<sc-if value="{{is.svc}}" hint-placeholder-val="{{ false }}"><div class="scroll" style="flex: 1; min-height: 0; padding: 16px"><table class="tb"><thead><tr><th scope="col">Service</th><th scope="col">What it does</th><th scope="col">Status</th><th scope="col"><br></th></tr></thead><tbody><sc-for list="{{svcs}}" as="s" hint-placeholder-count="6"><tr><th scope="row" style="position: static; color: var(--ink)">{{s.name}}</th><td style="white-space: normal">{{s.what}}</td><td>{{s.state}}</td><td style="text-align: right"><button class="b" onClick="{{s.flip}}" style="min-height: 32px">{{s.act}}</button></td></tr></sc-for></tbody></table></div></sc-if>
+
+<div class="m" style="font-size: 13px; padding: 6px 16px; border-top: 1px solid var(--line); flex: none">Simulated readings for the prototype.</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"apps":{"editor":null},"onEnd":{"editor":null},"s":{"editor":null},"onSet":{"editor":null},"h":{"editor":null},"w":{"editor":null},"$preview":{"width":900,"height":600}}'>
+class Component extends DCLogic {
+  N = 40;
+  B = [[24, 13], [52, 2], [12, 16], [18, 14], [16, 10]];
+  gen(b, a, k) { return Array.from({ length: this.N }, (_, i) => Math.max(1, Math.min(97, b + a * 0.7 * Math.sin(i / 4 + k) + a * 0.5 * Math.sin(i / 1.7 + b)))); }
+  U = { files: [1.1, 96, 0.4, 0], settings: [0.7, 88, 0, 0], calculator: [0.2, 38, 0, 0], weather: [0.5, 71, 0, 0.1], terminal: [0.4, 44, 0, 0], editor: [0.6, 74, 0.1, 0], photos: [2.4, 210, 1.2, 0], music: [1.9, 118, 0.2, 0.6], calendar: [0.3, 62, 0, 0], monitor: [1.5, 84, 0, 0] };
+  state = { tab: 'procs', q: '', sel: null, sort: 'mem', dir: -1, grp: true, met: 0, hov: null, hist: this.B.map((b, i) => this.gen(b[0], b[1], i)), tick: 0, gone: [], own: ['nexus-sync', 'clipboard'], stop: ['print-service'], base: [['nexus-shell', 4.2, 212, 0, 0], ['compositor', 6.8, 340, 0, 0], ['nexus-sync', 0.9, 58, 0.8, 1.4], ['clipboard', 0.1, 22, 0, 0], ['network-service', 0.3, 31, 0, 0.2], ['sound-service', 0.8, 42, 0, 0], ['search-index', 2.1, 134, 3.6, 0]] };
+  componentDidMount() { this.iv = setInterval(() => this.setState(s => ({ tick: s.tick + 1, hist: s.hist.map((h, i) => { const [b, a] = this.B[i], l = h[h.length - 1]; return [...h.slice(1), Math.max(1, Math.min(97, l + (b - l) * 0.25 + (Math.random() - 0.5) * a))]; }) })), 1500); }
+  componentWillUnmount() { clearInterval(this.iv); }
+  renderVals() {
+    const st = this.state, N = this.N, wide = (this.props.w || 900) >= 640, tab = st.tab, q = st.q.trim().toLowerCase();
+    const wob = (v, i, k) => v ? Math.max(0.1, v * (1 + 0.35 * Math.sin(st.tick * 0.9 + i * 2.3 + k))) : 0;
+    const mine = (this.props.apps || [{ id: 'files', name: 'Files' }, { id: 'music', name: 'Music' }, { id: 'monitor', name: 'Task manager' }].filter(a => !st.gone.includes(a.id))).map(a => ({ id: a.id, app: true, name: a.name, v: this.U[a.id] || [0.5, 60, 0, 0] }));
+    const all = [...mine, ...st.base.map(b => ({ id: b[0], app: false, name: b[0], v: b.slice(1) }))].map((p, i) => ({ ...p, cpu: wob(p.v[0], i, 0), mem: p.v[1], disk: wob(p.v[2], i, 1), net: wob(p.v[3], i, 2) }));
+    const shown = all.filter(p => p.name.toLowerCase().includes(q)).sort((a, b) => (st.grp ? b.app - a.app : 0) || st.dir * (st.sort === 'name' ? a.name.localeCompare(b.name) : a[st.sort] - b[st.sort]));
+    const heat = (v, m) => 'color-mix(in oklab, var(--accent) ' + Math.round(Math.min(1, v / m) * 42) + '%, var(--surface))', last = i => st.hist[i][N - 1];
+    const pt = (v, i) => (i / (N - 1) * 100).toFixed(1) + ' ' + (39.5 - v / 100 * 38.5).toFixed(1);
+    const D = [
+      ['Processor', '#2F8F74', v => Math.round(v) + '%', '8 cores, 16 threads. Scale tops out at 100%.', [['Speed', '3.42 GHz'], ['Processes', String(all.length)], ['Threads', '1,204'], ['Temperature', '51 °C']]],
+      ['Memory', '#4C7FC0', v => (v / 100 * 16).toFixed(1) + ' GB', '16 GB fitted. Scale tops out at 16 GB.', [['Free', ((100 - last(1)) / 100 * 16).toFixed(1) + ' GB'], ['Cached', '3.1 GB'], ['Swap used', '0 GB'], ['Speed', '5600 MT/s']]],
+      ['Disk', '#8A6FC0', v => Math.round(v * 6) + ' MB/s', 'System disk, 512 GB. Scale tops out at 600 MB/s.', [['Read', Math.round(last(2) * 4) + ' MB/s'], ['Write', Math.round(last(2) * 2) + ' MB/s'], ['Used', '182 GB'], ['Type', 'SSD']]],
+      ['Wi-Fi', '#C2643F', v => (v / 2).toFixed(1) + ' Mb/s', ((this.props.s && this.props.s.net) || 'Riverside') + '. Scale tops out at 50 Mb/s.', [['Receive', (last(3) * 0.4).toFixed(1) + ' Mb/s'], ['Send', (last(3) * 0.1).toFixed(1) + ' Mb/s'], ['Band', '5 GHz'], ['Address', '192.168.1.24']]],
+      ['Graphics', '#A8487A', v => Math.round(v) + '%', 'Built-in graphics. Scale tops out at 100%.', [['Memory', '0.8 GB'], ['Frame rate', '60 fps'], ['Temperature', '46 °C']]]
+    ];
+    const ln = i => 'M' + st.hist[i].map(pt).join('L'), M = i => ({ name: D[i][0], c: D[i][1], wash: D[i][1] + '2B', line: ln(i), area: ln(i) + 'L100 39.5L0 39.5Z', now: D[i][2](last(i)) });
+    const k = st.hov, sel = all.find(p => p.id === st.sel), boot = (this.props.s && this.props.s.startup) || st.own;
+    const end = () => { if (!sel) return; if (!sel.app) this.setState({ base: st.base.filter(b => b[0] !== sel.id), sel: null }); else { this.setState({ sel: null, gone: [...st.gone, sel.id] }); if (this.props.onEnd) this.props.onEnd(sel.id); } };
+    const is = {}; is[tab] = true;
+    return {
+      h: this.props.h || '600px', is, dir: wide ? 'row' : 'column', dirNav: wide ? 'column' : 'row', navW: wide ? '176px' : '100%', tabW: wide ? '100%' : 'auto', listW: wide ? '204px' : '100%',
+      tabs: [['procs', 'Processes', 'M4 6h16M4 12h16M4 18h10'], ['perf', 'Performance', 'M3 13h4l3-8 4 14 3-6h4'], ['boot', 'Start-up apps', 'M12 3v8M7 6.500a7.500 7.500 0 1 0 10 0'], ['svc', 'Services', 'M12 9a3 3 0 1 0 .01 0zM12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M5.600 18.400l2.100-2.100M16.300 7.700l2.100-2.100']].map(t => ({ name: t[1], d: t[2], cls: 'r' + (tab === t[0] ? ' on' : ''), go: () => this.setState({ tab: t[0], hov: null }) })),
+      q: st.q, setQ: e => this.setState({ q: e.target.value }), group: () => this.setState({ grp: !st.grp }), groupT: st.grp ? 'Mix apps and services' : 'List apps first', end, noSel: !sel, noProcs: !shown.length,
+      heads: [['name', 'Name', all.length + ' running'], ['cpu', 'Processor', Math.round(last(0)) + '%'], ['mem', 'Memory', Math.round(last(1)) + '%'], ['disk', 'Disk', Math.round(last(2)) + '%'], ['net', 'Network', Math.round(last(3)) + '%']].map(c => ({ t: c[1] + (st.sort === c[0] ? (st.dir > 0 ? ' ↑' : ' ↓') : ''), top: c[2], al: c[0] === 'name' ? 'left' : 'right', aria: st.sort === c[0] ? (st.dir > 0 ? 'ascending' : 'descending') : 'none', go: () => this.setState({ sort: c[0], dir: st.sort === c[0] ? -st.dir : c[0] === 'name' ? 1 : -1 }) })),
+      procs: shown.map(p => { const on = p.id === st.sel, row = on ? 'color-mix(in oklab, var(--accent), var(--surface) 45%)' : 'transparent'; return { name: p.name, on, bg: row, wt: p.app ? 600 : 400, pick: e => { e.stopPropagation(); this.setState({ sel: on ? null : p.id }); }, cells: [[p.cpu.toFixed(1) + '%', heat(p.cpu, 9)], [p.mem + ' MB', heat(p.mem, 360)], [p.disk.toFixed(1) + ' MB/s', heat(p.disk, 5)], [p.net.toFixed(1) + ' Mb/s', heat(p.net, 2)]].map(x => ({ t: x[0], bg: on ? row : x[1] })) }; }),
+      mets: D.map((d, i) => ({ ...M(i), on: st.met === i, bg: st.met === i ? 'var(--panel)' : 'transparent', go: () => this.setState({ met: i, hov: null }) })),
+      big: { ...M(st.met), now: D[st.met][2](st.hist[st.met][k === null ? N - 1 : k]), sub: D[st.met][3], label: D[st.met][0] + ' over the last minute, now ' + D[st.met][2](last(st.met)), facts: D[st.met][4].map(f => ({ k: f[0], v: f[1] })) },
+      cross: k === null ? 'M0 0' : 'M' + (k / (N - 1) * 100) + ' 0V40', at: k === null ? '' : Math.round((N - 1 - k) * 1.5) + ' seconds ago', leave: () => this.setState({ hov: null }), hover: e => { const r = e.currentTarget.getBoundingClientRect(); this.setState({ hov: Math.max(0, Math.min(N - 1, Math.round((e.clientX - r.left) / r.width * (N - 1)))) }); },
+      boots: [['nexus-sync', 'File sync', 'High, 2.1 s'], ['clipboard', 'Clipboard history', 'Low, 0.1 s'], ['music', 'Music', 'Medium, 0.9 s'], ['weather', 'Weather', 'Low, 0.3 s']].map(b => { const on = boot.includes(b[0]), v = on ? boot.filter(x => x !== b[0]) : [...boot, b[0]]; return { name: b[1], cost: b[2], on, cls: 't' + (on ? ' on' : ''), flip: () => this.props.onSet ? this.props.onSet('startup', v) : this.setState({ own: v }) }; }),
+      svcs: [['bluetooth', 'Talks to wireless devices'], ['network-service', 'Joins and watches networks'], ['print-service', 'Sends documents to printers'], ['search-index', 'Keeps file search fast'], ['sound-service', 'Mixes sound from every app'], ['time-sync', 'Keeps the clock right']].map(s => { const off = st.stop.includes(s[0]); return { name: s[0], what: s[1], state: off ? 'Stopped' : 'Running', act: off ? 'Start' : 'Stop', flip: () => this.setState({ stop: off ? st.stop.filter(x => x !== s[0]) : [...st.stop, s[0]] }) }; })
+    };
+  }
+}
+</script>
+</body>
+</html>

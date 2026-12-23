@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Text editor</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="./nexus.css">
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;500;600&family=Hanken+Grotesk:wght@400;500;600&family=Spline+Sans+Mono:wght@400;500&display=swap">
+<style>body{margin:0}</style>
+</helmet>
+<div class="app" onClick="{{shut}}" onKeyDown="{{keys}}" style="height: {{h}}; display: flex; flex-direction: column">
+<div class="bar" onPointerDown="{{grab}}" onDoubleClick="{{grow}}" style="display: flex; align-items: center; gap: 4px; height: 40px; padding: 4px 0 0 8px; background: var(--panel); flex: none; cursor: default"><div class="noscroll" role="tablist" aria-label="Open files" style="display: flex; gap: 4px; min-width: 0; flex: 0 1 auto"><sc-for list="{{tabs}}" as="t" hint-placeholder-count="2"><div style="display: flex; align-items: center; flex: 0 1 auto; width: 190px; min-width: 90px; border-radius: 8px 8px 0 0; background: {{t.bg}}"><button role="tab" aria-selected="{{t.on}}" onClick="{{t.go}}" style="flex: 1; min-width: 0; height: 36px; padding: 0 0 0 12px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: {{t.wt}}">{{t.name}}</button><button class="i" aria-label="Close tab" onClick="{{t.close}}" style="width: 30px; height: 30px"><svg class="g" viewBox="0 0 24 24" style="width: 16px; height: 16px"><path d="M7 7l10 10M17 7L7 17"></path></svg></button></div></sc-for></div><button class="i" aria-label="New file" title="New file" onClick="{{make}}"><svg class="g" viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"></path></svg></button><span style="flex: 1 0 24px"></span>
+<sc-if value="{{win}}" hint-placeholder-val="{{ false }}"><div style="display: flex; align-items: center; flex: none; padding: 0 6px 0 0"><button class="i" aria-label="Minimize" title="Minimize" onClick="{{win.min}}"><svg class="g" viewBox="0 0 24 24"><path d="M6 17h12"></path></svg></button><button class="i" aria-label="{{win.maxLabel}}" title="{{win.maxLabel}}" onClick="{{win.max}}"><svg class="g" viewBox="0 0 24 24"><path d="{{win.maxIcon}}"></path></svg></button><button class="i" aria-label="Close" title="Close" onClick="{{win.close}}"><svg class="g" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"></path></svg></button></div></sc-if>
+</div>
+<div style="display: flex; align-items: center; padding: 4px 8px; border-bottom: 1px solid var(--line); flex: none; position: relative"><button class="r" aria-haspopup="menu" onClick="{{m.file}}" style="width: auto; min-height: 32px">File</button><button class="r" aria-haspopup="menu" onClick="{{m.edit}}" style="width: auto; min-height: 32px">Edit</button><button class="r" aria-haspopup="menu" onClick="{{m.view}}" style="width: auto; min-height: 32px">View</button>
+<sc-if value="{{menu.on}}" hint-placeholder-val="{{ false }}"><div class="pop scroll" role="menu" style="left: {{menu.x}}px; top: 40px; width: 230px; max-height: 300px; padding: 6px; border-radius: 12px; z-index: 5"><sc-for list="{{menu.items}}" as="c" hint-placeholder-count="4"><button class="r" role="menuitem" onClick="{{c.go}}" style="min-height: 34px"><span style="flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{c.t}}</span><span class="m" style="font-size: 13px">{{c.k}}</span></button></sc-for></div></sc-if></div>
+<sc-if value="{{find}}" hint-placeholder-val="{{ false }}"><div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 12px; background: var(--panel); flex: none"><input class="f" ref="{{findRef}}" aria-label="Find" placeholder="Find" value="{{fq}}" onChange="{{setFq}}" onKeyDown="{{findKey}}" style="flex: 1 1 120px; background: var(--surface)"><span class="m" style="min-width: 76px">{{hits}}</span><button class="b" onClick="{{next}}" style="background: var(--surface)">Next</button><input class="f" aria-label="Replace with" placeholder="Replace with" value="{{rq}}" onChange="{{setRq}}" style="flex: 1 1 120px; background: var(--surface)"><button class="b" onClick="{{replaceAll}}" style="background: var(--surface)">Replace all</button><button class="i" aria-label="Close find" onClick="{{closeFind}}"><svg class="g" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"></path></svg></button></div></sc-if>
+<textarea class="scroll" ref="{{area}}" aria-label="{{name}}" spellcheck="false" value="{{body}}" onChange="{{type}}" onSelect="{{caret}}" disabled="{{gone}}" style="flex: 1; min-height: 0; resize: none; border: 0; outline: none; background: none; padding: 16px 20px; white-space: {{wrap}}; font: 400 {{fz}}px/1.6 var(--mono)"></textarea>
+<div class="m" style="display: flex; flex-wrap: wrap; gap: 4px 24px; padding: 6px 20px; border-top: 1px solid var(--line); font-size: 13px; flex: none"><span>{{pos}}</span><span style="flex: 1">{{count}}</span><span>{{zoom}}</span><span>UTF-8</span></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"fs":{"editor":null},"onFs":{"editor":null},"doc":{"editor":null},"onDoc":{"editor":null},"h":{"editor":null},"w":{"editor":null},"$preview":{"width":780,"height":540}}'>
+class Component extends DCLogic {
+  state = { own: null, doc: 'n5', open: ['n5', 'n3'], fz: 14, wrap: true, menu: null, find: false, fq: '', rq: '', ln: 1, col: 1 };
+  seed() {
+    const f = (id, parent, name) => ({ id, parent, name, kind: 'folder', size: 0, date: '2026-12-20' });
+    const t = (id, parent, name, date, body) => ({ id, parent, name, kind: 'text', size: body.length, date, body });
+    const p = (id, name, date, size, v, c) => ({ id, parent: 'pic', name, kind: 'image', size, date, v, c });
+    const a = (id, name, size) => ({ id, parent: 'mus', name, kind: 'audio', size, date: '2026-11-02' });
+    return [
+      f('doc', 'home', 'Documents'), f('pic', 'home', 'Pictures'), f('mus', 'home', 'Music'), f('prj', 'home', 'Projects'), f('dow', 'home', 'Downloads'),
+      t('n1', 'home', 'Welcome.txt', '2026-12-23', 'Welcome to NexusOS\n\nDrag a window to a screen edge to snap it.\nWorkspace maps appear while you drag. Drop the window on one to send it there.\nSwipe sideways with two fingers to change workspace.\nPress the join button and every window on the workspace locks together. Drag the round nexus between them to resize them all at once.'),
+      t('n2', 'doc', 'Packing list.txt', '2026-12-18', 'Rain jacket\nWalking boots\nCamera and spare battery\nPaper map\nTea'),
+      t('n3', 'doc', 'Meeting notes.md', '2026-12-21', '# Window manager review\n\n- Seams feel right at 12 px\n- Try the nexus with three windows\n- Task bar at the bottom, workspace maps only when needed'),
+      t('n4', 'doc', 'Reading list.txt', '2026-12-09', 'The Design of Everyday Things\nA Pattern Language\nThe Timeless Way of Building'),
+      f('nx', 'prj', 'nexus-shell'),
+      t('n5', 'nx', 'layout.conf', '2026-12-22', '# Window layout\nmode = joined\ngap = 12\ncorner_radius = 12\nfocus_outline = true\n\n[workspace.2]\nsplit_x = 0.56\nsplit_y = 0.58'),
+      t('n6', 'nx', 'README.md', '2026-12-22', '# nexus-shell\n\nThe top bar, task bar and window layout for NexusOS.'),
+      p('p1', 'River bend.png', '2026-10-04', 4210000, 0, ['#BFDCE0', '#F9E7A8', '#7FA99B', '#3F7464', '#173F35']),
+      p('p2', 'First light.png', '2026-10-05', 3880000, 1, ['#F6C9A6', '#FFF1CF', '#D98A6C', '#8E4B52', '#43263B']),
+      p('p3', 'Salt flats.png', '2026-10-11', 2950000, 2, ['#DCE6F2', '#FFFFFF', '#B9C7DE', '#8095BB', '#47598A']),
+      p('p4', 'Night ferry.png', '2026-11-15', 3120000, 1, ['#122A3F', '#F4C430', '#1D4259', '#12303F', '#081A24']),
+      p('p5', 'Orchard.png', '2026-11-20', 5010000, 0, ['#E9EDC4', '#F08A5D', '#B4C66A', '#6E9142', '#36591F']),
+      p('p6', 'Red ridge.png', '2026-12-01', 4440000, 2, ['#F3D9C4', '#E5533D', '#D9785A', '#A4413A', '#561F2B']),
+      a('a1', 'Low tide.flac', 28400000), a('a2', 'Paper lanterns.flac', 31200000), a('a3', 'Second platform.flac', 24700000), a('a4', 'Moss.flac', 35900000),
+      t('n7', 'dow', 'release-notes.txt', '2026-12-16', 'NexusOS prototype\n\nNew in this build:\nJoined windows\nOverview, gestures and hot corners\nA calculator that keeps its history')
+    ];
+  }
+  scene(n) {
+    const v = [
+      ['M0 62C30 46 58 70 100 52V100H0Z', 'M0 78C24 60 50 88 100 66V100H0Z', 'M0 92C40 74 66 98 100 82V100H0Z', 70, 28, 11],
+      ['M0 60L22 40L40 58L66 32L100 62V100H0Z', 'M0 76L30 58L54 76L80 56L100 72V100H0Z', 'M0 88C30 80 70 94 100 84V100H0Z', 34, 26, 9],
+      ['M0 54H100V100H0Z', 'M0 66C36 62 62 72 100 64V100H0Z', 'M0 86C30 72 60 92 100 78V100H0Z', 50, 50, 17]
+    ][n.v || 0];
+    return { c0: n.c[0], c1: n.c[1], c2: n.c[2], c3: n.c[3], c4: n.c[4], d1: v[0], d2: v[1], d3: v[2], cx: v[3], cy: v[4], r: v[5] };
+  }
+  fs() { return this.props.fs || this.state.own || (this.base = this.base || this.seed()); }
+  put(v) { if (this.props.onFs) this.props.onFs(v); else this.setState({ own: v }); }
+  id() { return this.props.onDoc ? this.props.doc : this.state.doc; }
+  pick(id) { this.setState(s => ({ doc: id, open: s.open.includes(id) ? s.open : [...s.open, id], menu: null })); if (this.props.onDoc) this.props.onDoc(id); }
+  componentDidMount() { const id = this.id(); if (id && !this.state.open.includes(id)) this.setState(s => ({ open: [...s.open, id] })); }
+  componentDidUpdate(p) { if (p && p.doc !== this.props.doc) this.componentDidMount(); }
+  area = el => { this.a = el; };
+  findRef = el => { if (el && this.f !== el) { this.f = el; el.focus(); } };
+  renderVals() {
+    const st = this.state, fs = this.fs(), id = this.id(), n = fs.find(x => x.id === id && !x.trash), body = n ? n.body || '' : '', today = new Date().toISOString().slice(0, 10), words = body.split(/\s+/).filter(Boolean).length;
+    const write = v => this.put(this.fs().map(x => x.id === id ? { ...x, body: v, size: v.length, date: today } : x)), docs = fs.filter(x => x.kind === 'text' && !x.trash), tabs = st.open.map(i => docs.find(d => d.id === i)).filter(Boolean);
+    const make = () => { const nid = 'u' + Date.now(), names = fs.map(x => x.name); let nm = 'Untitled.txt', i = 2; while (names.includes(nm)) nm = 'Untitled ' + i++ + '.txt'; this.put([...fs, { id: nid, parent: 'doc', name: nm, kind: 'text', size: 0, date: today, body: '' }]); this.pick(nid); };
+    const close = i => { const rest = tabs.map(d => d.id).filter(x => x !== i); if (!rest.length && this.props.win) { this.props.win.close(); return; } this.setState({ open: rest, menu: null }); if (i === id) { if (rest.length) this.pick(rest[rest.length - 1]); else make(); } };
+    const fq = st.fq.toLowerCase(), hits = fq ? body.toLowerCase().split(fq).length - 1 : 0;
+    const next = () => { if (!hits || !this.a) return; const low = body.toLowerCase(); let i = low.indexOf(fq, this.a.selectionEnd); if (i < 0) i = low.indexOf(fq); this.a.focus(); this.a.setSelectionRange(i, i + fq.length); };
+    const M = (t, k, go) => ({ t, k, go: e => { e.stopPropagation(); this.setState({ menu: null }); go(); } }), zoom = d => this.setState({ fz: d ? Math.max(9, Math.min(34, st.fz + d)) : 14 }), at = (x, items) => e => { e.stopPropagation(); this.setState({ menu: st.menu && st.menu.x === x ? null : { x, items } }); };
+    const insert = s => { const a = this.a, i = a ? a.selectionStart : body.length, j = a ? a.selectionEnd : i; write(body.slice(0, i) + s + body.slice(j)); };
+    const dup = () => { const nid = 'u' + Date.now(), names = fs.map(x => x.name), d = n.name.lastIndexOf('.'); let nm, i = 1; do { nm = (d > 0 ? n.name.slice(0, d) : n.name) + ' copy' + (i > 1 ? ' ' + i : '') + (d > 0 ? n.name.slice(d) : ''); i++; } while (names.includes(nm)); this.put([...fs, { ...n, id: nid, name: nm, date: today }]); this.pick(nid); };
+    return {
+      grab: e => { if (this.props.win && !e.target.closest('button')) this.props.win.drag(e); }, grow: e => { if (this.props.win && !e.target.closest('button')) this.props.win.max(); }, win: this.props.win, h: this.props.h || '540px', name: n ? n.name : 'No file', body: n ? body : 'This file is in the trash. Open another file, or start a new one.', gone: !n, fz: st.fz, wrap: st.wrap ? 'pre-wrap' : 'pre', area: this.area, findRef: this.findRef, make, shut: () => { if (st.menu) this.setState({ menu: null }); },
+      tabs: tabs.map(d => ({ name: d.name, on: d.id === id, wt: d.id === id ? 600 : 400, bg: d.id === id ? 'var(--surface)' : 'transparent', go: () => this.pick(d.id), close: () => close(d.id) })),
+      m: { file: at(8, [M('New file', '', make), ...(n ? [M('Save a copy', '', dup), M('Close tab', '', () => close(id))] : []), ...docs.filter(d => !st.open.includes(d.id)).map(d => M('Open ' + d.name, '', () => this.pick(d.id)))]), edit: at(52, [M('Find and replace', 'Ctrl F', () => this.setState({ find: true })), M('Select all', 'Ctrl A', () => { if (this.a) { this.a.focus(); this.a.select(); } }), M('Insert date and time', '', () => n && insert(new Date().toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })))]), view: at(96, [M('Word wrap', st.wrap ? 'On' : 'Off', () => this.setState({ wrap: !st.wrap })), M('Zoom in', 'Ctrl +', () => zoom(1)), M('Zoom out', 'Ctrl −', () => zoom(-1)), M('Reset zoom', 'Ctrl 0', () => zoom(0))]) }, menu: st.menu ? { on: true, ...st.menu } : { on: false },
+      keys: e => { if (!e.ctrlKey && !e.metaKey) { if (e.key === 'Escape' && st.find) this.setState({ find: false }); return; } const f = { f: () => this.setState({ find: true }), '=': () => zoom(1), '+': () => zoom(1), '-': () => zoom(-1), 0: () => zoom(0), s: () => {} }[e.key]; if (f) { e.preventDefault(); f(); } },
+      find: st.find, fq: st.fq, rq: st.rq, setFq: e => this.setState({ fq: e.target.value }), setRq: e => this.setState({ rq: e.target.value }), hits: !fq ? '' : hits === 1 ? '1 match' : hits + ' matches', next, findKey: e => { if (e.key === 'Enter') next(); }, closeFind: () => this.setState({ find: false }), replaceAll: () => { if (hits) write(body.replace(new RegExp(st.fq.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), () => st.rq)); },
+      type: e => write(e.target.value), caret: e => { const b = e.target.value.slice(0, e.target.selectionStart).split('\n'), ln = b.length, col = b[b.length - 1].length + 1; if (ln !== st.ln || col !== st.col) this.setState({ ln, col }); }, pos: 'Line ' + st.ln + ', column ' + st.col, count: words + (words === 1 ? ' word' : ' words') + ', saved as you type', zoom: Math.round(st.fz / 14 * 100) + '%'
+    };
+  }
+}
+</script>
+</body>
+</html>

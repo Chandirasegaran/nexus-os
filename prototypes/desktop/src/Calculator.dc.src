@@ -1,0 +1,48 @@
+Calculator
+<div class="app" tabindex="-1" onKeyDown="{{key}}" style="height: {{h}}; display: flex; outline: none">
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 8px 14px 14px; gap: 10px">
+<div style="flex: 1; min-height: 76px; display: flex; flex-direction: column; justify-content: flex-end; text-align: right; overflow: hidden"><div class="m" style="font-size: 16px; min-height: 24px; overflow-wrap: anywhere">{{above}}</div><output aria-live="polite" style="font: 500 {{fz}}px/1.1 var(--display); letter-spacing: -.02em; overflow-wrap: anywhere">{{main}}</output></div>
+<div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px"><sc-for list="{{fns}}" as="k" hint-placeholder-count="10"><button class="r" aria-label="{{k.a}}" onClick="{{k.go}}" style="justify-content: center; min-height: 34px; padding: 0; color: var(--mute)">{{k.t}}</button></sc-for></div>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; flex: 3; min-height: 0"><sc-for list="{{keys}}" as="k" hint-placeholder-count="20"><button class="b" aria-label="{{k.a}}" onClick="{{k.go}}" style="padding: 0; min-height: 0; border-radius: {{k.r}}px; background: {{k.bg}}; color: {{k.fg}}; font: 500 21px/1 var(--display)">{{k.t}}</button></sc-for></div>
+</div>
+<sc-if value="{{wide}}" hint-placeholder-val="{{ false }}"><aside aria-label="History" style="width: 200px; flex: none; background: var(--panel); padding: 14px 8px; display: flex; flex-direction: column; gap: 4px"><h3 style="margin: 0 8px 6px; font-size: 14px; font-weight: 600">History</h3><div class="scroll" style="flex: 1; min-height: 0"><sc-for list="{{hist}}" as="x" hint-placeholder-count="0"><button class="r" onClick="{{x.use}}" style="display: block; text-align: right"><span class="m" style="display: block">{{x.e}}</span><span style="font: 500 19px/1.2 var(--display)">{{x.v}}</span></button></sc-for><sc-if value="{{noHist}}" hint-placeholder-val="{{ true }}"><p class="m" style="margin: 0 8px">Finished sums appear here. Select one to use its answer.</p></sc-if></div></aside></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"h":{"editor":null},"w":{"editor":null},"$preview":{"width":560,"height":500}}'>
+class Component extends DCLogic {
+  state = { e: '', done: null, hist: [], bad: false };
+@CALC@
+  press(k) {
+    this.setState(st => {
+      let e = st.e;
+      if (k === 'C') return { e: '', done: null, bad: false };
+      if (k === '⌫') return { e: st.done !== null ? '' : e.replace(/(sin\(|cos\(|tan\(|log\(|ln\(|.)$/, ''), done: null, bad: false };
+      if (k === '=') {
+        if (!e || st.done !== null) return null;
+        try { const open = (e.match(/\(/g) || []).length - (e.match(/\)/g) || []).length; const v = this.calc(e + ')'.repeat(Math.max(0, open))); return { done: v, bad: false, hist: [{ e, v }, ...st.hist].slice(0, 20) }; } catch (x) { return { bad: true }; }
+      }
+      const op = /^[+−×÷^%]$/.test(k);
+      if (st.done !== null) e = op && isFinite(st.done) ? String(st.done).replace('-', '−') : '';
+      if (op && k !== '%' && /[+×÷^−]$/.test(e) && k !== '−') e = e.slice(0, -1);
+      if (op && !e && k !== '−') e = '0';
+      if (k === '.' && /\d*\.\d*$/.test(e)) return null;
+      return { e: e + k, done: null, bad: false };
+    });
+  }
+  key = ev => { if (ev.ctrlKey || ev.metaKey) return; const k = { '*': '×', '/': '÷', '-': '−', Enter: '=', Backspace: '⌫', Delete: 'C' }[ev.key] || ev.key; if (/^[\d.+−×÷^%()=⌫C]$/.test(k)) { ev.preventDefault(); this.press(k); } };
+  renderVals() {
+    const st = this.state, names = { '÷': 'Divide', '×': 'Multiply', '−': 'Subtract', '+': 'Add', '⌫': 'Delete last', C: 'Clear', '=': 'Equals', '%': 'Percent', '.': 'Decimal point' };
+    let live = ''; if (st.done === null && /[+−×÷^%(√]/.test(st.e.slice(1))) { try { live = '= ' + this.fmt(this.calc(st.e)); } catch (x) { live = ''; } }
+    const main = st.done !== null ? this.fmt(st.done) : st.e || '0';
+    const go = k => () => this.press(k);
+    return {
+      h: this.props.h || '500px', key: this.key, wide: (this.props.w || 560) >= 480, main, above: st.bad ? 'This sum isn’t finished yet' : st.done !== null ? st.e + ' =' : live, fz: main.length > 18 ? 24 : main.length > 11 ? 34 : 52,
+      fns: [['√', '√(', 'Square root'], ['x²', '^2', 'Squared'], ['xʸ', '^', 'Power'], ['(', '(', 'Open bracket'], [')', ')', 'Close bracket'], ['sin', 'sin(', 'Sine, degrees'], ['cos', 'cos(', 'Cosine, degrees'], ['tan', 'tan(', 'Tangent, degrees'], ['ln', 'ln(', 'Natural log'], ['π', 'π', 'Pi']].map(f => ({ t: f[0], a: f[2], go: go(f[1]) })),
+      keys: ['C', '⌫', '%', '÷', '7', '8', '9', '×', '4', '5', '6', '−', '1', '2', '3', '+', '0', '.', '=', '='].slice(0, 19).map(t => { const op = '÷×−+'.includes(t); return { t, a: names[t] || t, go: go(t), r: t === '=' ? 26 : 10, bg: t === '=' ? 'var(--accent)' : op ? 'var(--line)' : 'var(--panel)', fg: t === '=' ? 'var(--on-accent)' : 'var(--ink)' }; }).concat([{ t: 'Ans', a: 'Last answer', go: () => this.setState(s => s.hist[0] ? { e: (s.done !== null ? '' : s.e) + String(s.hist[0].v).replace('-', '−'), done: null } : null), r: 10, bg: 'var(--line)', fg: 'var(--ink)' }]),
+      hist: st.hist.map(x => ({ e: x.e, v: this.fmt(x.v), use: () => this.setState({ e: String(x.v).replace('-', '−'), done: null, bad: false }) })), noHist: !st.hist.length
+    };
+  }
+}
+</script>
+</body>
+</html>
