@@ -44,6 +44,25 @@ Worth keeping as libraries: file operations, app search, notifications, `/proc` 
 
 Fluent colours, the cyan accent and GTK go. The prototype's green and yellow tokens replace them in `shell-core`.
 
+## Native only
+
+Every part of NexusOS that we make is a native Rust program that draws its own window: shell, Settings, Files, store, installer, login, all apps. **No web view, no Electron, no HTML or JavaScript for a user interface**, not even for one page. This is a rule, not a preference.
+
+- `tools/dev/check-native.sh` fails when a web engine gets into our crates or into the ISO's packages. It runs before every release and with every full test run.
+- Sign-in pages of others, such as a hotel Wi-Fi page or a Google account, open in the user's browser.
+- HTML in `prototypes/` is only a drawing to agree on the look. None of it ships.
+- Browsers and apps that people install themselves are their choice.
+
+| Budget, checked in tests | Limit |
+|---|---|
+| Whole shell: bars, Start, search, notifications, quick settings | 60 MB, and 0 pictures drawn when nothing changes |
+| A simple app, such as Calculator or Notes | opens within 200 ms, under 40 MB |
+| Settings and Files | opens within 300 ms, under 80 MB |
+| Any panel, such as Start or quick settings | first picture within 50 ms of the click |
+| Animations | follow the screen's rate; at most 1 in 100 pictures late |
+
+A feature that breaks its budget is not done.
+
 ## Structure
 
 ```text
