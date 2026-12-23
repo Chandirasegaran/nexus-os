@@ -766,6 +766,7 @@ impl Nexus {
             }
         }
         // The environment switches and output layout are fixed at start.
+        self.config.dark = config.dark;
         self.config.shortcuts = config.shortcuts;
         self.config.hot_corners = config.hot_corners;
         self.config.keyboard = config.keyboard;

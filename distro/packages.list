@@ -226,3 +226,10 @@ python3-pip
 pipx
 rustup
 cabextract
+
+# The desktop shell: typing emoji and pasting, the emoji names, weather,
+# and notify-send for scripts.
+wtype
+unicode-data
+curl
+libnotify-bin

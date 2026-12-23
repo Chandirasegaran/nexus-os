@@ -68,6 +68,51 @@ impl IconId {
         Self::Power,
     ];
 
+    /// Our own drawing for a program we know by its app id or icon name.
+    pub fn for_app(name: &str) -> Option<Self> {
+        Some(match name {
+            "nexus-files" | "system-file-manager" => Self::Files,
+            "nexus-notes" | "nexus-editor" => Self::Notes,
+            "nexus-settings" | "preferences-system" => Self::Settings,
+            "foot"
+            | "footclient"
+            | "foot-server"
+            | "org.nexusos.Terminal"
+            | "nexus-terminal"
+            | "utilities-terminal" => Self::Terminal,
+            "nexus-calculator" | "nexus-calc" | "accessories-calculator" => Self::Calculator,
+            "nexus-photos" => Self::Photos,
+            "nexus-music" => Self::Music,
+            "nexus-calendar" => Self::Calendar,
+            "nexus-weather" => Self::Weather,
+            "nexus-taskman" | "nexus-monitor" => Self::Sysmon,
+            "user-trash" => Self::Trash,
+            _ => return None,
+        })
+    }
+
+    /// The drawing for the light or the dark theme. Apps have both; the rest,
+    /// and Start, are the same in either.
+    pub const fn svg_for(self, dark: bool) -> &'static [u8] {
+        if !dark {
+            return self.svg_bytes();
+        }
+        match self {
+            Self::Files => include_bytes!("../../../assets/icons/apps-dark/files.svg"),
+            Self::Settings => include_bytes!("../../../assets/icons/apps-dark/settings.svg"),
+            Self::Terminal => include_bytes!("../../../assets/icons/apps-dark/terminal.svg"),
+            Self::Notes => include_bytes!("../../../assets/icons/apps-dark/notes.svg"),
+            Self::Sysmon => include_bytes!("../../../assets/icons/apps-dark/sysmon.svg"),
+            Self::Calculator => include_bytes!("../../../assets/icons/apps-dark/calculator.svg"),
+            Self::Trash => include_bytes!("../../../assets/icons/apps-dark/trash.svg"),
+            Self::Photos => include_bytes!("../../../assets/icons/apps-dark/photos.svg"),
+            Self::Music => include_bytes!("../../../assets/icons/apps-dark/music.svg"),
+            Self::Calendar => include_bytes!("../../../assets/icons/apps-dark/calendar.svg"),
+            Self::Weather => include_bytes!("../../../assets/icons/apps-dark/weather.svg"),
+            _ => self.svg_bytes(),
+        }
+    }
+
     /// Returns the raw UTF-8 SVG bytes for this icon (zero heap allocation).
     pub const fn svg_bytes(self) -> &'static [u8] {
         match self {
@@ -149,11 +194,27 @@ mod tests {
         assert_eq!(IconId::ALL.len(), 28);
         for icon in IconId::ALL {
             let text = std::str::from_utf8(icon.svg_bytes()).expect("valid utf-8 SVG");
-            assert!(text.starts_with("<svg"), "{} missing <svg root", icon.name());
-            assert!(text.trim_end().ends_with("</svg>"), "{} missing </svg>", icon.name());
-            assert!(text.len() < 1500, "{} too heavy ({} B)", icon.name(), text.len());
+            assert!(
+                text.starts_with("<svg"),
+                "{} missing <svg root",
+                icon.name()
+            );
+            assert!(
+                text.trim_end().ends_with("</svg>"),
+                "{} missing </svg>",
+                icon.name()
+            );
+            assert!(
+                text.len() < 1500,
+                "{} too heavy ({} B)",
+                icon.name(),
+                text.len()
+            );
         }
         let total = IconId::total_bundle_bytes();
-        assert!(total > 0 && total < 20_000, "unexpected icon bundle size: {total} B");
+        assert!(
+            total > 0 && total < 20_000,
+            "unexpected icon bundle size: {total} B"
+        );
     }
 }

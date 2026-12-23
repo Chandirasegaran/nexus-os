@@ -1,11 +1,23 @@
-//! The NexusOS task bar. It starts and switches apps; Start and search send
-//! their action for the menus still to come.
+//! The NexusOS shell: one process for the bars, the panels that open from
+//! them, notifications and the wallpaper. Everything is driven by events.
 
+mod app;
 mod apps;
 mod bar;
+mod clipboard;
 mod clock;
+mod effect;
+mod ext;
+mod flyouts;
+mod index;
 mod link;
+mod search;
+mod session;
+mod surfaces;
+mod topbar;
+mod wall;
+mod wayland;
 
 fn main() -> Result<(), iced_layershell::Error> {
-    bar::run()
+    app::run()
 }

@@ -29,6 +29,13 @@ if compgen -G '/bins/nexus-*' >/dev/null; then
     echo "installed ${f##*/}"
   done
 fi
+# Our terminal: its menu entry, icon, and the name other programs start it by.
+if [ -x "$root/usr/bin/nexus-terminal" ]; then
+  data="$src/apps/nexus-terminal/data"
+  install -D -m 644 "$data/org.nexusos.Terminal.desktop" "$root/usr/share/applications/org.nexusos.Terminal.desktop"
+  install -D -m 644 "$data/org.nexusos.Terminal.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Terminal.svg"
+  chroot "$root" update-alternatives --install /usr/bin/x-terminal-emulator x-terminal-emulator /usr/bin/nexus-terminal 90
+fi
 
 chroot "$root" locale-gen
 

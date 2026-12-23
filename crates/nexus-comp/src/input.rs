@@ -535,6 +535,7 @@ impl Nexus {
                     keyboard.with_xkb_state(self, |mut ctx| ctx.cycle_next_layout());
                     let layout = self.layout_name();
                     tracing::info!(layout, "keyboard layout");
+                    self.ipc.action(&format!("layout-changed {layout}"));
                 }
             }
             Action::Fullscreen => {

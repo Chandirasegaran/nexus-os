@@ -30,14 +30,17 @@ pub const START_ICON: &str = "nexus.start";
 const LENGTH: Duration = Duration::from_millis(720);
 /// How long the splash picture waits for the task bar.
 const PATIENCE: Duration = Duration::from_secs(4);
-/// The part of the mark that should end up this wide, in logical pixels.
-const FINAL_WIDTH: f64 = 30.0;
+/// The part of the mark that should end up this wide, in logical pixels: the
+/// width of the ring in the task bar's 34 px Start icon (26.3 of 32 units).
+const FINAL_WIDTH: f64 = 28.0;
 /// Width of the drawing inside the 192 pixel frame.
 const DRAWN_WIDTH: f64 = 158.0;
 
 pub struct Intro {
     /// When the motion began; `None` while the splash picture is held.
     playing: Option<Duration>,
+    /// Frames of the motion drawn so far.
+    frames: u32,
     waited: bool,
     mark: Option<MemoryRenderBuffer>,
     size: (u32, u32),
@@ -68,6 +71,7 @@ impl Intro {
         let size = pixmap.as_ref().map_or((0, 0), |p| (p.width(), p.height()));
         Self {
             playing: None,
+            frames: 0,
             waited: false,
             mark: pixmap.map(|p| decor::upload(&p, 1)),
             size,
@@ -143,15 +147,19 @@ pub fn give_up_later(state: &mut Nexus) {
     }
 }
 
+/// The task bar and the wallpaper have both drawn their first picture.
 fn bar_is_up(state: &Nexus) -> bool {
-    state.screens.iter().any(|screen| {
-        layer_map_for_output(&screen.output)
-            .layers_on(Layer::Top)
-            .any(|l| {
-                with_renderer_surface_state(l.wl_surface(), |s| s.buffer().is_some())
-                    .unwrap_or(false)
-            })
-    })
+    let up = |layer: Layer| {
+        state.screens.iter().any(|screen| {
+            layer_map_for_output(&screen.output)
+                .layers_on(layer)
+                .any(|l| {
+                    with_renderer_surface_state(l.wl_surface(), |s| s.buffer().is_some())
+                        .unwrap_or(false)
+                })
+        })
+    };
+    up(Layer::Top) && up(Layer::Background)
 }
 
 /// The frame of screen `si` while the intro runs, or `None` once it is over.
@@ -177,8 +185,12 @@ pub(super) fn elements(
         now.saturating_sub(from).as_secs_f64() / LENGTH.as_secs_f64()
     });
     if t >= 1.0 {
+        tracing::info!(frames = intro.frames, "boot animation done");
         state.intro = None;
         return None;
+    }
+    if intro.playing.is_some() && si == 0 {
+        intro.frames += 1;
     }
     // Ease in and out.
     let p = if t < 0.5 {
@@ -246,7 +258,7 @@ pub(super) fn elements(
     }
 
     if intro.playing.is_some() {
-        // The task bar rises from below.
+        // The task bar rises from below, the top bar comes down.
         let output = state.screens.get(si)?.output.clone();
         let map = layer_map_for_output(&output);
         for layer in map.layers_on(Layer::Top) {
@@ -255,7 +267,11 @@ pub(super) fn elements(
             };
             let from = Rectangle::new(rect.loc + geo.loc, geo.size);
             let mut to = from.to_f64();
-            to.loc.y += f64::from(rect.size.h - geo.loc.y) * (1.0 - p);
+            to.loc.y += if geo.loc.y < rect.size.h / 2 {
+                -f64::from(geo.loc.y + geo.size.h) * (1.0 - p)
+            } else {
+                f64::from(rect.size.h - geo.loc.y) * (1.0 - p)
+            };
             let place = Placement {
                 from,
                 to,
@@ -265,29 +281,46 @@ pub(super) fn elements(
                 out.push(pass.wrap(Part::Surface(e), &place));
             }
         }
-        drop(map);
-        // The wallpaper opens as a growing disc.
-        let reach = f64::from(rect.size.w).hypot(f64::from(rect.size.h)) / 2.0;
-        let r = (reach * p).round() as i32;
-        if r > 0 {
-            let disc = Rectangle::new(
-                rect.loc + Point::from((rect.size.w / 2 - r, rect.size.h / 2 - r)),
-                (r * 2, r * 2).into(),
-            );
-            let intro = state.intro.as_mut()?;
-            if let Some(e) = outline(
-                &mut intro.circle,
-                &pass,
-                disc,
-                WALLPAPER,
-                1.0,
-                f64::from(r),
-                1e5,
-                1.0,
-            ) {
-                out.push(Element::Flat(Part::Shader(e)));
+        // The wallpaper opens as a growing disc: everything outside it is
+        // still the splash, a ring from the disc's edge past the corners.
+        let reach = f64::from(rect.size.w).hypot(f64::from(rect.size.h)) / 2.0 + 2.0;
+        let r = reach * p;
+        let around = Rectangle::new(
+            rect.loc + Point::from((rect.size.w / 2, rect.size.h / 2))
+                - Point::from((reach.ceil() as i32, reach.ceil() as i32)),
+            (reach.ceil() as i32 * 2, reach.ceil() as i32 * 2).into(),
+        );
+        let intro = state.intro.as_mut()?;
+        if let Some(e) = outline(
+            &mut intro.circle,
+            &pass,
+            around,
+            SPLASH,
+            1.0,
+            reach.ceil(),
+            (reach - r).max(1.0),
+            1.0,
+        ) {
+            out.push(Element::Flat(Part::Shader(e)));
+        }
+        // And the wallpaper itself, under it.
+        for layer in map.layers_on(Layer::Background) {
+            let Some(geo) = map.layer_geometry(layer) else {
+                continue;
+            };
+            let at = pass.phys(rect.loc + geo.loc);
+            for e in surface_tree(renderer, layer.wl_surface(), at, s, 1.0) {
+                out.push(Element::Flat(Part::Surface(e)));
             }
         }
+        drop(map);
+        let phys = Rectangle::new((0, 0).into(), mode);
+        out.push(Element::Flat(state.gfx.solid(
+            format!("under-{si}-{}x{}", mode.w, mode.h),
+            phys,
+            WALLPAPER.to_f32(),
+        )));
+        return Some(out);
     }
 
     let phys = Rectangle::new((0, 0).into(), mode);

@@ -1,7 +1,8 @@
 //! Baseline security policy checks for NexusOS configs.
 
 pub const NFTABLES_DEFAULT: &str = include_str!("../../../config/security/nftables.conf");
-pub const PAM_BIOMETRIC_DEFAULT: &str = include_str!("../../../config/security/pam-nexus-biometric");
+pub const PAM_BIOMETRIC_DEFAULT: &str =
+    include_str!("../../../config/security/pam-nexus-biometric");
 pub const RESOLVED_DOT_DEFAULT: &str = include_str!("../../../config/security/resolved-dot.conf");
 
 pub fn has_default_deny_firewall(rules: &str) -> bool {

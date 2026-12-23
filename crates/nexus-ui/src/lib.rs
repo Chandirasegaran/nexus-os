@@ -1,0 +1,150 @@
+//! The NexusOS controls, matching `prototypes/desktop/project/nexus.css`.
+//!
+//! Everything hangs off one small value, [`Ui`]: the colours of the current
+//! theme, the accent from settings and an opacity for fading whole panels.
+//! Build it from the settings and rebuild it when they change; widgets made
+//! from it then follow at once.
+//!
+//! ```no_run
+//! # use nexus_ui::{Ui, Kind};
+//! # #[derive(Clone)] enum Message { Save }
+//! let ui = Ui::new(&nexus_config::load().settings.appearance);
+//! let save: iced::Element<'_, Message> = ui.button("Save", Kind::Solid, Some(Message::Save), false).into();
+//! ```
+//!
+//! | CSS | here |
+//! |---|---|
+//! | `.b`, `.b.solid` | [`Ui::button`] |
+//! | `.i`, `.i.on` | [`Ui::icon_button`] |
+//! | `.r`, `.r.on` | [`Ui::row_button`] |
+//! | `.ra`, `.tbn` | [`Ui::rail_button`] |
+//! | `.t` | [`Ui::toggle`] |
+//! | `.s` | [`Ui::slider`] |
+//! | `.f` | [`Ui::text_field`], [`Ui::search_field`] |
+//! | `.pop` | [`Ui::panel`], [`Ui::menu`], [`Ui::dialog`] |
+//! | `.scroll` | [`Ui::scroll`] |
+//!
+//! Load [`FONT_UI`] and [`FONT_MONO`] with `.font(..)` *after* any
+//! `.settings(..)` call, which would otherwise drop them.
+//!
+//! iced buttons cannot take keyboard focus, so controls have a `focused`
+//! flag that draws the ring, and [`nav::Ring`] moves it with Tab and the
+//! arrow keys. Window tabs for our own apps are in [`tabs`].
+
+pub mod glyph;
+pub mod icons;
+pub mod motion;
+pub mod nav;
+pub mod tabs;
+mod widgets;
+
+use iced::{Color, Font, font};
+use nexus_config::Appearance;
+use shell_core::theme::{self, Theme};
+pub use widgets::{Kind, MenuItem};
+
+/// Hanken Grotesk, to hand to `iced` at start.
+pub const FONT_UI: &[u8] = include_bytes!("../../../assets/fonts/hanken-grotesk/HankenGrotesk.ttf");
+/// Spline Sans Mono.
+pub const FONT_MONO: &[u8] =
+    include_bytes!("../../../assets/fonts/spline-sans-mono/SplineSansMono.ttf");
+
+pub const fn ui_font() -> Font {
+    Font::with_name("Hanken Grotesk")
+}
+
+pub const fn weight(weight: font::Weight) -> Font {
+    Font {
+        weight,
+        ..ui_font()
+    }
+}
+
+pub const fn bold() -> Font {
+    weight(font::Weight::Semibold)
+}
+
+pub const fn mono() -> Font {
+    Font::with_name("Spline Sans Mono")
+}
+
+/// The theme in use.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ui {
+    pub tokens: Theme,
+    pub dark: bool,
+    /// Multiplies every colour, to fade a panel in.
+    pub alpha: f32,
+}
+
+impl Ui {
+    pub fn new(appearance: &Appearance) -> Self {
+        let mut tokens = if appearance.dark {
+            Theme::DARK
+        } else {
+            Theme::LIGHT
+        };
+        let accent = theme::Color::rgb(appearance.accent_rgb());
+        tokens.accent = accent;
+        // Text on the accent stays readable for dark accents.
+        let light = 0.2126 * f32::from(accent.r)
+            + 0.7152 * f32::from(accent.g)
+            + 0.0722 * f32::from(accent.b);
+        tokens.on_accent = if light > 110.0 {
+            Theme::LIGHT.ink
+        } else {
+            Theme::LIGHT.surface
+        };
+        Self {
+            tokens,
+            dark: appearance.dark,
+            alpha: 1.0,
+        }
+    }
+
+    pub fn faded(mut self, alpha: f32) -> Self {
+        self.alpha *= alpha.clamp(0.0, 1.0);
+        self
+    }
+
+    pub fn color(&self, c: theme::Color) -> Color {
+        let [r, g, b, a] = c.to_f32();
+        Color {
+            r,
+            g,
+            b,
+            a: a * self.alpha,
+        }
+    }
+
+    pub fn surface(&self) -> Color {
+        self.color(self.tokens.surface)
+    }
+    pub fn panel_fill(&self) -> Color {
+        self.color(self.tokens.panel)
+    }
+    pub fn line(&self) -> Color {
+        self.color(self.tokens.line)
+    }
+    pub fn ink(&self) -> Color {
+        self.color(self.tokens.ink)
+    }
+    pub fn mute(&self) -> Color {
+        self.color(self.tokens.mute)
+    }
+    pub fn hover(&self) -> Color {
+        self.color(self.tokens.hover)
+    }
+    pub fn rail(&self) -> Color {
+        self.color(self.tokens.rail)
+    }
+    pub fn rail_ink(&self) -> Color {
+        self.color(self.tokens.rail_ink)
+    }
+    pub fn accent(&self) -> Color {
+        self.color(self.tokens.accent)
+    }
+    pub fn on_accent(&self) -> Color {
+        self.color(self.tokens.on_accent)
+    }
+}

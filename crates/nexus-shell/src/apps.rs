@@ -1,138 +1,286 @@
-//! The task bar's applications: what is pinned, what is running, what a click
-//! does, and where each button is.
+//! The installed applications, and which windows are whose.
 
-use nexus_ipc::{Rect, Request, WindowInfo};
-use shell_core::{icons::IconId, theme};
+use nexus_ipc::WindowInfo;
+use nexus_launcher::{DesktopEntry, parse_desktop_entry};
+use std::{collections::BTreeMap, path::PathBuf, process::Command};
 
-/// Square task bar buttons.
-pub const BUTTON: f32 = 46.0;
-pub const SEARCH_WIDTH: f32 = 150.0;
-pub const SPACING: f32 = 4.0;
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Icon {
-    Shell(IconId),
-    Browser,
-}
-
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct App {
-    /// The Wayland app id of its windows.
-    pub app_id: String,
-    pub icon: Icon,
-    /// What to run when it has no window; empty until the program exists.
-    pub command: &'static [&'static str],
+    /// The desktop file's name without `.desktop`.
+    pub id: String,
+    pub entry: DesktopEntry,
 }
 
-fn pinned() -> impl Iterator<Item = App> {
-    let app = |app_id: &str, icon, command| App {
-        app_id: app_id.to_owned(),
-        icon,
-        command,
-    };
-    [
-        app("nexus-files", Icon::Shell(IconId::Files), &[][..]),
-        app("nexus-notes", Icon::Shell(IconId::Notes), &[]),
-        app("foot", Icon::Shell(IconId::Terminal), &["foot"]),
-        app("firefox-esr", Icon::Browser, &["firefox-esr"]),
-        app("nexus-photos", Icon::Shell(IconId::Photos), &[]),
-        app("nexus-music", Icon::Shell(IconId::Music), &[]),
-        app("nexus-calendar", Icon::Shell(IconId::Calendar), &[]),
-        app("nexus-settings", Icon::Shell(IconId::Settings), &[]),
-    ]
-    .into_iter()
+#[derive(Debug, Clone, Default)]
+pub struct Catalogue {
+    /// Sorted by name.
+    pub apps: Vec<App>,
 }
 
-/// Pinned apps, then anything else that has a window.
-pub fn entries(windows: &[WindowInfo]) -> Vec<App> {
-    let mut apps: Vec<App> = pinned().collect();
-    let mut others: Vec<&WindowInfo> = windows.iter().collect();
-    // Keep their order steady while the stacking order changes.
-    others.sort_by_key(|w| w.id);
-    for w in others {
-        if !apps.iter().any(|a| a.app_id == w.app_id) {
-            apps.push(App {
-                app_id: w.app_id.clone(),
-                icon: Icon::Shell(IconId::Doc),
-                command: &[],
+const TERMINALS: [&str; 2] = ["org.nexusos.Terminal", "foot"];
+/// The same browser under the names Mozilla and Debian give it.
+const BROWSERS: [&str; 2] = ["firefox", "firefox-esr"];
+
+/// Programs that are part of another's plumbing, not something to offer.
+const HIDDEN: [&str; 3] = ["foot-server", "footclient", "org.freedesktop.Xwayland"];
+
+impl Catalogue {
+    /// `dirs` are XDG data directories, the user's first; a file in an
+    /// earlier one hides a later one of the same name.
+    pub fn load(dirs: &[PathBuf]) -> Self {
+        let mut found: BTreeMap<String, Option<DesktopEntry>> = BTreeMap::new();
+        for dir in dirs {
+            let Ok(entries) = std::fs::read_dir(dir.join("applications")) else {
+                continue;
+            };
+            for file in entries.flatten() {
+                let path = file.path();
+                if path.extension().is_none_or(|e| e != "desktop") {
+                    continue;
+                }
+                let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                found.entry(id.to_owned()).or_insert_with(|| {
+                    std::fs::read_to_string(&path)
+                        .ok()
+                        .and_then(|t| parse_desktop_entry(&t))
+                });
+            }
+        }
+        let mut apps: Vec<App> = found
+            .into_iter()
+            .filter(|(id, _)| !HIDDEN.contains(&id.as_str()))
+            .filter_map(|(id, entry)| entry.map(|entry| App { id, entry }))
+            .collect();
+        for app in &mut apps {
+            if TERMINALS.contains(&app.id.as_str()) {
+                app.entry.name = "Terminal".into();
+            }
+        }
+        apps.sort_by_key(|a| a.entry.name.to_lowercase());
+        Self { apps }
+    }
+
+    fn exact(&self, id: &str) -> Option<&App> {
+        self.apps.iter().find(|a| a.id == id)
+    }
+
+    /// The terminal behind the one Terminal pin: ours, else foot.
+    pub fn terminal(&self) -> Option<&App> {
+        TERMINALS.iter().find_map(|id| self.exact(id))
+    }
+
+    /// The application with this id; either terminal's id means the one in use.
+    pub fn get(&self, id: &str) -> Option<&App> {
+        if TERMINALS.contains(&id) {
+            return self.terminal();
+        }
+        let browser = BROWSERS.contains(&id);
+        self.exact(id).or_else(|| {
+            browser
+                .then(|| BROWSERS.iter().find_map(|id| self.exact(id)))
+                .flatten()
+        })
+    }
+
+    /// The application a window with this `app_id` belongs to.
+    pub fn of_window(&self, app_id: &str) -> Option<&App> {
+        if TERMINALS.contains(&app_id) {
+            return self.terminal().or_else(|| self.exact(app_id));
+        }
+        let low = app_id.to_lowercase();
+        self.get(app_id)
+            .or_else(|| self.apps.iter().find(|a| a.entry.wm_class == app_id))
+            .or_else(|| {
+                self.apps.iter().find(|a| {
+                    let id = a.id.to_lowercase();
+                    id == low || id.rsplit('.').next() == Some(&low)
+                })
+            })
+    }
+
+    pub fn name_of(&self, app_id: &str) -> String {
+        self.of_window(app_id)
+            .map_or_else(|| app_id.to_owned(), |a| a.entry.name.clone())
+    }
+}
+
+/// Words of an `Exec` line: quotes group, `\` escapes.
+pub fn split(exec: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let (mut word, mut quoted, mut any) = (String::new(), false, false);
+    let mut chars = exec.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                any = true;
+            }
+            '\\' => word.extend(chars.next()),
+            c if c.is_whitespace() && !quoted => {
+                if any || !word.is_empty() {
+                    words.push(std::mem::take(&mut word));
+                }
+                any = false;
+            }
+            c => word.push(c),
+        }
+    }
+    if any || !word.is_empty() {
+        words.push(word);
+    }
+    words
+}
+
+/// Start a program in its own session and reap it when it ends.
+pub fn spawn(words: &[String]) -> std::io::Result<()> {
+    use std::os::unix::process::CommandExt;
+    let (program, args) = words.split_first().ok_or(std::io::ErrorKind::NotFound)?;
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .process_group(0);
+    if let Some(home) = std::env::var_os("HOME") {
+        command.current_dir(home);
+    }
+    let mut child = command.spawn()?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+pub fn in_path(program: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()))
+}
+
+impl App {
+    pub fn command(&self) -> Vec<String> {
+        let mut words = split(&self.entry.exec);
+        if self.entry.terminal {
+            let ours = in_path("nexus-terminal");
+            let terminal = if ours { "nexus-terminal" } else { "foot" };
+            words.splice(0..0, [terminal, "-e"].map(str::to_owned));
+        }
+        words
+    }
+}
+
+/// One button of the task bar.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Task {
+    /// The desktop file id, or the windows' `app_id` when there is none.
+    pub id: String,
+    pub name: String,
+    pub pinned: bool,
+    /// Bottom first, as the compositor lists them.
+    pub windows: Vec<WindowInfo>,
+}
+
+impl Task {
+    pub fn focused(&self) -> bool {
+        self.windows.iter().any(|w| w.focused && !w.minimized)
+    }
+}
+
+/// Pinned apps that are installed, then anything else that has a window.
+pub fn tasks(apps: &Catalogue, pins: &[String], windows: &[WindowInfo]) -> Vec<Task> {
+    let mut tasks: Vec<Task> = pins
+        .iter()
+        .filter_map(|id| apps.get(id))
+        .map(|a| Task {
+            id: a.id.clone(),
+            name: a.entry.name.clone(),
+            pinned: true,
+            windows: Vec::new(),
+        })
+        .collect();
+    let mut by_age: Vec<&WindowInfo> = windows.iter().collect();
+    by_age.sort_by_key(|w| w.id);
+    for w in by_age {
+        let id = apps
+            .of_window(&w.app_id)
+            .map_or_else(|| w.app_id.clone(), |a| a.id.clone());
+        if !tasks.iter().any(|t| t.id == id) {
+            tasks.push(Task {
+                name: apps.name_of(&w.app_id),
+                id,
+                pinned: false,
+                windows: Vec::new(),
             });
         }
     }
-    apps
-}
-
-/// How a button looks: no pip, a dot, or a bar for the focused app.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Pip {
-    None,
-    Open,
-    Focused,
-}
-
-pub fn pip(app: &App, windows: &[WindowInfo]) -> Pip {
-    let mine = || windows.iter().filter(|w| w.app_id == app.app_id);
-    if mine().any(|w| w.focused && !w.minimized) {
-        Pip::Focused
-    } else if mine().next().is_some() {
-        Pip::Open
-    } else {
-        Pip::None
+    // Windows keep the compositor's stacking order within their button.
+    for w in windows {
+        let id = apps
+            .of_window(&w.app_id)
+            .map_or_else(|| w.app_id.clone(), |a| a.id.clone());
+        if let Some(t) = tasks.iter_mut().find(|t| t.id == id) {
+            t.windows.push(w.clone());
+        }
     }
+    tasks
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Click {
-    Run(&'static [&'static str]),
-    Ask(Request),
-    Nothing,
+    Launch(String),
+    Ask(nexus_ipc::Request),
 }
 
 /// As on Windows: start it, bring it forward, or put it away.
-pub fn click(app: &App, windows: &[WindowInfo]) -> Click {
-    // The compositor lists windows bottom first, so the last one is on top.
-    let mine: Vec<&WindowInfo> = windows.iter().filter(|w| w.app_id == app.app_id).collect();
-    if let Some(w) = mine.iter().find(|w| w.focused && !w.minimized) {
+pub fn click(task: &Task) -> Click {
+    use nexus_ipc::Request;
+    if let Some(w) = task.windows.iter().find(|w| w.focused && !w.minimized) {
         return Click::Ask(Request::Minimize { id: w.id });
     }
-    let shown = mine.iter().rev().find(|w| !w.minimized);
-    match shown.or(mine.last()) {
+    let shown = task.windows.iter().rev().find(|w| !w.minimized);
+    match shown.or(task.windows.last()) {
         Some(w) => Click::Ask(Request::Focus { id: w.id }),
-        None if app.command.is_empty() => Click::Nothing,
-        None => Click::Run(app.command),
+        None => Click::Launch(task.id.clone()),
     }
 }
 
-/// Where the Start button and each app button are, on a bar along the bottom
-/// of `output`. The middle group is centred: Start, search, then the apps.
-pub fn button_rects(output: Rect, apps: usize) -> (Rect, Vec<Rect>) {
-    let width = BUTTON + SEARCH_WIDTH + apps as f32 * BUTTON + (apps as f32 + 1.0) * SPACING;
-    let left = output.x as f32 + (output.w as f32 - width) / 2.0;
-    let top = output.y as f32 + output.h as f32 - (theme::TASK_BAR_HEIGHT as f32 + BUTTON) / 2.0;
-    let rect = |x: f32| Rect {
-        x: x.round() as i32,
-        y: top.round() as i32,
-        w: BUTTON as i32,
-        h: BUTTON as i32,
+/// Move `id` before `before` in the pinned list.
+pub fn reorder(pins: &mut Vec<String>, id: &str, before: &str) {
+    let (Some(from), Some(to)) = (
+        pins.iter().position(|p| p == id),
+        pins.iter().position(|p| p == before),
+    ) else {
+        return;
     };
-    let first = left + BUTTON + SEARCH_WIDTH + 2.0 * SPACING;
-    let buttons = (0..apps)
-        .map(|i| rect(first + i as f32 * (BUTTON + SPACING)))
-        .collect();
-    (rect(left), buttons)
+    let item = pins.remove(from);
+    pins.insert(to, item);
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
-    fn window(id: u64, app_id: &str, focused: bool, minimized: bool) -> WindowInfo {
+    pub fn catalogue(ids: &[&str]) -> Catalogue {
+        Catalogue {
+            apps: ids
+                .iter()
+                .map(|id| App {
+                    id: (*id).into(),
+                    entry: parse_desktop_entry(&format!(
+                        "[Desktop Entry]\nType=Application\nName={id}\nExec={id} --x %U\n"
+                    ))
+                    .unwrap(),
+                })
+                .collect(),
+        }
+    }
+
+    pub fn window(id: u64, app_id: &str, focused: bool, minimized: bool) -> WindowInfo {
         WindowInfo {
             id,
-            title: String::new(),
+            title: format!("window {id}"),
             app_id: app_id.into(),
             output: String::new(),
             workspace: 0,
-            rect: Rect::default(),
+            rect: Default::default(),
             state: "floating".into(),
             focused,
             minimized,
@@ -143,39 +291,65 @@ mod tests {
     }
 
     #[test]
-    fn click_runs_focuses_or_minimizes() {
-        let apps = entries(&[]);
-        let terminal = apps.iter().find(|a| a.app_id == "foot").unwrap();
-        assert_eq!(click(terminal, &[]), Click::Run(&["foot"]));
-        assert_eq!(pip(terminal, &[]), Pip::None);
+    fn pins_that_are_not_installed_are_left_out() {
+        let apps = catalogue(&["foot", "org.example.Editor"]);
+        let pins = ["nexus-files".to_string(), "foot".to_string()];
+        let open = [
+            window(3, "editor", false, false),
+            window(4, "xterm", false, false),
+        ];
+        let t = tasks(&apps, &pins, &open);
+        let ids: Vec<&str> = t.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["foot", "org.example.Editor", "xterm"]);
+        assert_eq!(click(&t[0]), Click::Launch("foot".into()));
+    }
+
+    #[test]
+    fn click_focuses_or_minimizes_and_pins_reorder() {
+        let apps = catalogue(&["foot"]);
+        let pins = ["foot".to_string()];
         let open = [
             window(1, "foot", false, false),
             window(2, "foot", true, false),
         ];
+        let t = tasks(&apps, &pins, &open);
         assert_eq!(
-            click(terminal, &open),
-            Click::Ask(Request::Minimize { id: 2 })
+            click(&t[0]),
+            Click::Ask(nexus_ipc::Request::Minimize { id: 2 })
         );
-        assert_eq!(pip(terminal, &open), Pip::Focused);
-        let away = [window(1, "foot", false, true)];
-        assert_eq!(click(terminal, &away), Click::Ask(Request::Focus { id: 1 }));
-        assert_eq!(pip(terminal, &away), Pip::Open);
+        let t = tasks(&apps, &pins, &[window(1, "foot", false, true)]);
+        assert_eq!(
+            click(&t[0]),
+            Click::Ask(nexus_ipc::Request::Focus { id: 1 })
+        );
+        let mut pins: Vec<String> = ["a", "b", "c"].map(String::from).to_vec();
+        reorder(&mut pins, "c", "a");
+        assert_eq!(pins, ["c", "a", "b"]);
+        reorder(&mut pins, "x", "a");
+        assert_eq!(pins, ["c", "a", "b"]);
     }
 
     #[test]
-    fn unknown_apps_get_a_button_and_rects_are_centred() {
-        let apps = entries(&[window(7, "xterm", false, false)]);
-        assert_eq!(apps.last().unwrap().app_id, "xterm");
-        let output = Rect {
-            x: 100,
-            y: 0,
-            w: 1280,
-            h: 800,
-        };
-        let (start, buttons) = button_rects(output, apps.len());
-        let last = buttons.last().unwrap();
-        let centre = (start.x + last.x + last.w) / 2;
-        assert!((centre - (100 + 640)).abs() <= 1, "{centre}");
-        assert_eq!(start.y, 800 - 53);
+    fn either_terminal_is_the_one_terminal_button() {
+        let apps = catalogue(&["foot", "org.nexusos.Terminal"]);
+        let pins = ["foot".to_string()];
+        let open = [
+            window(1, "foot", false, false),
+            window(2, "org.nexusos.Terminal", false, false),
+        ];
+        let t = tasks(&apps, &pins, &open);
+        assert_eq!(t.len(), 1);
+        assert_eq!(t[0].id, "org.nexusos.Terminal");
+        assert_eq!(t[0].windows.len(), 2);
+        assert_eq!(
+            catalogue(&["foot"]).get("org.nexusos.Terminal").unwrap().id,
+            "foot"
+        );
+    }
+
+    #[test]
+    fn exec_lines_split() {
+        assert_eq!(split(r#"a "b c" d\ e"#), ["a", "b c", "d e"]);
+        assert_eq!(catalogue(&["x"]).apps[0].command(), ["x", "--x"]);
     }
 }

@@ -1,0 +1,69 @@
+//! What a click or a key can ask the shell to do.
+
+use crate::{flyouts::Kind, session::Verb};
+use nexus_ipc::Request;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone)]
+pub enum Effect {
+    /// Start an application by its desktop file id.
+    Launch(String),
+    Exec(Vec<String>),
+    /// A command line typed by the user.
+    Run(String),
+    Ipc(Request),
+    /// A window manager action by name.
+    Action(String),
+    Open(Kind),
+    Close,
+    Pin {
+        id: String,
+        taskbar: bool,
+        on: bool,
+    },
+    Dark(bool),
+    Dnd(bool),
+    /// Put text on the clipboard.
+    Copy(String),
+    /// Put a history entry on the clipboard and paste it.
+    Paste(u64),
+    PinClip(u64, bool),
+    DeleteClip(u64),
+    ClearClips,
+    SkinTone(u8),
+    City(Option<nexus_config::City>),
+    Fahrenheit(bool),
+    Align(nexus_config::Align),
+    AutoHide(bool),
+    /// Type text into the app that had the keyboard.
+    Type(String),
+    OpenPath(PathBuf),
+    OpenUrl(String),
+    Session(Verb),
+    /// Do it without asking again.
+    Confirmed(Verb),
+    Dismiss(u32),
+    ClearNotes,
+    Invoke(u32, String),
+    Chain(Vec<Effect>),
+}
+
+impl Effect {
+    /// Whether doing this puts the open panel away first.
+    pub fn closes_panel(&self) -> bool {
+        matches!(
+            self,
+            Self::Launch(_)
+                | Self::Exec(_)
+                | Self::Run(_)
+                | Self::Action(_)
+                | Self::OpenPath(_)
+                | Self::OpenUrl(_)
+                | Self::Session(_)
+                | Self::Confirmed(_)
+                | Self::Copy(_)
+                | Self::Paste(_)
+                | Self::Type(_)
+        )
+    }
+}

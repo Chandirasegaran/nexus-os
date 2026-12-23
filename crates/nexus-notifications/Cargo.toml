@@ -1,8 +1,9 @@
 [package]
 name = "nexus-notifications"
 version.workspace = true
-edition.workspace = true
+edition = "2024"
 license.workspace = true
+description = "org.freedesktop.Notifications: the server and the history"
 
 [dependencies]
-shell-core = { path = "../shell-core" }
+zbus = "5"

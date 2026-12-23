@@ -15,8 +15,8 @@ use smithay::{
 };
 use std::sync::Arc;
 use tiny_skia::{
-    Color as SkColor, FillRule, LineCap, LineJoin, Paint, PathBuilder, Pixmap,
-    PremultipliedColorU8, Stroke, Transform as SkTransform,
+    Color as SkColor, FillRule, FilterQuality, LineCap, LineJoin, Paint, PathBuilder, Pixmap,
+    PixmapPaint, PremultipliedColorU8, Stroke, Transform as SkTransform,
 };
 
 pub const BUTTON_W: i32 = 36;
@@ -65,6 +65,8 @@ pub struct Look {
     pub active: bool,
     pub title: String,
     pub app_id: String,
+    /// Which set of app icons to use.
+    pub dark: bool,
     pub maximized: bool,
     pub radius: i32,
     pub hover: Option<Button>,
@@ -87,6 +89,7 @@ pub struct Deco {
 pub struct Painter {
     fonts: FontSystem,
     swash: SwashCache,
+    apps: super::apps::Apps,
 }
 
 impl Painter {
@@ -95,6 +98,7 @@ impl Painter {
         Self {
             fonts: FontSystem::new_with_fonts([bundled]),
             swash: SwashCache::new(),
+            apps: super::apps::Apps::default(),
         }
     }
 
@@ -202,39 +206,56 @@ impl Painter {
             bg,
             t,
         );
-        // The app's mark: a tile in a colour of its own with its initial.
-        const TILES: [u32; 5] = [0x153A30, 0x417A68, 0xB8860B, 0x2E6F8E, 0x8A4B3A];
-        let hash = look
-            .app_id
-            .bytes()
-            .fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b.into()));
-        fill_round(
-            &mut pm,
-            [14.0, 10.0, 20.0, 20.0],
-            [5.0; 4],
-            Color::rgb(TILES[hash % TILES.len()]),
-            t,
-        );
-        let initial: String = look
-            .app_id
-            .rsplit('.')
-            .next()
-            .and_then(|s| s.chars().next())
-            .map(|c| c.to_uppercase().collect())
-            .unwrap_or_default();
-        self.text(
-            &mut pm,
-            &initial,
-            12.0 * k,
-            Color::rgb(0xFBFCFA),
-            20.0 * k,
-            20.0 * k,
-            16.0 * k,
-        );
+        // The app's own icon; a tile with its initial only when it has none.
+        let app = self.apps.look(&look.app_id, look.dark);
+        if let Some(icon) = &app.icon {
+            let fit = 20.0 * k / icon.width().max(icon.height()) as f32;
+            pm.draw_pixmap(
+                0,
+                0,
+                icon.as_ref(),
+                &PixmapPaint {
+                    quality: FilterQuality::Bilinear,
+                    ..PixmapPaint::default()
+                },
+                SkTransform::from_row(fit, 0.0, 0.0, fit, 14.0 * k, 10.0 * k),
+                None,
+            );
+        } else {
+            const TILES: [u32; 5] = [0x153A30, 0x417A68, 0xB8860B, 0x2E6F8E, 0x8A4B3A];
+            let hash = look
+                .app_id
+                .bytes()
+                .fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b.into()));
+            fill_round(
+                &mut pm,
+                [14.0, 10.0, 20.0, 20.0],
+                [5.0; 4],
+                Color::rgb(TILES[hash % TILES.len()]),
+                t,
+            );
+            let initial: String = app
+                .name
+                .chars()
+                .next()
+                .map(|c| c.to_uppercase().collect())
+                .unwrap_or_default();
+            self.text(
+                &mut pm,
+                &initial,
+                12.0 * k,
+                Color::rgb(0xFBFCFA),
+                20.0 * k,
+                20.0 * k,
+                16.0 * k,
+            );
+        }
+        // A title that only repeats the program's name says less than the name.
+        let title = app.title(&look.title, &look.app_id);
         let buttons_at = Button::Minimize.x(width);
         self.text(
             &mut pm,
-            &look.title,
+            &title,
             14.0 * k,
             ink,
             44.0 * k,
@@ -419,6 +440,7 @@ mod tests {
                 active: true,
                 title: title.into(),
                 app_id: String::new(),
+                dark: false,
                 maximized: false,
                 radius: 12,
                 hover: Some(Button::Close),

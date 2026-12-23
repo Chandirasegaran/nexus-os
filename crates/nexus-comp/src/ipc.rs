@@ -1,5 +1,6 @@
 //! The server side of `nexus-ipc`.
 
+use crate::pointer::Grab;
 use crate::{state::Nexus, window::Place};
 use nexus_ipc::{Event, MAX_LINE, OutputInfo, Rect, Reply, Request, Stats, TestInput, WindowInfo};
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic};
@@ -26,6 +27,8 @@ pub struct Ipc {
     peers: HashMap<u64, Peer>,
     next: u64,
     published: (Vec<WindowInfo>, Vec<OutputInfo>),
+    /// What subscribers were last told about a drag.
+    dragging: bool,
 }
 
 impl Ipc {
@@ -54,6 +57,7 @@ impl Ipc {
             peers: HashMap::new(),
             next: 0,
             published: Default::default(),
+            dragging: false,
         })
     }
 
@@ -363,6 +367,11 @@ impl Nexus {
     pub fn publish(&mut self) {
         if !self.ipc.peers.values().any(|p| p.subscribed) {
             return;
+        }
+        let dragging = matches!(self.grab, Some(Grab::Move { moved: true, .. }));
+        if dragging != self.ipc.dragging {
+            self.ipc.dragging = dragging;
+            self.ipc.broadcast(&Event::Drag { on: dragging });
         }
         let now = (self.window_list(), self.output_list());
         if now.0 != self.ipc.published.0 {

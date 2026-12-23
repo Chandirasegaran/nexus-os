@@ -1,0 +1,82 @@
+//! Everything that happens outside iced's own events, on one channel.
+
+use crate::{clipboard::Entry, flyouts::widgets::Forecast};
+use iced::futures::{SinkExt, Stream, StreamExt, channel::mpsc};
+use nexus_notifications as notes;
+use std::sync::{Mutex, OnceLock};
+
+#[derive(Debug, Clone)]
+pub enum Ext {
+    Compositor(nexus_ipc::Event),
+    Notice(notes::Request),
+    /// The notification service is ours.
+    NotifyReady(notes::Server),
+    /// Another program put this on the clipboard.
+    Copied(Entry),
+    SettingsChanged,
+    /// The file index changed, or finished its first reading.
+    IndexChanged,
+    /// A toast's time is up.
+    Expire(u32),
+    /// Something of ours went wrong, or needs saying.
+    Say {
+        title: String,
+        body: String,
+    },
+    /// Who would be cut off by ending the session: (verb, blockers).
+    Blockers(crate::session::Verb, Vec<String>),
+    Cities(Result<Vec<nexus_config::City>, String>),
+    Weather(Result<Forecast, String>),
+    /// The pointer has rested on a task button.
+    Hover(u64),
+    /// The preview or the shown auto-hidden bar may close now.
+    Unhover(u64),
+    OsdTimeout(u64),
+    /// The workspace maps shown after a switch have had their time.
+    MapsTimeout(u64),
+}
+
+type Sender = mpsc::UnboundedSender<Ext>;
+
+struct Channel {
+    tx: Sender,
+    rx: Mutex<Option<mpsc::UnboundedReceiver<Ext>>>,
+}
+
+fn channel() -> &'static Channel {
+    static CHANNEL: OnceLock<Channel> = OnceLock::new();
+    CHANNEL.get_or_init(|| {
+        let (tx, rx) = mpsc::unbounded();
+        Channel {
+            tx,
+            rx: Mutex::new(Some(rx)),
+        }
+    })
+}
+
+/// From any thread.
+pub fn send(event: Ext) {
+    let _ = channel().tx.unbounded_send(event);
+}
+
+/// Send `event` after a while. One sleeping thread per call, so only for
+/// things a person is waiting on.
+pub fn after(ms: u64, event: Ext) {
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        send(event);
+    });
+}
+
+/// The subscription. It can be taken once.
+pub fn stream() -> impl Stream<Item = Ext> {
+    iced::stream::channel(64, async |mut out| {
+        let rx = channel().rx.lock().ok().and_then(|mut r| r.take());
+        let Some(mut rx) = rx else { return };
+        while let Some(event) = rx.next().await {
+            if out.send(event).await.is_err() {
+                break;
+            }
+        }
+    })
+}

@@ -3,20 +3,17 @@
 source "$(dirname "$0")/lib.sh"
 
 start_comp
-client "$bin/nexus-shell" >"$out/shell.log" 2>&1 &
-shell_pid=$!
-sleep 2.5
-kill -0 "$shell_pid" || fail "nexus-shell exited"
+start_shell
 move 640 400
 shot bar
 [[ $(pixel bar 2 797) == 153A30* && $(pixel bar 1277 742) == 153A30* ]] || fail "no bar at the bottom"
-[[ $(pixel bar 2 737) == 417A68* ]] || fail "bar is taller than 60 px"
+[[ $(pixel bar 640 737) != 153A30* ]] || fail "bar is taller than 60 px"
 pass "task bar shows at the bottom"
 
 open_foot 1
 key super+Up
 expect "maximize" maximized field 1 state
-expect "maximized height" 740 field 1 rect.h
+expect "maximized height" 700 field 1 rect.h
 sleep 1
 shot maximized
 covered=$(differ_in 300x60+0+740 bar maximized)

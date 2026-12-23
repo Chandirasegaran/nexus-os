@@ -8,12 +8,19 @@ import json, os, shutil, subprocess, sys, tempfile, threading, time, socket
 from qemu_boot import Qmp, read_ppm, write_png, close, GREEN
 from vmlib import AGENT, WANT, VM, credential
 
-WALLPAPER = (0x41, 0x7A, 0x68)
-BAR = 60
-# The task bar's layout (crates/nexus-shell/src/apps.rs).
+# The default wallpaper ("confluence") under the top bar: its light corner and
+# the middle of its right and upper left edges.
+WALLPAPER, LIGHT = (0x41, 0x7A, 0x68), (0xD5, 0xE4, 0xDF)
+BAR, TOP = 60, 40
+PANEL, TOAST = (0xFB, 0xFC, 0xFA), (0xED, 0xF2, 0xEC)
+# The task bar's layout (crates/nexus-shell/src/bar.rs). Only installed pins
+# have a button: the terminal (foot until ours is shipped) and Firefox.
 BUTTON, SEARCH, GAP = 46, 150, 4
-PINNED = ["nexus-files", "nexus-notes", "foot", "firefox-esr", "nexus-photos", "nexus-music",
-          "nexus-calendar", "nexus-settings"]
+# Mozilla's package: the window's app_id.
+FIREFOX = "firefox"
+# The terminal pin: ours when the image has it, else foot. Set once booted.
+TERMINAL = "foot"
+PINNED = [TERMINAL, FIREFOX]
 
 
 class Desktop(VM):
@@ -117,21 +124,26 @@ def classify(picture):
         return "black"
     corners = [pixel(picture, 0, 0), pixel(picture, w - 1, 0), pixel(picture, w - 1, h // 2)]
     bar = pixel(picture, 3, h - BAR // 2)
-    # The task bar has the splash's colour; the wallpaper around it tells them apart.
-    if all(close(c, WALLPAPER) for c in corners) and close(bar, GREEN):
+    wall = [(pixel(picture, w - 1, TOP + 5), LIGHT), (pixel(picture, w - 1, h // 2), WALLPAPER),
+            (pixel(picture, 2, TOP + 5), WALLPAPER)]
+    # The bars have the splash's colour; the wallpaper between them tells them apart.
+    if all(close(c, want) for c, want in wall) and close(bar, GREEN):
         return "desktop"
-    if all(close(c, GREEN) for c in corners):
+    # The top bar has the splash's colour too, so also look at a place the
+    # opening wallpaper reaches early (outside the mark).
+    if all(close(c, GREEN) for c in corners) and close(pixel(picture, w // 2, h // 2 - 150), GREEN):
         return "splash"
-    if any(close(c, GREEN) for c in corners) or any(close(c, WALLPAPER) for c in corners):
+    if any(close(c, GREEN) for c in corners) or any(close(c, want) for c, want in wall):
         return "intro"
     return "other"
 
 
 def bar_button(app, w, h):
     n = len(PINNED)
-    width = BUTTON + SEARCH + n * BUTTON + (n + 1) * GAP
+    start = BUTTON + 2
+    width = start + n * (BUTTON + GAP) + SEARCH + GAP
     left = (w - width) / 2
-    x = left + BUTTON + SEARCH + 2 * GAP + PINNED.index(app) * (BUTTON + GAP)
+    x = left + start + SEARCH + 2 * GAP + PINNED.index(app) * (BUTTON + GAP)
     return int(x + BUTTON / 2), h - BAR // 2
 
 
@@ -229,6 +241,149 @@ def main(iso, out, *options):
     return 0 if passed else 1
 
 
+def window_buttons(vm, report, w, h):
+    """Firefox draws its own title bar: all three buttons must be there and work."""
+    def fox():
+        return next((x for x in vm.windows() if x["app_id"] == FIREFOX), {})
+
+    def button(from_right):
+        r = fox().get("rect", {})
+        if r:
+            vm.click(r["x"] + r["w"] - from_right, r["y"] + 22, w, h)
+
+    if not fox():
+        report.check("Firefox has window buttons", False, "no Firefox window")
+        return
+    if fox()["state"] != "maximized":
+        button(59)
+        report.check("Firefox maximize button maximizes",
+                     until(lambda: fox().get("state") == "maximized", 10), fox().get("state"))
+    else:
+        report.check("Firefox maximize button maximizes (opened maximized)", True)
+    time.sleep(1.5)
+    vm.shot("04-firefox-maximized")
+    # A new Firefox profile first shows its terms of use over the window, and
+    # its buttons stay off until a person accepts. A test must not accept them.
+    r = fox().get("rect", {})
+    if r and max(pixel(vm.screen(), r["x"] + 400, r["y"] + 22)) < 120:
+        report.fact("SKIPPED: Firefox window buttons by click: its terms of use screen is up")
+        return
+    button(59)
+    report.check("Firefox restore button restores",
+                 until(lambda: fox().get("state") != "maximized", 10), fox().get("state"))
+    time.sleep(1.5)
+    button(96)
+    report.check("Firefox minimize button minimizes", until(lambda: fox().get("minimized"), 10))
+    time.sleep(1)
+    vm.click(*bar_button(FIREFOX, w, h), w, h)
+    report.check("the task button brings Firefox back",
+                 until(lambda: fox().get("minimized") is False, 10))
+    time.sleep(1)
+
+
+def as_user(vm, command):
+    script = ("u=$(id -u live); runuser -u live -- env XDG_RUNTIME_DIR=/run/user/$u "
+              f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$u/bus {command}")
+    return vm.sh(script)
+
+
+def shell_surfaces(vm, report, w, h):
+    """Start, search, notifications, clipboard and emoji."""
+    def shows(x, y, colour):
+        return lambda: close(pixel(vm.screen(), x, y), colour)
+
+    def panel(name, x, y, colour=PANEL):
+        if not report.blind:
+            report.check(name, until(shows(x, y, colour), 15, 1))
+
+    def terminals():
+        return [x for x in vm.windows() if x["app_id"] == TERMINAL]
+
+    # Start, from its button; typing finds an app and Enter opens it.
+    count = len(terminals())
+    start_x = bar_button(TERMINAL, w, h)[0] - (SEARCH + BUTTON + 2 * GAP)
+    vm.click(start_x, h - BAR // 2, w, h)
+    time.sleep(2)
+    panel("the Start button opens Start", w // 2 + 60, h - BAR - 200)
+    vm.shot("11-start")
+    vm.type("foot" if TERMINAL == "foot" else "terminal")
+    time.sleep(1.5)
+    vm.shot("12-start-search")
+    vm.key("ret")
+    report.check("Start opens what is typed", until(lambda: len(terminals()) == count + 1, 20),
+                 len(terminals()))
+    time.sleep(2)
+
+    # A terminal that writes what it receives to a file.
+    vm.type("cat > /tmp/clip\n")
+    time.sleep(1)
+    vm.key("meta_l", "s")
+    time.sleep(1.5)
+    vm.type("6*7")
+    time.sleep(1.5)
+    vm.shot("13-search")
+    vm.key("ret")  # copies the result
+    time.sleep(1.5)
+    vm.key("meta_l", "v")
+    time.sleep(1.5)
+    vm.shot("14-clipboard")
+    vm.key("ret")
+    time.sleep(1.5)
+    vm.key("ret")
+    vm.key("meta_l", "dot")
+    time.sleep(2)
+    vm.type("grinning face")
+    time.sleep(1)
+    vm.shot("15-emoji")
+    vm.key("ret")
+    time.sleep(2)
+    vm.key("ret")
+    time.sleep(0.5)
+    vm.key("ctrl", "d")
+    want = "42\n\U0001F600"
+    report.check("search calculates, clipboard pastes and the emoji panel types",
+                 until(lambda: vm.sh("cat /tmp/clip 2>/dev/null")[1].strip() == want, 10),
+                 repr(vm.sh("cat /tmp/clip")[1]))
+
+    # The same bar and Start in both themes, to look at.
+    def start_shot(name):
+        vm.click(start_x, h - BAR // 2, w, h)
+        time.sleep(2.5)
+        vm.shot(name)
+        vm.key("esc")
+        time.sleep(1)
+
+    start_shot("18-light-start")
+    vm.key("meta_l", "s")
+    time.sleep(1.5)
+    vm.type("dark mode")
+    time.sleep(1)
+    vm.key("ret")
+    time.sleep(3)
+    start_shot("19-dark-start")
+    vm.shot("20-dark-bar")
+    vm.key("meta_l", "s")
+    time.sleep(1.5)
+    vm.type("dark mode")
+    time.sleep(1)
+    vm.key("ret")
+    time.sleep(3)
+
+    status, text = as_user(vm, "notify-send -a Test -t 0 'Hello' 'From the desktop test'")
+    report.check("notify-send is accepted", status == 0, text.strip())
+    time.sleep(2)
+    panel("a notification shows", w - 300, h - BAR - 30, TOAST)
+    vm.shot("16-toast")
+    vm.key("meta_l", "n")
+    time.sleep(2)
+    vm.shot("17-notifications")
+    vm.key("esc")
+    for x in vm.windows():
+        if x["app_id"] == TERMINAL and x["focused"]:
+            vm.nexus(f"close {x['id']}")
+    time.sleep(1)
+
+
 def run(vm, report, payload, boot_only):
     # The agent comes up during the boot we are filming.
     ready = []
@@ -257,6 +412,9 @@ def run(vm, report, payload, boot_only):
         w, h = vm.screen()[:2]
     report.fact(f"screen {w}x{h}")
     report.check("compositor and shell run", until(lambda: vm.pid("nexus-comp") and vm.pid("nexus-shell")))
+    global TERMINAL
+    if vm.sh("test -x /usr/bin/nexus-terminal")[0] == 0:
+        TERMINAL = PINNED[0] = "org.nexusos.Terminal"
     time.sleep(3)
     vm.shot("01-desktop")
     _, state = vm.sh("timeout 90 systemctl is-system-running --wait")
@@ -284,8 +442,8 @@ def run(vm, report, payload, boot_only):
     memory("idle desktop")
 
     # Terminal from the task bar, by mouse.
-    vm.click(*bar_button("foot", w, h), w, h)
-    opened = until(lambda: [x for x in vm.windows() if x["app_id"] == "foot"])
+    vm.click(*bar_button(TERMINAL, w, h), w, h)
+    opened = until(lambda: [x for x in vm.windows() if x["app_id"] == TERMINAL])
     report.check("click opens the terminal", opened)
     time.sleep(2)
     vm.type("echo nexus-$((6*7)) | tee /tmp/typed\n")
@@ -295,7 +453,7 @@ def run(vm, report, payload, boot_only):
     vm.shot("02-terminal")
 
     def terminal():
-        return next((x for x in vm.windows() if x["app_id"] == "foot"), {})
+        return next((x for x in vm.windows() if x["app_id"] == TERMINAL), {})
 
     for keys, want in ((("meta_l", "left"), "snapped-left"), (("meta_l", "up"), "snapped-top-left"),
                        (("meta_l", "right"), None)):
@@ -313,17 +471,19 @@ def run(vm, report, payload, boot_only):
     report.check("Win+Ctrl+Left goes back", until(lambda: vm.outputs()[0]["active_workspace"] == 0, 10))
 
     # The pip: click minimizes the focused app, click again brings it back.
-    vm.click(*bar_button("foot", w, h), w, h)
+    vm.click(*bar_button(TERMINAL, w, h), w, h)
     report.check("clicking the open app minimizes it", until(lambda: terminal().get("minimized"), 10))
-    vm.click(*bar_button("foot", w, h), w, h)
+    vm.click(*bar_button(TERMINAL, w, h), w, h)
     report.check("clicking it again restores it", until(lambda: terminal().get("minimized") is False, 10))
 
-    vm.click(*bar_button("firefox-esr", w, h), w, h)
-    firefox = until(lambda: [x for x in vm.windows() if x["app_id"] == "firefox-esr"], 90, 1)
+    vm.click(*bar_button(FIREFOX, w, h), w, h)
+    firefox = until(lambda: [x for x in vm.windows() if x["app_id"] == FIREFOX], 90, 1)
     report.check("Firefox opens from the task bar", firefox)
     time.sleep(10)
     vm.shot("04-firefox")
     memory("with a terminal and Firefox")
+    window_buttons(vm, report, w, h)
+    shell_surfaces(vm, report, w, h)
 
     # A second monitor comes and goes.
     connector = vm.sh("basename $(ls -d /sys/class/drm/card*-Virtual-2 | head -1)")[1].strip()
@@ -368,10 +528,10 @@ def run(vm, report, payload, boot_only):
 
     report.seen("the desktop is redrawn after switching back", redrawn)
     if terminal():
-        vm.click(*bar_button("foot", w, h), w, h)
+        vm.click(*bar_button(TERMINAL, w, h), w, h)
         time.sleep(1)
         if terminal().get("minimized"):
-            vm.click(*bar_button("foot", w, h), w, h)
+            vm.click(*bar_button(TERMINAL, w, h), w, h)
             time.sleep(1)
         vm.type("echo back > /tmp/back\n")
         report.check("input works after switching back", until(
@@ -418,8 +578,8 @@ def run(vm, report, payload, boot_only):
     time.sleep(5)
     vm.shot("10-recovered")
     report.check("a killed window manager returns with its shell", back and recovered)
-    vm.click(*bar_button("foot", w, h), w, h)
-    report.check("and works", until(lambda: [x for x in vm.windows() if x["app_id"] == "foot"], 20))
+    vm.click(*bar_button(TERMINAL, w, h), w, h)
+    report.check("and works", until(lambda: [x for x in vm.windows() if x["app_id"] == TERMINAL], 20))
 
 
 if __name__ == "__main__":

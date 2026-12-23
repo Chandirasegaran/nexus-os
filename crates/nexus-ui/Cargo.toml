@@ -1,0 +1,21 @@
+[package]
+name = "nexus-ui"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "NexusOS controls and theme, drawn as the desktop prototype"
+
+[dependencies]
+shell-core = { path = "../shell-core" }
+nexus-config = { path = "../nexus-config" }
+nexus-motion = { path = "../nexus-motion" }
+nexus-launcher = { path = "../nexus-launcher" }
+# Software drawing only; an app that wants the GPU turns on iced/wgpu itself.
+iced = { version = "0.14", default-features = false, features = [
+    "tiny-skia",
+    "svg",
+    "image-without-codecs",
+    "smol",
+    "wayland",
+] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

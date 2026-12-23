@@ -1,51 +1,51 @@
 //! The connection to the compositor.
 
-use iced::futures::{SinkExt, Stream, StreamExt, channel::mpsc};
-use nexus_ipc::{Client, Event, Request};
+use crate::ext::{self, Ext};
+use nexus_ipc::{Client, Event, Reply, Request};
 use std::{io, thread};
 
 /// Send one request. Failures are reported and otherwise ignored.
 pub fn send(request: &Request) {
-    if let Err(err) = Client::connect().and_then(|mut c| c.request(request)) {
-        eprintln!("nexus-shell: cannot reach the compositor: {err}");
+    match Client::connect().and_then(|mut c| c.request(request)) {
+        Ok(Reply::Error { message }) => eprintln!("nexus-shell: compositor: {message}"),
+        Ok(_) => {}
+        Err(err) => eprintln!("nexus-shell: cannot reach the compositor: {err}"),
     }
 }
 
-fn listen(out: &mpsc::UnboundedSender<Event>) -> io::Result<()> {
+/// What is on the screens now.
+pub fn outputs() -> Vec<nexus_ipc::OutputInfo> {
+    match Client::connect().and_then(|mut c| c.request(&Request::Outputs)) {
+        Ok(Reply::Outputs { outputs }) => outputs,
+        _ => Vec::new(),
+    }
+}
+
+fn listen() -> io::Result<()> {
     let mut client = Client::connect()?;
     client.send(&Request::Subscribe)?;
     // The state now; changes follow as events.
     let mut snapshot = Client::connect()?;
-    if let nexus_ipc::Reply::Outputs { outputs } = snapshot.request(&Request::Outputs)? {
-        let _ = out.unbounded_send(Event::Outputs { outputs });
+    if let Reply::Outputs { outputs } = snapshot.request(&Request::Outputs)? {
+        ext::send(Ext::Compositor(Event::Outputs { outputs }));
     }
-    if let nexus_ipc::Reply::Windows { windows } = snapshot.request(&Request::Windows)? {
-        let _ = out.unbounded_send(Event::Windows { windows });
+    if let Reply::Windows { windows } = snapshot.request(&Request::Windows)? {
+        ext::send(Ext::Compositor(Event::Windows { windows }));
     }
     while let Some(line) = client.line()? {
         // The first line is the reply to `Subscribe`, not an event.
-        if let Ok(event) = serde_json::from_str::<Event>(&line)
-            && out.unbounded_send(event).is_err()
-        {
-            break;
+        if let Ok(event) = serde_json::from_str::<Event>(&line) {
+            ext::send(Ext::Compositor(event));
         }
     }
     Ok(())
 }
 
 /// Windows and outputs as they change. Nothing polls.
-pub fn events() -> impl Stream<Item = Event> {
-    iced::stream::channel(16, async |mut out| {
-        let (tx, mut rx) = mpsc::unbounded();
-        thread::spawn(move || {
-            if let Err(err) = listen(&tx) {
-                eprintln!("nexus-shell: no window list: {err}");
-            }
-        });
-        while let Some(event) = rx.next().await {
-            if out.send(event).await.is_err() {
-                break;
-            }
+pub fn start() {
+    thread::spawn(|| {
+        if let Err(err) = listen() {
+            eprintln!("nexus-shell: no window list: {err}");
         }
-    })
+    });
 }

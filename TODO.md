@@ -29,6 +29,21 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 - [x] Restarts itself and the task bar after a crash; windows survive a task bar crash
 - [x] Draws nothing when idle
 
+### Shell, first part (`nexus-shell`, `nexus-ui`, `nexus-config`)
+
+- [x] Top bar with calendar, task bar with pins, menus and previews by title
+- [x] Start and search, with sums, unit changes and files; 13 MB of memory
+- [x] Notifications, clipboard history, emoji panel, Run, Win+X, snap layouts
+- [x] Workspace maps that show only while dragging or switching
+- [x] Light and dark mode with two icon sets; other programs keep their own icon
+- [x] Boot animation that opens into the desktop, seen in QEMU
+
+### Terminal (`nexus-terminal`)
+
+- [x] Tabs, split panes, profiles, palettes, find, links, containers, paste warnings: 84 of 84 screen checks
+- [x] 60 pictures a second in fast output, 0 wakeups when idle, 21 MB of memory
+- [ ] Missing: dropping files in, screen reader, pictures (sixel, kitty)
+
 ### System image
 
 - [x] Boots in QEMU with UEFI, BIOS and Secure Boot, into our desktop
@@ -60,9 +75,8 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 ## In progress
 
 - [ ] New logo, Power ring: files, Start button and boot animation are made, not yet seen on an ISO. Trademark search before the release
-- [ ] Shell: Start, search, top bar, notifications, clipboard history, emoji, wallpapers, shared look for apps
 - [ ] `nexus-splash`: boot ring in step with the screen, theme colours, shutdown screen with live text
-- [ ] `nexus-terminal`, with every feature of Ubuntu's terminal
+- [ ] `nexus-system`: Wi-Fi, hotspot, Bluetooth, sound, songs, power and system sounds, the part behind quick settings
 
 ## Pending
 
@@ -72,6 +86,12 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 - [ ] No dots appear while typing the disk password at boot. Fix written, not tested yet
 - [ ] X11 support starts with the desktop instead of on first use, about 39 MB
 - [ ] A window manager stress test levels off at 85 to 174 MB. Check on a real graphics chip
+
+### Phase 2: shell, first part, left over
+
+- [ ] Check the weather service, picture wallpapers, and wallpaper and task bar for each monitor
+- [ ] Task bar previews with live pictures, right-click menu on the wallpaper
+- [ ] Window title bars in dark mode
 
 ### Phase 2: shell, second part
 

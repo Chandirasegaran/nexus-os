@@ -2,6 +2,8 @@
 # directory and compositor, so they can run at the same time.
 # shellcheck shell=bash
 set -euo pipefail
+# A session bus of our own, for the notification service.
+[[ -n ${NEXUS_SMOKE_BUS:-} ]] || exec env NEXUS_SMOKE_BUS=1 dbus-run-session -- bash "$0" "$@"
 name="$(basename "$0" .sh)"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 out="$root/.scratch/smoke/$name"
@@ -129,3 +131,36 @@ drag() {
 }
 click() { move "$1" "$2"; xdotool click 1; sleep 0.3; }
 pss() { awk '/^Pss:/ {printf "%.1f", $2 / 1024}' "/proc/$1/smaps_rollup"; }
+
+# The shell, with stand-ins that only record what would be opened.
+shell_pid=""
+start_shell() { # extra env...
+    mkdir -p "$XDG_RUNTIME_DIR/bin"
+    printf '#!/bin/sh\necho "$@" >>"%s/opened.log"\n' "$out" >"$XDG_RUNTIME_DIR/bin/xdg-open"
+    chmod +x "$XDG_RUNTIME_DIR/bin/xdg-open"
+    env WAYLAND_DISPLAY="$sock" NEXUS_SESSION_DRYRUN=1 NEXUS_DEBUG_SEARCH=1 \
+        PATH="$XDG_RUNTIME_DIR/bin:$PATH" "$@" "$bin/nexus-shell" >>"$out/shell.log" 2>&1 &
+    shell_pid=$!
+    sleep 2
+    kill -0 "$shell_pid" || { cat "$out/shell.log"; fail "nexus-shell exited"; }
+}
+# colour SHOT X Y: the RGB of one pixel.
+colour() { pixel "$1" "$2" "$3" | cut -c1-6; }
+# see X Y RRGGBB WHAT: wait until the screen shows that colour there.
+see() {
+    for _ in $(seq 40); do
+        shot see
+        [[ $(colour see "$1" "$2") == "$3" ]] && return 0
+        sleep 0.1
+    done
+    fail "$4: ($1,$2) is $(colour see "$1" "$2"), wanted $3"
+}
+gone() { # X Y RRGGBB WHAT
+    for _ in $(seq 40); do
+        shot see
+        [[ $(colour see "$1" "$2") != "$3" ]] && return 0
+        sleep 0.1
+    done
+    fail "$4: ($1,$2) is still $3"
+}
+text_in() { xdotool type --delay 40 "$1"; sleep 0.4; }

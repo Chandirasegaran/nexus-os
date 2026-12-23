@@ -1,0 +1,230 @@
+//! The panels that open from the bars and shortcuts. One is open at a time,
+//! on an overlay covering the free part of its screen; a click outside or
+//! Escape closes it.
+//!
+//! A panel that panics is closed; the bars carry on.
+
+pub mod calendar;
+pub mod clipboard;
+pub mod emoji;
+pub mod menus;
+pub mod run;
+pub mod snap;
+pub mod spot;
+pub mod start;
+pub mod widgets;
+
+use crate::{app::Data, app::Message, effect::Effect, session::Verb};
+use iced::{
+    Alignment, Element, Length,
+    keyboard::{Key, Modifiers, key::Named},
+    widget::{container, mouse_area, opaque},
+};
+use nexus_motion::{Spec, motion};
+use nexus_ui::{MenuItem, Ui};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+#[derive(Debug, Clone)]
+pub enum Kind {
+    Start,
+    Search,
+    Quick,
+    Calendar,
+    /// A context menu at this place in the overlay; `None` hugs the bottom.
+    Menu {
+        items: Vec<MenuItem<Effect>>,
+        x: f32,
+        y: Option<f32>,
+    },
+    Run,
+    Power,
+    Clipboard,
+    Emoji,
+    Snap,
+    Widgets,
+    Confirm(Verb, Vec<String>),
+}
+
+impl Kind {
+    /// Whether asking for `other` while this is open closes it.
+    pub fn same(&self, other: &Kind) -> bool {
+        !matches!(self, Kind::Menu { .. } | Kind::Confirm(..))
+            && std::mem::discriminant(self) == std::mem::discriminant(other)
+    }
+
+    pub fn spec(&self) -> Spec {
+        match self {
+            Kind::Search => motion::SEARCH,
+            _ => motion::MENU,
+        }
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            Kind::Start => "start",
+            Kind::Search => "search",
+            Kind::Quick => "quick",
+            Kind::Calendar => "calendar",
+            Kind::Menu { .. } => "menu",
+            Kind::Run => "run",
+            Kind::Power => "power",
+            Kind::Clipboard => "clipboard",
+            Kind::Emoji => "emoji",
+            Kind::Snap => "snap",
+            Kind::Widgets => "widgets",
+            Kind::Confirm(..) => "confirm",
+        }
+    }
+}
+
+/// A key press as the panels see it.
+#[derive(Debug, Clone)]
+pub struct Press {
+    pub key: Key,
+    pub modifiers: Modifiers,
+}
+
+impl Press {
+    pub fn is(&self, named: Named) -> bool {
+        self.key == Key::Named(named)
+    }
+}
+
+/// What a panel's own controls report.
+#[derive(Debug, Clone)]
+pub enum Input {
+    Text(String),
+    /// A category, month or page button.
+    Tab(i32),
+    Activate(usize),
+    Cities(Result<Vec<nexus_config::City>, String>),
+}
+
+/// Where the panel sits in the overlay.
+#[derive(Debug, Clone, Copy)]
+pub struct Place {
+    pub x: Alignment,
+    pub y: Alignment,
+    /// Distance from the edges named by `x` and `y`.
+    pub margin: (f32, f32),
+}
+
+impl Place {
+    pub const fn bottom(x: Alignment, margin: f32) -> Self {
+        Self {
+            x,
+            y: Alignment::End,
+            margin: (margin, 10.0),
+        }
+    }
+
+    pub const fn top_right() -> Self {
+        Self {
+            x: Alignment::End,
+            y: Alignment::Start,
+            margin: (8.0, 8.0),
+        }
+    }
+
+    pub const fn centre(y: f32) -> Self {
+        Self {
+            x: Alignment::Center,
+            y: Alignment::Start,
+            margin: (0.0, y),
+        }
+    }
+}
+
+/// The free area the overlay covers.
+#[derive(Debug, Clone, Copy)]
+pub struct Room {
+    pub width: f32,
+    pub height: f32,
+}
+
+pub trait Panel {
+    fn view<'a>(&'a self, data: &'a Data, ui: Ui, room: Room) -> Element<'a, Message>;
+    fn place(&self, data: &Data, room: Room) -> Place;
+    fn key(&mut self, press: &Press, data: &Data) -> Vec<Effect>;
+    fn input(&mut self, _input: Input, _data: &Data) -> Vec<Effect> {
+        Vec::new()
+    }
+    /// What the panel shows has changed underneath it.
+    fn refresh(&mut self, _data: &Data) {}
+    /// The text field to give the keyboard to.
+    fn field(&self) -> Option<&'static str> {
+        None
+    }
+}
+
+pub fn build(kind: &Kind, data: &Data) -> Box<dyn Panel> {
+    match kind {
+        Kind::Start => Box::new(start::Start::new(data)),
+        Kind::Search => Box::new(spot::Spot::default()),
+        Kind::Quick => Box::new(menus::Quick::default()),
+        Kind::Calendar => Box::new(calendar::Calendar::new(data)),
+        Kind::Menu { items, x, y } => Box::new(menus::Menu::new(items.clone(), *x, *y)),
+        Kind::Run => Box::new(run::Run::default()),
+        Kind::Power => Box::new(menus::Menu::power()),
+        Kind::Clipboard => Box::new(clipboard::Clipboard::default()),
+        Kind::Emoji => Box::new(emoji::Emoji::new(data)),
+        Kind::Snap => Box::new(snap::Layouts::default()),
+        Kind::Widgets => Box::new(widgets::Widgets::default()),
+        Kind::Confirm(verb, blockers) => Box::new(menus::Confirm::new(*verb, blockers.clone())),
+    }
+}
+
+/// `NEXUS_SHELL_PANIC=<panel>` breaks that panel, for the tests.
+fn sabotage(name: &str) {
+    if std::env::var("NEXUS_SHELL_PANIC").is_ok_and(|v| v == name) {
+        panic!("asked to break the {name} panel");
+    }
+}
+
+/// Run a panel's code; `None` if it panicked.
+pub fn guard<T>(run: impl FnOnce() -> T) -> Option<T> {
+    catch_unwind(AssertUnwindSafe(run)).ok()
+}
+
+/// The overlay's content: the panel in its place, rising and fading in.
+pub fn overlay<'a>(
+    panel: &'a dyn Panel,
+    name: &'static str,
+    data: &'a Data,
+    appear: &nexus_ui::motion::Appear,
+    room: Room,
+) -> Element<'a, Message> {
+    let ui = data.ui.faded(appear.alpha());
+    let built = guard(|| {
+        sabotage(name);
+        (panel.view(data, ui, room), panel.place(data, room))
+    });
+    let (content, place) = built.unwrap_or_else(|| {
+        let note = ui
+            .panel(ui.text("This panel stopped working. Press Escape."), 12.0)
+            .padding(16);
+        (note.into(), Place::centre(80.0))
+    });
+    let rise = appear.rise();
+    let (mx, my) = place.margin;
+    let mut pad = iced::Padding::default();
+    match place.y {
+        Alignment::Start => pad.top = my + rise,
+        _ => pad.bottom = (my - rise).max(0.0),
+    }
+    match place.x {
+        Alignment::Start => pad.left = mx,
+        Alignment::End => pad.right = mx,
+        Alignment::Center => pad.left = mx,
+    }
+    let placed = container(opaque(content))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(place.x)
+        .align_y(place.y)
+        .padding(pad);
+    mouse_area(placed)
+        .on_press(Message::CloseFlyout)
+        .on_right_press(Message::CloseFlyout)
+        .into()
+}

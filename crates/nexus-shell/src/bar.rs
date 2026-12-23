@@ -1,350 +1,455 @@
-//! Layout and look of the bottom task bar, after `prototypes/desktop`.
+//! The task bar. Every item's place is computed here, so that what is drawn
+//! and what the compositor is told (for minimising into a button) agree.
 
 use crate::{
-    apps::{self, BUTTON, Click, Icon, Pip, SEARCH_WIDTH, SPACING},
-    clock, link,
+    app::{Data, Message},
+    apps::Task,
+    effect::Effect,
+    flyouts::{Kind, widgets},
 };
 use iced::{
-    Alignment, Background, Border, Color, Element, Font, Length, Subscription, Task, font,
-    widget::{Space, button, column, container, row, svg, text},
+    Alignment, Element, Length, Padding,
+    widget::{Space, container, mouse_area, row, stack, text},
 };
-use iced_layershell::{
-    application,
-    reexport::{Anchor, KeyboardInteractivity},
-    settings::{LayerShellSettings, Settings},
-    to_layer_message,
-};
-use nexus_ipc::{Event, Rect, Reply, Request, WindowInfo};
-use shell_core::{
-    icons::IconId,
-    theme::{self, Theme},
-};
+use nexus_config::Align;
+use nexus_ipc::{OutputInfo, Request};
+use nexus_ui::{MenuItem, Ui, glyph};
+use shell_core::icons::IconId;
 
-const HEIGHT: u32 = theme::TASK_BAR_HEIGHT;
-/// The icons inside the square buttons.
-const ICON: f32 = 34.0;
-const BROWSER: &[u8] = include_bytes!("../assets/browser.svg");
-/// What the compositor knows the Start button as; the boot mark flies to it.
-const START_ICON: &str = "nexus.start";
+const GAP: f32 = 4.0;
+const SEARCH: f32 = 150.0;
+const WEATHER: f32 = 150.0;
+const LABELLED: f32 = 150.0;
+const CLOCK: f32 = 150.0;
+pub const DESKTOP_SLIVER: f32 = 14.0;
 
-#[to_layer_message]
+/// What the pointer did to the bar.
 #[derive(Debug, Clone)]
-pub enum Message {
-    Minute,
-    /// Buttons need a message to react to hover; some do nothing else yet.
-    Pressed,
-    /// Ask the compositor for a shell action, such as `start`.
-    Ask(&'static str),
-    Open(String),
-    Compositor(Event),
+pub enum Pointer {
+    Press(String),
+    Release(String),
+    Enter(String),
+    Exit(String),
+    Menu(String),
 }
 
-struct Bar {
-    time: String,
-    date: String,
-    windows: Vec<WindowInfo>,
-    /// The screen the bar is on.
-    output: Option<Rect>,
-    sent: Vec<(String, Rect)>,
+/// Where things sit, in the bar's own coordinates.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layout {
+    pub height: f32,
+    pub button: f32,
+    pub icon: f32,
+    pub start_x: f32,
+    pub search_w: f32,
+    pub weather_x: Option<f32>,
+    /// Left edge and width of each task, in order.
+    pub tasks: Vec<(f32, f32)>,
 }
 
-impl Bar {
-    fn new() -> Self {
-        let now = chrono::Local::now();
-        Self {
-            time: now.format("%H:%M").to_string(),
-            date: now.format("%a %-d %b").to_string(),
-            windows: Vec::new(),
-            output: None,
-            sent: Vec::new(),
-        }
+pub fn layout(data: &Data, width: f32, count: usize) -> Layout {
+    let s = &data.settings.taskbar;
+    let (height, button, icon) = s.size.metrics();
+    let start_w = button + 2.0;
+    let task_w = if s.labels { LABELLED } else { button };
+    let search_w = if s.search_box { SEARCH } else { 0.0 };
+    let mut centre = start_w + count as f32 * (task_w + GAP);
+    if search_w > 0.0 {
+        centre += search_w + GAP;
     }
-
-    /// Tell the compositor where the buttons are, when that has changed.
-    fn send_rects(&mut self) {
-        let Some(output) = self.output else { return };
-        let entries = apps::entries(&self.windows);
-        let (start, buttons) = apps::button_rects(output, entries.len());
-        let rects: Vec<(String, Rect)> = std::iter::once((START_ICON.to_owned(), start))
-            .chain(entries.into_iter().map(|a| a.app_id).zip(buttons))
-            .collect();
-        for (app_id, rect) in &rects {
-            if !self.sent.contains(&(app_id.clone(), *rect)) {
-                link::send(&Request::SetIconRect {
-                    app_id: app_id.clone(),
-                    rect: *rect,
-                });
-            }
-        }
-        self.sent = rects;
-    }
-}
-
-/// Say where the Start button is before the bar is first drawn: the boot
-/// animation starts as soon as it is.
-fn announce_start() {
-    let outputs = nexus_ipc::Client::connect().and_then(|mut c| c.request(&Request::Outputs));
-    if let Ok(Reply::Outputs { outputs }) = outputs
-        && let Some(first) = outputs.first()
-    {
-        let (start, _) = apps::button_rects(first.rect, apps::entries(&[]).len());
-        link::send(&Request::SetIconRect {
-            app_id: START_ICON.into(),
-            rect: start,
-        });
-    }
-}
-
-const FONT: &[u8] = include_bytes!("../../../assets/fonts/hanken-grotesk/HankenGrotesk.ttf");
-
-pub fn run() -> Result<(), iced_layershell::Error> {
-    announce_start();
-    application(Bar::new, || String::from("nexus-shell"), update, view)
-        .style(|_, _| iced::theme::Style {
-            background_color: color(Theme::LIGHT.rail),
-            text_color: color(Theme::LIGHT.rail_ink),
-        })
-        .subscription(|_| {
-            Subscription::batch([
-                Subscription::run(clock::minutes).map(|()| Message::Minute),
-                Subscription::run(link::events).map(Message::Compositor),
-            ])
-        })
-        .settings(Settings {
-            default_text_size: 14.into(),
-            fonts: vec![FONT.into()],
-            default_font: Font::with_name("Hanken Grotesk"),
-            antialiasing: true,
-            layer_settings: LayerShellSettings {
-                anchor: Anchor::Bottom | Anchor::Left | Anchor::Right,
-                size: Some((0, HEIGHT)),
-                exclusive_zone: HEIGHT as i32,
-                keyboard_interactivity: KeyboardInteractivity::None,
-                ..Default::default()
-            },
-            ..Default::default()
-        })
-        .run()
-}
-
-/// Start a program, and reap it when it ends.
-fn launch(command: &[&str]) {
-    let Some((program, args)) = command.split_first() else {
-        return;
+    let weather = s.weather.then_some(WEATHER);
+    let start_x = match s.align {
+        Align::Center => ((width - centre) / 2.0).max(weather.map_or(8.0, |w| w + 12.0)),
+        Align::Left => 8.0,
     };
-    match std::process::Command::new(program).args(args).spawn() {
-        Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
-        Err(err) => eprintln!("nexus-shell: cannot start {program}: {err}"),
+    let mut x = start_x + start_w + GAP;
+    if search_w > 0.0 {
+        x += search_w + GAP;
+    }
+    let tasks = (0..count)
+        .map(|i| (x + i as f32 * (task_w + GAP), task_w))
+        .collect();
+    let right = DESKTOP_SLIVER
+        + if data.settings.top_bar.show {
+            0.0
+        } else {
+            CLOCK
+        };
+    let weather_x = weather.map(|w| match s.align {
+        Align::Center => 8.0,
+        Align::Left => width - right - w - 8.0,
+    });
+    Layout {
+        height: height as f32,
+        button,
+        icon,
+        start_x,
+        search_w,
+        weather_x,
+        tasks,
     }
 }
 
-fn update(bar: &mut Bar, message: Message) -> Task<Message> {
-    match message {
-        Message::Minute => {
-            let now = Bar::new();
-            bar.time = now.time;
-            bar.date = now.date;
-        }
-        Message::Ask(name) => link::send(&Request::Action { name: name.into() }),
-        Message::Open(app_id) => {
-            let entry = apps::entries(&bar.windows)
-                .into_iter()
-                .find(|a| a.app_id == app_id);
-            match entry.map(|a| apps::click(&a, &bar.windows)) {
-                Some(Click::Run(command)) => launch(command),
-                Some(Click::Ask(request)) => link::send(&request),
-                _ => {}
-            }
-        }
-        Message::Compositor(Event::Windows { windows }) => {
-            bar.windows = windows;
-            bar.send_rects();
-        }
-        Message::Compositor(Event::Outputs { outputs }) => {
-            bar.output = outputs.first().map(|o| o.rect);
-            bar.sent.clear();
-            bar.send_rects();
-        }
-        Message::Pressed | Message::Compositor(Event::Action { .. }) => {}
-        // The layer-shell messages the macro adds are handled by iced_layershell.
-        _ => {}
+fn bar_menu(data: &Data, x: f32) -> Kind {
+    let s = &data.settings.taskbar;
+    let mut items = Vec::new();
+    if crate::apps::in_path("nexus-settings") {
+        items.push(MenuItem::new(
+            "Task bar settings",
+            Effect::Exec(vec!["nexus-settings".into(), "taskbar".into()]),
+        ));
     }
-    Task::none()
+    if crate::apps::in_path("nexus-taskman") {
+        items.push(MenuItem::new(
+            "Task manager",
+            Effect::Exec(vec!["nexus-taskman".into()]),
+        ));
+    }
+    items.push(match s.align {
+        Align::Center => MenuItem::new("Align icons left", Effect::Align(Align::Left)),
+        Align::Left => MenuItem::new("Centre icons", Effect::Align(Align::Center)),
+    });
+    items.push(MenuItem::new(
+        if s.auto_hide {
+            "Always show task bar"
+        } else {
+            "Hide automatically"
+        },
+        Effect::AutoHide(!s.auto_hide),
+    ));
+    items.push(MenuItem::new(
+        "Show desktop",
+        Effect::Action("show-desktop".into()),
+    ));
+    Kind::Menu { items, x, y: None }
 }
 
-fn color(c: theme::Color) -> Color {
-    let [r, g, b, a] = c.to_f32();
-    Color { r, g, b, a }
+pub fn task_menu(data: &Data, task: &Task, x: f32) -> Kind {
+    let mut items = Vec::new();
+    if let Some(app) = data.apps.get(&task.id) {
+        let id = app.id.clone();
+        items.push(MenuItem::new("Open", Effect::Launch(id.clone())));
+        let start = data
+            .settings
+            .start
+            .pins
+            .iter()
+            .any(|p| data.apps.get(p).is_some_and(|a| a.id == app.id));
+        let pin = |taskbar, on| Effect::Pin {
+            id: id.clone(),
+            taskbar,
+            on,
+        };
+        items.push(MenuItem::new(
+            if task.pinned {
+                "Unpin from task bar"
+            } else {
+                "Pin to task bar"
+            },
+            pin(true, !task.pinned),
+        ));
+        items.push(MenuItem::new(
+            if start {
+                "Unpin from Start"
+            } else {
+                "Pin to Start"
+            },
+            pin(false, !start),
+        ));
+    }
+    if !task.windows.is_empty() {
+        let close: Vec<Effect> = task
+            .windows
+            .iter()
+            .map(|w| Effect::Ipc(Request::Close { id: w.id }))
+            .collect();
+        items.push(MenuItem::new(
+            if task.windows.len() == 1 {
+                "Close window"
+            } else {
+                "Close all windows"
+            },
+            Effect::Chain(close),
+        ));
+    }
+    Kind::Menu { items, x, y: None }
 }
 
-fn icon<'a>(id: IconId, size: f32) -> svg::Svg<'a> {
-    svg(svg::Handle::from_memory(id.svg_bytes()))
-        .width(size)
-        .height(size)
+fn at<'a>(x: f32, y: f32, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    container(content)
+        .padding(Padding {
+            top: y,
+            left: x.max(0.0),
+            ..Padding::ZERO
+        })
+        .into()
 }
 
-/// A single-colour symbol, tinted for the rail.
-fn symbol<'a>(id: IconId) -> svg::Svg<'a> {
-    icon(id, 18.0).style(|_, _| svg::Style {
-        color: Some(color(Theme::LIGHT.rail_ink)),
+fn chip<'a>(
+    ui: Ui,
+    content: impl Into<Element<'a, Message>>,
+    size: (f32, f32),
+    radius: f32,
+    veil: f32,
+    focused: bool,
+) -> iced::widget::Container<'a, Message> {
+    let fill = ui.rail_ink().scale_alpha(veil);
+    let ring = ui.accent();
+    container(content)
+        .center_x(size.0)
+        .center_y(size.1)
+        .style(move |_| container::Style {
+            background: Some(fill.into()),
+            border: iced::Border {
+                color: ring,
+                width: if focused { 2.0 } else { 0.0 },
+                radius: radius.into(),
+            },
+            ..container::Style::default()
+        })
+}
+
+fn dot<'a>(w: f32, h: f32, fill: iced::Color) -> iced::widget::Container<'a, Message> {
+    container(Space::new().width(w).height(h)).style(move |_| container::Style {
+        background: Some(fill.into()),
+        border: iced::border::rounded(h / 2.0),
+        ..container::Style::default()
     })
 }
 
-/// A rail button: clear until hovered or pressed.
-fn flat<'a>(
-    content: impl Into<Element<'a, Message>>,
-    radius: f32,
-    resting: Option<theme::Color>,
-) -> button::Button<'a, Message> {
-    button(container(content).center_y(Length::Fill))
-        .padding([0, 9])
-        .on_press(Message::Pressed)
-        .style(move |_, status| {
-            let fill = match status {
-                button::Status::Hovered => Some(theme::RAIL_HOVER),
-                button::Status::Pressed => Some(theme::RAIL_FIELD),
-                _ => resting,
-            };
-            button::Style {
-                background: fill.map(|c| Background::Color(color(c))),
-                text_color: color(Theme::LIGHT.rail_ink),
-                border: Border {
-                    radius: radius.into(),
-                    ..Border::default()
-                },
-                ..button::Style::default()
-            }
-        })
+pub struct State<'a> {
+    pub hovered: Option<&'a str>,
+    /// The item the keyboard is on: 0 is Start, then the tasks.
+    pub focus: Option<usize>,
 }
 
-fn square<'a>(id: IconId) -> button::Button<'a, Message> {
-    flat(container(icon(id, ICON)).center_x(Length::Fill), 12.0, None)
-        .padding(0)
-        .width(BUTTON)
-        .height(BUTTON)
-}
+pub fn view<'a>(data: &'a Data, output: &'a OutputInfo, state: State<'_>) -> Element<'a, Message> {
+    let ui = data.ui;
+    let ink = ui.rail_ink();
+    let tasks = data.tasks();
+    let l = layout(data, output.rect.w as f32, tasks.len());
+    let top = (l.height - l.button) / 2.0;
+    // Panels open when the button is let go: the toolkit sends the keys to
+    // whichever surface last saw a button event, so a release after the panel
+    // appeared would take the keyboard away from it.
+    let open = |kind: Kind| Message::Open(output.name.clone(), kind);
 
-/// An app's button with the pip under its icon.
-fn app_button<'a>(app: apps::App, state: Pip) -> button::Button<'a, Message> {
-    let picture = match app.icon {
-        Icon::Shell(id) => icon(id, ICON),
-        Icon::Browser => svg(svg::Handle::from_memory(BROWSER))
-            .width(ICON)
-            .height(ICON),
-    };
-    let (width, fill) = match state {
-        Pip::None => (6.0, None),
-        Pip::Open => (
-            6.0,
-            Some(theme::Color {
-                a: 180,
-                ..Theme::LIGHT.rail_ink
+    let rail = ui.rail();
+    let mut layers: Vec<Element<'a, Message>> = vec![
+        mouse_area(
+            container(Space::new().width(Length::Fill).height(l.height)).style(move |_| {
+                container::Style {
+                    background: Some(rail.into()),
+                    ..container::Style::default()
+                }
             }),
-        ),
-        Pip::Focused => (18.0, Some(Theme::LIGHT.accent)),
-    };
-    let pip = container(Space::new().width(width).height(3)).style(move |_| container::Style {
-        background: fill.map(|c| Background::Color(color(c))),
-        border: Border {
-            radius: 1.5.into(),
-            ..Border::default()
-        },
-        ..container::Style::default()
-    });
-    let content = column![picture, pip].spacing(2).align_x(Alignment::Center);
-    flat(container(content).center_x(Length::Fill), 12.0, None)
-        .padding(0)
-        .width(BUTTON)
-        .height(BUTTON)
-        .on_press(Message::Open(app.app_id))
-}
-
-fn bold() -> Font {
-    Font {
-        weight: font::Weight::Semibold,
-        ..Font::with_name("Hanken Grotesk")
-    }
-}
-
-fn view(bar: &Bar) -> Element<'_, Message> {
-    let weather = flat(
-        row![
-            icon(IconId::Weather, 28.0),
-            column![text("Weather").font(bold()), text("Not set up").size(13)],
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
-        8.0,
-        None,
-    )
-    .height(BUTTON);
-
-    let search = flat(
-        row![symbol(IconId::Search), text("Search")]
-            .spacing(8)
-            .align_y(Alignment::Center),
-        18.0,
-        Some(theme::RAIL_FIELD),
-    )
-    .padding([0, 12])
-    .width(SEARCH_WIDTH)
-    .height(36)
-    .on_press(Message::Ask("search"));
-
-    let start = square(IconId::Start).on_press(Message::Ask("start"));
-    let mut centre = row![start, search]
-        .spacing(SPACING)
-        .align_y(Alignment::Center);
-    for app in apps::entries(&bar.windows) {
-        let state = apps::pip(&app, &bar.windows);
-        centre = centre.push(app_button(app, state));
-    }
-
-    let status = flat(
-        row![symbol(IconId::Wifi), symbol(IconId::Volume)]
-            .spacing(8)
-            .align_y(Alignment::Center),
-        8.0,
-        None,
-    )
-    .height(40);
-    let time = flat(
-        column![
-            text(&bar.time).size(13).font(bold()),
-            text(&bar.date).size(13)
-        ]
-        .align_x(Alignment::End),
-        8.0,
-        None,
-    )
-    .height(44);
-    let show_desktop = flat(
-        container(Space::new().width(2).height(22)).style(|_| container::Style {
-            background: Some(Background::Color(color(theme::Color {
-                a: 128,
-                ..Theme::LIGHT.rail_ink
-            }))),
-            ..container::Style::default()
-        }),
-        8.0,
-        None,
-    )
-    .padding([0, 6])
-    .height(BUTTON);
-
-    row![
-        container(weather).width(Length::Fill),
-        centre,
-        container(
-            row![status, time, show_desktop]
-                .spacing(2)
-                .align_y(Alignment::Center)
         )
-        .align_right(Length::Fill),
-    ]
-    .spacing(8)
-    .padding([0, 8])
-    .height(Length::Fill)
-    .align_y(Alignment::Center)
-    .into()
+        .on_right_release(open(bar_menu(data, l.start_x)))
+        .into(),
+    ];
+
+    let hovered = |id: &str| state.hovered == Some(id);
+    let pointer = |id: &str, element: iced::widget::Container<'a, Message>| {
+        let id = id.to_owned();
+        mouse_area(element)
+            .on_press(Message::Pointer(
+                output.name.clone(),
+                Pointer::Press(id.clone()),
+            ))
+            .on_release(Message::Pointer(
+                output.name.clone(),
+                Pointer::Release(id.clone()),
+            ))
+            .on_right_release(Message::Pointer(
+                output.name.clone(),
+                Pointer::Menu(id.clone()),
+            ))
+            .on_enter(Message::Pointer(
+                output.name.clone(),
+                Pointer::Enter(id.clone()),
+            ))
+            .on_exit(Message::Pointer(output.name.clone(), Pointer::Exit(id)))
+            .interaction(iced::mouse::Interaction::Pointer)
+    };
+
+    let start = chip(
+        ui,
+        iced::widget::svg(iced::widget::svg::Handle::from_memory(
+            IconId::Start.svg_bytes(),
+        ))
+        .width(l.icon)
+        .height(l.icon),
+        (l.button + 2.0, l.button),
+        12.0,
+        if hovered("@start") { 0.16 } else { 0.0 },
+        state.focus == Some(0),
+    );
+    layers.push(at(
+        l.start_x,
+        top,
+        mouse_area(start)
+            .on_release(open(Kind::Start))
+            .on_right_release(open(Kind::Power))
+            .on_enter(Message::Pointer(
+                output.name.clone(),
+                Pointer::Enter("@start".into()),
+            ))
+            .on_exit(Message::Pointer(
+                output.name.clone(),
+                Pointer::Exit("@start".into()),
+            ))
+            .interaction(iced::mouse::Interaction::Pointer),
+    ));
+    if l.search_w > 0.0 {
+        let content = row![
+            glyph::line(glyph::SEARCH, 16.0, ink),
+            text("Search").color(ink)
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+        let search = chip(ui, content, (l.search_w, 36.0), 18.0, 0.14, false)
+            .align_x(Alignment::Start)
+            .padding([0, 14]);
+        layers.push(at(
+            l.start_x + l.button + 2.0 + GAP,
+            (l.height - 36.0) / 2.0,
+            mouse_area(search)
+                .on_release(open(Kind::Search))
+                .interaction(iced::mouse::Interaction::Pointer),
+        ));
+    }
+
+    for (i, (task, &(x, w))) in tasks.iter().zip(&l.tasks).enumerate() {
+        let veil = if task.focused() {
+            0.16
+        } else if hovered(&task.id) {
+            0.10
+        } else {
+            0.0
+        };
+        let mut content = row![data.icons.get(&task.id).view(l.icon, ui.alpha)]
+            .spacing(8)
+            .align_y(Alignment::Center);
+        if data.settings.taskbar.labels {
+            content = content.push(
+                container(
+                    text(task.name.clone())
+                        .color(ink)
+                        .size(13)
+                        .wrapping(text::Wrapping::None),
+                )
+                .width(Length::Fill)
+                .clip(true),
+            );
+        }
+        let mut body = chip(
+            ui,
+            content,
+            (w, l.button),
+            10.0,
+            veil,
+            state.focus == Some(i + 1),
+        );
+        if data.settings.taskbar.labels {
+            body = body.padding([0, 8]);
+        }
+        layers.push(at(x, top, pointer(&task.id, body)));
+        if !task.windows.is_empty() {
+            let (pip, fill) = if task.focused() {
+                (20.0, ui.accent())
+            } else {
+                (6.0, ink.scale_alpha(0.7))
+            };
+            layers.push(at(
+                x + (w - pip) / 2.0,
+                top + l.button - 3.0,
+                dot(pip, 3.0, fill),
+            ));
+        }
+        let unread = data.notes.unread_for(&task.id, &task.name);
+        if unread > 0 {
+            let accent = ui.accent();
+            let badge = container(
+                text(unread.min(99).to_string())
+                    .size(10)
+                    .color(ui.on_accent())
+                    .font(nexus_ui::bold()),
+            )
+            .center_x(if unread > 9 { 20 } else { 16 })
+            .center_y(16)
+            .style(move |_| container::Style {
+                background: Some(accent.into()),
+                border: iced::border::rounded(8),
+                ..container::Style::default()
+            });
+            layers.push(at(x + w - 18.0, top + 2.0, badge));
+        }
+    }
+
+    if let Some(x) = l.weather_x {
+        let city = data.settings.weather.city.as_ref();
+        let forecast = data
+            .forecast
+            .as_ref()
+            .filter(|f| city.is_some_and(|c| c.name == f.city));
+        let label = match forecast {
+            Some(f) => format!(
+                "{}  {}",
+                widgets::degrees(f.temperature, data.settings.weather.fahrenheit),
+                widgets::words(f.code)
+            ),
+            None => "Weather".into(),
+        };
+        let chip = chip(
+            ui,
+            text(label).color(ink).wrapping(text::Wrapping::None),
+            (WEATHER, l.button),
+            10.0,
+            if hovered("@weather") { 0.12 } else { 0.0 },
+            false,
+        );
+        layers.push(at(
+            x,
+            top,
+            mouse_area(chip)
+                .on_release(open(Kind::Widgets))
+                .on_enter(Message::Pointer(
+                    output.name.clone(),
+                    Pointer::Enter("@weather".into()),
+                ))
+                .on_exit(Message::Pointer(
+                    output.name.clone(),
+                    Pointer::Exit("@weather".into()),
+                ))
+                .interaction(iced::mouse::Interaction::Pointer),
+        ));
+    }
+    let width = output.rect.w as f32;
+    if !data.settings.top_bar.show {
+        let content = row![
+            glyph::line(glyph::SLIDERS, 18.0, ink),
+            text(data.time()).color(ink).font(nexus_ui::bold())
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+        let tray = chip(ui, content, (CLOCK, l.button), 10.0, 0.0, false);
+        layers.push(at(
+            width - DESKTOP_SLIVER - CLOCK,
+            top,
+            mouse_area(tray)
+                .on_release(open(Kind::Calendar))
+                .on_right_release(open(Kind::Quick))
+                .interaction(iced::mouse::Interaction::Pointer),
+        ));
+    }
+    let line = container(dot(2.0, 22.0, ink.scale_alpha(0.35)))
+        .center_x(DESKTOP_SLIVER)
+        .center_y(l.height);
+    layers.push(at(
+        width - DESKTOP_SLIVER,
+        0.0,
+        mouse_area(line)
+            .on_press(Message::Do(Effect::Action("show-desktop".into())))
+            .interaction(iced::mouse::Interaction::Pointer),
+    ));
+    stack(layers).width(Length::Fill).height(l.height).into()
 }

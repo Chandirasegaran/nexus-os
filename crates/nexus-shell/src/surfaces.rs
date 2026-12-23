@@ -1,0 +1,107 @@
+//! The shell's layer surfaces and where each one sits.
+
+use iced_layershell::reexport::{
+    Anchor, KeyboardInteractivity, Layer, NewLayerShellSettings, OutputOption,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    TopBar,
+    TaskBar,
+    /// The full free area of a screen, holding the open panel.
+    Overlay,
+    Toasts,
+    Osd,
+    Preview,
+}
+
+pub const TOP_BAR: u32 = 40;
+pub const TOAST_WIDTH: u32 = 344;
+
+fn on(output: Option<&str>) -> OutputOption {
+    match output {
+        Some(name) if !name.is_empty() => OutputOption::OutputName(name.to_owned()),
+        _ => OutputOption::Active,
+    }
+}
+
+fn base(role: Role, output: Option<&str>) -> NewLayerShellSettings {
+    let namespace = match role {
+        Role::TopBar => "nexus-topbar",
+        Role::TaskBar => "nexus-taskbar",
+        Role::Overlay => "nexus-flyout",
+        Role::Toasts => "nexus-toasts",
+        Role::Osd => "nexus-osd",
+        Role::Preview => "nexus-preview",
+    };
+    NewLayerShellSettings {
+        size: None,
+        layer: Layer::Overlay,
+        anchor: Anchor::empty(),
+        exclusive_zone: Some(0),
+        margin: None,
+        keyboard_interactivity: KeyboardInteractivity::None,
+        output_option: on(output),
+        events_transparent: false,
+        namespace: Some(namespace.into()),
+    }
+}
+
+pub fn top_bar(output: &str) -> NewLayerShellSettings {
+    NewLayerShellSettings {
+        size: Some((0, TOP_BAR)),
+        layer: Layer::Top,
+        anchor: Anchor::Top | Anchor::Left | Anchor::Right,
+        exclusive_zone: Some(TOP_BAR as i32),
+        ..base(Role::TopBar, Some(output))
+    }
+}
+
+/// `shown` is its height now; an auto-hidden bar is a thin strip that
+/// reserves no room.
+pub fn task_bar(output: &str, shown: u32, reserve: u32) -> NewLayerShellSettings {
+    NewLayerShellSettings {
+        size: Some((0, shown)),
+        layer: Layer::Top,
+        anchor: Anchor::Bottom | Anchor::Left | Anchor::Right,
+        exclusive_zone: Some(reserve as i32),
+        ..base(Role::TaskBar, Some(output))
+    }
+}
+
+pub fn overlay(output: Option<&str>) -> NewLayerShellSettings {
+    NewLayerShellSettings {
+        size: Some((0, 0)),
+        anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+        keyboard_interactivity: KeyboardInteractivity::Exclusive,
+        ..base(Role::Overlay, output)
+    }
+}
+
+pub fn toasts(height: u32) -> NewLayerShellSettings {
+    NewLayerShellSettings {
+        size: Some((TOAST_WIDTH, height)),
+        anchor: Anchor::Bottom | Anchor::Right,
+        margin: Some((0, 12, 12, 0)),
+        ..base(Role::Toasts, None)
+    }
+}
+
+pub fn osd() -> NewLayerShellSettings {
+    NewLayerShellSettings {
+        size: Some((280, 56)),
+        anchor: Anchor::Bottom,
+        margin: Some((0, 0, 24, 0)),
+        events_transparent: true,
+        ..base(Role::Osd, None)
+    }
+}
+
+pub fn preview(output: &str, left: i32, width: u32, height: u32) -> NewLayerShellSettings {
+    NewLayerShellSettings {
+        size: Some((width, height)),
+        anchor: Anchor::Bottom | Anchor::Left,
+        margin: Some((0, 0, 8, left)),
+        ..base(Role::Preview, Some(output))
+    }
+}

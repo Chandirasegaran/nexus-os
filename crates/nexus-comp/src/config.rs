@@ -1,11 +1,12 @@
-//! Settings: a few switches from the environment, the rest from
-//! `$XDG_CONFIG_HOME/nexus/shortcuts.toml`. A bad file is reported and the
-//! defaults stay.
+//! Settings: a few switches from the environment, the rest from the shared
+//! `$XDG_CONFIG_HOME/nexus/settings.toml` (see `nexus-config`). The older
+//! `shortcuts.toml` is still read when `settings.toml` has none of our
+//! sections. A bad file is reported and the defaults stay.
 
 use crate::shortcuts::{Action, Table};
 use nexus_motion::{Policy, Spec};
 use serde::Deserialize;
-use std::{collections::BTreeMap, path::PathBuf, time::Duration};
+use std::{collections::BTreeMap, time::Duration};
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -151,6 +152,8 @@ pub struct HotCorners {
 pub struct Config {
     /// `NEXUS_MOTION` = full | fades | off.
     pub motion: Policy,
+    /// The theme chosen in the shared settings.
+    pub dark: bool,
     /// `NEXUS_DEBUG_FRAMES=1` logs rendered frames once a second.
     pub debug_frames: bool,
     /// `NEXUS_MOTION_SLOW=10` makes window motion ten times longer, to look at it.
@@ -188,29 +191,28 @@ impl Config {
             .map_or(self.scale, clamp_scale)
     }
 
-    pub fn path() -> Option<PathBuf> {
-        let base = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".config")))?;
-        Some(base.join("nexus/shortcuts.toml"))
-    }
-
     pub fn load() -> Self {
-        let text = Self::path().and_then(|p| match std::fs::read_to_string(&p) {
-            Ok(text) => Some(text),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
-            Err(err) => {
-                tracing::warn!("cannot read {}: {err}; using defaults", p.display());
-                None
-            }
-        });
-        Self::from_text(text.as_deref().unwrap_or(""))
+        let shared = nexus_config::load();
+        for warning in &shared.warnings {
+            tracing::warn!("{warning}");
+        }
+        let mine = own_sections(&shared.table);
+        let text = if mine.is_empty() {
+            legacy()
+        } else {
+            nexus_config::toml::to_string(&mine).ok()
+        };
+        let mut config = Self::from_text(text.as_deref().unwrap_or(""));
+        if shared.settings.appearance.reduce_motion && std::env::var_os("NEXUS_MOTION").is_none() {
+            config.motion = Policy::FadesOnly;
+        }
+        config.dark = shared.settings.appearance.dark;
+        config
     }
 
     pub fn from_text(text: &str) -> Self {
         let file: File = toml::from_str(text).unwrap_or_else(|err| {
-            tracing::warn!("bad shortcuts.toml, using defaults: {err}");
+            tracing::warn!("bad settings, using defaults: {err}");
             File::default()
         });
         let mut shortcuts = Table::default();
@@ -236,6 +238,7 @@ impl Config {
             motion: env("NEXUS_MOTION")
                 .and_then(|v| Policy::parse(&v))
                 .unwrap_or_default(),
+            dark: false,
             debug_frames: env("NEXUS_DEBUG_FRAMES").is_some_and(|v| v == "1"),
             slow: env("NEXUS_MOTION_SLOW")
                 .and_then(|v| v.parse().ok())
@@ -261,6 +264,45 @@ impl Config {
             pointer: file.pointer,
             touchpad: file.touchpad,
             power: file.power,
+        }
+    }
+}
+
+/// The sections of the shared file that are the compositor's.
+const SECTIONS: [&str; 8] = [
+    "bindings",
+    "hot_corners",
+    "keyboard",
+    "display",
+    "outputs",
+    "pointer",
+    "touchpad",
+    "power",
+];
+
+fn own_sections(table: &nexus_config::toml::Table) -> nexus_config::toml::Table {
+    table
+        .iter()
+        .filter(|(k, _)| SECTIONS.contains(&k.as_str()))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
+}
+
+/// `shortcuts.toml`, from before there was one settings file.
+fn legacy() -> Option<String> {
+    let path = nexus_config::config_dir()?.join("shortcuts.toml");
+    match std::fs::read_to_string(&path) {
+        Ok(text) => match text.parse::<nexus_config::toml::Table>() {
+            Ok(_) => Some(text),
+            Err(err) => {
+                tracing::warn!("bad shortcuts.toml, using defaults: {err}");
+                None
+            }
+        },
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => {
+            tracing::warn!("cannot read {}: {err}; using defaults", path.display());
+            None
         }
     }
 }

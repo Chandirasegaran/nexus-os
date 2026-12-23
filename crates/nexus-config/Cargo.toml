@@ -1,0 +1,11 @@
+[package]
+name = "nexus-config"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "Settings shared by the NexusOS compositor, shell and apps"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+toml = "0.9"
+rustix = { version = "1", features = ["fs"] }

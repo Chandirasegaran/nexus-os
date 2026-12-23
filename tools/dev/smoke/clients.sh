@@ -125,18 +125,16 @@ pass "reduced motion fades without scaling"
 stop_comp
 
 start_comp bar
-client "$bin/nexus-shell" >"$out/shell.log" 2>&1 &
-shell_pid=$!
-sleep 2.5
+start_shell
 # The Terminal button of the task bar on a 1280x800 screen.
-click 667 770
+click 718 770
 wait_for "$log" 'window opened id=1 '
 expect "the terminal opens from the bar" foot field 1 app_id
 sleep 1
 shot running
-click 667 770
+click 718 770
 expect "click minimizes the focused app" true field 1 minimized
-click 667 770
+click 718 770
 expect "click restores it" false field 1 minimized
 expect "and focuses it" true field 1 focused
 pass "task bar launches, minimizes and restores"

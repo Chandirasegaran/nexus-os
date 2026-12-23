@@ -3,7 +3,7 @@ name = "nexus-shell"
 version.workspace = true
 edition = "2024"
 license.workspace = true
-description = "NexusOS task bar (and, later, the rest of the shell)"
+description = "NexusOS desktop shell: bars, Start, search, notifications and the other panels"
 
 [features]
 # GPU drawing. Off by default: the software renderer needs far less memory.
@@ -11,15 +11,32 @@ wgpu = ["iced/wgpu"]
 
 [dependencies]
 shell-core = { path = "../shell-core" }
+nexus-config = { path = "../nexus-config" }
+nexus-ui = { path = "../nexus-ui" }
+nexus-motion = { path = "../nexus-motion" }
 nexus-ipc = { path = "../nexus-ipc" }
+nexus-launcher = { path = "../nexus-launcher" }
+nexus-notifications = { path = "../nexus-notifications" }
+nexus-calc = { path = "../../apps/nexus-calc" }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+zbus = "5"
 iced = { version = "0.14", default-features = false, features = [
     "tiny-skia",
     "svg",
+    "image-without-codecs",
     "smol",
     "wayland",
+    "advanced",
 ] }
 # Cargo.lock holds winit-core and winit-common at 0.31.0-beta.2: beta.5 breaks
 # the build of iced_layershell 0.19.1. Keep that when running `cargo update`.
 iced_layershell = { version = "0.19", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+tiny-skia = "0.11"
+# The wallpaper and the clipboard speak Wayland on a connection of their own.
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+rustix = { version = "1", features = ["event", "fs", "pipe", "process"] }

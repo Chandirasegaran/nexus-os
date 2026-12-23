@@ -1,5 +1,9 @@
 //! FreeDesktop `.desktop` entry parser & fuzzy Start Menu search engine.
 
+mod installed;
+
+pub use installed::{app_of, data_dirs, find_icon};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DesktopEntry {
     pub name: String,
@@ -8,6 +12,8 @@ pub struct DesktopEntry {
     pub icon: String,
     pub categories: Vec<String>,
     pub terminal: bool,
+    /// `StartupWMClass`: the app id its windows use, when not the file name.
+    pub wm_class: String,
 }
 
 /// Parses a single `.desktop` file string. Returns `None` if hidden, NoDisplay, or non-Application.
@@ -20,6 +26,7 @@ pub fn parse_desktop_entry(src: &str) -> Option<DesktopEntry> {
     let mut entry_type = String::new();
     let mut categories = Vec::new();
     let mut terminal = false;
+    let mut wm_class = String::new();
     let mut no_display = false;
     let mut hidden = false;
 
@@ -53,6 +60,7 @@ pub fn parse_desktop_entry(src: &str) -> Option<DesktopEntry> {
                     .map(|s| s.trim().to_string())
                     .collect();
             }
+            "StartupWMClass" => wm_class = val.to_string(),
             "Terminal" => terminal = val.eq_ignore_ascii_case("true"),
             "NoDisplay" => no_display = val.eq_ignore_ascii_case("true"),
             "Hidden" => hidden = val.eq_ignore_ascii_case("true"),
@@ -76,6 +84,7 @@ pub fn parse_desktop_entry(src: &str) -> Option<DesktopEntry> {
         icon,
         categories,
         terminal,
+        wm_class,
     })
 }
 
@@ -85,7 +94,18 @@ pub fn strip_field_codes(exec: &str) -> String {
         .filter(|tok| {
             !matches!(
                 *tok,
-                "%f" | "%F" | "%u" | "%U" | "%d" | "%D" | "%n" | "%N" | "%i" | "%c" | "%k" | "%v" | "%m"
+                "%f" | "%F"
+                    | "%u"
+                    | "%U"
+                    | "%d"
+                    | "%D"
+                    | "%n"
+                    | "%N"
+                    | "%i"
+                    | "%c"
+                    | "%k"
+                    | "%v"
+                    | "%m"
             )
         })
         .collect::<Vec<_>>()
@@ -173,8 +193,14 @@ mod tests {
 
     #[test]
     fn ignores_hidden_nodisplay_and_non_app() {
-        assert!(parse_desktop_entry("[Desktop Entry]\nType=Application\nName=X\nExec=x\nHidden=true").is_none());
-        assert!(parse_desktop_entry("[Desktop Entry]\nType=Application\nName=X\nExec=x\nNoDisplay=true").is_none());
+        assert!(parse_desktop_entry(
+            "[Desktop Entry]\nType=Application\nName=X\nExec=x\nHidden=true"
+        )
+        .is_none());
+        assert!(parse_desktop_entry(
+            "[Desktop Entry]\nType=Application\nName=X\nExec=x\nNoDisplay=true"
+        )
+        .is_none());
         assert!(parse_desktop_entry("[Desktop Entry]\nType=Link\nName=Web\nExec=x").is_none());
         assert!(parse_desktop_entry("[Desktop Entry]\nType=Application\nName=\nExec=x").is_none());
     }
@@ -190,9 +216,33 @@ mod tests {
     #[test]
     fn fuzzy_search_ranks_exact_and_prefix_first() {
         let entries = vec![
-            DesktopEntry { name: "Task Manager".into(), exec: "t".into(), comment: "Processes".into(), icon: "".into(), categories: vec![], terminal: false },
-            DesktopEntry { name: "Terminal".into(), exec: "term".into(), comment: "zsh shell".into(), icon: "".into(), categories: vec![], terminal: true },
-            DesktopEntry { name: "Calculator".into(), exec: "calc".into(), comment: "Math".into(), icon: "".into(), categories: vec![], terminal: false },
+            DesktopEntry {
+                name: "Task Manager".into(),
+                exec: "t".into(),
+                comment: "Processes".into(),
+                icon: "".into(),
+                categories: vec![],
+                terminal: false,
+                wm_class: String::new(),
+            },
+            DesktopEntry {
+                name: "Terminal".into(),
+                exec: "term".into(),
+                comment: "zsh shell".into(),
+                icon: "".into(),
+                categories: vec![],
+                terminal: true,
+                wm_class: String::new(),
+            },
+            DesktopEntry {
+                name: "Calculator".into(),
+                exec: "calc".into(),
+                comment: "Math".into(),
+                icon: "".into(),
+                categories: vec![],
+                terminal: false,
+                wm_class: String::new(),
+            },
         ];
         let res = search_entries(&entries, "term");
         assert_eq!(res[0].name, "Terminal");
@@ -204,7 +254,10 @@ mod tests {
         assert_eq!(fuzzy_score("", "anything"), Some(0));
         assert_eq!(fuzzy_score("xyz", "Calculator"), None);
         assert!(search_entries(&entries, "nonexistent").is_empty());
-        let term = parse_desktop_entry("[Desktop Entry]\nType=Application\nName=Term\nExec=zsh\nTerminal=true").unwrap();
+        let term = parse_desktop_entry(
+            "[Desktop Entry]\nType=Application\nName=Term\nExec=zsh\nTerminal=true",
+        )
+        .unwrap();
         assert!(term.terminal);
     }
 }

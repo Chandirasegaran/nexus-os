@@ -1,5 +1,6 @@
 //! Turns window state into render elements, front to back.
 
+mod apps;
 pub mod decor;
 pub mod intro;
 pub mod overview;
@@ -296,7 +297,9 @@ fn outline(
         area,
         [
             area.size.w * 8191 + area.size.h,
-            radius as i32,
+            // Uniforms are only set on a new element, so all that changes
+            // them is in the key; the boot disc changes its width.
+            (radius as i32) << 16 | (width as i32 & 0xffff),
             alpha.to_bits() as i32,
         ],
         alpha,
@@ -318,6 +321,7 @@ fn window_parts(
     w: &mut Window,
     place: Placement,
     active: bool,
+    dark: bool,
     out: &mut Vec<Element>,
 ) {
     let Some(surface) = w.surface() else {
@@ -391,6 +395,7 @@ fn window_parts(
             active,
             title: w.title.clone(),
             app_id: w.app_id.clone(),
+            dark,
             maximized: w.place == Place::Maximized,
             radius: radius as i32,
             hover: w.deco.hover,
@@ -751,7 +756,8 @@ fn screen_elements(
         let painter = state.gfx.painter.get_or_insert_with(Painter::new);
         let w = &mut state.windows[i];
         let active = focused == Some(w.id);
-        window_parts(renderer, pass, painter, w, place, active, out);
+        let dark = state.config.dark;
+        window_parts(renderer, pass, painter, w, place, active, dark, out);
         if drawn_dragged && dragged == Some(state.windows[i].id) {
             snap_hint_elements(state, pass, si, out);
         }
@@ -826,6 +832,7 @@ fn thumbnail(
     painter: &mut Painter,
     w: &mut Window,
     slot: Rectangle<f64, Logical>,
+    dark: bool,
     out: &mut Vec<Element>,
 ) {
     let from = w.outer();
@@ -849,7 +856,7 @@ fn thumbnail(
     // Thumbnails have no shadow or ring: those are sized for the real window.
     let deco_shadow = w.deco.shadow.take();
     let start = out.len();
-    window_parts(renderer, pass, painter, w, place, false, out);
+    window_parts(renderer, pass, painter, w, place, false, dark, out);
     // The shadow is drawn last by `window_parts`; drop it.
     if pass.shaders.is_some() && !w.fullscreen && w.place != Place::Maximized && out.len() > start {
         out.pop();
@@ -892,7 +899,16 @@ fn strip_elements(
                     (f64::from(r.size.w) * k, f64::from(r.size.h) * k).into(),
                 );
                 let painter = state.gfx.painter.get_or_insert_with(Painter::new);
-                thumbnail(renderer, pass, painter, &mut state.windows[i], small, out);
+                let dark = state.config.dark;
+                thumbnail(
+                    renderer,
+                    pass,
+                    painter,
+                    &mut state.windows[i],
+                    small,
+                    dark,
+                    out,
+                );
             }
         }
     }
@@ -1016,12 +1032,14 @@ fn switcher_elements(
         );
         if let Some(index) = state.windows.iter().position(|w| w.id == *id) {
             let painter = state.gfx.painter.get_or_insert_with(Painter::new);
+            let dark = state.config.dark;
             thumbnail(
                 renderer,
                 pass,
                 painter,
                 &mut state.windows[index],
                 slot,
+                dark,
                 out,
             );
         }

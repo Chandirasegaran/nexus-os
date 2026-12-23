@@ -37,3 +37,16 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Changed copies in `crates/vendor`
+
+- `iced_tiny_skia` 0.14.1, MIT, from https://github.com/iced-rs/iced
+- `softbuffer` 0.4.8, MIT or Apache-2.0, from https://github.com/rust-windowing/softbuffer
+
+Each folder holds its licence, and `NEXUS.md` lists what we changed.
+
+## nexus-terminal
+
+Terminal emulation by `alacritty_terminal` (Apache-2.0). The colour palettes
+Solarized, Gruvbox, Nord, Dracula and Catppuccin are under the MIT licence;
+Tango is in the public domain. No code of a GPL terminal was used.

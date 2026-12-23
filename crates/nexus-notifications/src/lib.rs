@@ -1,161 +1,175 @@
-//! Notification daemon state engine (`org.freedesktop.Notifications` model).
+//! The notification history and the `org.freedesktop.Notifications` server.
+//! Drawing is the shell's job.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+mod server;
+
+pub use server::{Request, Server, serve};
+use std::{sync::Arc, time::SystemTime};
+
+/// How many notifications are remembered.
+pub const HISTORY: usize = 100;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Urgency {
     Low,
+    #[default]
     Normal,
     Critical,
 }
 
+/// A picture sent inside the notification.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Notification {
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Arc<Vec<u8>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Note {
     pub id: u32,
     pub app: String,
-    pub title: String,
+    /// Icon name or path the sender gave.
+    pub icon: String,
+    /// The sender's desktop file id, if it said.
+    pub desktop_entry: String,
+    pub summary: String,
     pub body: String,
+    pub image: Option<Image>,
+    /// A picture file the sender named.
+    pub image_path: Option<String>,
+    /// Key and label.
+    pub actions: Vec<(String, String)>,
     pub urgency: Urgency,
-    pub ttl_ms: u32,
-    pub read: bool,
+    /// How long the toast stays; `None` until dismissed.
+    pub timeout_ms: Option<u32>,
+    /// Not to be kept in the history.
+    pub transient: bool,
+    pub time: SystemTime,
 }
 
-pub struct NotificationCenter {
-    next_id: u32,
-    pub dnd: bool,
-    pub max_history: usize,
-    pub active_toasts: Vec<Notification>,
-    pub history: Vec<Notification>,
-}
-
-impl Default for NotificationCenter {
-    fn default() -> Self {
+impl Note {
+    pub fn new(id: u32, app: &str, summary: &str, body: &str) -> Self {
         Self {
-            next_id: 1,
-            dnd: false,
-            max_history: 50,
-            active_toasts: Vec::new(),
-            history: Vec::new(),
-        }
-    }
-}
-
-impl NotificationCenter {
-    pub fn push(
-        &mut self,
-        app: impl Into<String>,
-        title: impl Into<String>,
-        body: impl Into<String>,
-        urgency: Urgency,
-        ttl_ms: u32,
-    ) -> u32 {
-        let id = self.next_id;
-        self.next_id += 1;
-        let n = Notification {
             id,
             app: app.into(),
-            title: title.into(),
+            icon: String::new(),
+            desktop_entry: String::new(),
+            summary: summary.into(),
             body: body.into(),
-            urgency,
-            ttl_ms: if urgency == Urgency::Critical { 0 } else { ttl_ms },
-            read: false,
-        };
-        // Critical notifications bypass Do Not Disturb.
-        if !self.dnd || urgency == Urgency::Critical {
-            self.active_toasts.push(n.clone());
+            image: None,
+            image_path: None,
+            actions: Vec::new(),
+            urgency: Urgency::Normal,
+            timeout_ms: Some(5000),
+            transient: false,
+            time: SystemTime::now(),
         }
-        self.history.insert(0, n);
-        if self.history.len() > self.max_history {
-            self.history.truncate(self.max_history);
-        }
-        id
     }
 
-    pub fn tick(&mut self, elapsed_ms: u32) {
-        self.active_toasts.retain_mut(|t| {
-            if t.ttl_ms == 0 {
-                return true; // sticky / critical
+    /// The action a click on the notification itself runs.
+    pub fn default_action(&self) -> Option<&str> {
+        self.actions
+            .iter()
+            .find(|(k, _)| k == "default")
+            .map(|(k, _)| k.as_str())
+    }
+}
+
+/// Newest last.
+#[derive(Debug, Default)]
+pub struct Center {
+    notes: Vec<Note>,
+    unread: Vec<u32>,
+}
+
+impl Center {
+    /// Add, or replace the one with the same id.
+    pub fn push(&mut self, note: Note) {
+        self.remove(note.id);
+        self.unread.push(note.id);
+        self.notes.push(note);
+        while self.notes.len() > HISTORY {
+            let old = self.notes.remove(0);
+            self.unread.retain(|i| *i != old.id);
+        }
+    }
+
+    pub fn get(&self, id: u32) -> Option<&Note> {
+        self.notes.iter().find(|n| n.id == id)
+    }
+
+    pub fn remove(&mut self, id: u32) -> Option<Note> {
+        self.unread.retain(|i| *i != id);
+        let at = self.notes.iter().position(|n| n.id == id)?;
+        Some(self.notes.remove(at))
+    }
+
+    pub fn clear(&mut self) -> Vec<u32> {
+        self.unread.clear();
+        self.notes.drain(..).map(|n| n.id).collect()
+    }
+
+    pub fn mark_read(&mut self) {
+        self.unread.clear();
+    }
+
+    pub fn len(&self) -> usize {
+        self.notes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.notes.is_empty()
+    }
+
+    pub fn unread(&self) -> usize {
+        self.unread.len()
+    }
+
+    /// Unread ones from the app with this desktop file id or name.
+    pub fn unread_for(&self, id: &str, name: &str) -> usize {
+        self.notes
+            .iter()
+            .filter(|n| self.unread.contains(&n.id))
+            .filter(|n| n.desktop_entry == id || n.app.eq_ignore_ascii_case(name))
+            .count()
+    }
+
+    /// One group per app, the app that spoke last first; newest first inside.
+    pub fn groups(&self) -> Vec<(&str, Vec<&Note>)> {
+        let mut groups: Vec<(&str, Vec<&Note>)> = Vec::new();
+        for note in self.notes.iter().rev() {
+            match groups.iter_mut().find(|(app, _)| *app == note.app) {
+                Some((_, list)) => list.push(note),
+                None => groups.push((&note.app, vec![note])),
             }
-            if elapsed_ms >= t.ttl_ms {
-                false
-            } else {
-                t.ttl_ms -= elapsed_ms;
-                true
-            }
-        });
-    }
-
-    pub fn dismiss_toast(&mut self, id: u32) {
-        self.active_toasts.retain(|t| t.id != id);
-    }
-
-    pub fn mark_all_read(&mut self) {
-        for n in &mut self.history {
-            n.read = true;
         }
-    }
-
-    pub fn unread_count(&self) -> usize {
-        self.history.iter().filter(|n| !n.read).count()
-    }
-
-    pub fn clear_history(&mut self) {
-        self.history.clear();
-        self.active_toasts.clear();
+        groups
     }
 }
 
 #[cfg(test)]
-#[allow(clippy::field_reassign_with_default)] // reads better step by step
 mod tests {
     use super::*;
 
     #[test]
-    fn dnd_suppresses_normal_but_allows_critical() {
-        let mut nc = NotificationCenter::default();
-        nc.dnd = true;
-        nc.push("Files", "Copied", "done", Urgency::Normal, 3000);
-        assert!(nc.active_toasts.is_empty());
-        assert_eq!(nc.history.len(), 1);
-        nc.push("Battery", "Low", "5% left", Urgency::Critical, 3000);
-        assert_eq!(nc.active_toasts.len(), 1);
-        assert_eq!(nc.unread_count(), 2);
-    }
-
-    #[test]
-    fn tick_expires_normal_but_keeps_critical() {
-        let mut nc = NotificationCenter::default();
-        let n1 = nc.push("A", "t", "b", Urgency::Normal, 2000);
-        let n2 = nc.push("B", "c", "b", Urgency::Critical, 1000);
-        nc.tick(1500);
-        assert!(nc.active_toasts.iter().any(|t| t.id == n1));
-        nc.tick(1000);
-        assert!(!nc.active_toasts.iter().any(|t| t.id == n1));
-        assert!(nc.active_toasts.iter().any(|t| t.id == n2));
-    }
-
-    #[test]
-    fn history_is_capped() {
-        let mut nc = NotificationCenter::default();
-        nc.max_history = 3;
-        for i in 0..10 {
-            nc.push("App", format!("T{i}"), "b", Urgency::Normal, 1000);
+    fn groups_replaces_and_counts() {
+        let mut c = Center::default();
+        c.push(Note::new(1, "Mail", "a", ""));
+        c.push(Note::new(2, "Chat", "b", ""));
+        c.push(Note::new(3, "Mail", "c", ""));
+        let g = c.groups();
+        assert_eq!(g[0].0, "Mail");
+        assert_eq!(g[0].1.len(), 2);
+        assert_eq!(g[0].1[0].summary, "c");
+        c.push(Note::new(2, "Chat", "b again", ""));
+        assert_eq!(c.len(), 3);
+        assert_eq!(c.unread_for("mail", "mail"), 2);
+        c.mark_read();
+        assert_eq!(c.unread(), 0);
+        for i in 10..(20 + HISTORY as u32) {
+            c.push(Note::new(i, "x", "", ""));
         }
-        assert_eq!(nc.history.len(), 3);
-        assert_eq!(nc.history[0].title, "T9");
-    }
-
-    #[test]
-    fn dismiss_mark_read_and_clear() {
-        let mut nc = NotificationCenter::default();
-        let id1 = nc.push("A", "1", "b", Urgency::Normal, 0); // sticky
-        nc.push("B", "2", "b", Urgency::Low, 100);
-        nc.tick(500);
-        assert_eq!(nc.active_toasts.len(), 1);
-        assert_eq!(nc.active_toasts[0].id, id1);
-        nc.dismiss_toast(id1);
-        assert!(nc.active_toasts.is_empty());
-        nc.mark_all_read();
-        assert_eq!(nc.unread_count(), 0);
-        nc.clear_history();
-        assert!(nc.history.is_empty());
+        assert_eq!(c.len(), HISTORY);
     }
 }

@@ -630,8 +630,27 @@ impl Nexus {
         grip
     }
 
+    /// The workspace whose map in the top bar is at `pos`. The shell tells
+    /// where its maps are, as it does for task bar buttons.
+    fn workspace_map_at(&self, pos: Point<f64, Logical>) -> Option<usize> {
+        let screen = self.screens.get(self.screen_at(pos))?;
+        let prefix = format!("nexus.workspace.{}.", screen.name());
+        self.icon_rects
+            .iter()
+            .find_map(|(name, rect)| {
+                let index = name.strip_prefix(&prefix)?.parse::<usize>().ok()?;
+                rect.to_f64().contains(pos).then_some(index)
+            })
+            .filter(|i| *i < screen.workspaces.len())
+    }
+
     fn update_snap_hint(&mut self, pos: Point<f64, Logical>) {
         let si = self.screen_at(pos);
+        // A workspace map in the top bar is a target of its own.
+        if self.workspace_map_at(pos).is_some() {
+            self.snap_hint = None;
+            return;
+        }
         let target = self.screens.get(si).and_then(|s| {
             layout::snap_at(pos, s.rect()).map(|snap| match snap {
                 Snap::Maximize => {
@@ -663,6 +682,11 @@ impl Nexus {
         match grab {
             Grab::Move { id, moved, .. } => {
                 if !moved {
+                    return;
+                }
+                if let Some(index) = self.workspace_map_at(pos) {
+                    self.clamp_floating(id);
+                    self.move_to_workspace(id, index);
                     return;
                 }
                 let si = self.screen_at(pos);

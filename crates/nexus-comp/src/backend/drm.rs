@@ -793,9 +793,9 @@ pub fn set_screens(state: &mut Nexus, on: bool) {
         for head in &mut drm.heads {
             head.pending = false;
             head.failures = 0;
-            let result =
-                head.surface
-                    .with_compositor(|c| if on { c.reset_state() } else { c.clear() });
+            let result = head
+                .surface
+                .with_compositor(|c| if on { c.reset_state() } else { c.clear() });
             if let Err(err) = result {
                 tracing::warn!(name = head.name, "cannot switch the screen: {err}");
             }

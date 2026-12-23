@@ -1,8 +1,36 @@
 [package]
 name = "nexus-terminal"
 version.workspace = true
-edition.workspace = true
+edition = "2024"
 license.workspace = true
+description = "NexusOS Terminal"
+
+[features]
+default = ["wgpu"]
+# GPU drawing. Linked in but only started when a profile asks for opacity or
+# the settings say so; the software renderer needs far less memory.
+wgpu = ["iced/wgpu"]
 
 [dependencies]
 shell-core = { path = "../../crates/shell-core" }
+nexus-config = { path = "../../crates/nexus-config" }
+nexus-motion = { path = "../../crates/nexus-motion" }
+nexus-ui = { path = "../../crates/nexus-ui" }
+alacritty_terminal = "0.26"
+iced = { version = "0.14", default-features = false, features = [
+    "tiny-skia",
+    "image-without-codecs",
+    "svg",
+    "smol",
+    "wayland",
+    "advanced",
+] }
+# The shaper cosmic-text already uses, here with the width axis of the Tamil font.
+harfrust = "0.3"
+swash = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rustix = { version = "1", features = ["event", "fs", "process", "pty", "stdio", "termios"] }
+unicode-width = "0.2"
+regex = "1"
+zbus = "5"

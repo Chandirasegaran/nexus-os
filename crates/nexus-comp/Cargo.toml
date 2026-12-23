@@ -22,11 +22,15 @@ smithay = { version = "0.7.1", default-features = false, features = [
     "backend_session_libseat",
 ] }
 nexus-ipc = { path = "../nexus-ipc" }
+nexus-config = { path = "../nexus-config" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.9"
 cosmic-text = { version = "0.15", default-features = false, features = ["std", "swash", "fontconfig"] }
 tiny-skia = "0.11"
+# App icons on title bars.
+resvg = { version = "0.45", default-features = false }
+nexus-launcher = { path = "../nexus-launcher" }
 xcursor = "0.3"
 rustix = { version = "1", features = ["net", "process"] }
 calloop = { version = "0.14", features = ["signals"] }

@@ -95,6 +95,10 @@ impl Nexus {
             if self.keyboard_focus().as_ref() != Some(&target) {
                 self.set_keyboard_focus(Some(target));
             }
+        } else if state.keyboard_interactivity == KeyboardInteractivity::None
+            && self.keyboard_focus().as_ref() == Some(&Focus::Wayland(surface.clone()))
+        {
+            self.focus_top();
         }
         self.sync_work_area();
     }

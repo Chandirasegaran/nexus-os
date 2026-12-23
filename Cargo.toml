@@ -1,7 +1,10 @@
 [workspace]
 resolver = "2"
+exclude = ["crates/vendor"]
 members = [
     "crates/shell-core",
+    "crates/nexus-config",
+    "crates/nexus-ui",
     "crates/nexus-greeter",
     "crates/nexus-taskbar",
     "crates/nexus-launcher",
@@ -32,3 +35,9 @@ license = "MIT"
 lto = "thin"
 codegen-units = 4
 strip = true
+
+# Transparent software surfaces; see crates/vendor/softbuffer/NEXUS.md.
+[patch.crates-io]
+softbuffer = { path = "crates/vendor/softbuffer" }
+# Clipped shadows; see crates/vendor/iced_tiny_skia/NEXUS.md.
+iced_tiny_skia = { path = "crates/vendor/iced_tiny_skia" }
