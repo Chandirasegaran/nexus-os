@@ -92,6 +92,48 @@ The animation must never lengthen boot. If startup finishes early, it jumps to t
 - Hand full-screen video and games straight to the display when the hardware can.
 - If frames are missed repeatedly, switch to simple fades. "Reduce motion" does the same on request.
 
+## Keyboard shortcuts
+
+Windows shortcuts work the same way here. The window manager owns them, so they work in every app, and Settings can change them. On the lock screen only volume, brightness and accessibility keys work.
+
+| Keys | Action | Phase |
+|---|---|---|
+| Win | Start | 2 |
+| Win+S, Win+Q | Search | 2 |
+| Win+arrows | Snap, maximize, restore, minimize | 1 |
+| Win+Shift+left or right | Move window to the next monitor | 1 |
+| Win+Z | Snap layouts | 2 |
+| Win+D, Win+M, Win+Shift+M | Show desktop, minimize all, restore all | 1 |
+| Alt+Tab, Alt+Shift+Tab | Switch windows | 1 |
+| Alt+F4 | Close window | 1 |
+| Win+Tab | Overview | 1 |
+| Win+Ctrl+D, Win+Ctrl+F4, Win+Ctrl+left or right | New, close, switch workspace | 1 |
+| Win+1 to Win+9 | Open or switch to a task bar app | 2 |
+| Win+T, Win+B | Focus the task bar, focus the status icons | 2 |
+| Win+A, Win+N | Quick settings, notifications | 2 |
+| Win+W | Weather and widgets | 2 |
+| Win+V | Clipboard history | 2 |
+| Win+. | Emoji and symbols | 2 |
+| Win+R | Run a command | 2 |
+| Win+X | Power menu | 2 |
+| Win+P, Win+K | Project to a screen, connect a device | 2 |
+| Win+L | Lock | 3 |
+| Ctrl+Alt+Delete | Lock, sign out, task manager | 3 |
+| Ctrl+Shift+Esc | Task manager | 4 |
+| Win+E, Win+I | Files, Settings | 4 |
+| Win+Shift+S, Print Screen | Snip | 4 |
+| Win+Print Screen | Save the full screen to Pictures | 4 |
+| Win+Shift+R | Record the screen | 4 |
+| Win+plus, Win+minus, Win+Esc | Magnifier | 6 |
+| Win+Space | Switch keyboard language | 1 |
+
+### Built-in tools behind them
+
+- **Clipboard history:** text and pictures, pin, search, delete, clear all. Kept in memory only, except pinned items. Entries that password managers mark as secret are never kept.
+- **Emoji panel:** search, recent, skin tones, symbols. Types into the app you were using.
+- **Snip:** part, freehand shape, window or full screen, with an optional delay. Copies at once, then offers marking up, blurring and saving.
+- **Screen recorder:** part, window or full screen, with optional system sound, microphone and pointer. Uses the graphics chip to encode when it can. A red mark stays in the top bar while recording.
+
 ## Resource targets
 
 These are goals, not measurements. Phase 0 checks whether they are realistic.
@@ -122,12 +164,13 @@ Each phase ends with something you can run. A phase is done only when its check 
 
 - Keyboard, mouse, trackpad, several monitors, fractional scaling.
 - Move, resize, snap, maximize, minimize, workspaces, clipboard, Xwayland.
+- Every phase 1 shortcut in the table above.
 - `nexus-motion`, including three- and four-finger gestures and hot corners.
 - **Check:** log in to it from a text console and use Firefox and a terminal for a full day without a crash.
 
 ### Phase 2: the shell
 
-- Top bar, task bar, Start, centred search, quick settings, notifications, workspace switcher, overview.
+- Top bar, task bar, Start, centred search, quick settings, notifications, workspace switcher, overview, clipboard history, emoji panel.
 - Live data from NetworkManager, BlueZ, PipeWire, UPower and logind.
 - `nexus-session` starts and restarts everything.
 - **Check:** connect to Wi-Fi, change volume and brightness, and suspend, all from the shell. Kill the shell and lose no windows.
@@ -140,7 +183,7 @@ Each phase ends with something you can run. A phase is done only when its check 
 
 ### Phase 4: apps
 
-Order: Settings, Files, Terminal, Text editor, Task manager, Calculator, Photos, Music, Calendar, Weather, then the accessories: screenshot tool, clock and timers, disks, archive opener, printers, and an app store view for `.deb` packages.
+Order: Settings, Files, Terminal, Text editor, Task manager, Calculator, Photos, Music, Calendar, Weather, then the accessories: snip and screen recorder, clock and timers, disks, archive opener, printers, and an app store view for `.deb` packages.
 
 - Tabs and window buttons share one line, as in the prototype.
 - Terminal uses the `alacritty_terminal` library. Music uses GStreamer.
@@ -160,7 +203,7 @@ Order: Settings, Files, Terminal, Text editor, Task manager, Calculator, Photos,
 
 ### Phase 6: ready for others
 
-- Screen sharing, screenshots, file-picker portal, accessibility, languages and input methods.
+- Screen sharing and file-picker portals for other apps, accessibility, languages and input methods.
 - Test on Intel, AMD and NVIDIA.
 - Security review of the lock screen, greeter and installer.
 - **Check:** the resource targets are met on real hardware.
