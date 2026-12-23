@@ -142,7 +142,12 @@ Quick settings (Win+A, or a click on the status icons) handles daily jobs withou
 - **Music:** what plays now, with cover, title and artist. Play, pause, next, previous, a bar to jump in the song, shuffle and repeat. Works with every player that supports it, such as our Music app, Spotify, VLC and videos in a browser (MPRIS). With several players, swipe or click to pick one. A button beside the song moves it to another speaker, earphone or TV.
 - **Sound:** choose output and input, volume for each app, and switch by itself when headphones connect. The choice is remembered for each device.
 - **Screens:** the same four choices as Win+P, with a small picture of the layout. A change goes back after 15 seconds unless confirmed. Layouts are remembered for each set of monitors.
-- **Network:** choose a Wi-Fi network and type its password there, Ethernet, hidden networks, phone tethering, mobile hotspot, VPN, and Network boost.
+- **Network:** choose a Wi-Fi network and type its password there, Ethernet, hidden networks, phone tethering, VPN, and Network boost.
+- **Hotspot:** share the internet with other devices, also while Wi-Fi itself is connected. Many Wi-Fi chips can do both at once: we add a second, virtual Wi-Fi card for the hotspot and put it on the same channel as the connected network, because most chips have one radio. If the network moves to another channel, the hotspot follows and devices reconnect.
+  - Choose what to share: Wi-Fi, Ethernet, phone tethering or VPN.
+  - Name, password (WPA3 or WPA2), a QR code to join, the list of joined devices with data used, a block button, a data limit, and automatic off when nobody is joined.
+  - The panel asks the chip what it can do. If it cannot do both at once, it says so and offers to share Ethernet or tethering, or to use a USB Wi-Fi stick as the second card.
+  - Joined devices reach the internet but not this computer's files or services, unless allowed. Shared speed is about half when one radio does both jobs, and the panel says that.
 - **Bluetooth devices:** turn on and off, pair, connect and disconnect, with picture, name and battery level. Earphones show left, right and case when the device reports them. Otherwise one level, or none; we never guess a number.
 - **Buttons and sliders:** brightness of each screen, volume, night light, dark mode, Do not disturb, airplane mode, power mode, cast, screen recording, and keyboard layout. People choose which are shown and in what order.
 

@@ -75,6 +75,7 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 ### Phase 2: shell, second part
 
 - [ ] Quick settings, all in one panel: song controls, sound output, volume for each app, Wi-Fi, Bluetooth, VPN, brightness
+- [ ] Hotspot that works while Wi-Fi is connected
 - [ ] Animated status icons, earphone battery levels
 - [ ] Screens with Win+P
 - [ ] Sound effects, with schemes and a sound for each event you can change, like Windows
