@@ -114,7 +114,8 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 
 - [ ] Settings, Files
 - [ ] App manager: `.deb`, AppImage and archives, updates, uninstall, store
-- [ ] Text editor, Task manager, Calculator, Photos, Music, Calendar, Weather
+- [ ] Calculator, see `docs/calculator.md`
+- [ ] Text editor, Task manager, Photos, Music, Calendar, Weather
 - [ ] Snip, screen recorder, clock, disks, archive opener, printers
 - [ ] Casting with Win+K: Miracast, Chromecast, DLNA and AirPlay speakers, and this PC as a wireless screen
 - [ ] Network boost, with the browser add-on

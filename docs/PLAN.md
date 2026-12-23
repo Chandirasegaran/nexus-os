@@ -578,6 +578,7 @@ Each phase ends with something you can run. A phase is done only when its check 
 Order: Terminal, Settings, Files, Text editor, Task manager, Calculator, Photos, Music, Calendar, Weather, then casting, Network boost and the accessories: snip and screen recorder, clock and timers, disks, archive opener and printers. The app manager and store come right after Files.
 
 - Tabs and window buttons share one line, as in the prototype.
+- Calculator: [calculator.md](calculator.md).
 - Terminal uses the `alacritty_terminal` library. Music uses GStreamer.
 - Weather needs an online service, so it asks before using location.
 - **Check:** every control in the prototype either works or has been removed. No fake data.
