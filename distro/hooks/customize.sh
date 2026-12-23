@@ -38,6 +38,15 @@ if [ -x "$root/usr/bin/nexus-calc" ]; then
   install -D -m 644 "$data/org.nexusos.Calculator.desktop" "$root/usr/share/applications/org.nexusos.Calculator.desktop"
   install -D -m 644 "$data/org.nexusos.Calculator.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Calculator.svg"
 fi
+# Our file manager: menu entry, icon, folders open with it, and it answers
+# "show in folder".
+if [ -x "$root/usr/bin/nexus-files" ]; then
+  data="$src/apps/nexus-files/data"
+  install -D -m 644 "$data/org.nexusos.Files.desktop" "$root/usr/share/applications/org.nexusos.Files.desktop"
+  install -D -m 644 "$data/org.nexusos.Files.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Files.svg"
+  install -D -m 644 "$data/org.freedesktop.FileManager1.service" "$root/usr/share/dbus-1/services/org.freedesktop.FileManager1.service"
+  install -D -m 644 "$data/mimeapps.list" "$root/etc/xdg/mimeapps.list"
+fi
 
 chroot "$root" locale-gen
 

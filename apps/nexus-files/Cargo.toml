@@ -1,8 +1,39 @@
 [package]
 name = "nexus-files"
 version.workspace = true
-edition.workspace = true
+edition = "2024"
 license.workspace = true
+description = "NexusOS Files"
 
 [dependencies]
 shell-core = { path = "../../crates/shell-core" }
+nexus-app = { path = "../../crates/nexus-app" }
+nexus-config = { path = "../../crates/nexus-config" }
+nexus-ui = { path = "../../crates/nexus-ui" }
+nexus-fs = { path = "../../crates/nexus-fs" }
+nexus-exchange = { path = "../../crates/nexus-exchange" }
+nexus-launcher = { path = "../../crates/nexus-launcher" }
+iced = { version = "0.14", default-features = false, features = [
+    "tiny-skia",
+    "smol",
+    "wayland",
+    "advanced",
+    "svg",
+    "image-without-codecs",
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+percent-encoding = "2"
+rustix = { version = "1.1", features = ["process", "fs"] }
+md-5 = "0.10"
+png = "0.17"
+image = { version = "0.25", default-features = false, features = [
+    "png",
+    "jpeg",
+    "gif",
+    "webp",
+    "bmp",
+] }
+zbus = "5"
+resvg = { version = "0.45", default-features = false, features = ["text", "system-fonts"] }

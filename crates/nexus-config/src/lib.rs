@@ -97,7 +97,7 @@ impl Default for Taskbar {
             weather: true,
             all_monitors: true,
             pins: [
-                "nexus-files",
+                "org.nexusos.Files",
                 "nexus-notes",
                 "org.nexusos.Terminal",
                 "firefox",
@@ -123,7 +123,7 @@ impl Default for Start {
     fn default() -> Self {
         Self {
             pins: [
-                "nexus-files",
+                "org.nexusos.Files",
                 "org.nexusos.Terminal",
                 "firefox",
                 "org.nexusos.Calculator",

@@ -48,6 +48,7 @@ pub(crate) enum Msg<M> {
     Key(window::Id, KeyPress),
     Opened(window::Id),
     Resized(window::Id, Size),
+    Sheet(window::Id),
     Focus(window::Id, bool),
     Pointer(window::Id, Point),
     CloseRequested(window::Id),
@@ -145,8 +146,9 @@ impl<A: App> Runtime<A> {
         Ui::new(&self.appearance)
     }
 
-    fn cx(&self, size: Size) -> Cx<A::Message> {
+    fn cx(&self, window: window::Id, size: Size) -> Cx<A::Message> {
         Cx {
+            window,
             ui: self.ui(),
             size,
             focused: true,
@@ -169,7 +171,7 @@ impl<A: App> Runtime<A> {
             },
             ..window::Settings::default()
         });
-        let mut cx = self.cx(size);
+        let mut cx = self.cx(id, size);
         let app = A::new(args, &mut cx);
         self.windows.insert(
             id,
@@ -232,7 +234,10 @@ impl<A: App> Runtime<A> {
                     let focus = d.actions.len().saturating_sub(1);
                     w.overlay = Some(Overlay::Dialog(d, focus));
                 }
-                Ask::Close => tasks.push(self.request_close(id)),
+                // The app has decided: no second question.
+                Ask::Close => tasks.push(
+                    window::is_maximized(id).map(move |m| Msg::Maximized(id, m)),
+                ),
                 Ask::NewWindow(args) => open.push(args),
             }
         }
@@ -243,6 +248,9 @@ impl<A: App> Runtime<A> {
     }
 
     fn request_close(&mut self, id: window::Id) -> Task<Msg<A::Message>> {
+        if let Some(m) = self.windows.get(&id).and_then(|w| w.app.may_close()) {
+            return self.app(id, m);
+        }
         window::is_maximized(id).map(move |m| Msg::Maximized(id, m))
     }
 
@@ -364,7 +372,9 @@ impl<A: App> Runtime<A> {
                 None => Task::none(),
             };
         }
-        if press.modifiers == Modifiers::CTRL
+        let claimed = w.app.claims(&press);
+        if !claimed
+            && press.modifiers == Modifiers::CTRL
             && let Key::Character(c) = &press.key
         {
             match c.as_str() {
@@ -377,10 +387,16 @@ impl<A: App> Runtime<A> {
                 _ => {}
             }
         }
-        if named == Some(Named::F10) {
+        if named == Some(Named::F10) && !claimed {
             w.pointer = Point::new(8.0, chrome::BAR);
             self.window_menu(id);
             return Task::none();
+        }
+        if named == Some(Named::Escape) {
+            let dismiss = w.app.modal(&w.cx).map(|m| m.1);
+            if let Some(dismiss) = dismiss {
+                return self.app(id, dismiss);
+            }
         }
         match w.app.key(&press) {
             Some(m) => self.app(id, m),
@@ -424,7 +440,22 @@ impl<A: App> Runtime<A> {
             }
             Msg::Bar(id, chrome::Act::WindowMenu) => self.window_menu(id),
             Msg::Key(id, press) => return self.key(id, press),
-            Msg::Opened(id) => return window::gain_focus(id),
+            Msg::Opened(id) => {
+                let Some(w) = self.windows.get_mut(&id) else {
+                    return Task::none();
+                };
+                let task = w.app.opened(&mut w.cx).map(move |m| Msg::App(id, m));
+                return Task::batch([window::gain_focus(id), task, self.asked(id)]);
+            }
+            Msg::Sheet(id) => {
+                let dismiss = self
+                    .windows
+                    .get(&id)
+                    .and_then(|w| w.app.modal(&w.cx).map(|m| m.1));
+                if let Some(dismiss) = dismiss {
+                    return self.app(id, dismiss);
+                }
+            }
             Msg::Resized(id, size) => {
                 if let Some(w) = self.windows.get_mut(&id) {
                     w.cx.size = size;
@@ -539,10 +570,15 @@ impl<A: App> Runtime<A> {
         };
         let ui = w.cx.ui;
         let title = w.app.title().unwrap_or_else(|| self.info.name.into());
+        let own = w
+            .app
+            .title_content(&w.cx)
+            .map(|e| e.map(chrome::Act::App));
         let bar = chrome::title_line(
             ui,
             &self.info,
             title,
+            own,
             w.app.tabs(),
             w.app.buttons(),
             w.cx.size.width,
@@ -561,6 +597,12 @@ impl<A: App> Runtime<A> {
         let mut layers = stack![tabs::resize_edges(page, move |e| {
             Msg::Bar(id, chrome::Act::Window(e))
         })];
+        if let Some((sheet, _)) = w.app.modal(&w.cx) {
+            layers = layers.push(chrome::sheet(
+                sheet.map(move |m| Msg::App(id, m)),
+                Msg::Sheet(id),
+            ));
+        }
         if let Some((words, _)) = &w.toast {
             layers = layers.push(chrome::toast(ui, words));
         }

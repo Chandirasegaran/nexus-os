@@ -1,0 +1,3 @@
+[Default Applications]
+inode/directory=org.nexusos.Files.desktop
+x-scheme-handler/trash=org.nexusos.Files.desktop

@@ -29,6 +29,7 @@ args=(--rm --init --memory 3g
   -v "$root/assets":/src/assets:ro
   -v "$root/apps/nexus-terminal/data":/src/apps/nexus-terminal/data:ro
   -v "$root/apps/nexus-calc/data":/src/apps/nexus-calc/data:ro
+  -v "$root/apps/nexus-files/data":/src/apps/nexus-files/data:ro
   -v "$root/tools/iso":/src/tools/iso:ro
   -v nexusos-iso:/build
   -e VERSION="$version")
