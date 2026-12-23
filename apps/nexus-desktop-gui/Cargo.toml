@@ -13,3 +13,5 @@ nexus-taskman = { path = "../nexus-taskman" }
 nexus-settings = { path = "../nexus-settings" }
 nexus-terminal = { path = "../nexus-terminal" }
 nexus-apps = { path = "../nexus-apps" }
+nexus-launcher = { path = "../../crates/nexus-launcher" }
+nexus-control-center = { path = "../../crates/nexus-control-center" }
