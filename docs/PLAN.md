@@ -192,6 +192,10 @@ A small card appears when known earphones connect, with their picture and batter
 
 "Connected" means the internet was reached, not just the router. Without internet the icon shows a small warning.
 
+Chosen look of the battery, Wi-Fi and Ethernet icons, and the on-screen notices
+(volume, brightness, mute, Caps Lock, Num Lock, aeroplane mode, charger):
+[status-icons.md](status-icons.md).
+
 ## Screens, laptops and desktops
 
 One system for both. It looks at the hardware at start and shows only what fits: no battery icon on a desktop, no trackpad page without a trackpad.

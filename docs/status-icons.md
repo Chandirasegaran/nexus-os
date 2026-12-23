@@ -1,0 +1,70 @@
+# Status icons and on-screen notices
+
+Chosen by the user on 23 December 2026. Everything is drawn in Rust
+(`nexus-ui` glyphs, tiny-skia); no image files. All status icons share one
+24 x 24 box, so they look the same size beside each other.
+
+## Battery ("Solid")
+
+- Body `x 1, y 6.5, 19.5 x 11`, radius 3.5, ink at 30 %; cap at the right, ink
+  at 55 %. The fill is the same shape clipped to the level, at least 4 wide.
+- A symbol sits on top with a clear gap of about 1.8 around it (cut out of the
+  battery, not painted, so it works on any bar colour). Paths are around 0,0:
+
+| State | Fill (dark bar / light bar) | Symbol | Place |
+|---|---|---|---|
+| normal, full | ink | none | |
+| 20 % or less | `#FF7A66` / `#C93A28` | none | |
+| charging | `#4CD07D` / `#1B7F43` | bolt, in ink | middle: 10.5, 12, scale 1 |
+| battery saver | `#F5A623` / `#A86200` | leaf, fill colour | low right: 18, 16.5, scale 0.72 |
+| held at the 80 % limit | green as charging | plug, fill colour | low right |
+| performance mode | `#6CB2FF` / `#1D63C4` | two up arrows, fill colour | low right |
+
+- bolt `M2-8.5L-5.5 1.2H-.8L-2 8.5 5.5-1.6H.8z`
+- leaf `M-6.5 5.5C-8.5-3-2-7.5 7-7.5 8 1.5 3 7.5-4 5.2z`, stem `M-7 8L-4.5 5`
+  (1.8 wide), vein `M-6.8 8L3-3.5` (1.4 wide, bar colour)
+- plug `M-3-7.5v4M3-7.5v4` (2.2), `M-5.5-3.5h11V0a5.5 5.5 0 0 1-11 0z`, `M0 5v3` (2.2)
+- arrows `M-5.5-.5L0-6 5.5-.5M-5.5 6L0 .5 5.5 6` (stroke 3)
+- When several apply: charging, limit, low, saver, performance.
+- Percent (Settings and the panel): **off**, **inside**, **next to**. Inside
+  needs a wider body (24 x 13, number 10 bold); the symbol then sits at the
+  right end. The number changes ink where the fill ends. Contrast 4.5:1.
+- Charging: the fill breathes slowly, only while the panel is open or for a few
+  seconds after plugging in. An idle desktop draws nothing.
+
+## Wi-Fi and Ethernet ("Line")
+
+Stroke 1.8, round ends. Wi-Fi: dot 12, 18.5 r 1.7 and arcs of radius 5.5, 9.8
+and 14 around 12, 19 (90 degrees); parts beyond the strength at 28 %. Ethernet:
+box `3,4 18x16 r3.5`, socket `M7 16v-5h2.5V8.5h5V11H17v5`, pins at 9.5, 12, 14.5.
+States: strengths, connecting (parts light up in turn), no internet (amber
+exclamation mark low right), off or unplugged (slash with a gap).
+
+## On-screen notices (OSDs)
+
+One pill, never a stack: a new notice changes the one that is showing.
+It takes no keyboard focus and lets clicks through. It shows on the screen in
+use, also over full screen apps, 1.5 s (charger 2.5 s) after the last change.
+
+| Notice | Place | Content and motion |
+|---|---|---|
+| Volume | bottom middle | speaker whose waves grow with the level; the bar springs to the value while the key is held; a small bump at 0 and 100 |
+| Output muted | bottom middle | the slash draws itself across the speaker; the bar goes grey |
+| Brightness | bottom middle | the sun's rays grow and turn with the level; same bar |
+| Microphone muted, on | bottom middle | slash draws or leaves; "Microphone off", "Microphone on" |
+| Caps Lock, Num Lock | bottom middle | the key's arrow or number fills or empties; "Caps Lock on", "Caps Lock off" |
+| Aeroplane mode | bottom middle | the plane flies in from the left when on, out to the right when off |
+| Charger connected | **top middle** | the pill grows out of the top edge; the bolt drops in, the battery fills from 0 to the level; "Charging, 64 %" and the time to full, or "Held at 80 %" |
+| Charger removed | **top middle** | the bolt leaves; "On battery, 64 %" and the time left |
+
+- Springs from `nexus-motion`, at the screen's own refresh rate; with reduced
+  motion everything just fades.
+- Caps Lock and Num Lock come from the compositor's keyboard state, so any
+  keyboard and any program counts, but not the state at login.
+- Aeroplane mode, microphone and brightness also show when changed by a
+  hardware key the firmware handles itself (watch rfkill, PipeWire and the
+  backlight), but not when changed in the open quick settings panel.
+- Text is also given to screen readers. Each notice can be turned off in
+  Settings; sounds follow the sound settings.
+- Tests: every notice by its real key or a fake source, a picture of each at the
+  start, middle and end, 0 frames after it is gone.
