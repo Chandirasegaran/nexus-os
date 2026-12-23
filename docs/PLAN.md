@@ -117,7 +117,7 @@ Windows shortcuts work the same way here. The window manager owns them, so they 
 | Win+R | Run a command | 2 |
 | Win+X | Power menu | 2 |
 | Win+P | Screens: this one only, duplicate, extend, second only | 2 |
-| Win+K | Connect a device | 2 |
+| Win+K | Cast to a TV or speaker, or connect a Bluetooth device | 4 |
 | Win+L | Lock | 3 |
 | Ctrl+Alt+Delete | Lock, sign out, task manager | 3 |
 | Ctrl+Shift+Esc | Task manager | 4 |
@@ -204,6 +204,38 @@ HDR needs three parts that Smithay 0.7.1 does not have: the Wayland colour manag
 - Works without Wi-Fi, Bluetooth or a camera.
 
 Laptop battery, power modes, lid and keys belong to phase 2. Two graphics chips and docking belong to phase 4. **Check before release:** at least one Intel laptop, one AMD laptop, one laptop with two graphics chips and one desktop with two monitors. Laptop battery life is compared with Debian GNOME on the same machine.
+
+## Casting
+
+Win+K, or Cast in quick settings, lists every screen and speaker nearby. One click starts, and the same place stops it.
+
+**From this computer:**
+
+| Device | How | What it can show |
+|---|---|---|
+| Miracast TVs, sticks and projectors | Wi-Fi Direct, set up through NetworkManager, or the normal network when the TV supports it. H.264 picture and AAC or LPCM sound | Whole screen, or as an extra screen |
+| Chromecast and Google TV | Found on the network, controlled with the Cast protocol | Whole screen, one window, or a video, song or photo sent as a file |
+| Cast speakers and speaker groups | Same | All sound, or one app's sound |
+| DLNA TVs | UPnP | Videos, songs and photos |
+| AirPlay speakers | PipeWire's own support | All sound, or one app's sound |
+
+- **Choices:** the whole screen, one window, or a new empty screen that works like a second monitor. Smooth video or fast response. With or without sound.
+- **Files:** right-click a video, song or photo and choose Cast. The file is sent as it is when the TV can play it, so quality stays full and the processor rests. Media keys and the notification control it.
+- **Low load:** the graphics chip encodes through VA-API or NVENC. Without one, software encodes at 720p and says so. Quality follows the Wi-Fi speed.
+- **On screen:** a coloured sign in the top bar shows that the screen is being shared. Notifications stay off the TV unless allowed.
+
+**To this computer:** the PC can act as a wireless screen for a phone or another PC through Miracast. It is off until turned on, and each device needs a yes or a PIN.
+
+**Safety:** nothing listens and no firewall port is open until casting starts. Ports open only for the chosen device, on that network, and close at the end. On networks marked public, casting asks first.
+
+**Limits we tell people about:**
+- Miracast needs a Wi-Fi chip and driver with Wi-Fi Direct. If it is missing, the list says so. On many chips Miracast and the internet share one radio, so Wi-Fi can slow down.
+- Copy-protected video (HDCP), such as Netflix, does not show on Miracast. Such apps have their own Cast button, which works in browsers that support it. Firefox does not.
+- Chromecast delay depends on the method. Google's low-delay mirroring uses the open source Open Screen library. If the TV refuses it, we use a normal stream with a delay of some seconds, fine for films but not for games.
+
+**How:** `nexus-castd`, in Rust, starts on demand. It takes the picture from the window manager through PipeWire and encodes with GStreamer. Copyleft programs such as GNOME Network Displays serve only as a reference for behaviour, and no code is copied.
+
+**Checks:** a pretend Miracast and a pretend Chromecast receiver run in tests on virtual Wi-Fi (`mac80211_hwsim`) and a virtual network. Targets on real devices: under 200 ms delay for Miracast and for low-delay mirroring, sound and picture within 40 ms of each other, and one hour with no break. Real TVs are on the list for real-computer tests.
 
 ## Network boost
 
@@ -432,7 +464,7 @@ Each phase ends with something you can run. A phase is done only when its check 
 
 ### Phase 4: apps
 
-Order: Terminal, Settings, Files, Text editor, Task manager, Calculator, Photos, Music, Calendar, Weather, then Network boost and the accessories: snip and screen recorder, clock and timers, disks, archive opener and printers. The app manager and store come right after Files.
+Order: Terminal, Settings, Files, Text editor, Task manager, Calculator, Photos, Music, Calendar, Weather, then casting, Network boost and the accessories: snip and screen recorder, clock and timers, disks, archive opener and printers. The app manager and store come right after Files.
 
 - Tabs and window buttons share one line, as in the prototype.
 - Terminal uses the `alacritty_terminal` library. Music uses GStreamer.

@@ -93,6 +93,7 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 - [ ] App manager: `.deb`, AppImage and archives, updates, uninstall, store
 - [ ] Text editor, Task manager, Calculator, Photos, Music, Calendar, Weather
 - [ ] Snip, screen recorder, clock, disks, archive opener, printers
+- [ ] Casting with Win+K: Miracast, Chromecast, DLNA and AirPlay speakers, and this PC as a wireless screen
 - [ ] Network boost, with the browser add-on
 - [ ] Variable refresh rate, two graphics chips, docking
 
@@ -117,6 +118,7 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 - [ ] Trackpad, sleep, lid, battery life
 - [ ] Fingerprint reader and infrared camera
 - [ ] HDR monitor
+- [ ] Casting to a real Miracast TV and a real Chromecast
 - [ ] Dual boot with a real Windows, on a spare disk, after a backup
 
 ## Final goal
