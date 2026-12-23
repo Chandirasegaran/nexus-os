@@ -190,7 +190,12 @@ pgrep -u {USER} -l nexus-
 [ -n "$sock" ] || exit 1
 cd /home/{USER}
 {user} env HOME=/home/{USER} SHELL=/usr/bin/zsh XDG_RUNTIME_DIR=/run/user/$uid WAYLAND_DISPLAY=${{sock##*/}} setsid foot >/dev/null 2>&1 &
-sleep 4""", 60)
+# Keys typed before the window is open go nowhere.
+for i in $(seq 40); do
+  term=$(pgrep -u {USER} -x foot) && pgrep -P "$term" -x zsh >/dev/null && break
+  sleep 0.5
+done
+sleep 3""", 90)
         s.check("login on the screen opens the desktop", code == 0 and "nexus-comp" in out and "nexus-shell" in out,
                 out.replace("\n", " | "))
         vm.type('echo "who=$USER zsh=$ZSH_VERSION" > /tmp/nx-who\n')

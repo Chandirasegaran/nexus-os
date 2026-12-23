@@ -7,7 +7,7 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 | Phase | State |
 |---|---|
 | 0. Prove the risky parts | Done |
-| 1. Window manager | Nearly done: one boot flaw and real hardware left |
+| 1. Window manager | Done in QEMU, real hardware left |
 | 2. Shell | Being built |
 | 3. Boot, login, lock | Boot animation done, rest not started |
 | 4. Apps | Terminal being built, rest not started |
@@ -32,7 +32,7 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 ### System image
 
 - [x] Boots in QEMU with UEFI, BIOS and Secure Boot, into our desktop
-- [x] Boot animation
+- [x] Boot animation, with no black flash before the desktop (4 of 4 runs)
 - [x] Debian's redistributable firmware for Wi-Fi, Bluetooth, sound and graphics
 - [x] Zsh with suggestions, colours, history search and our own prompt
 - [x] Hardware clock in local time, for dual boot
@@ -66,7 +66,6 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 
 ### Known problems
 
-- [ ] Black flash between boot animation and desktop: gone in the first run after the fix. Repeat a few times to be sure
 - [ ] A power cut while Windows is being shrunk can leave its disk needing `chkdsk`. Files were unharmed in the test. The installer now refuses on battery and asks for a backup
 - [ ] No dots appear while typing the disk password at boot
 - [ ] X11 support starts with the desktop instead of on first use, about 39 MB
