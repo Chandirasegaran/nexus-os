@@ -9,6 +9,9 @@ chmod 755 "$root"/usr/libexec/nexus/*
 # os-release belongs to base-files; divert it so upgrades do not overwrite ours.
 chroot "$root" dpkg-divert --quiet --add --no-rename --divert /usr/lib/os-release.debian /usr/lib/os-release
 sed "s/@VERSION@/$VERSION/g" "$src/distro/os-release" >"$root/usr/lib/os-release"
+# The console login also shows our name.
+chroot "$root" dpkg-divert --quiet --add --no-rename --divert /etc/issue.debian /etc/issue
+printf 'NexusOS %s \\n \\l\n\n' "$VERSION" >"$root/etc/issue"
 
 install -m 755 "$src/config/security/nftables.conf" "$root/etc/nftables.conf"
 install -m 644 "$src/config/security/50unattended-upgrades-nexus" "$root/etc/apt/apt.conf.d/"

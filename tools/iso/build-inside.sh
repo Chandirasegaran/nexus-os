@@ -34,6 +34,8 @@ mksquashfs "$rootfs" "$iso/live/filesystem.squashfs" -noappend -no-progress \
   -comp zstd -Xcompression-level 19 -b 1M -mem 1G -processors 8 \
   -wildcards -e 'boot/initrd.img-*' 'proc/*' 'sys/*' 'dev/*' 'run/*' 'tmp/*'
 
+# vt.default_*: the text console gets the splash's colour, so switching the screen
+# from the splash to the desktop never flashes black.
 cat >"$iso/boot/grub/grub.cfg" <<CFG
 set default=0
 set timeout=3
@@ -41,7 +43,7 @@ search --no-floppy --set=root --file /live/filesystem.squashfs
 insmod all_video
 set gfxpayload=keep
 menuentry "Start NexusOS $VERSION (live)" {
-  linux /live/vmlinuz boot=live quiet splash loglevel=3 vt.global_cursor_default=0
+  linux /live/vmlinuz boot=live quiet splash loglevel=3 vt.global_cursor_default=0 vt.default_red=21 vt.default_grn=58 vt.default_blu=48
   initrd /live/initrd.img
 }
 menuentry "Start NexusOS (safe graphics)" {

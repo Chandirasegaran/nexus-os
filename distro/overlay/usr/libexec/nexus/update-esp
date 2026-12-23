@@ -1,0 +1,8 @@
+#!/bin/sh
+# Installed UEFI systems only: refresh EFI/debian when shim or GRUB changed.
+set -u
+[ -e /etc/nexusos-install ] && [ -e /boot/efi/EFI/debian/shimx64.efi ] || exit 0
+cmp -s /usr/lib/shim/shimx64.efi.signed /boot/efi/EFI/debian/shimx64.efi &&
+  cmp -s /usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed /boot/efi/EFI/debian/grubx64.efi && exit 0
+grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=debian \
+  --uefi-secure-boot --no-nvram || echo "nexus: the boot loader could not be updated" >&2

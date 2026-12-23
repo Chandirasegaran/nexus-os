@@ -38,11 +38,14 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 - [x] Hardware clock in local time, for dual boot
 - [x] No default password; live user exists only in the live session
 - [x] Boots from a USB stick image
+- [x] Kernel 7.3.4, developer tools, office fonts
+- [x] Firefox shows minimize, maximize and close
 
 ### Installer engine (`nexus-installer`, commands only)
 
 - [x] Erase a disk, encrypted disk, use free space, choose partitions by hand
 - [x] Install beside a pretend Windows: files unchanged, both systems start
+- [x] Installed system starts from its disk into our desktop, also encrypted
 - [x] Refuses BitLocker, hibernated, damaged or too full Windows disks without writing anything
 
 ### Measured in QEMU (software graphics)
@@ -58,8 +61,7 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 
 - [ ] Shell: Start, search, top bar, notifications, clipboard history, emoji, wallpapers, shared look for apps
 - [ ] `nexus-terminal`, with every feature of Ubuntu's terminal
-- [ ] New ISO: kernel 7.3.4, developer tools, Tamil and office fonts, installer engine. Written, boot test not done yet
-- [ ] Firefox minimize and maximize buttons. Fix written, check on the ISO not done yet
+- [ ] Next ISO: Tamil font, less firmware, no black boot flash. Written, not tested yet
 
 ## Pending
 
@@ -68,7 +70,6 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 - [ ] Black flash of under 20 ms between boot animation and desktop, in some runs
 - [ ] A power cut while Windows is being shrunk can leave its disk needing `chkdsk`. Files were unharmed in the test. The installer now refuses on battery and asks for a backup
 - [ ] No dots appear while typing the disk password at boot
-- [ ] The console login still says "Debian GNU/Linux 13"
 - [ ] X11 support starts with the desktop instead of on first use, about 39 MB
 - [ ] A window manager stress test levels off at 85 to 174 MB. Check on a real graphics chip
 

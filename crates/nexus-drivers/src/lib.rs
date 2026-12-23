@@ -52,29 +52,58 @@ pub fn parse_modalias(raw: &str) -> Option<Modalias> {
 pub fn resolve_packages(modaliases: &[&str], cpu_vendor: &str) -> Vec<&'static str> {
     let mut pkgs: BTreeSet<&'static str> = BTreeSet::new();
     match cpu_vendor.to_ascii_lowercase().as_str() {
-        v if v.contains("intel") => { pkgs.insert("intel-microcode"); }
-        v if v.contains("amd") => { pkgs.insert("amd64-microcode"); }
+        v if v.contains("intel") => {
+            pkgs.insert("intel-microcode");
+        }
+        v if v.contains("amd") => {
+            pkgs.insert("amd64-microcode");
+        }
         _ => {}
     }
 
     for raw in modaliases {
-        let Some(m) = parse_modalias(raw) else { continue; };
+        let Some(m) = parse_modalias(raw) else {
+            continue;
+        };
         match m {
             Modalias::Pci { vendor, .. } => match vendor.as_str() {
-                "1002" => { pkgs.insert("firmware-amd-graphics"); pkgs.insert("mesa-vulkan-drivers"); }
-                "8086" => { pkgs.insert("firmware-intel-graphics"); pkgs.insert("firmware-iwlwifi"); pkgs.insert("mesa-vulkan-drivers"); }
-                "10de" => { pkgs.insert("nvidia-driver"); pkgs.insert("firmware-misc-nonfree"); }
-                "10ec" => { pkgs.insert("firmware-realtek"); }
-                "14c3" => { pkgs.insert("firmware-mediatek"); }
-                "17cb" | "168c" => { pkgs.insert("firmware-atheros"); }
+                "1002" => {
+                    pkgs.insert("firmware-amd-graphics");
+                    pkgs.insert("mesa-vulkan-drivers");
+                }
+                "8086" => {
+                    pkgs.insert("firmware-intel-graphics");
+                    pkgs.insert("firmware-iwlwifi");
+                    pkgs.insert("mesa-vulkan-drivers");
+                }
+                "10de" => {
+                    pkgs.insert("nvidia-driver");
+                    pkgs.insert("firmware-misc-nonfree");
+                }
+                "10ec" => {
+                    pkgs.insert("firmware-realtek");
+                }
+                "14c3" => {
+                    pkgs.insert("firmware-mediatek");
+                }
+                "17cb" | "168c" => {
+                    pkgs.insert("firmware-atheros");
+                }
                 _ => {}
             },
             Modalias::Usb { vendor, .. } => match vendor.as_str() {
                 // Common fingerprint sensor vendors (Elan, Goodix, Synaptics)
-                "04f3" | "27c6" | "06cb" => { pkgs.insert("fprintd"); pkgs.insert("libpam-fprintd"); }
+                "04f3" | "27c6" | "06cb" => {
+                    pkgs.insert("fprintd");
+                    pkgs.insert("libpam-fprintd");
+                }
                 // Intel/Realtek BT dongles
-                "8087" => { pkgs.insert("firmware-iwlwifi"); }
-                "0bda" => { pkgs.insert("firmware-realtek"); }
+                "8087" => {
+                    pkgs.insert("firmware-iwlwifi");
+                }
+                "0bda" => {
+                    pkgs.insert("firmware-realtek");
+                }
                 _ => {}
             },
         }
@@ -86,7 +115,9 @@ pub fn resolve_packages(modaliases: &[&str], cpu_vendor: &str) -> Vec<&'static s
 pub fn system_modaliases() -> Vec<String> {
     let mut all = Vec::new();
     for bus in ["pci", "usb"] {
-        let Ok(dir) = std::fs::read_dir(format!("/sys/bus/{bus}/devices")) else { continue };
+        let Ok(dir) = std::fs::read_dir(format!("/sys/bus/{bus}/devices")) else {
+            continue;
+        };
         for entry in dir.flatten() {
             if let Ok(text) = std::fs::read_to_string(entry.path().join("modalias")) {
                 all.push(text.trim().to_string());
@@ -124,18 +155,27 @@ mod tests {
     fn parses_pci_and_usb_modaliases() {
         assert_eq!(
             parse_modalias("pci:v00001002d0000744Csv00001002"),
-            Some(Modalias::Pci { vendor: "1002".into(), device: "744c".into() })
+            Some(Modalias::Pci {
+                vendor: "1002".into(),
+                device: "744c".into()
+            })
         );
         assert_eq!(
             parse_modalias("usb:v04F3p0C4Bd0100"),
-            Some(Modalias::Usb { vendor: "04f3".into(), product: "0c4b".into() })
+            Some(Modalias::Usb {
+                vendor: "04f3".into(),
+                product: "0c4b".into()
+            })
         );
         assert_eq!(parse_modalias("garbage"), None);
         assert_eq!(parse_modalias("pci:v0000ZZZZd0000744C"), None);
         assert_eq!(parse_modalias("pci:v0000d0000744C"), None);
         assert_eq!(parse_modalias("pci:v00001002d00"), None);
         assert_eq!(parse_modalias("usb:vZZZZp0C4B"), None);
-        assert_eq!(parse_modalias("pci:v\u{00e9}\u{00e9}\u{00e9}\u{00e9}d0000744C"), None);
+        assert_eq!(
+            parse_modalias("pci:v\u{00e9}\u{00e9}\u{00e9}\u{00e9}d0000744C"),
+            None
+        );
     }
 
     #[test]
@@ -144,13 +184,20 @@ mod tests {
             "pci:v00001002d0000744C",
             "pci:v00001002d0000744C", // dup
             "pci:v000010ECd00008168",
-            "usb:v04F3p0C4B", // fingerprint reader
+            "usb:v04F3p0C4B",         // fingerprint reader
             "pci:v0000FFFFd00000001", // unknown ignored
         ];
         let pkgs = resolve_packages(&list, "AuthenticAMD");
         assert_eq!(
             pkgs,
-            vec!["amd64-microcode", "firmware-amd-graphics", "firmware-realtek", "fprintd", "libpam-fprintd", "mesa-vulkan-drivers"]
+            vec![
+                "amd64-microcode",
+                "firmware-amd-graphics",
+                "firmware-realtek",
+                "fprintd",
+                "libpam-fprintd",
+                "mesa-vulkan-drivers"
+            ]
         );
         assert!(!pkgs.contains(&"nvidia-driver"));
         assert!(!pkgs.contains(&"intel-microcode"));
@@ -160,10 +207,22 @@ mod tests {
     fn resolves_intel_nvidia_and_empty_inputs() {
         assert!(resolve_packages(&[], "UnknownCPU").is_empty());
         let pkgs = resolve_packages(
-            &["pci:v00008086d00004680", "pci:v000010DEd00002684", "pci:v000014C3d00007961", "usb:v0BDAp8771"],
+            &[
+                "pci:v00008086d00004680",
+                "pci:v000010DEd00002684",
+                "pci:v000014C3d00007961",
+                "usb:v0BDAp8771",
+            ],
             "GenuineIntel",
         );
-        for expected in ["intel-microcode", "firmware-intel-graphics", "firmware-iwlwifi", "nvidia-driver", "firmware-mediatek", "firmware-realtek"] {
+        for expected in [
+            "intel-microcode",
+            "firmware-intel-graphics",
+            "firmware-iwlwifi",
+            "nvidia-driver",
+            "firmware-mediatek",
+            "firmware-realtek",
+        ] {
             assert!(pkgs.contains(&expected), "missing {expected}");
         }
     }

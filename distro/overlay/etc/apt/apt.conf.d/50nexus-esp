@@ -1,0 +1,3 @@
+// Debian's signed boot loader is copied to the EFI System Partition after
+// package updates, so Secure Boot keeps working after revocations.
+DPkg::Post-Invoke { "if [ -x /usr/libexec/nexus/update-esp ]; then /usr/libexec/nexus/update-esp; fi"; };
