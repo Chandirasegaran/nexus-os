@@ -102,6 +102,8 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 - [ ] Sound effects, with schemes and a sound for each event you can change, like Windows
 - [ ] Laptop battery, power modes, lid, brightness and other keys, night light
 
+- [ ] In-use marks for camera, microphone, screen sharing and location, with a list, stop buttons and off switches
+
 ### Phase 3: boot, login and lock
 
 - [ ] Login screen and lock screen in our look

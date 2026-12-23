@@ -115,6 +115,37 @@ use, also over full screen apps, 1.5 s (charger 2.5 s) after the last change.
 - Tests: move, add, remove, resize, reset, restart keeps the order, a broken
   list falls back to the default without losing the other settings.
 
+## In-use marks: camera, microphone, screen, location (user, 23 December 2026)
+
+A separate piece of work, after the icons and notices above.
+
+- **Mark:** a small pill at the left of the status icons, only while something
+  is in use: camera and microphone green, screen sharing, recording and remote
+  desktop red, location blue. Each has its own icon, so colour is never the only
+  sign. It pops in with the icon, then shrinks to the icon alone after 3 s.
+- It stays visible over full screen apps as a small dot in the corner, and it is
+  never part of what is shared or recorded.
+- **Click:** a list with the app's icon and name, what it uses, since when, and
+  what it can do: "Stop sharing", "Mute for this app", "Close app". Below it
+  "Used lately" for the last 24 hours, kept on this computer only.
+- **Tiles** "Camera access" and "Microphone access" switch it off for all apps;
+  an app that tries then gives one notice. "Location" likewise.
+- **Shared screen or window** also gets a thin red frame on that screen.
+- **Where the truth comes from:** PipeWire streams for microphone, camera and
+  screen; our own portal and `nexus-comp` for sharing and screenshots; GeoClue
+  for location; and opens of `/dev/video*` (inotify, then the user's own
+  `/proc/*/fd`) for programs that take the camera directly. Events only, no
+  polling. Our own level meters, face unlock and the volume page do not count
+  as apps, but face unlock shows its own mark.
+- Honest limit: a normal program outside a sandbox could read the microphone or
+  camera without asking. The marks show it, and the off switch must hold for it
+  too (device access is taken away, not only hidden). Settings says so.
+- Permissions per app: Settings, Privacy: ask, allow, never, for camera,
+  microphone, location and screen. Sandboxed apps are always asked first.
+- Tests: fake camera, microphone, screencast and GeoClue source: mark appears
+  within 0.5 s and goes away after; app name right; off switch really gives no
+  picture and no sound; 0 frames when nothing changes.
+
 ## Prototypes
 
 `prototypes/status/osd.html` is the confirmed motion of the notices (user: "Build
