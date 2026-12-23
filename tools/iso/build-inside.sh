@@ -10,11 +10,18 @@ packages="$(sed 's/#.*//' "$src/distro/packages.list" | tr -s ' \t' '\n' | grep 
 mirror=http://deb.debian.org/debian
 comp="main non-free-firmware"
 
+# Mozilla's signing key, 35BA A0B3 3E9E B396 F59C A838 C0BA 5CE6 DC63 15A3.
+# apt reads it here while building and at the same path in the image later.
+mozilla=/etc/apt/keyrings/packages.mozilla.org.asc
+install -D -m 644 "$src/distro/overlay$mozilla" "$mozilla"
+
 mmdebstrap --mode=root --variant=minbase --format=directory \
   --aptopt='APT::Install-Recommends "false"' \
   --include="$packages" \
-  --setup-hook='mkdir -p "$1/var/cache/apt/archives" "$1/etc/apt/preferences.d"' \
+  --setup-hook='mkdir -p "$1/var/cache/apt/archives" "$1/etc/apt/preferences.d" "$1/etc/apt/keyrings"' \
   --setup-hook="copy-in $src/distro/overlay/etc/apt/preferences.d/nexus-kernel /etc/apt/preferences.d" \
+  --setup-hook="copy-in $src/distro/overlay/etc/apt/preferences.d/nexus-mozilla /etc/apt/preferences.d" \
+  --setup-hook="copy-in $src/distro/overlay$mozilla /etc/apt/keyrings" \
   --setup-hook="sync-in $build/apt-cache /var/cache/apt/archives" \
   --customize-hook="sync-out /var/cache/apt/archives $build/apt-cache" \
   --customize-hook="$src/distro/hooks/customize.sh \"\$1\"" \
@@ -22,7 +29,8 @@ mmdebstrap --mode=root --variant=minbase --format=directory \
   "deb $mirror trixie $comp" \
   "deb $mirror trixie-updates $comp" \
   "deb $mirror trixie-backports $comp" \
-  "deb http://security.debian.org/debian-security trixie-security $comp"
+  "deb http://security.debian.org/debian-security trixie-security $comp" \
+  "deb [arch=amd64 signed-by=$mozilla] https://packages.mozilla.org/apt mozilla main"
 
 # Report sizes before the package database is out of reach.
 chroot "$rootfs" dpkg-query -W -f='${Installed-Size} ${Package}\n' | sort -rn >"$build/package-sizes.txt"

@@ -193,7 +193,7 @@ fonts-lohit-taml-classical
 fcitx5
 fcitx5-m17n
 m17n-db
-firefox-esr-l10n-ta
+firefox-l10n-ta
 
 # --- shell (zsh first; settings in /usr/share/nexus/zsh)
 # zsh-completions is not packaged in trixie. bat is "batcat", fd is "fdfind".
@@ -211,7 +211,8 @@ git
 # --- programs
 # stand-in until nexus-terminal is ready
 foot
-firefox-esr
+# from packages.mozilla.org, see overlay/etc/apt
+firefox
 
 # --- developer tools, also needed to build extra drivers
 build-essential

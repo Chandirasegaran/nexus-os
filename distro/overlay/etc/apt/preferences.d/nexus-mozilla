@@ -1,0 +1,9 @@
+Explanation: Firefox comes from Mozilla's own repository, always the newest
+Explanation: version. Nothing else is taken from there.
+Package: *
+Pin: origin packages.mozilla.org
+Pin-Priority: -1
+
+Package: firefox firefox-l10n-*
+Pin: origin packages.mozilla.org
+Pin-Priority: 1000

@@ -63,6 +63,12 @@ Every part of NexusOS that we make is a native Rust program that draws its own w
 
 A feature that breaks its budget is not done.
 
+## App icons and Firefox
+
+- Our app icons come as two sets, `assets/icons/apps` for light mode and `assets/icons/apps-dark` for dark mode. They switch together with the theme, without a restart.
+- Programs of others keep their own original icon. Firefox always shows Mozilla's logo.
+- Firefox is the newest normal version, from Mozilla's own signed apt repository, and is updated from there. The pin lets only Firefox and its language packs in from that repository.
+
 ## Structure
 
 ```text

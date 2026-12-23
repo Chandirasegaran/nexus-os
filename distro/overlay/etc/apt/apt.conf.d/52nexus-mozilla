@@ -1,0 +1,2 @@
+// Automatic updates also cover Firefox from Mozilla.
+Unattended-Upgrade::Origins-Pattern { "site=packages.mozilla.org"; };
