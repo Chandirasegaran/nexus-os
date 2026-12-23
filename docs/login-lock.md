@@ -1,0 +1,114 @@
+# Login, lock screen and password window
+
+Phase 3. Dark by default, wallpaper and accent of the user. Look: large clock
+and date, below them the user's picture and name, one field, and the ways to
+sign in as small icons under it. Motion as in "Boot, as one shot" of `PLAN.md`.
+
+## Programs
+
+| Program | Runs as | Job |
+|---|---|---|
+| `nexus-greeter` | `_greetd`, inside `nexus-comp --greeter` | Login screen. Talks to greetd only |
+| `nexus-lock` | the user | Lock screen, through `ext-session-lock-v1` |
+| `nexus-ask` | the user | Password window: polkit agent for the session |
+| `nexus-authd` | root, socket-activated, sandboxed by systemd | Keeps and checks PINs |
+| `pam_nexus_pin.so` | in the caller | Asks `nexus-authd`; no logic of its own |
+| `nexus-auth` (library) | | The shared state machine, field and views. No GPU, no D-Bus: all of it unit-tested |
+
+The old `crates/nexus-greeter` keeps its greetd message format; its simulated
+fingerprint and face states go.
+
+## Signing in
+
+- **Password always works.** PAM decides, never our own code.
+- Password or PIN, and fingerprint or face, are two separate PAM conversations
+  running at once, as GDM does it. The first yes wins, the other is cancelled.
+  Services: `nexus-lock`, `nexus-lock-touch`, and greetd's own.
+- PAM runs in a child process. A module that hangs or crashes costs that child,
+  not the screen. Only the exact success result counts; end of file, a crash, a
+  signal or a timeout is a no.
+- **PIN:** 4 to 32 characters, offered after a password login; never for `sudo`,
+  SSH or the text console. `nexus-authd` stores argon2id hashes in a root-only
+  directory, bound to the TPM through `systemd-creds` where there is one. The
+  attempt counter is written to disk **before** the check. Five wrong PINs switch
+  the PIN off until the password was used. The service takes the user from the
+  socket's peer credentials and lets a user set only their own PIN, with their
+  password.
+- **Fingerprint:** `fprintd`. Three misses: password or PIN only. Enrolment needs
+  the password.
+- **Face:** separate service, later step in this phase; see `PLAN.md`.
+- First sign-in after start-up asks for the password, because it opens the
+  keyring. A setting allows PIN or finger there; the keyring then asks once when
+  first needed.
+- Wrong passwords: a growing wait (0, 0, 1, 2, 5, 10, then 30 s) shown as a
+  countdown. Never a permanent lockout, which others could abuse.
+- Live system: signs in by itself and never locks by itself; Win+L says why.
+
+## Lock screen
+
+- Locks on Win+L, the menu, after a set idle time (default 5 minutes after the
+  screen dims), on lid close and before sleep.
+- **Sleep:** we hold logind's delay inhibitor, lock, wait until every screen has
+  shown the lock picture, then release it. Waking never shows the desktop.
+- `nexus-comp` owns the locked state. If `nexus-lock` dies, screens stay covered
+  and `nexus-comp` starts it again (at once, then with a growing wait). Nothing
+  but a clean unlock from the current locker ends the state. A crash of
+  `nexus-comp` ends the session, which leads to the login screen.
+- While locked: no other surface is drawn or gets input; screenshots, screen
+  casting, virtual keyboards, clipboard reading, hot corners and gestures are
+  refused. Volume, brightness, media keys and screen power work.
+- New screens are covered before their first picture.
+- Notices show "3 new messages" without content; a setting shows the content.
+- Emergency text console (Ctrl+Alt+F-keys) asks for a login as always.
+
+## Password window
+
+- `nexus-ask` is started by `nexus-comp` over a private socket, and only that
+  process may open the **secure prompt**: all screens dim, the window is centred
+  on the active one, and keyboard and pointer go to nothing else. Screen capture,
+  virtual keyboards and shortcuts other than Esc are off meanwhile. No other
+  program can place anything above it.
+- Shows: what will be done (polkit's text), the program that asks with its path
+  and icon, the account used. "Details" shows the action id. A program's own
+  words are marked as such and never replace ours.
+- Password goes to `polkit-agent-helper-1`, as in every polkit agent. PIN never;
+  fingerprint when set up; face only when turned on for this.
+- One prompt at a time, others wait. A cancelled program can ask again only after
+  a second; three cancels in a row offer "Block for now".
+- polkit's defaults stay. No rule of ours says yes without a password, except for
+  the listed small things of the user at the screen (Wi-Fi, Bluetooth, power).
+- `sudo` in the terminal keeps asking in the terminal.
+
+## Passwords in memory
+
+Held in one fixed, `mlock`ed buffer, wiped after use; never in a `String` that
+grows, never in logs, crash dumps (`PR_SET_DUMPABLE` 0) or IPC messages. The
+field takes at most 512 bytes, shows dots, an eye button, the keyboard layout and
+Caps Lock. Paste works in the password window, not on lock and login.
+
+## Build order, each with its own commit
+
+1. `nexus-auth` library and `nexus-lock` with the compositor's locked state.
+2. `nexus-greeter`, handover from the splash and to the desktop; replaces `agreety`.
+3. `nexus-ask` and the secure prompt.
+4. `nexus-authd`, PIN module, fingerprint, set-up screens (used by Settings and
+   the installer).
+5. Face unlock.
+
+## Tests that must exist
+
+- Kill, stop and crash `nexus-lock` at every stage, 100 times: a screenshot of
+  the real output never shows a desktop pixel.
+- Lock with keys held down, during a drag, with a menu, fullscreen game,
+  screen sharing or drag and drop open; plug in and remove screens while locked.
+- Sleep and wake in QEMU: the first picture after waking is the lock screen.
+- PAM helper that hangs, crashes, sends rubbish, exits 0 without a success: no
+  unlock.
+- PIN: counter survives power cut and service kill between try and answer; other
+  users cannot read, set or test it; five wrong ones switch it off.
+- Password text appears in no log, core file or IPC trace, and not in the memory
+  of `nexus-lock` after unlock.
+- Secure prompt: a hostile client cannot cover it, read it, type into it or take
+  its focus; a second agent cannot register for the session.
+- Real login in the ISO with right, wrong and empty passwords, Tamil and other
+  keyboard layouts, 512-byte password; locked and expired accounts.
