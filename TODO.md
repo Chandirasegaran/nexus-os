@@ -66,7 +66,7 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 ### Known problems
 
 - [ ] Black flash of under 20 ms between boot animation and desktop, in some runs
-- [ ] A power cut while Windows is being shrunk can leave its disk needing `chkdsk`. Files were unharmed in the test. The installer must refuse on battery and ask for a backup
+- [ ] A power cut while Windows is being shrunk can leave its disk needing `chkdsk`. Files were unharmed in the test. The installer now refuses on battery and asks for a backup
 - [ ] No dots appear while typing the disk password at boot
 - [ ] The console login still says "Debian GNU/Linux 13"
 - [ ] X11 support starts with the desktop instead of on first use, about 39 MB
@@ -77,6 +77,7 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 - [ ] Quick settings: sound output, volume for each app, Wi-Fi, Bluetooth, VPN
 - [ ] Animated status icons, earphone battery levels
 - [ ] Screens with Win+P
+- [ ] Sound effects, with schemes and a sound for each event you can change, like Windows
 - [ ] Laptop battery, power modes, lid, brightness and other keys, night light
 
 ### Phase 3: boot, login and lock

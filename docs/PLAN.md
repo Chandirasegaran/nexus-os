@@ -282,13 +282,31 @@ Double-click a file in Files, or drop it on Settings. One window shows the app's
 **In the ISO**
 
 - **Developer tools:** `build-essential`, cmake, gdb, git, Python with pip and venv, `rustup`, and kernel headers with DKMS so extra drivers can build.
-- **Tamil:** Noto Sans and Serif Tamil, Lohit and Samyak fonts, Tamil99 and InScript keyboards, typing Tamil by sound, and Tamil Firefox. The installer and Settings can choose Tamil. Our own apps get a Tamil translation in phase 6.
+- **Tamil:** Anek Tamil as the system font, chosen because it matches Hanken Grotesk and has every weight. Noto Sans and Serif Tamil and Lohit are also there, Tamil99 and InScript keyboards, typing Tamil by sound, and Tamil Firefox. The installer and Settings can choose Tamil. Our own apps get a Tamil translation in phase 6.
 - **Office fonts:** Liberation, Carlito and Caladea. They have the same letter widths as Arial, Times New Roman, Courier New, Calibri and Cambria, so documents keep their layout.
 
 **Microsoft fonts** cannot be built into the ISO, because their licence does not allow us to ship them inside another product. Two easy ways instead:
 
 - The installer and Settings, Fonts have one button, "Get Microsoft fonts". It shows Microsoft's licence, then downloads Arial, Times New Roman, Verdana, Georgia and the others that Microsoft released for the web.
 - On a dual-boot PC, Settings offers to use the fonts from the user's own Windows, including Calibri and Segoe UI. They are read from there, not copied into our files. The user confirms that their Windows licence allows it.
+
+## Sound effects
+
+Short, soft sounds made for NexusOS, with one family feel. We make them ourselves, so there are no licence problems.
+
+- **Events:** start-up, sign in, sign out, lock and unlock, notification, message, calendar reminder, alarm and timer, error, warning, question, device plugged in and out, charger in and out, low and very low battery, screenshot, recording start and stop, volume change, empty the recycle bin, download or copy finished, print finished, network lost and back.
+- **Off at first:** sounds for opening, closing, minimizing and snapping windows, and for key presses. They can be turned on.
+- **Settings, Sound, Sound effects**, like the Sounds window in Windows:
+  - Choose a sound scheme: NexusOS, Soft, Classic or No sounds. Save your own scheme, share it as one file, and bring in others.
+  - A list of every event with a play button. Pick another sound, use your own file (WAV, OGG, FLAC or MP3), or choose None.
+  - One volume for effects, apart from music and calls, and one switch to mute them all.
+  - Choose which speaker or earphone plays them.
+  - Different notification sounds for each app.
+- **Polite:** Do not disturb, full-screen games and screen recording silence them, except alarms and very low battery. Many events at once play one sound, not twenty. Start-up sound is quiet at night and can be off.
+- **For everyone:** the screen can flash instead of a sound, for people who do not hear well.
+- **How:** `nexus-sounds` inside the shell plays them through PipeWire with the `event` role. Schemes follow the freedesktop sound theme format, so other apps use the same sounds. Sounds are loaded on first use, and the player closes its stream when quiet, so idle cost is zero.
+
+**Checks:** a sound starts within 50 ms of its event, own files longer than 10 seconds are cut, a damaged file is refused with a clear message, and every event has a test.
 
 ## Terminal
 
