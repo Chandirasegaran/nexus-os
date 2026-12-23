@@ -3,8 +3,8 @@
 Window.SetBackgroundTopColor(0.0824, 0.2275, 0.1882);
 Window.SetBackgroundBottomColor(0.0824, 0.2275, 0.1882);
 
-last = 15;
-for (i = 0; i <= last; i++) frame[i] = Image("frame-" + i + ".png");
+last = 60;
+for (i = 0; i <= last; i++) frame[i] = Image("ring-" + i + ".png");
 
 mark = Sprite(frame[0]);
 mark.SetPosition(Window.GetX() + (Window.GetWidth() - frame[0].GetWidth()) / 2,
@@ -27,12 +27,12 @@ beat.SetPosition(Window.GetX() + 2, Window.GetY() + 2, 1);
 beats = 0;
 Plymouth.SetRefreshRate(100);
 
-# Move towards the real progress, at most a quarter frame per refresh, and never back.
+# Move towards the real progress: fast when far, softly at the end, and never back.
 fun refresh_callback() {
     beats = 1 - beats;
     beat.SetOpacity(beats * 0.02);
     if (shown < target) {
-        next = shown + 0.25;
+        next = shown + 0.08 + (target - shown) * 0.045;
         if (next > target) next = target;
         show(next);
     }
@@ -51,9 +51,9 @@ Plymouth.SetBootProgressFunction(progress_callback);
 # timing from an earlier boot and its own progress figure stays low.
 fun status_callback(status) {
     at = 0;
-    if (status == "nexus-local-fs") at = 5;
-    if (status == "nexus-sysinit") at = 8;
-    if (status == "nexus-basic") at = 12;
+    if (status == "nexus-local-fs") at = 20;
+    if (status == "nexus-sysinit") at = 32;
+    if (status == "nexus-basic") at = 48;
     if (status == "nexus-user-sessions") at = last;
     if (at > target) target = at;
     # Boot is over: jump to the whole mark, the quit request comes next.

@@ -3,12 +3,13 @@
 and our fonts. Run from anywhere:
     python3 assets/plymouth/nexusos/render.py
 The mark is the Power ring: a ring open at the top right, with a yellow dot in
-the opening. Frame 0 is the dot alone. The ring fills clockwise until frame 15."""
+the opening. ring-0 is the dot alone. The ring fills clockwise until ring-60.
+frame-15.png is the same as ring-60, for the hand-over in nexus-comp."""
 import math, os, subprocess
 
 OUT = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.dirname(os.path.dirname(OUT))
-FRAMES, SIZE = 16, 192
+FRAMES, SIZE = 61, 192
 INK, YELLOW, GREEN = "#DCE9E2", "#F4C430", "#153A30"
 # In a 32 unit square. The whole mark is 26.3 units wide: nexus-comp's boot
 # animation relies on that (DRAWN_WIDTH in render/intro.rs).
@@ -72,7 +73,8 @@ for name, ink in (("logo-on-dark", INK), ("logo-on-light", GREEN)):
 write("icons/apps/start.svg", "0 0 32 32", ring(1, INK) + dot())
 
 for n in range(FRAMES):
-    png(f"frame-{n}.png", SIZE, SIZE, ring(n / (FRAMES - 1), INK) + dot(), "0 0 32 32")
+    png(f"ring-{n}.png", SIZE, SIZE, ring(n / (FRAMES - 1), INK) + dot(), "0 0 32 32")
+png("frame-15.png", SIZE, SIZE, ring(1, INK) + dot(), "0 0 32 32")
 
 # Disk password prompt: pre-drawn, so the initramfs needs no fonts.
 png("prompt.png", 320, 32, f'<text x="160" y="22" text-anchor="middle" font-family="Hanken Grotesk" '
