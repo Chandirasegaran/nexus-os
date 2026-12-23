@@ -134,6 +134,28 @@ Windows shortcuts work the same way here. The window manager owns them, so they 
 - **Snip:** part, freehand shape, window or full screen, with an optional delay. Copies at once, then offers marking up, blurring and saving.
 - **Screen recorder:** part, window or full screen, with optional system sound, microphone and pointer. Uses the graphics chip to encode when it can. A red mark stays in the top bar while recording.
 
+## Zsh first
+
+Zsh is the shell for every account, in our terminal, on the text console and over SSH. It works fully at first start, with nothing to install and no first-run questions.
+
+| Feature | How |
+|---|---|
+| Suggestions while typing, from history | `zsh-autosuggestions` |
+| Colours for commands, errors in red before Enter | `zsh-syntax-highlighting` |
+| Tab menu with descriptions, ignoring case and small typos | zsh's own completion, plus `zsh-completions` if Debian has it |
+| Search history, files and folders | `fzf` on Ctrl+R, Ctrl+T and Alt+C |
+| Jump to folders you use often | `zoxide` as `z` |
+| Prompt | Our own, no framework: folder, git branch and state, failed exit code, time of slow commands |
+| History | Shared between tabs, no repeats, lines starting with a space are not saved |
+| Nicer listing and viewing | `eza` as `ls` and `bat` as `cat`, only when typed by a person; scripts are not affected |
+| Unknown command | Says which package has it |
+| Windows habits | Ctrl+arrows by word, Ctrl+Backspace, Home and End, Shift+arrows to select in our terminal |
+
+- The setup lives in `/usr/share/nexus/zsh` and loads from `/etc/zsh/zshrc`, so updates reach everyone. A user's own `~/.zshrc` runs later and always wins.
+- Settings, Terminal can turn each feature off.
+- System scripts keep using `/bin/sh` (dash), and bash stays installed, so Debian packages and copied commands still work.
+- **Check:** a new shell is ready in under 100 ms.
+
 ## Fingerprint and face unlock
 
 Built in and ready at first start, like Windows Hello. The installer and Settings offer to set them up when the hardware is there, and hide them when it is not.
