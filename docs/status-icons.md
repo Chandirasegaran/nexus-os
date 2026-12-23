@@ -52,7 +52,7 @@ use, also over full screen apps, 1.5 s (charger 2.5 s) after the last change.
 | Output muted | bottom middle | the slash draws itself across the speaker; the bar goes grey |
 | Brightness | bottom middle | the sun's rays grow and turn with the level; same bar |
 | Microphone muted, on | bottom middle | slash draws or leaves; "Microphone off", "Microphone on" |
-| Caps Lock, Num Lock | bottom middle | the key's arrow or number fills or empties; "Caps Lock on", "Caps Lock off" |
+| Caps Lock, Num Lock | bottom middle | a letter A or a 1 in the same rounded square, which fills or empties; "Caps Lock on", "Caps Lock off" |
 | Aeroplane mode | bottom middle | the plane flies in from the left when on, out to the right when off |
 | Charger connected | **top middle** | the pill grows out of the top edge; the bolt drops in, the battery fills from 0 to the level; "Charging, 64 %" and the time to full, or "Held at 80 %" |
 | Charger removed | **top middle** | the bolt leaves; "On battery, 64 %" and the time left |
