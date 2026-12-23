@@ -44,15 +44,6 @@ pub fn map_x(output: &OutputInfo, index: usize) -> f32 {
     ((output.rect.w as f32 - total) / 2.0).floor() + index as f32 * (MAP.0 + MAP_GAP)
 }
 
-/// A status icon on the top bar. The network, sound and battery ones of the
-/// second half of phase 2 implement this and are added to `Data::indicators`.
-pub trait Indicator {
-    /// Path data of its glyph, or `None` while it has nothing to show.
-    fn icon(&self) -> Option<&'static str>;
-    /// One line for Quick settings.
-    fn summary(&self) -> String;
-}
-
 /// The window the app menu acts on.
 fn current<'a>(data: &'a Data, output: &str) -> Option<&'a WindowInfo> {
     let id = data.last_focused?;
@@ -254,14 +245,14 @@ pub fn view<'a>(
         focus == Some(0),
     );
     let mut status = row![].spacing(8).align_y(Alignment::Center);
-    for indicator in &data.indicators {
-        if let Some(icon) = indicator.icon() {
-            status = status.push(glyph::line(icon, 18.0, ink));
-        }
+    for icon in data.status.view(ui, ink) {
+        status = status.push(icon);
     }
-    status = status.push(glyph::line(glyph::SLIDERS, 18.0, ink));
+    if data.status.is_empty() {
+        status = status.push(glyph::line(glyph::SLIDERS, 18.0, ink));
+    }
     if data.settings.notifications.do_not_disturb {
-        status = status.push(glyph::line(glyph::BELL, 16.0, ink.scale_alpha(0.55)));
+        status = status.push(glyph::bell_off(18.0, ink));
     }
     let quick = small(status.into(), open(Kind::Quick), false, focus == Some(1));
 

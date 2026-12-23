@@ -180,6 +180,11 @@ impl Panel for Calendar {
         let header = row![
             ui.heading("Notifications"),
             Space::new().width(Length::Fill),
+            if dnd {
+                glyph::bell_off(18.0, ui.ink())
+            } else {
+                glyph::line(glyph::BELL, 18.0, ui.mute())
+            },
             ui.muted("Do not disturb").size(13),
             ui.toggle(dnd, Some(Message::Do(Effect::Dnd(!dnd))), false),
         ]

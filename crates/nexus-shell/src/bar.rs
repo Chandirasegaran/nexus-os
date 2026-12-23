@@ -31,6 +31,8 @@ pub enum Pointer {
     Enter(String),
     Exit(String),
     Menu(String),
+    /// Middle click: another window.
+    New(String),
 }
 
 /// Where things sit, in the bar's own coordinates.
@@ -127,7 +129,25 @@ pub fn task_menu(data: &Data, task: &Task, x: f32) -> Kind {
     let mut items = Vec::new();
     if let Some(app) = data.apps.get(&task.id) {
         let id = app.id.clone();
-        items.push(MenuItem::new("Open", Effect::Launch(id.clone())));
+        items.push(if task.windows.is_empty() {
+            MenuItem::new("Open", Effect::Launch(id.clone()))
+        } else {
+            MenuItem::new("New window", Effect::Exec(app.new_window()))
+        });
+        for action in app.other_actions() {
+            items.push(MenuItem::new(
+                action.name.clone(),
+                Effect::Exec(app.command_of(&action.exec)),
+            ));
+        }
+        if task.windows.len() > 1 {
+            for w in &task.windows {
+                items.push(MenuItem::new(
+                    short(&w.title),
+                    Effect::Ipc(Request::Focus { id: w.id }),
+                ));
+            }
+        }
         let start = data
             .settings
             .start
@@ -172,6 +192,14 @@ pub fn task_menu(data: &Data, task: &Task, x: f32) -> Kind {
         ));
     }
     Kind::Menu { items, x, y: None }
+}
+
+/// A window's title, cut to fit a menu line.
+fn short(title: &str) -> String {
+    match title.char_indices().nth(27) {
+        Some((end, _)) => format!("{}…", &title[..end]),
+        None => title.to_owned(),
+    }
 }
 
 fn at<'a>(x: f32, y: f32, content: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
@@ -262,6 +290,10 @@ pub fn view<'a>(data: &'a Data, output: &'a OutputInfo, state: State<'_>) -> Ele
             .on_right_release(Message::Pointer(
                 output.name.clone(),
                 Pointer::Menu(id.clone()),
+            ))
+            .on_middle_release(Message::Pointer(
+                output.name.clone(),
+                Pointer::New(id.clone()),
             ))
             .on_enter(Message::Pointer(
                 output.name.clone(),

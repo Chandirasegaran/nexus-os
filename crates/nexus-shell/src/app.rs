@@ -8,9 +8,11 @@ use crate::{
     effect::Effect,
     ext::{self, Ext},
     flyouts::{self, Input, Kind, Panel, Press, Room, widgets},
-    index, link, search,
+    index, link, screens, search,
     session::{self, Verb},
+    status,
     surfaces::{self, Role},
+    sys::{self, Cmd, Sys},
     topbar, wayland,
 };
 use iced::{
@@ -29,8 +31,13 @@ use iced_layershell::{
 use nexus_config::Settings;
 use nexus_ipc::{Event as Compositor, OutputInfo, Rect, Request, WindowInfo};
 use nexus_notifications::{self as notes, Center, Note, Urgency};
+use nexus_system::{Update, audio, media, power, sounds};
 use nexus_ui::{Ui, glyph, icons::Icons, motion::Appear};
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 /// What the panels and bars show.
 pub struct Data {
@@ -44,7 +51,11 @@ pub struct Data {
     pub last_focused: Option<u64>,
     pub notes: Center,
     pub clips: History,
-    pub indicators: Vec<Box<dyn topbar::Indicator>>,
+    pub sys: Sys,
+    pub status: status::Status,
+    pub screens: screens::Screens,
+    /// The night light's colour temperature now; 0 is off.
+    pub night_kelvin: u32,
     pub now: chrono::DateTime<chrono::Local>,
     pub home: PathBuf,
     pub forecast: Option<widgets::Forecast>,
@@ -131,6 +142,8 @@ struct Open {
     appear: Appear,
     /// Frames left in which to give the text field the keyboard.
     focusing: u8,
+    /// When it was asked for, until its first picture is timed.
+    asked: Option<Instant>,
 }
 
 struct Toast {
@@ -147,6 +160,11 @@ struct Osd {
 #[derive(Debug, Clone)]
 enum OsdContent {
     Text(&'static str, String),
+    /// These read the service's state while shown.
+    Volume,
+    Microphone,
+    Brightness,
+    Media,
 }
 
 struct Preview {
@@ -174,6 +192,13 @@ pub struct Shell {
     bar_focus: Option<(Role, window::Id, usize)>,
     icon_rects: HashMap<String, Rect>,
     weather_tried: Option<std::time::Instant>,
+    /// The night light was turned off by hand during its scheduled time.
+    night_skip: bool,
+    /// The flash in place of a sound.
+    flash: Option<(window::Id, u64)>,
+    countdown: u64,
+    /// The last context told to the sound rules.
+    quiet: Option<sounds::Context>,
 }
 
 #[to_layer_message(multi)]
@@ -196,6 +221,11 @@ pub enum Message {
     Frame(window::Id),
     /// The pointer is on a workspace map (output, index), or has left.
     Map(Option<(String, usize)>),
+    Sys(sys::Msg),
+    /// The next picture of a moving status icon.
+    Animate,
+    /// The playing song's position has moved on.
+    Position,
 }
 
 fn listen(event: Event, _: iced::event::Status, id: window::Id) -> Option<Message> {
@@ -280,11 +310,14 @@ impl Shell {
             icons: Icons::default(),
             maps: topbar::Maps::default(),
             windows: Vec::new(),
-            outputs: link::outputs(),
+            outputs: Vec::new(),
             last_focused: None,
             notes: Center::default(),
             clips,
-            indicators: Vec::new(),
+            sys: Sys::default(),
+            status: status::Status::default(),
+            screens: screens::Screens::default(),
+            night_kelvin: 0,
             now: chrono::Local::now(),
             forecast: widgets::cached(),
             index: index::start(home.clone(), || ext::send(Ext::IndexChanged)),
@@ -326,12 +359,260 @@ impl Shell {
             bar_focus: None,
             icon_rects: HashMap::new(),
             weather_tried: None,
+            night_skip: false,
+            flash: None,
+            countdown: 0,
+            quiet: None,
         };
+        shell.outputs_changed(link::outputs());
+        shell.data.sys.hotspot_settings();
+        shell.start_sounds();
+        shell.night();
         // Before the first frame: the intro grows out of the Start button.
         shell.announce_icons();
         shell.fetch_weather();
         let task = shell.sync_surfaces();
         (shell, task)
+    }
+
+    /// Take in the compositor's list of monitors.
+    fn outputs_changed(&mut self, all: Vec<OutputInfo>) {
+        let pending = self.data.screens.deadline().is_some();
+        if let Some(request) = self.data.screens.update(&all)
+            && let Err(err) = link::request(&request)
+        {
+            eprintln!("nexus-shell: the remembered screen layout: {err}");
+        }
+        if pending && self.data.screens.deadline().is_none() {
+            self.countdown += 1;
+        }
+        self.data.outputs = all.into_iter().filter(OutputInfo::shows_desktop).collect();
+    }
+
+    fn sound_context(&mut self) {
+        let hour = chrono::Timelike::hour(&chrono::Local::now());
+        let context = sounds::Context {
+            do_not_disturb: self.data.settings.notifications.do_not_disturb,
+            fullscreen_game: self
+                .data
+                .windows
+                .iter()
+                .any(|w| w.focused && w.state == "fullscreen"),
+            recording: false,
+            night: !(7..22).contains(&hour),
+        };
+        if self.quiet != Some(context) {
+            self.quiet = Some(context);
+            if let Err(err) = sounds::set_context(context) {
+                eprintln!("nexus-shell: sound rules: {err}");
+            }
+        }
+    }
+
+    /// Follow the services' events, and greet once for each sign-in: not
+    /// again when the shell is started anew.
+    fn start_sounds(&mut self) {
+        self.sound_context();
+        sys::follow_sounds();
+        let session = std::env::var("XDG_SESSION_ID").unwrap_or_default();
+        let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") else {
+            return;
+        };
+        let marker = PathBuf::from(dir).join(format!("nexus/startup-played-{session}"));
+        if let Some(parent) = marker.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let first = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&marker)
+            .is_ok();
+        if first {
+            std::thread::spawn(|| {
+                let outcome = sys::effects().play(sounds::Event::Startup);
+                if std::env::var_os("NEXUS_DEBUG_SEARCH").is_some() {
+                    eprintln!("nexus-shell: start-up sound: {outcome:?}");
+                }
+            });
+        }
+    }
+
+    /// Warm the screens, or stop, as the settings and the clock say.
+    fn night(&mut self) {
+        let n = &self.data.settings.night_light;
+        let time = chrono::Local::now();
+        let minutes = chrono::Timelike::hour(&time) * 60 + chrono::Timelike::minute(&time);
+        let scheduled = n.in_schedule(minutes);
+        // Turned off by hand: only until the schedule's time is over.
+        self.night_skip &= scheduled;
+        let kelvin = if n.on || (scheduled && !self.night_skip) {
+            n.temperature.clamp(2500, 6000)
+        } else {
+            0
+        };
+        if kelvin != self.data.night_kelvin {
+            self.data.night_kelvin = kelvin;
+            link::send(&Request::NightLight { kelvin });
+        }
+    }
+
+    fn update_status(&mut self) {
+        let looks = status::looks(&self.data.sys);
+        let reduce = nexus_ui::motion::policy(self.data.settings.appearance.reduce_motion)
+            != nexus_motion::Policy::Full;
+        self.data.status.update(looks, reduce, Instant::now());
+    }
+
+    /// One second of the countdown of a new screen layout.
+    fn count(&mut self) {
+        self.countdown += 1;
+        ext::after(1000, Ext::Countdown(self.countdown));
+    }
+
+    fn keep(&mut self, keep: bool) -> Do<Message> {
+        self.countdown += 1;
+        if keep {
+            self.data.screens.keep();
+        } else if let Some(request) = self.data.screens.revert()
+            && let Err(err) = link::request(&request)
+        {
+            eprintln!("nexus-shell: cannot go back to the old screens: {err}");
+        }
+        match self.flyout.as_ref().map(|f| &f.kind) {
+            Some(Kind::Keep) => self.close_flyout(),
+            _ => Do::none(),
+        }
+    }
+
+    fn project(&mut self, projection: nexus_system::screens::Projection) -> Do<Message> {
+        let closed = self.close_flyout();
+        let Some(request) = self.data.screens.choose(projection, Instant::now()) else {
+            return closed;
+        };
+        if let Err(err) = link::request(&request) {
+            self.data.screens.refused();
+            let say = self.say("The screens could not be changed", &err);
+            return Do::batch([closed, say]);
+        }
+        self.count();
+        // The question is asked once the new list of screens has arrived.
+        closed
+    }
+
+    /// Keep the question on a screen that is lit.
+    fn ask_to_keep(&mut self) -> Do<Message> {
+        if self.data.screens.deadline().is_none() {
+            return Do::none();
+        }
+        let shown = self
+            .flyout
+            .as_ref()
+            .is_some_and(|f| matches!(f.kind, Kind::Keep) && self.data.output(&f.output).is_some());
+        if shown {
+            return Do::none();
+        }
+        let Some(output) = self.data.outputs.first().map(|o| o.name.clone()) else {
+            return Do::none();
+        };
+        self.open(output, Kind::Keep)
+    }
+
+    fn say(&mut self, title: &str, body: &str) -> Do<Message> {
+        self.next_toast += 1;
+        // Far above the ids the notification server hands out.
+        let id = u32::MAX - self.next_toast;
+        self.notify(Note::new(id, "NexusOS", title, body))
+    }
+
+    /// News from a system service.
+    fn system(&mut self, msg: sys::Msg) -> Do<Message> {
+        let field = self.flyout.as_ref().and_then(|f| f.panel.field());
+        let event = self.data.sys.take(msg);
+        self.update_status();
+        let mut tasks = Vec::new();
+        match event {
+            // A device asks to pair: show the question.
+            Some(sys::Msg::Bluetooth(_))
+                if !matches!(self.flyout.as_ref().map(|f| &f.kind), Some(Kind::Quick)) =>
+            {
+                let here = self.here();
+                tasks.push(self.open(here, Kind::Quick));
+            }
+            Some(sys::Msg::Power(Update::Event(power::Event::Warning { percent, .. }))) => {
+                tasks.push(self.say("Battery low", &format!("{percent}% left. Plug in soon.")));
+            }
+            Some(sys::Msg::Power(Update::Event(power::Event::Failed { message }))) => {
+                eprintln!("nexus-shell: power: {message}");
+            }
+            _ => {}
+        }
+        self.refresh_flyout();
+        if let Some(open) = &mut self.flyout
+            && open.panel.field() != field
+        {
+            open.focusing = 4;
+        }
+        Do::batch(tasks)
+    }
+
+    /// A key of the sound, brightness, music or airplane sort.
+    fn hardware_key(&mut self, name: &str) -> Option<Do<Message>> {
+        let sys = &mut self.data.sys;
+        let content = match name {
+            "volume-up" | "volume-down" => {
+                let delta = if name == "volume-up" { 5 } else { -5 };
+                sys::send(Cmd::Audio(audio::Command::Step {
+                    input: false,
+                    delta,
+                }));
+                OsdContent::Volume
+            }
+            "volume-mute" => {
+                sys::send(Cmd::Audio(audio::Command::ToggleMute { input: false }));
+                OsdContent::Volume
+            }
+            "volume-mic-mute" => {
+                sys::send(Cmd::Audio(audio::Command::ToggleMute { input: true }));
+                OsdContent::Microphone
+            }
+            "brightness-up" | "brightness-down" => {
+                // Nothing to dim: say nothing.
+                let now = sys.brightness_goal.or(sys.power.brightness)?;
+                let next = if name == "brightness-up" {
+                    now.saturating_add(5).min(100)
+                } else {
+                    now.saturating_sub(5).max(1)
+                };
+                sys.brightness_goal = Some(next);
+                sys::send(Cmd::Power(power::Command::SetBrightness { percent: next }));
+                OsdContent::Brightness
+            }
+            "media-play-pause" | "media-pause" | "media-stop" | "media-next" | "media-previous" => {
+                let status = sys.media.active_player().map(|p| p.status)?;
+                let command = match name {
+                    "media-next" => media::Command::Next,
+                    "media-previous" => media::Command::Previous,
+                    "media-play-pause" => media::Command::PlayPause,
+                    _ if status == media::Status::Playing => media::Command::PlayPause,
+                    _ => return Some(Do::none()),
+                };
+                sys::send(Cmd::Media(command));
+                OsdContent::Media
+            }
+            "airplane-mode" => {
+                let on = !sys.airplane();
+                let effect = self.effect(Effect::Airplane(on));
+                let label = if on {
+                    "Airplane mode on"
+                } else {
+                    "Airplane mode off"
+                };
+                let content = OsdContent::Text(glyph::PLANE, label.into());
+                return Some(Do::batch([effect, self.show_osd(content, (280, 56))]));
+            }
+            _ => return None,
+        };
+        Some(self.show_osd(content, (280, 56)))
     }
 
     fn fetch_weather(&mut self) {
@@ -479,7 +760,15 @@ impl Shell {
 
     fn close_flyout(&mut self) -> Do<Message> {
         match self.flyout.take() {
-            Some(open) => close_surface(open.id),
+            Some(open) => {
+                // Nobody is looking for devices any more.
+                if matches!(open.kind, Kind::Quick) && self.data.sys.bluetooth.discovering {
+                    sys::send(Cmd::Bluetooth(nexus_system::bluetooth::Command::Discover {
+                        on: false,
+                    }));
+                }
+                close_surface(open.id)
+            }
             None => Do::none(),
         }
     }
@@ -499,10 +788,15 @@ impl Shell {
         if matches!(kind, Kind::Calendar) {
             self.data.notes.mark_read();
         }
+        if matches!(kind, Kind::Quick) {
+            self.data.sys.hotspot_settings();
+            sys::send(Cmd::Media(media::Command::Refresh));
+        }
         if matches!(kind, Kind::Widgets) {
             self.weather_tried = None;
             self.fetch_weather();
         }
+        let asked = Instant::now();
         let data = &self.data;
         let Some(panel) = flyouts::guard(|| flyouts::build(&kind, data)) else {
             return Do::batch([closed, leave, preview]);
@@ -516,6 +810,7 @@ impl Shell {
             output,
             panel,
             focusing: 4,
+            asked: std::env::var_os("NEXUS_DEBUG_SEARCH").map(|_| asked),
         });
         Do::batch([closed, leave, preview, opened])
     }
@@ -697,6 +992,9 @@ impl Shell {
                 Do::none()
             }
             Effect::Session(verb) => {
+                if verb == Verb::Lock {
+                    sys::effects().play(sounds::Event::Lock);
+                }
                 if verb.ends_apps() {
                     session::ask(verb);
                 } else {
@@ -729,6 +1027,54 @@ impl Shell {
                 let closed = self.close_flyout();
                 Do::batch([closed, self.sync_toasts()])
             }
+            Effect::Sys(command) => {
+                sys::send(command);
+                Do::none()
+            }
+            Effect::Airplane(on) => {
+                let s = sys::services();
+                nexus_system::set_airplane(&s.network, &s.bluetooth, on);
+                Do::none()
+            }
+            Effect::NightToggle => {
+                let mut s = self.data.settings.clone();
+                let off = self.data.night_kelvin == 0;
+                let time = chrono::Local::now();
+                let minutes = chrono::Timelike::hour(&time) * 60 + chrono::Timelike::minute(&time);
+                let scheduled = s.night_light.in_schedule(minutes);
+                self.night_skip = !off && scheduled;
+                s.night_light.on = off && !scheduled;
+                let task = self.change(s);
+                self.night();
+                self.refresh_flyout();
+                task
+            }
+            Effect::Night(night) => {
+                let mut s = self.data.settings.clone();
+                s.night_light = night;
+                self.change(s)
+            }
+            Effect::Hotspot(settings) => {
+                sys::save_hotspot(&settings);
+                self.data.sys.hotspot_settings = Some(settings.clone());
+                if self.data.sys.hotspot.on {
+                    sys::send(Cmd::Hotspot(nexus_system::hotspot::Command::Start(
+                        settings,
+                    )));
+                }
+                self.refresh_flyout();
+                Do::none()
+            }
+            Effect::ForgetWifiFailure => {
+                self.data.sys.wifi_failure = None;
+                Do::none()
+            }
+            Effect::PromptDone => {
+                self.data.sys.prompt = None;
+                Do::none()
+            }
+            Effect::Project(projection) => self.project(projection),
+            Effect::Keep(keep) => self.keep(keep),
             Effect::Chain(effects) => {
                 let tasks: Vec<_> = effects.into_iter().map(|e| self.effect(e)).collect();
                 Do::batch(tasks)
@@ -796,6 +1142,9 @@ impl Shell {
             self.fetch_weather();
         }
         self.data.learn_icons();
+        self.night();
+        self.sound_context();
+        self.update_status();
         let surfaces = self.sync_surfaces();
         self.announce_icons();
         self.refresh_flyout();
@@ -816,6 +1165,13 @@ impl Shell {
         let dnd = self.data.settings.notifications.do_not_disturb;
         let show =
             note.urgency == Urgency::Critical || (!dnd && self.data.settings.notifications.toasts);
+        if show {
+            // The sound rules keep it quiet when they should.
+            let app = note.desktop_entry.clone();
+            std::thread::spawn(move || {
+                sys::effects().notify(&app);
+            });
+        }
         let timeout = note
             .timeout_ms
             .filter(|_| note.urgency != Urgency::Critical);
@@ -899,11 +1255,20 @@ impl Shell {
     }
 
     fn show_osd(&mut self, content: OsdContent, size: (u32, u32)) -> Do<Message> {
+        self.hover_serial += 1;
+        // A held key steps the level already shown.
+        if let Some(osd) = &mut self.osd
+            && std::mem::discriminant(&osd.content) == std::mem::discriminant(&content)
+            && !matches!(content, OsdContent::Text(..))
+        {
+            osd.serial = self.hover_serial;
+            ext::after(1100, Ext::OsdTimeout(self.hover_serial));
+            return Do::none();
+        }
         let closed = self
             .osd
             .take()
             .map_or_else(Do::none, |o| close_surface(o.id));
-        self.hover_serial += 1;
         let mut settings = surfaces::osd();
         settings.size = Some(size);
         let (id, opened) = open_surface(settings);
@@ -1046,6 +1411,14 @@ impl Shell {
         }
     }
 
+    /// A new window of the app, whether or not it has one.
+    fn another(&mut self, id: &str) -> Do<Message> {
+        match self.data.apps.get(id).map(apps::App::new_window) {
+            Some(words) => self.effect(Effect::Exec(words)),
+            None => Do::none(),
+        }
+    }
+
     fn pointer(&mut self, output: String, pointer: Pointer) -> Do<Message> {
         match pointer {
             Pointer::Enter(id) => {
@@ -1107,7 +1480,18 @@ impl Shell {
                 };
                 let closed = self.close_flyout();
                 let preview = self.close_preview();
-                Do::batch([closed, preview, self.click_task(&task)])
+                // Shift+click starts another one.
+                let done = if !task.windows.is_empty() && link::shift_held() {
+                    self.another(&task.id)
+                } else {
+                    self.click_task(&task)
+                };
+                Do::batch([closed, preview, done])
+            }
+            Pointer::New(id) => {
+                let closed = self.close_flyout();
+                let preview = self.close_preview();
+                Do::batch([closed, preview, self.another(&id)])
             }
             Pointer::Menu(id) => {
                 let tasks = self.data.tasks();
@@ -1131,6 +1515,12 @@ impl Shell {
             "start" => Kind::Start,
             "search" => Kind::Search,
             "quick-settings" => Kind::Quick,
+            "project-screen" => Kind::Project,
+            // For whatever takes screenshots.
+            "screenshot-taken" => {
+                sys::effects().play(sounds::Event::Screenshot);
+                return Do::none();
+            }
             "notifications" => Kind::Calendar,
             "widgets" => Kind::Widgets,
             "clipboard-history" => Kind::Clipboard,
@@ -1142,6 +1532,9 @@ impl Shell {
             "focus-status" => return self.focus_bar(Role::TopBar),
             "lock" if session::can_lock() => return self.effect(Effect::Session(Verb::Lock)),
             _ => {
+                if let Some(done) = self.hardware_key(name) {
+                    return done;
+                }
                 if let Some(layout) = name.strip_prefix("layout-changed ") {
                     let content = OsdContent::Text(glyph::GLOBE, layout.to_owned());
                     return self.show_osd(content, (280, 56));
@@ -1168,6 +1561,7 @@ impl Shell {
                     self.data.last_focused = Some(w.id);
                 }
                 self.data.windows = windows;
+                self.sound_context();
                 if self
                     .data
                     .windows
@@ -1193,13 +1587,13 @@ impl Shell {
                 Do::none()
             }
             Compositor::Outputs { outputs } => {
-                let switched = outputs.iter().find(|o| {
+                let switched = outputs.iter().filter(|o| o.shows_desktop()).find(|o| {
                     self.data
                         .output(&o.name)
                         .is_some_and(|old| old.active_workspace != o.active_workspace)
                 });
                 let switched = switched.map(|o| o.name.clone());
-                self.data.outputs = outputs;
+                self.outputs_changed(outputs);
                 self.icon_rects.clear();
                 let surfaces = self.sync_surfaces();
                 self.announce_icons();
@@ -1209,7 +1603,9 @@ impl Shell {
                     self.data.maps.flash = Some((output, self.hover_serial));
                     ext::after(1200, Ext::MapsTimeout(self.hover_serial));
                 }
-                surfaces
+                self.refresh_flyout();
+                let ask = self.ask_to_keep();
+                Do::batch([surfaces, ask])
             }
             Compositor::Drag { on } => {
                 if on {
@@ -1311,6 +1707,39 @@ impl Shell {
                 }
                 self.close_preview()
             }
+            Ext::Countdown(serial) => {
+                if serial != self.countdown || self.data.screens.deadline().is_none() {
+                    return Do::none();
+                }
+                if let Some(request) = self.data.screens.expire(Instant::now()) {
+                    if let Err(err) = link::request(&request) {
+                        eprintln!("nexus-shell: cannot go back to the old screens: {err}");
+                    }
+                    return match self.flyout.as_ref().map(|f| &f.kind) {
+                        Some(Kind::Keep) => self.close_flyout(),
+                        _ => Do::none(),
+                    };
+                }
+                self.count();
+                Do::none()
+            }
+            Ext::Flash => {
+                if self.flash.is_some() {
+                    return Do::none();
+                }
+                self.hover_serial += 1;
+                let (id, opened) = open_surface(surfaces::flash());
+                self.flash = Some((id, self.hover_serial));
+                ext::after(180, Ext::FlashDone(self.hover_serial));
+                opened
+            }
+            Ext::FlashDone(serial) => match self.flash {
+                Some((id, at)) if at == serial => {
+                    self.flash = None;
+                    close_surface(id)
+                }
+                _ => Do::none(),
+            },
             Ext::MapsTimeout(serial) => {
                 if self.data.maps.flash.as_ref().is_some_and(|f| f.1 == serial) {
                     self.data.maps.flash = None;
@@ -1335,12 +1764,36 @@ impl Shell {
             Message::Minute => {
                 self.data.now = chrono::Local::now();
                 self.fetch_weather();
+                self.night();
+                self.sound_context();
                 Do::none()
             }
             Message::Do(effect) => self.effect(effect),
-            Message::Input(input) => self.with_panel(|p, d| p.input(input, d)),
+            Message::Input(input) => {
+                let field = self.flyout.as_ref().and_then(|f| f.panel.field());
+                let task = self.with_panel(|p, d| p.input(input, d));
+                if let Some(open) = &mut self.flyout
+                    && open.panel.field() != field
+                {
+                    open.focusing = 4;
+                }
+                task
+            }
             Message::Open(output, kind) => self.open(output, kind),
-            Message::CloseFlyout => self.close_flyout(),
+            Message::CloseFlyout => {
+                // Looking away from the question answers it with "no".
+                if matches!(self.flyout.as_ref().map(|f| &f.kind), Some(Kind::Keep)) {
+                    self.keep(false)
+                } else {
+                    self.close_flyout()
+                }
+            }
+            Message::Sys(msg) => self.system(msg),
+            Message::Animate => {
+                self.data.status.tick(Instant::now());
+                Do::none()
+            }
+            Message::Position => Do::none(),
             Message::Pointer(output, pointer) => self.pointer(output, pointer),
             Message::PreviewKeep => {
                 self.hover_serial += 1;
@@ -1354,7 +1807,19 @@ impl Shell {
                     return Do::none();
                 }
                 if key == Key::Named(Named::Escape) {
-                    return self.close_flyout();
+                    if matches!(self.flyout.as_ref().map(|f| &f.kind), Some(Kind::Keep)) {
+                        return self.keep(false);
+                    }
+                    let data = &self.data;
+                    let back = self.flyout.as_mut().and_then(|f| f.panel.back(data));
+                    return match back {
+                        Some(effects) => {
+                            let tasks: Vec<_> =
+                                effects.into_iter().map(|e| self.effect(e)).collect();
+                            Do::batch(tasks)
+                        }
+                        None => self.close_flyout(),
+                    };
                 }
                 let press = Press { key, modifiers };
                 self.with_panel(|p, d| p.key(&press, d))
@@ -1414,6 +1879,16 @@ impl Shell {
                 // before the panel exists.
                 if let Some(open) = &mut self.flyout
                     && open.id == id
+                    && let Some(asked) = open.asked.take()
+                {
+                    eprintln!(
+                        "nexus-shell: {} first picture in {:.1} ms",
+                        open.kind.name(),
+                        asked.elapsed().as_secs_f64() * 1000.0
+                    );
+                }
+                if let Some(open) = &mut self.flyout
+                    && open.id == id
                     && open.focusing > 0
                 {
                     open.focusing -= 1;
@@ -1467,6 +1942,15 @@ impl Shell {
                     .into()
             };
         }
+        if self.flash.is_some_and(|f| f.0 == window) {
+            let tint = data.ui.accent().scale_alpha(0.45);
+            return container(Space::new().width(Length::Fill).height(Length::Fill))
+                .style(move |_| container::Style {
+                    background: Some(tint.into()),
+                    ..container::Style::default()
+                })
+                .into();
+        }
         if self.toast_surface.is_some_and(|t| t.0 == window) {
             return self.toast_view();
         }
@@ -1502,18 +1986,76 @@ impl Shell {
     fn osd_view(&self, content: &OsdContent) -> Element<'_, Message> {
         let data = &self.data;
         let ui = data.ui;
-        let body: Element<'_, Message> = match content {
-            OsdContent::Text(icon, label) => ui
-                .panel(
-                    row![ui.symbol(icon, 20.0), ui.text(label.clone())]
-                        .spacing(12)
-                        .align_y(Alignment::Center)
-                        .padding([0, 18])
-                        .height(44),
-                    14.0,
-                )
-                .into(),
+        let words = |icon: &'static str, label: String| -> Element<'_, Message> {
+            row![
+                ui.symbol(icon, 20.0),
+                container(text(label).wrapping(text::Wrapping::None))
+                    .max_width(200)
+                    .clip(true)
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center)
+            .into()
         };
+        let level = |icon: &'static str, percent: u32| -> Element<'_, Message> {
+            let filled = percent.min(100) as f32 * 1.4;
+            let bar = |width: f32, color: iced::Color| {
+                container(Space::new().width(width).height(6)).style(move |_| container::Style {
+                    background: Some(color.into()),
+                    border: iced::border::rounded(3),
+                    ..container::Style::default()
+                })
+            };
+            row![
+                ui.symbol(icon, 20.0),
+                iced::widget::stack![bar(140.0, ui.line()), bar(filled, ui.accent())],
+                container(ui.text(format!("{percent}%")))
+                    .width(44)
+                    .align_x(Alignment::End)
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center)
+            .into()
+        };
+        let sys = &data.sys;
+        let inside = match content {
+            OsdContent::Text(icon, label) => words(icon, label.clone()),
+            OsdContent::Volume => match sys.speaker() {
+                Some(d) if d.muted => words(glyph::SPEAKER, "Muted".into()),
+                Some(d) => level(glyph::SPEAKER, d.volume),
+                None => words(glyph::SPEAKER, "No sound device".into()),
+            },
+            OsdContent::Microphone => words(
+                glyph::MIC,
+                match sys.microphone() {
+                    Some(d) if d.muted => "Microphone off".into(),
+                    Some(_) => "Microphone on".into(),
+                    None => "No microphone".into(),
+                },
+            ),
+            OsdContent::Brightness => level(
+                glyph::SUN,
+                u32::from(sys.brightness_goal.or(sys.power.brightness).unwrap_or(0)),
+            ),
+            OsdContent::Media => match sys.media.active_player() {
+                Some(p) => words(
+                    if p.status == media::Status::Playing {
+                        glyph::PLAY
+                    } else {
+                        glyph::PAUSE
+                    },
+                    if p.title.is_empty() {
+                        p.identity.clone()
+                    } else {
+                        p.title.clone()
+                    },
+                ),
+                None => words(glyph::PAUSE, "Nothing playing".into()),
+            },
+        };
+        let body: Element<'_, Message> = ui
+            .panel(container(inside).padding([0, 18]).center_y(44), 14.0)
+            .into();
         container(body).center(Length::Fill).into()
     }
 
@@ -1574,12 +2116,31 @@ impl Shell {
             Subscription::run(ext::stream).map(Message::Ext),
             Subscription::run(clock::minutes).map(|()| Message::Minute),
             iced::event::listen_with(listen),
+            Subscription::run(sys::stream).map(Message::Sys),
         ];
+        // Timers only while something on screen moves by itself.
+        if self.data.status.animating() {
+            all.push(iced::time::every(status::TICK).map(|_| Message::Animate));
+        }
+        let playing = self
+            .data
+            .sys
+            .media
+            .active_player()
+            .is_some_and(|p| p.status == media::Status::Playing);
+        if playing
+            && self
+                .flyout
+                .as_ref()
+                .is_some_and(|f| matches!(f.kind, Kind::Quick))
+        {
+            all.push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Position));
+        }
         // Frames only while something is still moving in.
         if self
             .flyout
             .as_ref()
-            .is_some_and(|f| !f.appear.done() || f.focusing > 0)
+            .is_some_and(|f| !f.appear.done() || f.focusing > 0 || f.panel.animating())
             || self.data.maps.appear.is_some_and(|a| !a.done())
         {
             all.push(iced::event::listen_raw(drawn));

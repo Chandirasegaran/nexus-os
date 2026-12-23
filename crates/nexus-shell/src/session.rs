@@ -3,6 +3,7 @@
 //! `NEXUS_SESSION_DRYRUN=1` says what would be done instead, for the tests.
 
 use crate::ext::{self, Ext};
+use nexus_system::sounds;
 use zbus::{blocking::Connection, blocking::Proxy, zvariant::OwnedObjectPath};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,6 +126,15 @@ pub fn run(verb: Verb) {
             if let Some(locker) = LOCKERS.iter().find(|l| crate::apps::in_path(l)) {
                 let _ = crate::apps::spawn(&[(*locker).to_owned()]);
             }
+        }
+        // The goodbye has to be heard before the session ends.
+        if verb == Verb::SignOut
+            && matches!(
+                crate::sys::effects().play(sounds::Event::SignOut),
+                sounds::Outcome::Playing(..)
+            )
+        {
+            std::thread::sleep(std::time::Duration::from_millis(1200));
         }
         if let Err(err) = call(verb) {
             ext::send(Ext::Say {

@@ -8,6 +8,8 @@ pub mod calendar;
 pub mod clipboard;
 pub mod emoji;
 pub mod menus;
+pub mod project;
+pub mod quick;
 pub mod run;
 pub mod snap;
 pub mod spot;
@@ -29,6 +31,10 @@ pub enum Kind {
     Start,
     Search,
     Quick,
+    /// Win+P.
+    Project,
+    /// Keep the new screen layout?
+    Keep,
     Calendar,
     /// A context menu at this place in the overlay; `None` hugs the bottom.
     Menu {
@@ -64,6 +70,8 @@ impl Kind {
             Kind::Start => "start",
             Kind::Search => "search",
             Kind::Quick => "quick",
+            Kind::Project => "project",
+            Kind::Keep => "keep",
             Kind::Calendar => "calendar",
             Kind::Menu { .. } => "menu",
             Kind::Run => "run",
@@ -98,6 +106,7 @@ pub enum Input {
     Tab(i32),
     Activate(usize),
     Cities(Result<Vec<nexus_config::City>, String>),
+    Quick(quick::Do),
 }
 
 /// Where the panel sits in the overlay.
@@ -155,13 +164,23 @@ pub trait Panel {
     fn field(&self) -> Option<&'static str> {
         None
     }
+    /// Whether a part of it is still moving.
+    fn animating(&self) -> bool {
+        false
+    }
+    /// Escape was pressed: go back one step, or `None` to close.
+    fn back(&mut self, _data: &Data) -> Option<Vec<Effect>> {
+        None
+    }
 }
 
 pub fn build(kind: &Kind, data: &Data) -> Box<dyn Panel> {
     match kind {
         Kind::Start => Box::new(start::Start::new(data)),
         Kind::Search => Box::new(spot::Spot::default()),
-        Kind::Quick => Box::new(menus::Quick::default()),
+        Kind::Quick => Box::new(quick::Quick::new(data)),
+        Kind::Project => Box::new(project::Project::new(data)),
+        Kind::Keep => Box::new(project::Keep::default()),
         Kind::Calendar => Box::new(calendar::Calendar::new(data)),
         Kind::Menu { items, x, y } => Box::new(menus::Menu::new(items.clone(), *x, *y)),
         Kind::Run => Box::new(run::Run::default()),

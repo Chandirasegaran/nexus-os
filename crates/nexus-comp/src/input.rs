@@ -27,9 +27,12 @@ use smithay::{
         },
         touch::{DownEvent, MotionEvent as TouchMotion, UpEvent},
     },
+    reexports::calloop::timer::{TimeoutAction, Timer},
     utils::{Logical, Point, SERIAL_COUNTER},
     wayland::{keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitorSeat, seat::WaylandFocus},
 };
+
+use std::time::Duration;
 
 /// `XF86Switch_VT_1`.
 const XF86_VT_1: u32 = 0x1008_fe01;
@@ -436,10 +439,28 @@ impl Nexus {
         );
         if let Some(action) = action.flatten() {
             self.run_action(&action);
+            if action.repeats_held() && pressed {
+                self.repeat(code.raw(), action);
+            }
         }
         // Letting go of Alt picks the highlighted window.
         if self.switcher.is_some() && !keyboard.modifier_state().alt {
             self.switcher_commit();
+        }
+    }
+
+    /// Do `action` again and again while key `raw` stays down.
+    fn repeat(&mut self, raw: u32, action: Action) {
+        let timer = Timer::from_duration(Duration::from_millis(400));
+        let inserted = self
+            .handle
+            .insert_source(timer, move |_, _, state: &mut Nexus| {
+                state.run_action(&action);
+                TimeoutAction::ToDuration(Duration::from_millis(100))
+            });
+        match inserted {
+            Ok(token) => self.repeating = Some((raw, token)),
+            Err(err) => tracing::warn!("cannot repeat the key: {err}"),
         }
     }
 
@@ -454,6 +475,10 @@ impl Nexus {
         let raw = code.raw();
         let is_super = matches!(sym, Keysym::Super_L | Keysym::Super_R);
         let others = self.held_keys.iter().any(|k| *k != raw);
+        // Any new key, or letting go of the held one, ends the repeating.
+        if pressed || self.repeating.as_ref().is_some_and(|r| r.0 == raw) {
+            self.stop_repeating();
+        }
         if pressed {
             self.held_keys.insert(raw);
         } else {

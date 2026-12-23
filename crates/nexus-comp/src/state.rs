@@ -244,6 +244,14 @@ pub struct Nexus {
     pub frames: u64,
     frame_pending: bool,
     last_frame: Duration,
+
+    /// Night light colour temperature in kelvin; 0 is off.
+    pub night: u32,
+    /// The monitor arrangement asked for while running; it wins over the
+    /// settings file.
+    pub wanted: crate::monitors::Wanted,
+    /// A held key that repeats its action: key code and its timer.
+    pub repeating: Option<(u32, smithay::reexports::calloop::RegistrationToken)>,
 }
 
 pub struct Globals {
@@ -409,6 +417,9 @@ impl Nexus {
             frames: 0,
             frame_pending: false,
             last_frame: Duration::ZERO,
+            night: 0,
+            wanted: Default::default(),
+            repeating: None,
         })
     }
 
@@ -609,11 +620,12 @@ impl Nexus {
             let screen = &self.screens[i];
             let name = screen.name();
             let old = screen.rect().loc;
-            let new: Point<i32, Logical> = self
-                .config
-                .monitors
-                .get(&name)
-                .and_then(|m| m.position)
+            // The nested backend shares one window and places screens itself.
+            let asked = matches!(self.backend, None | Some(Backend::Drm(_)))
+                .then(|| self.wanted.get(&name).map(|w| (w.x, w.y)))
+                .flatten();
+            let new: Point<i32, Logical> = asked
+                .or_else(|| self.config.monitors.get(&name).and_then(|m| m.position))
                 .map_or((x, 0).into(), Into::into);
             screen
                 .output
@@ -640,6 +652,7 @@ impl Nexus {
 
     /// Forget keys and drags: their releases will not reach us.
     pub fn release_input(&mut self) {
+        self.stop_repeating();
         self.win_tap.cancel();
         self.held_keys.clear();
         self.suppressed_keys.clear();
@@ -704,6 +717,48 @@ impl Nexus {
                 });
         if let Err(err) = inserted {
             tracing::warn!("cannot watch for idle time: {err}");
+        }
+    }
+
+    /// The scale of the monitor called `name`.
+    pub fn scale_of(&self, name: &str) -> f64 {
+        match self.wanted.get(name) {
+            Some(w) if w.scale.is_finite() && w.scale >= 1.0 => w.scale.min(3.0),
+            _ => self.config.scale_of(name),
+        }
+    }
+
+    /// Light the monitors as asked, all of it or nothing.
+    pub fn configure_outputs(
+        &mut self,
+        outputs: Vec<nexus_ipc::OutputSetting>,
+    ) -> Result<(), String> {
+        let wanted: crate::monitors::Wanted =
+            outputs.into_iter().map(|o| (o.name.clone(), o)).collect();
+        let connected = crate::backend::monitors(self);
+        let stays_lit = connected.iter().any(|m| {
+            wanted
+                .get(&m.name)
+                .is_none_or(|w| w.enabled && w.mirror_of.is_none())
+        });
+        if !stays_lit {
+            return Err("that would leave every screen dark".into());
+        }
+        let before = std::mem::replace(&mut self.wanted, wanted);
+        if let Err(err) = crate::backend::apply_monitors(self) {
+            tracing::warn!("screen layout refused, going back: {err}");
+            self.wanted = before;
+            if let Err(err) = crate::backend::apply_monitors(self) {
+                tracing::error!("cannot go back to the old layout: {err}");
+            }
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    pub fn stop_repeating(&mut self) {
+        if let Some((_, timer)) = self.repeating.take() {
+            self.handle.remove(timer);
         }
     }
 

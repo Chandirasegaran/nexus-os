@@ -1,6 +1,6 @@
 //! What a click or a key can ask the shell to do.
 
-use crate::{flyouts::Kind, session::Verb};
+use crate::{flyouts::Kind, session::Verb, sys};
 use nexus_ipc::Request;
 use std::path::PathBuf;
 
@@ -46,6 +46,19 @@ pub enum Effect {
     ClearNotes,
     Invoke(u32, String),
     Chain(Vec<Effect>),
+    /// A command for a system service.
+    Sys(sys::Cmd),
+    Airplane(bool),
+    /// The night light tile: the other of what it is now.
+    NightToggle,
+    /// New night light settings.
+    Night(nexus_config::NightLight),
+    /// New hotspot settings; a running one is started again.
+    Hotspot(nexus_system::hotspot::Settings),
+    ForgetWifiFailure,
+    PromptDone,
+    Project(nexus_system::screens::Projection),
+    Keep(bool),
 }
 
 impl Effect {

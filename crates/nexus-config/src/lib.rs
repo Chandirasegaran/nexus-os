@@ -250,6 +250,55 @@ impl Default for Clipboard {
     }
 }
 
+/// Warmer colours, by hand or on a schedule.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NightLight {
+    /// Turned on by hand.
+    pub on: bool,
+    /// Also on between `from` and `to`.
+    pub scheduled: bool,
+    /// `HH:MM`, local time.
+    pub from: String,
+    pub to: String,
+    /// Colour temperature in kelvin, 2500 (warmest) to 6000.
+    pub temperature: u32,
+}
+
+impl Default for NightLight {
+    fn default() -> Self {
+        Self {
+            on: false,
+            scheduled: false,
+            from: "20:00".into(),
+            to: "07:00".into(),
+            temperature: 4000,
+        }
+    }
+}
+
+/// `HH:MM` as minutes after midnight.
+pub fn minutes_of(time: &str) -> Option<u32> {
+    let (h, m) = time.split_once(':')?;
+    let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+impl NightLight {
+    /// Whether the schedule asks for it at `now`, minutes after midnight.
+    pub fn in_schedule(&self, now: u32) -> bool {
+        let (Some(from), Some(to)) = (minutes_of(&self.from), minutes_of(&self.to)) else {
+            return false;
+        };
+        self.scheduled
+            && if from <= to {
+                (from..to).contains(&now)
+            } else {
+                now >= from || now < to
+            }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Settings {
     pub appearance: Appearance,
@@ -262,6 +311,7 @@ pub struct Settings {
     pub weather: Weather,
     pub emoji: Emoji,
     pub clipboard: Clipboard,
+    pub night_light: NightLight,
 }
 
 /// The file as read.
@@ -306,6 +356,7 @@ pub fn parse(text: &str) -> Loaded {
         weather: section(&table, "weather", w),
         emoji: section(&table, "emoji", w),
         clipboard: section(&table, "clipboard", w),
+        night_light: section(&table, "night_light", w),
     };
     Loaded {
         settings,
@@ -397,6 +448,7 @@ pub fn merge(old: &str, s: &Settings) -> io::Result<String> {
     put(&mut t, "weather", &s.weather)?;
     put(&mut t, "emoji", &s.emoji)?;
     put(&mut t, "clipboard", &s.clipboard)?;
+    put(&mut t, "night_light", &s.night_light)?;
     toml::to_string_pretty(&t).map_err(io::Error::other)
 }
 
@@ -465,6 +517,21 @@ mod tests {
         let l = parse("not [ toml");
         assert_eq!(l.settings, Settings::default());
         assert_eq!(l.warnings.len(), 1);
+    }
+
+    #[test]
+    fn night_light_schedule_may_cross_midnight() {
+        let mut n = NightLight {
+            scheduled: true,
+            ..NightLight::default()
+        };
+        assert!(n.in_schedule(23 * 60) && n.in_schedule(6 * 60 + 59));
+        assert!(!n.in_schedule(7 * 60) && !n.in_schedule(12 * 60));
+        n.from = "09:00".into();
+        n.to = "17:00".into();
+        assert!(n.in_schedule(9 * 60) && !n.in_schedule(8 * 60));
+        n.from = "nonsense".into();
+        assert!(!n.in_schedule(12 * 60));
     }
 
     #[test]

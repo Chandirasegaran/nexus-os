@@ -134,8 +134,25 @@ impl Start {
             taskbar,
             on,
         };
-        let mut items = vec![
-            MenuItem::new("Open", Effect::Launch(id.to_owned())),
+        let app = data.apps.get(id);
+        let running = app.is_some_and(|a| {
+            data.windows
+                .iter()
+                .any(|w| data.apps.of_window(&w.app_id).is_some_and(|o| o.id == a.id))
+        });
+        let mut items = vec![match app {
+            Some(app) if running => MenuItem::new("New window", Effect::Exec(app.new_window())),
+            _ => MenuItem::new("Open", Effect::Launch(id.to_owned())),
+        }];
+        for action in app.into_iter().flat_map(|a| a.other_actions()) {
+            if let Some(app) = app {
+                items.push(MenuItem::new(
+                    action.name.clone(),
+                    Effect::Exec(app.command_of(&action.exec)),
+                ));
+            }
+        }
+        items.extend([
             MenuItem::new(
                 if pinned_bar {
                     "Unpin from task bar"
@@ -152,7 +169,7 @@ impl Start {
                 },
                 pin(false, !pinned_start),
             ),
-        ];
+        ]);
         // The app manager offers the removal; nothing is removed from here.
         if crate::apps::in_path("nexus-apps") {
             items.push(MenuItem::new(

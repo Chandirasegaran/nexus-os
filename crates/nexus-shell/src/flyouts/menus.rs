@@ -1,5 +1,5 @@
-//! Lists of actions: context menus, the power menu, quick settings (for now
-//! the switches that are real) and the "are you sure" of ending a session.
+//! Lists of actions: context menus, the power menu and the "are you sure" of
+//! ending a session.
 
 use super::{Panel, Place, Press, Room};
 use crate::{
@@ -7,11 +7,7 @@ use crate::{
     effect::Effect,
     session::{self, Verb},
 };
-use iced::{
-    Alignment, Element, Length,
-    keyboard::key::Named,
-    widget::{column, row, text},
-};
+use iced::{Alignment, Element, keyboard::key::Named};
 use nexus_ui::{
     MenuItem, Ui,
     nav::{Act, Ring},
@@ -94,64 +90,6 @@ impl Panel for Menu {
             .key(&press.key, press.modifiers, self.items.len(), 1)
         {
             Act::Activate(i) => vec![Effect::Close, self.items[i].message.clone()],
-            _ => Vec::new(),
-        }
-    }
-}
-
-/// Quick settings. The network, sound and device controls arrive in the
-/// second half of phase 2; only switches that work are here.
-#[derive(Default)]
-pub struct Quick {
-    ring: Ring,
-}
-
-impl Quick {
-    fn tiles(data: &Data) -> Vec<(&'static str, bool, Effect)> {
-        let dark = data.settings.appearance.dark;
-        let dnd = data.settings.notifications.do_not_disturb;
-        vec![
-            ("Dark mode", dark, Effect::Dark(!dark)),
-            ("Do not disturb", dnd, Effect::Dnd(!dnd)),
-        ]
-    }
-}
-
-impl Panel for Quick {
-    fn view<'a>(&'a self, data: &'a Data, ui: Ui, _: Room) -> Element<'a, Message> {
-        let mut tiles = row![].spacing(8);
-        for (i, (name, on, effect)) in Self::tiles(data).into_iter().enumerate() {
-            let content = column![
-                text(name).font(nexus_ui::bold()),
-                text(if on { "On" } else { "Off" }).size(13)
-            ]
-            .padding([8, 12]);
-            let tile = ui
-                .tile_button(content, Some(Message::Do(effect)), on, self.ring.is(i))
-                .width(Length::Fill)
-                .height(56);
-            tiles = tiles.push(if on {
-                Element::from(tile)
-            } else {
-                ui.well(tile, 12.0).width(Length::Fill).into()
-            });
-        }
-        let mut body = column![tiles].spacing(14);
-        // Where part B's controls go.
-        for indicator in &data.indicators {
-            body = body.push(ui.muted(indicator.summary()));
-        }
-        ui.panel(body.padding(16), 16.0).width(340).into()
-    }
-
-    fn place(&self, _: &Data, _: Room) -> Place {
-        Place::top_right()
-    }
-
-    fn key(&mut self, press: &Press, data: &Data) -> Vec<Effect> {
-        let tiles = Self::tiles(data);
-        match self.ring.key(&press.key, press.modifiers, tiles.len(), 2) {
-            Act::Activate(i) => vec![tiles[i].2.clone()],
             _ => Vec::new(),
         }
     }

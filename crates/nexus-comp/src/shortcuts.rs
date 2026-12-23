@@ -89,6 +89,14 @@ impl Action {
             if s.starts_with("volume-") || s.starts_with("brightness-") || s.starts_with("media-"))
     }
 
+    /// Keys that step a level keep stepping while held.
+    pub fn repeats_held(&self) -> bool {
+        matches!(self, Action::Shell(s) if matches!(
+            s.as_str(),
+            "volume-up" | "volume-down" | "brightness-up" | "brightness-down"
+        ))
+    }
+
     pub fn repeats_in_switcher(&self) -> bool {
         matches!(self, Action::SwitchNext | Action::SwitchPrevious)
     }
@@ -161,6 +169,8 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("XF86AudioStop", "media-stop"),
     ("XF86AudioNext", "media-next"),
     ("XF86AudioPrev", "media-previous"),
+    ("XF86RFKill", "airplane-mode"),
+    ("XF86WLAN", "airplane-mode"),
 ];
 
 /// Parses `super+shift+s`. Modifier names are not case sensitive.

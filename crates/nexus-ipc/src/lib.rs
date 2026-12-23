@@ -47,7 +47,34 @@ pub struct WindowInfo {
     pub decorated: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct Mode {
+    pub width: i32,
+    pub height: i32,
+    /// Thousandths of a hertz.
+    pub refresh: i32,
+}
+
+/// What `ConfigureOutputs` asks of one monitor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OutputSetting {
+    pub name: String,
+    pub enabled: bool,
+    pub x: i32,
+    pub y: i32,
+    pub scale: f64,
+    #[serde(default)]
+    pub mode: Option<Mode>,
+    /// The connector this one shows a copy of.
+    #[serde(default)]
+    pub mirror_of: Option<String>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct OutputInfo {
     pub name: String,
     pub rect: Rect,
@@ -55,6 +82,30 @@ pub struct OutputInfo {
     pub scale: f64,
     pub workspaces: usize,
     pub active_workspace: usize,
+    /// False for a connected monitor that is turned off. It and mirrors have
+    /// an empty `rect` and no workspaces.
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// From the monitor's own data, empty when it says nothing.
+    #[serde(default)]
+    pub make: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub serial: String,
+    #[serde(default)]
+    pub modes: Vec<Mode>,
+    #[serde(default)]
+    pub mode: Option<Mode>,
+    #[serde(default)]
+    pub mirror_of: Option<String>,
+}
+
+impl OutputInfo {
+    /// A part of the desktop: lit, and not a copy of another.
+    pub fn shows_desktop(&self) -> bool {
+        self.enabled && self.mirror_of.is_none()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -68,6 +119,12 @@ pub struct Stats {
     pub show_desktop: bool,
     pub layout: String,
     pub xwayland_display: Option<u32>,
+    /// Colour temperature of the night light in kelvin, 0 when off.
+    #[serde(default)]
+    pub night_light: u32,
+    /// Whether a Shift key is held, for clicks on panels without the keyboard.
+    #[serde(default)]
+    pub shift: bool,
 }
 
 /// Synthetic input, accepted only when the compositor runs with
@@ -126,6 +183,15 @@ pub enum Request {
         name: String,
     },
     ReloadConfig,
+    /// Set which monitors are lit, where, and which copy another. Applied as a
+    /// whole or not at all; at least one monitor must stay lit.
+    ConfigureOutputs {
+        outputs: Vec<OutputSetting>,
+    },
+    /// Warm the screens' colours to this temperature; 0 turns it off.
+    NightLight {
+        kelvin: u32,
+    },
     /// Turn the screens off, or on again. Any input also turns them on.
     Screens {
         on: bool,

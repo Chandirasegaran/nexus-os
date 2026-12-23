@@ -384,6 +384,68 @@ def shell_surfaces(vm, report, w, h):
     time.sleep(1)
 
 
+def screen_modes(vm, report):
+    """Win+P: the four ways, going back, keeping, and going back by itself."""
+    def now():
+        return tuple((o["name"], o.get("enabled", True), o.get("mirror_of")) for o in
+                     sorted(vm.outputs(), key=lambda o: o["name"]))
+
+    a, b = "Virtual-1", "Virtual-2"
+    modes = {
+        "this screen only": ((a, True, None), (b, False, None)),
+        "duplicate": ((a, True, None), (b, True, a)),
+        "extend": ((a, True, None), (b, True, None)),
+        "second screen only": ((a, False, None), (b, True, None)),
+    }
+    order = list(modes)
+    held = "extend"
+
+    def choose(name):
+        vm.key("meta_l", "p")
+        time.sleep(1.5)
+        for _ in range((order.index(name) - order.index(held)) % 4):
+            vm.key("down")
+            time.sleep(0.2)
+        vm.key("ret")
+        return until(lambda: now() == modes[name], 15)
+
+    for name in ("this screen only", "duplicate", "second screen only"):
+        report.check(f"Win+P: {name}", choose(name), now())
+        time.sleep(2)
+        vm.shot(f"21-{name.replace(' ', '-')}")
+        vm.key("esc")
+        report.check(f"Win+P: {name} is undone", until(lambda: now() == modes[held], 15), now())
+        time.sleep(1.5)
+    report.check("Win+P: duplicate again", choose("duplicate"), now())
+    started = time.monotonic()
+    back = until(lambda: now() == modes[held], 25)
+    report.check("an unanswered change goes back by itself", back, f"{time.monotonic() - started:.0f} s")
+    time.sleep(1.5)
+    report.check("Win+P: this screen only, to keep", choose("this screen only"), now())
+    time.sleep(2)
+    vm.key("left")
+    vm.key("ret")
+    held = "this screen only"
+    time.sleep(17)
+    report.check("a kept change stays", now() == modes[held], now())
+    report.check("Win+P: extend", choose("extend"), now())
+    time.sleep(2)
+    vm.key("left")
+    vm.key("ret")
+    time.sleep(1.5)
+
+
+def wired_network(vm, report):
+    """NetworkManager's own Ethernet, as the panel and the top bar show it."""
+    status, text = vm.sh("nmcli -t -f TYPE,STATE device")
+    report.check("NetworkManager's Ethernet is connected", "ethernet:connected" in text, text.strip())
+    vm.key("meta_l", "a")
+    time.sleep(2.5)
+    vm.shot("22-quick-settings")
+    vm.key("esc")
+    time.sleep(1)
+
+
 def run(vm, report, payload, boot_only):
     # The agent comes up during the boot we are filming.
     ready = []
@@ -438,8 +500,13 @@ def run(vm, report, payload, boot_only):
         lines = text.split("\n")
         used, total = lines[0].split()
         report.fact(f"memory used, {label}: {used} of {total} MiB; " + ", ".join(lines[1:]))
+        shell = next((int(x.split()[1]) for x in lines[1:] if x.startswith("nexus-shell ")), None)
+        return int(used), shell
 
-    memory("idle desktop")
+    used, shell = memory("idle desktop")
+    report.check("nexus-shell is under 40 MiB idle", shell is not None and shell < 40, f"{shell} MiB PSS")
+    report.check("the whole system is under 500 MiB idle", used < 500, f"{used} MiB")
+    wired_network(vm, report)
 
     # Terminal from the task bar, by mouse.
     vm.click(*bar_button(TERMINAL, w, h), w, h)
@@ -502,6 +569,8 @@ def run(vm, report, payload, boot_only):
             write_png(os.path.join(vm.out, "05-second-monitor.png"), *read_ppm(ppm))
         except (OSError, ValueError, IndexError):
             report.fact("QEMU gave no picture of the second head")
+    if two:
+        screen_modes(vm, report)
     count = len(vm.windows())
     vm.sh(f"echo off >/sys/class/drm/{connector}/status; udevadm trigger --action=change /sys/class/drm/{connector.split('-')[0]}")
     one = until(lambda: len(vm.outputs()) == 1, 20)
@@ -552,13 +621,21 @@ def run(vm, report, payload, boot_only):
     until(lambda: not vm.windows(), 20)
     vm.key("esc")
     time.sleep(3)
-    start = vm.stats().get("frames", 0)
     ticks = lambda: int(vm.sh("awk '{print $14+$15}' /proc/$(pgrep -x nexus-comp)/stat")[1].strip() or 0)
-    cpu = ticks()
+    second = lambda: int(vm.sh("date +%S")[1].strip())
+    frames = lambda: vm.stats().get("frames", 0)
+    # Just after a minute has changed, so that the clock has nothing to show.
+    time.sleep((62 - second()) % 60)
+    start, cpu = frames(), ticks()
     time.sleep(10)
-    frames, cpu = vm.stats().get("frames", 0) - start, ticks() - cpu
-    # The clock may change once in ten seconds.
-    report.check("idle desktop draws no frames", frames <= 1, f"{frames} frames, {cpu} CPU ticks in 10 s")
+    drawn, cpu = frames() - start, ticks() - cpu
+    report.check("idle desktop draws no frames", drawn == 0, f"{drawn} frames, {cpu} CPU ticks in 10 s")
+    # And across one change of the minute: the clock, drawn once.
+    time.sleep((55 - second()) % 60)
+    start = frames()
+    time.sleep(10)
+    drawn = frames() - start
+    report.check("a new minute draws one frame", drawn == 1, f"{drawn} frames")
 
     # Screens off and on.
     vm.nexus("""'{"cmd":"screens","on":false}'""")

@@ -34,6 +34,11 @@ pub enum Ext {
     OsdTimeout(u64),
     /// The workspace maps shown after a switch have had their time.
     MapsTimeout(u64),
+    /// Flash the screen in place of a sound.
+    Flash,
+    FlashDone(u64),
+    /// A second of the "keep this layout?" countdown has passed.
+    Countdown(u64),
 }
 
 type Sender = mpsc::UnboundedSender<Ext>;

@@ -26,6 +26,62 @@ use std::time::Duration;
 pub struct Winit {
     pub graphics: WinitGraphicsBackend<GlesRenderer>,
     damage: OutputDamageTracker,
+    /// The nested "monitors", lit or not.
+    outputs: Vec<Output>,
+}
+
+impl Winit {
+    pub fn monitors(&self) -> Vec<crate::monitors::Info> {
+        self.outputs
+            .iter()
+            .map(|o| {
+                let properties = o.physical_properties();
+                let mode = o.current_mode().map(|m| nexus_ipc::Mode {
+                    width: m.size.w,
+                    height: m.size.h,
+                    refresh: m.refresh,
+                });
+                crate::monitors::Info {
+                    name: o.name(),
+                    make: properties.make,
+                    model: properties.model,
+                    serial: String::new(),
+                    modes: mode.into_iter().collect(),
+                    mode,
+                }
+            })
+            .collect()
+    }
+}
+
+/// Turn nested screens off and on as asked. A copy is simply not drawn.
+pub fn apply(state: &mut Nexus) {
+    let Some(Backend::Winit(winit)) = &state.backend else {
+        return;
+    };
+    let outputs = winit.outputs.clone();
+    let size = winit.graphics.window_size();
+    let names: Vec<String> = outputs.iter().map(Output::name).collect();
+    let roles = crate::monitors::roles(&names, &state.wanted);
+    let shown = |state: &Nexus, name: &str| state.screens.iter().any(|s| s.name() == name);
+    // Light first, so that windows always have somewhere to go.
+    for (output, role) in outputs.iter().zip(&roles) {
+        if *role == crate::monitors::Role::Desktop && !shown(state, &output.name()) {
+            let global = output.create_global::<Nexus>(&state.display);
+            state.attach_screen(output.clone(), global);
+        }
+    }
+    for (name, role) in names.iter().zip(&roles) {
+        if *role != crate::monitors::Role::Desktop && shown(state, name) {
+            state.detach_screen(name);
+        }
+    }
+    if let Some(Backend::Winit(w)) = &mut state.backend {
+        w.damage = OutputDamageTracker::new(size, state.config.scale, FLIP);
+    }
+    layout_outputs(state, size);
+    state.sync_work_area();
+    state.schedule_redraw();
 }
 
 /// GL draws upside down relative to the window.
@@ -43,6 +99,7 @@ pub fn init(
     graphics.window().set_cursor_visible(false);
 
     let size = graphics.window_size();
+    let mut outputs = Vec::new();
     for i in 0..state.config.outputs {
         let name = if i == 0 {
             "winit".to_owned()
@@ -58,8 +115,12 @@ pub fn init(
                 model: "Nested".into(),
             },
         );
-        let _global = output.create_global::<Nexus>(&state.display);
-        state.add_screen(output);
+        let global = output.create_global::<Nexus>(&state.display);
+        state.add_screen(output.clone());
+        if let Some(screen) = state.screens.last_mut() {
+            screen.global = Some(global);
+        }
+        outputs.push(output);
     }
     layout_outputs(state, size);
 
@@ -71,7 +132,11 @@ pub fn init(
     );
 
     let damage = OutputDamageTracker::new(size, state.config.scale, FLIP);
-    state.backend = Some(Backend::Winit(Box::new(Winit { graphics, damage })));
+    state.backend = Some(Backend::Winit(Box::new(Winit {
+        graphics,
+        damage,
+        outputs,
+    })));
 
     event_loop
         .handle()
@@ -179,9 +244,11 @@ fn draw(
     } else {
         winit.graphics.buffer_age().unwrap_or(0)
     };
+    let size = winit.graphics.window_size();
     let damage = {
         let (renderer, mut framebuffer) = winit.graphics.bind()?;
-        let elements = render::elements(state, renderer, now, None, true);
+        let mut elements = render::elements(state, renderer, now, None, true);
+        render::warm(state, &mut elements, size);
         let result = winit.damage.render_output(
             renderer,
             &mut framebuffer,

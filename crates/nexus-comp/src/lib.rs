@@ -15,6 +15,7 @@ mod handlers;
 mod input;
 mod ipc;
 mod layout;
+mod monitors;
 mod pointer;
 mod render;
 mod screencopy;

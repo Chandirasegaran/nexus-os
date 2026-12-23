@@ -3,6 +3,7 @@
 mod apps;
 pub mod decor;
 pub mod intro;
+pub mod night;
 pub mod overview;
 pub mod shaders;
 pub mod snapshot;
@@ -49,6 +50,7 @@ render_elements! {
     Shader=PixelShaderElement,
     Solid=SolidColorRenderElement,
     Ghost=Rounded<TextureRenderElement<GlesTexture>>,
+    Night=night::Tint,
 }
 
 render_elements! {
@@ -67,6 +69,15 @@ pub struct Graphics {
     /// Stable ids, so unchanged flat colours are not seen as damage.
     solids: HashMap<String, (Id, [i32; 4])>,
     commit: usize,
+    /// The night light over each screen, by its size: id, change count, white.
+    night: HashMap<
+        (i32, i32),
+        (
+            Id,
+            smithay::backend::renderer::utils::CommitCounter,
+            [f32; 3],
+        ),
+    >,
 }
 
 impl Graphics {
@@ -499,8 +510,41 @@ pub fn frame(
     now: Duration,
     si: usize,
 ) -> Vec<Element> {
-    intro::elements(state, renderer, now, si)
-        .unwrap_or_else(|| elements(state, renderer, now, Some(si), true))
+    let mut out = intro::elements(state, renderer, now, si)
+        .unwrap_or_else(|| elements(state, renderer, now, Some(si), true));
+    let size = state
+        .screens
+        .get(si)
+        .and_then(|s| s.output.current_mode())
+        .map(|m| m.size);
+    if let Some(size) = size {
+        warm(state, &mut out, size);
+    }
+    out
+}
+
+/// Put the night light, if on, in front of a screen's elements.
+pub fn warm(state: &mut Nexus, out: &mut Vec<Element>, size: smithay::utils::Size<i32, Physical>) {
+    if state.night == 0 {
+        return;
+    }
+    let white = crate::monitors::white_point(state.night);
+    let entry = state
+        .gfx
+        .night
+        .entry((size.w, size.h))
+        .or_insert_with(|| (Id::new(), Default::default(), white));
+    if entry.2 != white {
+        entry.1.increment();
+        entry.2 = white;
+    }
+    let tint = night::Tint {
+        id: entry.0.clone(),
+        commit: entry.1,
+        area: Rectangle::from_size(size),
+        white,
+    };
+    out.insert(0, Element::Flat(Part::Night(tint)));
 }
 
 /// Elements for the whole space, or for one screen when `only` is set.

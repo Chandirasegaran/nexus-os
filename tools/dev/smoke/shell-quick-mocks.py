@@ -1,0 +1,151 @@
+"""Set up the fake services shell-quick.sh runs against, and poke them.
+Uses the mocks of crates/nexus-system's tests; nothing of the host's."""
+import subprocess
+import sys
+import time
+
+import dbus
+
+NM = "org.freedesktop.NetworkManager"
+MOCK = "org.freedesktop.DBus.Mock"
+BUDS = "/org/bluez/hci0/dev_AA_BB_CC_00_11_22"
+UP = "org.freedesktop.UPower"
+
+
+def bus():
+    return dbus.SystemBus()
+
+
+def wait_name(name):
+    b = bus()
+    for _ in range(200):
+        if b.name_has_owner(name):
+            return b
+        time.sleep(0.05)
+    raise SystemExit(f"{name} did not appear")
+
+
+def obj(name, path, interface=MOCK):
+    return dbus.Interface(bus().get_object(name, path), interface)
+
+
+def device(path):
+    return obj(NM, path)
+
+
+def network():
+    wait_name(NM)
+    manager = obj(NM, "/org/freedesktop/NetworkManager")
+    wifi = manager.AddWiFiDevice("wlan0", "wlan0", 30)
+    manager.AddEthernetDevice("eth0", "eth0", 20)
+    manager.AddAccessPoint(wifi, "a1", "Home", "00:11:22:33:44:01", 2, 5180, 54000, 80, 0x100)
+    manager.AddAccessPoint(wifi, "a2", "Cafe", "00:11:22:33:44:02", 2, 2412, 54000, 45, 0)
+    manager.AddProperty(NM, "ConnectivityCheckEnabled", True)
+    manager.UpdateProperties(NM, {"Connectivity": dbus.UInt32(4)})
+    # Like NetworkManager, take the request and then get on with it.
+    manager.AddMethod(
+        NM, "AddAndActivateConnection", "a{sa{sv}}oo", "oo",
+        "ret = ('/org/freedesktop/NetworkManager/Settings/77', '/org/freedesktop/NetworkManager/ActiveConnection/77')",
+    )
+    device(wifi).AddMethod(NM + ".Device", "Disconnect", "", "", "")
+    settings = obj(NM, "/org/freedesktop/NetworkManager/Settings", NM + ".Settings")
+    settings.AddConnection(dbus.Dictionary({
+        "connection": dbus.Dictionary({
+            "id": "Office VPN", "type": "vpn", "uuid": "0b4c7c9e-5b51-4d55-9a0d-1f2e3d4c5b6a"}, signature="sv"),
+        "vpn": dbus.Dictionary(
+            {"service-type": "org.freedesktop.NetworkManager.openvpn"}, signature="sv"),
+    }, signature="sa{sv}"))
+
+
+def wifi_path():
+    for path in obj(NM, "/org/freedesktop/NetworkManager", NM).GetDevices():
+        if "wlan0" in str(path):
+            return path
+    raise SystemExit("no wlan0")
+
+
+def bluetooth():
+    wait_name("org.bluez")
+    root = bus().get_object("org.bluez", "/")
+    dbus.Interface(root, "org.bluez.Mock").AddAdapter("hci0", "pc")
+    bluez = dbus.Interface(root, "org.bluez.Mock")
+    # The mock's StartDiscovery reads a filter that nothing has set yet.
+    obj("org.bluez", "/org/bluez/hci0").AddProperty(
+        "org.bluez.Adapter1", "DiscoveryFilter", dbus.Dictionary({}, signature="sv"))
+    bluez.AddDevice("hci0", "AA:BB:CC:00:11:22", "Buds")
+    bluez.PairDevice("hci0", "AA:BB:CC:00:11:22")
+    buds = obj("org.bluez", BUDS)
+    buds.UpdateProperties("org.bluez.Device1", {
+        "Name": "Buds", "Icon": "audio-headset", "Paired": True, "Connected": True})
+    buds.AddProperty("org.bluez.Battery1", "Percentage", dbus.Byte(70))
+    buds.UpdateProperties("org.bluez.Battery1", {"Percentage": dbus.Byte(70)})
+    buds.AddMethod("org.bluez.Device1", "Disconnect", "", "",
+                   "self.UpdateProperties('org.bluez.Device1', {'Connected': dbus.Boolean(False)})")
+
+
+def power():
+    wait_name(UP)
+    up = obj(UP, "/org/freedesktop/UPower")
+    up.AddDischargingBattery("BAT0", "Main", 55.0, 3600)
+    up.SetupDisplayDevice(2, 2, 55.0, 27.5, 50.0, 10.0, 3600, 0, True, "battery-good", 1)
+    up.UpdateProperties(UP, {"OnBattery": False})
+    up.UpdateProperties(UP, {"OnBattery": True})
+    wait_name("org.freedesktop.login1")
+    session = obj("org.freedesktop.login1", "/org/freedesktop/login1")
+    session.AddObject("/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session",
+                      {}, [("SetBrightness", "ssu", "", "")])
+
+
+def main():
+    what = sys.argv[1]
+    if what == "setup":
+        network()
+        bluetooth()
+        power()
+    elif what == "network":
+        network()
+    elif what == "bluetooth":
+        bluetooth()
+    elif what == "wrong-password":
+        device(wifi_path()).EmitSignal(
+            NM + ".Device", "StateChanged", "uuu", [dbus.UInt32(60), dbus.UInt32(50), dbus.UInt32(8)])
+    elif what == "wifi-state":
+        device(wifi_path()).UpdateProperties(NM + ".Device", {"State": dbus.UInt32(int(sys.argv[2]))})
+    elif what == "join":
+        # The access point in use: NetworkManager's word for "connected".
+        path = wifi_path()
+        dev = device(path)
+        aps = obj(NM, path, NM + ".Device.Wireless").GetAccessPoints()
+        home = next(a for a in aps if str(a).endswith("a1"))
+        dev.AddProperty(NM + ".Device.Wireless", "ActiveAccessPoint", dbus.ObjectPath(home))
+        dev.UpdateProperties(NM + ".Device", {"State": dbus.UInt32(100)})
+    elif what == "calls":
+        for call in device(wifi_path()).GetCalls():
+            print(call[1])
+        for call in obj(NM, "/org/freedesktop/NetworkManager").GetCalls():
+            print(call[1], call[2])
+    elif what == "brightness":
+        auto = obj("org.freedesktop.login1", "/org/freedesktop/login1/session/auto")
+        for call in auto.GetCalls():
+            if call[1] == "SetBrightness":
+                print(int(call[2][2]))
+    elif what == "pair-question":
+        b = bus()
+        for name in b.list_names():
+            if not name.startswith(":"):
+                continue
+            try:
+                agent = dbus.Interface(
+                    b.get_object(name, "/org/nexus/system/agent", introspect=False), "org.bluez.Agent1")
+                agent.get_dbus_method("Cancel")(timeout=1)
+            except dbus.exceptions.DBusException:
+                continue
+            subprocess.run([
+                "dbus-send", "--system", "--print-reply", "--reply-timeout=60000", f"--dest={name}",
+                "/org/nexus/system/agent", "org.bluez.Agent1.RequestConfirmation",
+                f"objpath:{BUDS}", "uint32:123456"], check=False)
+            return
+        raise SystemExit("no pairing agent")
+
+
+main()

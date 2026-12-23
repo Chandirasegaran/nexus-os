@@ -29,6 +29,27 @@ impl Backend {
     }
 }
 
+/// Every connected monitor, lit or not.
+pub fn monitors(state: &Nexus) -> Vec<crate::monitors::Info> {
+    match &state.backend {
+        Some(Backend::Winit(w)) => w.monitors(),
+        Some(Backend::Drm(d)) => d.monitors.clone(),
+        None => Vec::new(),
+    }
+}
+
+/// Make the screens match `state.wanted`.
+pub fn apply_monitors(state: &mut Nexus) -> Result<(), String> {
+    match &state.backend {
+        Some(Backend::Winit(_)) => {
+            winit::apply(state);
+            Ok(())
+        }
+        Some(Backend::Drm(_)) => drm::apply(state),
+        None => Err("no screens to set".into()),
+    }
+}
+
 /// Draw whatever changed.
 pub fn redraw(state: &mut Nexus) {
     match &state.backend {

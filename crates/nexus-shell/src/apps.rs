@@ -9,6 +9,54 @@ pub struct App {
     /// The desktop file's name without `.desktop`.
     pub id: String,
     pub entry: DesktopEntry,
+    /// The desktop file's other actions, in its order.
+    pub actions: Vec<Action>,
+}
+
+/// A `[Desktop Action …]` of a desktop file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Action {
+    pub id: String,
+    pub name: String,
+    pub exec: String,
+}
+
+/// The actions the `Actions=` key lists, with their names and commands.
+pub fn actions_of(src: &str) -> Vec<Action> {
+    let mut listed: Vec<&str> = Vec::new();
+    let mut found: BTreeMap<&str, (String, String)> = BTreeMap::new();
+    let mut section = "";
+    for line in src.lines().map(str::trim) {
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            section = name;
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let (key, value) = (key.trim(), value.trim());
+        if section == "Desktop Entry" && key == "Actions" {
+            listed = value.split(';').filter(|a| !a.is_empty()).collect();
+        } else if let Some(id) = section.strip_prefix("Desktop Action ") {
+            let action = found.entry(id).or_default();
+            match key {
+                "Name" => value.clone_into(&mut action.0),
+                "Exec" => action.1 = nexus_launcher::strip_field_codes(value),
+                _ => {}
+            }
+        }
+    }
+    listed
+        .into_iter()
+        .filter_map(|id| {
+            let (name, exec) = found.get(id)?;
+            (!name.is_empty() && !exec.is_empty()).then(|| Action {
+                id: id.to_owned(),
+                name: name.clone(),
+                exec: exec.clone(),
+            })
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Default)]
@@ -28,7 +76,7 @@ impl Catalogue {
     /// `dirs` are XDG data directories, the user's first; a file in an
     /// earlier one hides a later one of the same name.
     pub fn load(dirs: &[PathBuf]) -> Self {
-        let mut found: BTreeMap<String, Option<DesktopEntry>> = BTreeMap::new();
+        let mut found: BTreeMap<String, Option<(DesktopEntry, Vec<Action>)>> = BTreeMap::new();
         for dir in dirs {
             let Ok(entries) = std::fs::read_dir(dir.join("applications")) else {
                 continue;
@@ -44,14 +92,14 @@ impl Catalogue {
                 found.entry(id.to_owned()).or_insert_with(|| {
                     std::fs::read_to_string(&path)
                         .ok()
-                        .and_then(|t| parse_desktop_entry(&t))
+                        .and_then(|t| Some((parse_desktop_entry(&t)?, actions_of(&t))))
                 });
             }
         }
         let mut apps: Vec<App> = found
             .into_iter()
             .filter(|(id, _)| !HIDDEN.contains(&id.as_str()))
-            .filter_map(|(id, entry)| entry.map(|entry| App { id, entry }))
+            .filter_map(|(id, entry)| entry.map(|(entry, actions)| App { id, entry, actions }))
             .collect();
         for app in &mut apps {
             if TERMINALS.contains(&app.id.as_str()) {
@@ -157,7 +205,29 @@ pub fn in_path(program: &str) -> bool {
 
 impl App {
     pub fn command(&self) -> Vec<String> {
-        let mut words = split(&self.entry.exec);
+        self.command_of(&self.entry.exec)
+    }
+
+    /// Start another one: its own new-window action when it has one.
+    pub fn new_window(&self) -> Vec<String> {
+        match self.action_new_window() {
+            Some(a) => self.command_of(&a.exec),
+            None => self.command(),
+        }
+    }
+
+    fn action_new_window(&self) -> Option<&Action> {
+        self.actions.iter().find(|a| is_new_window(a))
+    }
+
+    /// The actions to list besides the new window.
+    pub fn other_actions(&self) -> impl Iterator<Item = &Action> {
+        self.actions.iter().filter(|a| !is_new_window(a))
+    }
+
+    /// One of its actions' `Exec` lines, ready to run.
+    pub fn command_of(&self, exec: &str) -> Vec<String> {
+        let mut words = split(exec);
         if self.entry.terminal {
             let ours = in_path("nexus-terminal");
             let terminal = if ours { "nexus-terminal" } else { "foot" };
@@ -165,6 +235,10 @@ impl App {
         }
         words
     }
+}
+
+fn is_new_window(action: &Action) -> bool {
+    action.id.eq_ignore_ascii_case("new-window") || action.id.eq_ignore_ascii_case("NewWindow")
 }
 
 /// One button of the task bar.
@@ -268,6 +342,7 @@ pub mod tests {
                         "[Desktop Entry]\nType=Application\nName={id}\nExec={id} --x %U\n"
                     ))
                     .unwrap(),
+                    actions: Vec::new(),
                 })
                 .collect(),
         }
@@ -345,6 +420,23 @@ pub mod tests {
             catalogue(&["foot"]).get("org.nexusos.Terminal").unwrap().id,
             "foot"
         );
+    }
+
+    #[test]
+    fn desktop_actions_and_the_new_window() {
+        let file = "[Desktop Entry]\nType=Application\nName=Term\nExec=term\n\
+            Actions=new-window;new-tab;gone;\n\
+            [Desktop Action new-window]\nName=New Window\nExec=term --new-window %U\n\
+            [Desktop Action new-tab]\nName=New Tab\nExec=term --new-tab\n";
+        let app = App {
+            id: "term".into(),
+            entry: parse_desktop_entry(file).unwrap(),
+            actions: actions_of(file),
+        };
+        assert_eq!(app.new_window(), ["term", "--new-window"]);
+        let others: Vec<&str> = app.other_actions().map(|a| a.name.as_str()).collect();
+        assert_eq!(others, ["New Tab"]);
+        assert_eq!(catalogue(&["x"]).apps[0].new_window(), ["x", "--x"]);
     }
 
     #[test]

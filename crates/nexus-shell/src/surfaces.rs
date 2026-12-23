@@ -13,6 +13,7 @@ pub enum Role {
     Toasts,
     Osd,
     Preview,
+    Flash,
 }
 
 pub const TOP_BAR: u32 = 40;
@@ -33,6 +34,7 @@ fn base(role: Role, output: Option<&str>) -> NewLayerShellSettings {
         Role::Toasts => "nexus-toasts",
         Role::Osd => "nexus-osd",
         Role::Preview => "nexus-preview",
+        Role::Flash => "nexus-flash",
     };
     NewLayerShellSettings {
         size: None,
@@ -94,6 +96,16 @@ pub fn osd() -> NewLayerShellSettings {
         margin: Some((0, 0, 24, 0)),
         events_transparent: true,
         ..base(Role::Osd, None)
+    }
+}
+
+/// Over everything for a moment, for people who do not hear the sounds.
+pub fn flash() -> NewLayerShellSettings {
+    NewLayerShellSettings {
+        size: Some((0, 0)),
+        anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+        events_transparent: true,
+        ..base(Role::Flash, None)
     }
 }
 

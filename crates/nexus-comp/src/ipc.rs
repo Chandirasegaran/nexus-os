@@ -199,12 +199,32 @@ impl Nexus {
                     show_desktop: !self.desktop_hidden.is_empty(),
                     layout: self.layout_name(),
                     xwayland_display: self.x_display,
+                    night_light: self.night,
+                    shift: self
+                        .seat
+                        .get_keyboard()
+                        .is_some_and(|k| k.modifier_state().shift),
                 };
                 Reply::Stats { stats }
             }
             Request::Subscribe => Reply::Ok,
             Request::Screens { on } => {
                 crate::backend::drm::set_screens(self, on);
+                Reply::Ok
+            }
+            Request::ConfigureOutputs { outputs } => match self.configure_outputs(outputs) {
+                Ok(()) => Reply::Ok,
+                Err(message) => Reply::Error { message },
+            },
+            Request::NightLight { kelvin } => {
+                let kelvin = match kelvin {
+                    0 | 6500.. => 0,
+                    k => k.max(1000),
+                };
+                if self.night != kelvin {
+                    self.night = kelvin;
+                    self.schedule_redraw();
+                }
                 Reply::Ok
             }
             Request::ReloadConfig => {
@@ -350,17 +370,60 @@ impl Nexus {
             w: r.size.w,
             h: r.size.h,
         };
-        self.screens
+        let monitors = crate::backend::monitors(self);
+        let about = |name: &str| monitors.iter().find(|m| m.name == name).cloned();
+        let mut list: Vec<OutputInfo> = self
+            .screens
             .iter()
-            .map(|s| OutputInfo {
-                name: s.name(),
-                rect: rect(s.rect()),
-                work_area: rect(s.work_area()),
-                scale: s.output.current_scale().fractional_scale(),
-                workspaces: s.workspaces.len(),
-                active_workspace: s.workspaces.active(),
+            .map(|s| {
+                let name = s.name();
+                let info = about(&name).unwrap_or_default();
+                OutputInfo {
+                    rect: rect(s.rect()),
+                    work_area: rect(s.work_area()),
+                    scale: s.output.current_scale().fractional_scale(),
+                    workspaces: s.workspaces.len(),
+                    active_workspace: s.workspaces.active(),
+                    enabled: true,
+                    make: info.make,
+                    model: info.model,
+                    serial: info.serial,
+                    modes: info.modes,
+                    mode: s.output.current_mode().map(|m| nexus_ipc::Mode {
+                        width: m.size.w,
+                        height: m.size.h,
+                        refresh: m.refresh,
+                    }),
+                    mirror_of: None,
+                    name,
+                }
             })
-            .collect()
+            .collect();
+        // Monitors that are connected but off, or showing a copy.
+        let names: Vec<String> = monitors.iter().map(|m| m.name.clone()).collect();
+        let roles = crate::monitors::roles(&names, &self.wanted);
+        for (info, role) in monitors.into_iter().zip(roles) {
+            if list.iter().any(|o| o.name == info.name) {
+                continue;
+            }
+            let mirror_of = match &role {
+                crate::monitors::Role::Mirror(of) => Some(of.clone()),
+                _ => None,
+            };
+            list.push(OutputInfo {
+                scale: self.scale_of(&info.name),
+                enabled: role != crate::monitors::Role::Off,
+                mirror_of,
+                name: info.name,
+                make: info.make,
+                model: info.model,
+                serial: info.serial,
+                modes: info.modes,
+                mode: info.mode,
+                ..OutputInfo::default()
+            });
+        }
+        list
     }
 
     /// Tell subscribers when windows or outputs have changed.

@@ -9,6 +9,7 @@
 use super::Backend;
 use crate::{
     config::Config,
+    monitors::Role,
     render::{self, Element},
     screencopy,
     state::Nexus,
@@ -29,7 +30,14 @@ use smithay::{
         egl::{EGLContext, EGLDevice, EGLDisplay, context::ContextPriority},
         input::InputEvent,
         libinput::{LibinputInputBackend, LibinputSessionInterface},
-        renderer::{ImportDma, ImportMemWl, gles::GlesRenderer},
+        renderer::{
+            ImportDma, ImportMemWl,
+            element::{
+                RenderElement,
+                utils::{Relocate, RelocateRenderElement, RescaleRenderElement},
+            },
+            gles::GlesRenderer,
+        },
         session::{Event as SessionEvent, Session, libseat::LibSeatSession},
         udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu},
     },
@@ -49,7 +57,7 @@ use smithay::{
         rustix::fs::OFlags,
         wayland_protocols::wp::presentation_time::server::wp_presentation_feedback,
     },
-    utils::{DeviceFd, Transform},
+    utils::{DeviceFd, Physical, Point, Transform},
     wayland::{dmabuf::DmabufFeedbackBuilder, presentation::Refresh},
 };
 use std::{path::PathBuf, time::Duration};
@@ -85,6 +93,9 @@ struct Head {
     /// Something changed while a frame was pending.
     dirty: bool,
     failures: u32,
+    /// The connector whose picture this monitor copies; such a monitor is not
+    /// part of the desktop.
+    mirror_of: Option<String>,
 }
 
 pub struct Drm {
@@ -95,6 +106,8 @@ pub struct Drm {
     node: DrmNode,
     manager: Manager,
     heads: Vec<Head>,
+    /// Every connected monitor, lit or not.
+    pub monitors: Vec<crate::monitors::Info>,
     active: bool,
     screens_off: bool,
     lid_closed: bool,
@@ -219,7 +232,7 @@ pub fn init(
         .insert_source(udev, |event, _, state: &mut Nexus| match event {
             UdevEvent::Changed { device_id } => with(state, |state, drm| {
                 if device_id == drm.node.dev_id() {
-                    scan(state, drm);
+                    scan(state, drm, false);
                 }
             }),
             UdevEvent::Removed { device_id } => with(state, |_, drm| {
@@ -240,13 +253,16 @@ pub fn init(
         node,
         manager,
         heads: Vec::new(),
+        monitors: Vec::new(),
         active: true,
         screens_off: false,
         lid_closed: false,
         shown: false,
     };
     state.backend = Some(Backend::Drm(Box::new(drm)));
-    with(state, scan);
+    with(state, |state, drm| {
+        scan(state, drm, false);
+    });
     if state.screens.is_empty() {
         // Windows need somewhere to be, even before the first monitor.
         tracing::warn!("no monitor is connected");
@@ -337,7 +353,7 @@ fn session_event(state: &mut Nexus, event: SessionEvent) {
                     head.surface.reset_buffers();
                 }
                 // Monitors may have changed while we were away.
-                scan(state, drm);
+                scan(state, drm, false);
             });
             state.schedule_redraw();
         }
@@ -415,16 +431,19 @@ fn led_bits(leds: LedState) -> Led {
     bits
 }
 
-/// Make the lit monitors match the connected ones.
-fn scan(state: &mut Nexus, drm: &mut Drm) {
+/// Make the lit monitors match the connected ones and what was asked of them.
+/// Returns what the graphics card refused; with `strict`, screens that were to
+/// be turned off are then left to the caller to bring back.
+fn scan(state: &mut Nexus, drm: &mut Drm, strict: bool) -> Vec<String> {
+    let mut refused = Vec::new();
     if !drm.active {
-        return;
+        return vec!["the screens are not ours at the moment".into()];
     }
     let resources = match drm.manager.device().resource_handles() {
         Ok(resources) => resources,
         Err(err) => {
             tracing::error!("cannot list the connectors: {err}");
-            return;
+            return vec![err.to_string()];
         }
     };
     let mut connected: Vec<connector::Info> = resources
@@ -437,50 +456,171 @@ fn scan(state: &mut Nexus, drm: &mut Drm) {
     if drm.lid_closed && connected.iter().any(|c| !internal(c)) {
         connected.retain(|c| !internal(c));
     }
+    let names: Vec<String> = connected.iter().map(connector_name).collect();
+    let roles = crate::monitors::roles(&names, &state.wanted);
+    let known = std::mem::take(&mut drm.monitors);
+    drm.monitors = connected
+        .iter()
+        .zip(&names)
+        .map(|(info, name)| crate::monitors::Info {
+            modes: info.modes().iter().map(|m| ipc_mode(*m)).collect(),
+            mode: Some(ipc_mode(choose_mode(state, name, info))),
+            ..known
+                .iter()
+                .find(|k| k.name == *name)
+                .cloned()
+                .unwrap_or_else(|| identify(drm.manager.device(), info, name))
+        })
+        .collect();
 
+    // Put out what is gone, turned off, or changes between desktop and copy.
     let mut gone = Vec::new();
     let mut i = 0;
     while i < drm.heads.len() {
         let head = &drm.heads[i];
-        if connected.iter().any(|c| c.handle() == head.connector) {
+        let role = connected
+            .iter()
+            .position(|c| c.handle() == head.connector)
+            .map(|at| &roles[at]);
+        let stays = match role {
+            Some(Role::Desktop) => head.mirror_of.is_none(),
+            Some(Role::Mirror(_)) => head.mirror_of.is_some(),
+            Some(Role::Off) | None => false,
+        };
+        if stays {
             i += 1;
         } else {
             let head = drm.heads.remove(i);
-            tracing::info!(name = head.name, "monitor disconnected");
-            gone.push(head.name);
+            tracing::info!(name = head.name, "monitor put out");
+            if head.mirror_of.is_none() {
+                gone.push(head.name);
+            }
             // Dropping the surface turns the CRTC off.
         }
     }
 
-    for info in connected {
-        let name = format!("{}-{}", info.interface().as_str(), info.interface_id());
-        let mode = choose_mode(&state.config, &name, &info);
-        if let Some(head) = drm.heads.iter_mut().find(|h| h.connector == info.handle()) {
-            if head.mode != mode {
-                change_mode(state, &mut drm.renderer, head, mode);
+    // The desktop's monitors first: copies take their scale.
+    let mut order: Vec<usize> = (0..connected.len()).collect();
+    order.sort_by_key(|i| roles[*i] != Role::Desktop);
+    for at in order {
+        let (info, name) = (&connected[at], names[at].clone());
+        let mirror_of = match &roles[at] {
+            Role::Desktop => None,
+            Role::Mirror(of) => Some(of.clone()),
+            Role::Off => continue,
+        };
+        let mut mode = choose_mode(state, &name, info);
+        let scale = match &mirror_of {
+            None => state.scale_of(&name),
+            Some(of) => {
+                // The source's size if this monitor has it, so nothing is resampled.
+                if let Some(size) = drm
+                    .heads
+                    .iter()
+                    .find(|h| h.name == *of)
+                    .map(|h| h.mode.size())
+                    && let Some(same) = info.modes().iter().find(|m| m.size() == size)
+                {
+                    mode = *same;
+                }
+                state.scale_of(of)
             }
+        };
+        if let Some(head) = drm.heads.iter_mut().find(|h| h.connector == info.handle()) {
+            head.mirror_of = mirror_of;
+            if head.mode != mode
+                && let Err(err) = change_mode(state, &mut drm.renderer, head, mode)
+            {
+                refused.push(format!("{name}: {err}"));
+            }
+            head.output
+                .change_current_state(None, None, Some(Scale::Fractional(scale)), None);
+            head.surface.reset_buffers();
             continue;
         }
         let used: Vec<crtc::Handle> = drm.heads.iter().map(|h| h.crtc).collect();
-        let Some(crtc) = choose_crtc(drm.manager.device(), &resources, &info, &used) else {
+        let Some(crtc) = choose_crtc(drm.manager.device(), &resources, info, &used) else {
             tracing::warn!(name, "no free display controller for this monitor");
+            refused.push(format!("{name}: no free display controller"));
             continue;
         };
-        match light(state, drm, &info, crtc, mode, name.clone()) {
+        let wanted = Lit {
+            crtc,
+            mode,
+            scale,
+            name: name.clone(),
+            mirror_of,
+        };
+        match light(state, drm, info, wanted) {
             Ok(head) => {
                 // Plugged back in between two looks: not gone after all.
-                gone.retain(|old| *old != name);
+                if head.mirror_of.is_none() {
+                    gone.retain(|old| *old != name);
+                }
                 drm.heads.push(head);
             }
-            Err(err) => tracing::error!(name, "cannot use this monitor: {err}"),
+            Err(err) => {
+                tracing::error!(name, "cannot use this monitor: {err}");
+                refused.push(format!("{name}: {err}"));
+            }
         }
     }
 
-    for name in gone {
-        state.detach_screen(&name);
+    if !(strict && !refused.is_empty()) {
+        for name in gone {
+            state.detach_screen(&name);
+        }
     }
     state.arrange_screens();
     state.schedule_redraw();
+    refused
+}
+
+/// Apply `state.wanted`.
+pub fn apply(state: &mut Nexus) -> Result<(), String> {
+    let refused = with(state, |state, drm| scan(state, drm, true));
+    if refused.is_empty() {
+        Ok(())
+    } else {
+        Err(refused.join("; "))
+    }
+}
+
+fn connector_name(info: &connector::Info) -> String {
+    format!("{}-{}", info.interface().as_str(), info.interface_id())
+}
+
+fn ipc_mode(mode: smithay::reexports::drm::control::Mode) -> nexus_ipc::Mode {
+    let mode = Mode::from(mode);
+    nexus_ipc::Mode {
+        width: mode.size.w,
+        height: mode.size.h,
+        refresh: mode.refresh,
+    }
+}
+
+/// What the monitor says about itself in its EDID.
+fn identify(device: &DrmDevice, info: &connector::Info, name: &str) -> crate::monitors::Info {
+    let edid = device
+        .get_properties(info.handle())
+        .ok()
+        .and_then(|properties| {
+            properties.iter().find_map(|(handle, value)| {
+                let property = device.get_property(*handle).ok()?;
+                (property.name().to_bytes() == b"EDID")
+                    .then(|| device.get_property_blob(*value).ok())
+                    .flatten()
+            })
+        })
+        .unwrap_or_default();
+    let (make, model, serial) = crate::monitors::edid_identity(&edid);
+    crate::monitors::Info {
+        name: name.to_owned(),
+        make,
+        model,
+        serial,
+        ..Default::default()
+    }
 }
 
 fn internal(c: &connector::Info) -> bool {
@@ -492,19 +632,27 @@ fn internal(c: &connector::Info) -> bool {
     )
 }
 
-/// The configured mode, else the monitor's preferred one.
+/// The mode asked for, else the configured one, else the monitor's preferred.
 fn choose_mode(
-    config: &Config,
+    state: &Nexus,
     name: &str,
     info: &connector::Info,
 ) -> smithay::reexports::drm::control::Mode {
     let modes = info.modes();
-    let wanted = config.monitors.get(name).and_then(|m| m.wanted_mode());
-    wanted
-        .and_then(|(w, h, rate)| {
-            modes
-                .iter()
-                .find(|m| m.size() == (w, h) && rate.is_none_or(|r| m.vrefresh() == r))
+    let asked = state.wanted.get(name).and_then(|w| w.mode);
+    let configured = state
+        .config
+        .monitors
+        .get(name)
+        .and_then(|m| m.wanted_mode());
+    asked
+        .and_then(|a| modes.iter().find(|m| ipc_mode(**m) == a))
+        .or_else(|| {
+            configured.and_then(|(w, h, rate)| {
+                modes
+                    .iter()
+                    .find(|m| m.size() == (w, h) && rate.is_none_or(|r| m.vrefresh() == r))
+            })
         })
         .or_else(|| {
             modes
@@ -535,14 +683,28 @@ fn choose_crtc(
     })
 }
 
+/// How to light a monitor.
+struct Lit {
+    crtc: crtc::Handle,
+    mode: smithay::reexports::drm::control::Mode,
+    scale: f64,
+    name: String,
+    mirror_of: Option<String>,
+}
+
 fn light(
     state: &mut Nexus,
     drm: &mut Drm,
     info: &connector::Info,
-    crtc: crtc::Handle,
-    mode: smithay::reexports::drm::control::Mode,
-    name: String,
+    lit: Lit,
 ) -> Result<Head, Box<dyn std::error::Error>> {
+    let Lit {
+        crtc,
+        mode,
+        scale,
+        name,
+        mirror_of,
+    } = lit;
     let (w, h) = info.size().unwrap_or((0, 0));
     let output = Output::new(
         name.clone(),
@@ -554,7 +716,6 @@ fn light(
         },
     );
     let wl_mode = Mode::from(mode);
-    let scale = state.config.scale_of(&name);
     output.set_preferred(wl_mode);
     output.change_current_state(
         Some(wl_mode),
@@ -586,10 +747,13 @@ fn light(
         &mut drm.renderer,
         &first,
     )?;
-    let global = output.create_global::<Nexus>(&state.display);
-    tracing::info!(name, ?wl_mode, scale, "monitor connected");
-    state.attach_screen(output.clone(), global);
+    tracing::info!(name, ?wl_mode, scale, ?mirror_of, "monitor connected");
+    if mirror_of.is_none() {
+        let global = output.create_global::<Nexus>(&state.display);
+        state.attach_screen(output.clone(), global);
+    }
     Ok(Head {
+        mirror_of,
         name,
         connector: info.handle(),
         crtc,
@@ -607,23 +771,22 @@ fn change_mode(
     renderer: &mut GlesRenderer,
     head: &mut Head,
     mode: smithay::reexports::drm::control::Mode,
-) {
-    let result =
-        head.surface
-            .use_mode::<_, Element>(mode, renderer, &DrmOutputRenderElements::default());
-    match result {
-        Ok(()) => {
-            head.mode = mode;
-            head.pending = false;
-            let wl_mode = Mode::from(mode);
-            head.output.set_preferred(wl_mode);
-            head.output
-                .change_current_state(Some(wl_mode), None, None, None);
-            tracing::info!(name = head.name, ?wl_mode, "mode changed");
-            state.schedule_redraw();
-        }
-        Err(err) => tracing::warn!(name = head.name, "cannot change the mode: {err}"),
-    }
+) -> Result<(), String> {
+    head.surface
+        .use_mode::<_, Element>(mode, renderer, &DrmOutputRenderElements::default())
+        .map_err(|err| {
+            tracing::warn!(name = head.name, "cannot change the mode: {err}");
+            err.to_string()
+        })?;
+    head.mode = mode;
+    head.pending = false;
+    let wl_mode = Mode::from(mode);
+    head.output.set_preferred(wl_mode);
+    head.output
+        .change_current_state(Some(wl_mode), None, None, None);
+    tracing::info!(name = head.name, ?wl_mode, "mode changed");
+    state.schedule_redraw();
+    Ok(())
 }
 
 /// Draw every monitor that is free to take a frame.
@@ -650,19 +813,17 @@ pub fn redraw(state: &mut Nexus) {
     });
 }
 
-fn draw(state: &mut Nexus, drm: &mut Drm, i: usize, now: Duration) {
-    let head = &mut drm.heads[i];
-    head.dirty = false;
-    let si = state.screen_index(&head.name);
-    let elements = render::frame(state, &mut drm.renderer, now, si);
-    let result = head
-        .surface
-        .render_frame(
-            &mut drm.renderer,
-            &elements,
-            WALLPAPER.to_f32(),
-            FrameFlags::DEFAULT,
-        )
+fn render_head<E>(
+    surface: &mut Surface,
+    renderer: &mut GlesRenderer,
+    elements: &[E],
+    flags: FrameFlags,
+) -> Result<bool, String>
+where
+    E: RenderElement<GlesRenderer>,
+{
+    surface
+        .render_frame(renderer, elements, WALLPAPER.to_f32(), flags)
         .map(|frame| {
             // Without fences the kernel cannot wait for the GPU for us.
             if !frame.is_empty
@@ -674,24 +835,77 @@ fn draw(state: &mut Nexus, drm: &mut Drm, i: usize, now: Duration) {
             }
             frame.is_empty
         })
-        .map_err(|err| err.to_string());
+        .map_err(|err| err.to_string())
+}
+
+/// A source screen's elements, scaled to fit a monitor that copies it.
+fn fit(
+    state: &Nexus,
+    si: usize,
+    head: &Output,
+    elements: Vec<Element>,
+) -> Vec<RelocateRenderElement<RescaleRenderElement<Element>>> {
+    let size = |o: &Output| o.current_mode().map(|m| m.size).unwrap_or_default();
+    let (from, to) = (size(&state.screens[si].output), size(head));
+    let k = (f64::from(to.w) / f64::from(from.w.max(1)))
+        .min(f64::from(to.h) / f64::from(from.h.max(1)));
+    let spare = |to: i32, from: i32| ((f64::from(to) - f64::from(from) * k) / 2.0).round() as i32;
+    let at: Point<i32, Physical> = (spare(to.w, from.w), spare(to.h, from.h)).into();
+    elements
+        .into_iter()
+        .map(|e| {
+            RelocateRenderElement::from_element(
+                RescaleRenderElement::from_element(e, (0, 0).into(), k),
+                at,
+                Relocate::Relative,
+            )
+        })
+        .collect()
+}
+
+fn draw(state: &mut Nexus, drm: &mut Drm, i: usize, now: Duration) {
+    let head = &mut drm.heads[i];
+    head.dirty = false;
+    let mirror = head.mirror_of.is_some();
+    let si = state.screen_index(head.mirror_of.as_deref().unwrap_or(&head.name));
+    let elements = render::frame(state, &mut drm.renderer, now, si);
+    // Direct scanout would slip past the night light.
+    let flags = if state.night > 0 {
+        FrameFlags::empty()
+    } else {
+        FrameFlags::DEFAULT
+    };
+    let result = if mirror {
+        let elements = fit(state, si, &head.output, elements);
+        render_head(&mut head.surface, &mut drm.renderer, &elements, flags)
+    } else {
+        render_head(&mut head.surface, &mut drm.renderer, &elements, flags)
+    };
     render::snapshot::take(state, &drm.renderer);
 
     let result = match result {
         Ok(true) => {
             // Nothing changed: answer frame callbacks a frame later, so a
             // client committing without damage cannot spin us.
-            frames_later(state, si, frame_time(&head.output));
+            if !mirror {
+                frames_later(state, si, frame_time(&head.output));
+            }
             Ok(())
         }
         Ok(false) => {
-            let feedback = super::take_feedback(state, si);
+            let feedback = if mirror {
+                OutputPresentationFeedback::new(&head.output)
+            } else {
+                super::take_feedback(state, si)
+            };
             head.surface
                 .queue_frame(feedback)
                 .map(|()| {
                     head.pending = true;
                     state.frames += 1;
-                    super::send_frames(state, si);
+                    if !mirror {
+                        super::send_frames(state, si);
+                    }
                 })
                 .map_err(|err| err.to_string())
         }
@@ -812,7 +1026,7 @@ pub fn set_screens(state: &mut Nexus, on: bool) {
 pub fn set_lid(state: &mut Nexus, closed: bool) {
     with(state, |state, drm| {
         drm.lid_closed = closed;
-        scan(state, drm);
+        scan(state, drm, false);
     });
 }
 
@@ -840,11 +1054,6 @@ pub fn reload(state: &mut Nexus) {
         for device in &mut drm.devices {
             configure(device, &state.config);
         }
-        for head in &drm.heads {
-            let scale = state.config.scale_of(&head.name);
-            head.output
-                .change_current_state(None, None, Some(Scale::Fractional(scale)), None);
-        }
-        scan(state, drm);
+        scan(state, drm, false);
     });
 }

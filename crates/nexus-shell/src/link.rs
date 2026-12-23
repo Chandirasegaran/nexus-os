@@ -13,6 +13,23 @@ pub fn send(request: &Request) {
     }
 }
 
+/// Send one request and hear whether it was done.
+pub fn request(request: &Request) -> Result<(), String> {
+    match Client::connect().and_then(|mut c| c.request(request)) {
+        Ok(Reply::Error { message }) => Err(message),
+        Ok(_) => Ok(()),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+/// Whether Shift is held: a bar does not have the keyboard to know itself.
+pub fn shift_held() -> bool {
+    matches!(
+        Client::connect().and_then(|mut c| c.request(&Request::Stats)),
+        Ok(Reply::Stats { stats }) if stats.shift
+    )
+}
+
 /// What is on the screens now.
 pub fn outputs() -> Vec<nexus_ipc::OutputInfo> {
     match Client::connect().and_then(|mut c| c.request(&Request::Outputs)) {
