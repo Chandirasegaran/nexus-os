@@ -22,7 +22,7 @@ The 62 tests outside `nexus-desktop-gui` pass. They cover logic, not a working d
 | Release ISO | Logs in automatically; password `nexus`; admin rights without a password | Fine for a live demo, unsafe if installed |
 | Boot animation | Theme exists, but the release ISO does not install Plymouth | It never plays |
 | Kernel manifest | Names packages that Debian does not have, and calls 7.3 "LTS" | kernel.org does not list 7.3 as long-term |
-| Face unlock | Settings use `pam_howdy` | Howdy is not in Debian 13 |
+| Face unlock | Settings use `pam_howdy` | Howdy is not in Debian 13, so it cannot work. Replaced by `nexus-face` |
 
 Worth keeping as libraries: file operations, app search, notifications, `/proc` reading, calculator, driver matching, partition safety checks, the greetd message format and crash-restart logic.
 
@@ -134,6 +134,29 @@ Windows shortcuts work the same way here. The window manager owns them, so they 
 - **Snip:** part, freehand shape, window or full screen, with an optional delay. Copies at once, then offers marking up, blurring and saving.
 - **Screen recorder:** part, window or full screen, with optional system sound, microphone and pointer. Uses the graphics chip to encode when it can. A red mark stays in the top bar while recording.
 
+## Fingerprint and face unlock
+
+Built in and ready at first start, like Windows Hello. The installer and Settings offer to set them up when the hardware is there, and hide them when it is not.
+
+**Fingerprint** uses `fprintd` from Debian with our own set-up screens. It works with every reader that `libfprint` supports; some laptop readers have no Linux driver at all.
+
+**Face unlock** is our own Rust service, `nexus-face`, because Howdy is not in Debian 13:
+
+- It uses the infrared camera only. Ordinary webcams are refused, because a photo can fool them.
+- It compares frames with the infrared light on and off, which rejects phone screens and most prints.
+- `nexus-faced` runs as its own restricted system user. A small PAM module asks it for a yes or no and never sees pictures.
+- Face data stays on the computer, readable only by that service. Pictures are never saved.
+- Detection and matching use small models that run on the processor, about one second per attempt. Only models with a licence that allows redistribution are used.
+
+**Rules for both**
+
+- The password always works. Three failed attempts mean password only.
+- The first login after start-up needs the password or PIN when the disk or keyring is encrypted, because a face cannot unlock encrypted data.
+- Face unlock is off for administrator actions unless the user turns it on.
+- We say "Face unlock" and "Fingerprint" in the product. "Windows Hello" is Microsoft's name.
+
+A virtual machine has no such hardware. Tests use recorded frames and a virtual fingerprint reader, so a real laptop must confirm both before release. Our face unlock is not certified, and gets its own security review in phase 6.
+
 ## Resource targets
 
 These are goals, not measurements. Phase 0 checks whether they are realistic.
@@ -178,7 +201,7 @@ Each phase ends with something you can run. A phase is done only when its check 
 ### Phase 3: boot, login and lock
 
 - Plymouth theme, greeter, lock screen, and the hand-offs between them.
-- Password and fingerprint. Face unlock waits, because Howdy is not in Debian 13.
+- Password, PIN, fingerprint and infrared face unlock, all in the ISO. See "Fingerprint and face unlock".
 - **Check:** film a boot on a real computer and find no black frame between splash and desktop. If the lock screen crashes, the screen stays locked.
 
 ### Phase 4: apps
@@ -199,7 +222,7 @@ Order: Settings, Files, Terminal, Text editor, Task manager, Calculator, Photos,
 - The installer shows every disk change in plain words and writes nothing until the user confirms. Tests use virtual disks only.
 - The hardware clock uses local time (`timedatectl set-local-rtc 1`), so Windows and NexusOS show the same time.
 - The installed system has no default password and no password-free admin access.
-- **Check:** install in a virtual machine and beside Windows on a spare disk, then update both.
+- **Check:** the ISO boots in QEMU, installs to an empty virtual disk and beside a Windows-style virtual disk, and both start afterwards. A spare real disk comes later.
 
 ### Phase 6: ready for others
 
