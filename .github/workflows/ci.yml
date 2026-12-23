@@ -1,9 +1,7 @@
 name: CI
 
+# Runs only when started by hand. Builds and tests are done locally with tools/dev/run.sh.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
