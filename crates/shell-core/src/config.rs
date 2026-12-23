@@ -18,7 +18,7 @@ impl Default for NexusConfig {
         Self {
             taskbar_align: TaskbarAlign::Center,
             animations_enabled: true,
-            default_session: "labwc",
+            default_session: "nexus-comp",
         }
     }
 }

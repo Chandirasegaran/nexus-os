@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the Debian 13 container
+        run: docker build -t nexusos-dev tools/dev
+      - name: Lint
+        run: tools/dev/run.sh cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Test
+        run: tools/dev/run.sh cargo test --workspace --locked
