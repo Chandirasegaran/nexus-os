@@ -68,3 +68,10 @@ use, also over full screen apps, 1.5 s (charger 2.5 s) after the last change.
   Settings; sounds follow the sound settings.
 - Tests: every notice by its real key or a fake source, a picture of each at the
   start, middle and end, 0 frames after it is gone.
+
+## Prototypes
+
+`prototypes/status/osd.html` is the confirmed motion of the notices (user: "Build
+it", 23 December 2026); its spring values, sizes, places and times are the ones
+to use. `battery.html` (charging as in A, the rest as in C) and
+`wifi-ethernet.html` show the icons. They are only pictures: the real ones are Rust.

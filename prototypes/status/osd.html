@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>nexusos_osd_animations_prototype</title></head><body style="max-width:760px;margin:24px auto;padding:0 16px">
+<style>
+.w{font:400 14px system-ui,sans-serif;color:var(--color-text-primary,#14211c)}
+#s{position:relative;height:330px;border-radius:14px;overflow:hidden;background:#1E3F33}
+#s .bg{position:absolute;inset:0;width:100%;height:100%}
+.tb{position:absolute;left:0;right:0;top:0;height:28px;background:#14211Cee;color:#F3F7F4;font-size:12.5px;display:flex;align-items:center;justify-content:center}
+.kb{position:absolute;left:0;right:0;bottom:0;height:40px;background:#14211Cee;display:flex;gap:10px;align-items:center;justify-content:center}.kb i{width:24px;height:24px;border-radius:7px;background:#2F5C4E}
+#o{position:absolute;left:50%;height:58px;border-radius:29px;background:#14211C;color:#F3F7F4;display:flex;align-items:center;gap:14px;padding:0 22px 0 18px;box-sizing:border-box;overflow:hidden;white-space:nowrap;box-shadow:0 8px 26px #0007;opacity:0;pointer-events:none}
+.li #o{background:#FBFCFA;color:#14211C;box-shadow:0 8px 26px #0004}
+#o>svg{width:32px;height:32px;flex:none}#o .m{flex:1;min-width:0}#o .n{font-weight:600;font-variant-numeric:tabular-nums;min-width:30px;text-align:right}
+.bar{height:7px;border-radius:4px;background:#8a9a9355;overflow:hidden}.bar div{height:100%;border-radius:4px;background:#F2C230}
+.h{font-weight:600;font-size:15px}.u{font-size:12.5px;opacity:.75;margin-top:1px}
+.c{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.c button{font:500 13px system-ui,sans-serif;padding:8px 12px;border-radius:9px;border:1px solid #8a9a9366;background:transparent;color:inherit;cursor:pointer;touch-action:none}
+.c button:hover{background:#8a9a9326}.c .y{background:#F2C230;color:#14211C;border-color:#F2C230}
+</style><div class="w"><div id="s"><svg class="bg" viewBox="0 0 600 330" preserveAspectRatio="none"><path d="M0 60C200 90 380 240 600 250V330H0z" fill="#17342A"/><path d="M0 150C220 150 380 290 600 300V330H0z" fill="#0F261E"/><path d="M0 95C210 110 380 262 600 274" fill="none" stroke="#6b5a1b" stroke-width="6"/></svg><div class="tb">Wed Dec 23&nbsp;&nbsp; 9:50 PM</div><div class="kb"><i></i><i></i><i></i><i></i></div><div id="o" role="status"></div></div>
+<div class="c" id="c"></div><div class="c" id="d"></div></div>
+<script>
+const $=i=>document.getElementById(i),o=$('o'),RM=matchMedia('(prefers-reduced-motion:reduce)').matches;
+class Sp{constructor(x,f=16,z=.8){this.x=this.t=x;this.v=0;this.f=f;this.z=z}step(d){if(RM&&this!==show){this.x=this.t;this.v=0;return}for(let i=0;i<4;i++){const h=d/4,a=this.f*this.f*(this.t-this.x)-2*this.z*this.f*this.v;this.v+=a*h;this.x+=this.v*h}}get done(){return Math.abs(this.t-this.x)<.0008&&Math.abs(this.v)<.004}}
+const show=new Sp(0,15,.86),wid=new Sp(300,17,.85),txt=new Sp(1,14,1),vol=new Sp(.5,20,.9),bri=new Sp(.6,20,.9),mv=new Sp(0,16,1),mm=new Sp(0,16,1),caps=new Sp(0,16,.9),num=new Sp(1,16,.9),pl=new Sp(-1,8,.9),wf=new Sp(1,8,1),bolt=new Sp(0,13,.55),fill=new Sp(0,5.5,1),kick=new Sp(0,24,.35);
+const all=[show,wid,txt,vol,bri,mv,mm,caps,num,pl,wf,bolt,fill,kick];
+let kind='vol',place='b',hide=0,held=0,slow=1,raf=0,last=0,on={mv:0,mm:0,caps:0,num:1,air:0},plug=0,seq=0;
+const cl=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)),S='fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"';
+const slash=(x,p)=>{p=cl(p);const e=4+16*p;return `<mask id="k"><rect width="24" height="24" fill="#fff"/>${p>.02?`<path d="M4 4L${e} ${e}" stroke="#000" stroke-width="5.500" stroke-linecap="round"/>`:''}</mask><g mask="url(#k)">${x}</g>${p>.02?`<path d="M4 4L${e} ${e}" fill="none" stroke="#FF6B57" stroke-width="2.200" stroke-linecap="round"/>`:''}`};
+const draw=(d,p)=>p>.02?`<path d="${d}" pathLength="1" stroke-dasharray="${cl(p)} 2" stroke-dashoffset="0" ${S}/>`:'';
+const grow=(cx,r,p)=>{p=cl(p);if(p<.03)return'';const a=.85*p,c=Math.cos(a),s=Math.sin(a);return `<path d="M${cx+r*c} ${12-r*s}A${r} ${r} 0 0 1 ${cx+r*c} ${12+r*s}" ${S} opacity="${cl(p*2)}"/>`};
+const ic={
+vol(){const v=cl(vol.x);return slash(`<path d="M3 9.500v5h3.200l4.600 3.800V5.700L6.200 9.500z" fill="currentColor" stroke="currentColor" stroke-width="1.200" stroke-linejoin="round"/>`+grow(9.500,5,v*3)+grow(9.500,8.500,v*3-1)+grow(9.500,12,v*3-2),mv.x)},
+bri(){const v=cl(bri.x);let r='';for(let i=0;i<8;i++)r+=`<path d="M0 ${-(6+1.4*v)}v${-(.3+2.6*v)}" transform="rotate(${i*45})" ${S}/>`;return `<g transform="translate(12 12) rotate(${v*110})"><circle r="${2.8+1.7*v}" fill="currentColor"/>${r}</g>`},
+mic(){return slash(`<rect x="9" y="3" width="6" height="11" rx="3" fill="currentColor"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3" ${S}/>`,mm.x)},
+caps(){return key('M12 3.500L4 12h4v4.500h8V12h4zM8 20.500h8',caps.x)},
+num(){return key('M5.500 3.500h13a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2z',num.x)+`<path d="M10 9l2.500-1.700v9.400M10 16.700h5" fill="none" stroke="${num.x>.5?'var(--p)':'currentColor'}" stroke-width="1.900" stroke-linecap="round" stroke-linejoin="round"/>`},
+air(){const x=pl.x*26,w=cl(wf.x);return `<g transform="translate(${x} ${-pl.x*5}) rotate(90 12 12)" opacity="${cl(1.3-Math.abs(pl.x))}"><path d="M21 16v-2l-8-5V3.500a1.500 1.500 0 0 0-3 0V9l-8 5v2l8-2.500V19l-2 1.500V22l3.500-1 3.500 1v-1.500L13 19v-5.500z" fill="currentColor"/></g>`+(w>.02?`<circle cx="12" cy="18.500" r="${1.700*cl(w*3)}" fill="currentColor"/>`+[5.5,9.8,14].map((r,i)=>`<path d="M${12-r*.707} ${19-r*.707}A${r} ${r} 0 0 1 ${12+r*.707} ${19-r*.707}" ${S} opacity="${cl(w*3.6-i-.6)}"/>`).join(''):'')},
+chg(){const f=cl(fill.x),b=bolt.x,y=12-26*(1-b),B='M2-8.500L-5.500 1.200H-.8L-2 8.500 5.500-1.600H.8z';return `<mask id="k"><rect width="24" height="24" fill="#fff"/><path transform="translate(10.500 ${y})" d="${B}" stroke="#000" stroke-width="4.600" stroke-linejoin="round"/></mask><clipPath id="q"><rect x="1" width="${Math.max(2,19.5*f)}" height="24"/></clipPath><g mask="url(#k)"><rect x="1" y="6.500" width="19.500" height="11" rx="3.500" fill="currentColor" opacity=".3"/><path d="M21.500 10v4a2 2 0 0 0 0-4z" fill="currentColor" opacity=".55"/><rect clip-path="url(#q)" x="1" y="6.500" width="19.500" height="11" rx="3.500" fill="${plug?'var(--g)':'currentColor'}"/></g><path transform="translate(10.500 ${y})" d="${B}" fill="currentColor" stroke="currentColor" stroke-linejoin="round"/>`}};
+function key(d,p){p=cl(p);const y=22-20*p;return `<path d="${d}" ${S}/><clipPath id="q"><rect y="${y}" width="24" height="${24-y}"/></clipPath><path d="${d}" fill="currentColor" clip-path="url(#q)"/>`}
+const bar=(v,m)=>`<div class="m"><div class="bar" style="transform:translateX(${kick.x*9}px)"><div style="width:${cl(v)*100}%;background:${m?'#8a9a93':'#F2C230'}"></div></div></div><div class="n">${Math.round(cl(v)*100)}</div>`;
+const say=(h,u)=>`<div class="m" style="opacity:${cl(txt.x)};transform:translateY(${(1-txt.x)*9}px)"><div class="h">${h}</div>${u?`<div class="u">${u}</div>`:''}</div>`;
+const body={vol:()=>bar(vol.x,on.mv),bri:()=>bar(bri.x),mic:()=>say(on.mm?'Microphone off':'Microphone on'),caps:()=>say('Caps Lock '+(on.caps?'on':'off')),num:()=>say('Num Lock '+(on.num?'on':'off')),air:()=>say('Aeroplane mode '+(on.air?'on':'off')),chg:()=>plug==2?say('Held at 80%','Battery limit is on'):plug?say('Charging, 64%','48 min to full'):say('On battery, 64%','3 h 10 min left')};
+const W={vol:300,bri:300,mic:224,caps:204,num:200,air:250,chg:246};
+function paint(){const s=show.x,t=place=='t',w=t?58+(wid.x-58)*cl(s,0,1.1):wid.x;o.style.width=w+'px';o.style.opacity=cl(s*(t?2.2:1.2));
+if(t){o.style.top='38px';o.style.bottom='auto';o.style.transform=`translate(-50%,${RM?0:(1-s)*-84}px)`}else{o.style.bottom='56px';o.style.top='auto';o.style.transform=RM?'translate(-50%,0)':`translate(-50%,${(1-s)*30}px) scale(${.92+.08*s})`}
+const li=$('s').classList.contains('li');o.style.setProperty('--p',li?'#FBFCFA':'#14211C');o.style.setProperty('--g',li?'#1B7F43':'#4CD07D');
+o.innerHTML=`<svg viewBox="0 0 24 24" aria-hidden="true" ${kind=='air'?'':'style="overflow:visible"'}>${ic[kind]()}</svg>${body[kind]()}`}
+function loop(n){const d=Math.min(.04,(n-last)/1000)/slow;last=n;if(!held&&n>hide)show.t=0;all.forEach(s=>s.step(d));paint();if(held||n<hide||!all.every(s=>s.done))raf=requestAnimationFrame(loop);else raf=0}
+function fire(k,p='b',ms=1500){if(place!=p||show.x<.05){if(place!=p){show.x=0;show.v=0}wid.x=W[k];wid.v=0}if(k!=kind||!'vol bri'.includes(k)){txt.x=0;txt.v=0}kind=k;place=p;wid.t=W[k];show.t=1;hide=performance.now()+ms*slow;if(!raf){last=performance.now();raf=requestAnimationFrame(loop)}}
+const lvl=(s,k,d)=>{const a=Math.round((s.t+d)*100)/100;if(a>1||a<0)kick.v=d>0?14:-14;s.t=cl(a);if(k=='vol'){on.mv=0;mv.t=0}fire(k)};
+const mute=()=>{on.mv^=1;mv.t=on.mv;fire('vol')},mic=()=>{on.mm^=1;mm.t=on.mm;fire('mic')},cap=()=>{on.caps^=1;caps.t=on.caps;fire('caps')},nu=()=>{on.num^=1;num.t=on.num;fire('num')};
+const air=()=>{on.air^=1;if(on.air){pl.x=-1;pl.v=0;pl.t=0;wf.t=0}else{pl.t=1;wf.x=-.6;wf.t=1}fire('air','b',1900)};
+const plugIn=m=>{plug=m;bolt.x=0;bolt.v=0;bolt.t=1;fill.x=0;fill.v=0;fill.t=m==2?.8:.64;fire('chg','t',2700)},un=()=>{plug=0;bolt.t=0;fill.x=fill.t=.64;fire('chg','t',2500)};
+function btn(p,t,f,hold,c){const b=document.createElement('button');b.textContent=t;if(c)b.className=c;let i;
+if(hold){const go=()=>{seq++;held=1;f();i=setTimeout(function r(){f();i=setTimeout(r,70)},330)},st=()=>{if(i){clearTimeout(i);i=0;held=0;hide=performance.now()+1500*slow}};b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);go()};b.onpointerup=b.onpointercancel=st;b.onkeydown=e=>{if((e.key=='Enter'||e.key==' ')){e.preventDefault();seq++;f()}}}else b.onclick=()=>{if(f!==play)seq++;f()};$(p).append(b);return b}
+btn('c','Volume +',()=>lvl(vol,'vol',.05),1);btn('c','Volume −',()=>lvl(vol,'vol',-.05),1);btn('c','Mute',mute);btn('c','Brightness +',()=>lvl(bri,'bri',.05),1);btn('c','Brightness −',()=>lvl(bri,'bri',-.05),1);btn('c','Microphone',mic);btn('c','Caps Lock',cap);btn('c','Num Lock',nu);btn('c','Aeroplane mode',air);btn('c','Plug in charger',()=>plugIn(1));btn('c','Plug in, 80% limit',()=>plugIn(2));btn('c','Unplug',un);
+async function play(){const me=++seq,z=t=>new Promise(r=>setTimeout(r,t*slow)),q=[...Array(6).fill([()=>lvl(vol,'vol',.05),130]),[()=>0,900],[mute,1500],[mute,1500],...Array(6).fill([()=>lvl(bri,'bri',-.05),130]),[()=>0,1100],[mic,1500],[mic,1500],[cap,1400],[cap,1400],[nu,1400],[nu,1400],[air,2200],[air,2700],[()=>plugIn(1),3500],[un,3300],[()=>plugIn(2),0]];for(const [f,t] of q){if(me!=seq)return;f();await z(t)}}
+btn('d','Play all',play,0,'y');const sb=btn('d','Slow motion: off',()=>{slow=slow==1?4:1;sb.textContent='Slow motion: '+(slow==1?'off':'on')});const lb=btn('d','Light theme',()=>{const l=$('s').classList.toggle('li');lb.textContent=l?'Dark theme':'Light theme';paint()});
+paint();
+</script>
+</body></html>
