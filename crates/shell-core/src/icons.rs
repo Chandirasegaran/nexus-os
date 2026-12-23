@@ -80,7 +80,10 @@ impl IconId {
             | "org.nexusos.Terminal"
             | "nexus-terminal"
             | "utilities-terminal" => Self::Terminal,
-            "nexus-calculator" | "nexus-calc" | "accessories-calculator" => Self::Calculator,
+            "org.nexusos.Calculator"
+            | "nexus-calculator"
+            | "nexus-calc"
+            | "accessories-calculator" => Self::Calculator,
             "nexus-photos" => Self::Photos,
             "nexus-music" => Self::Music,
             "nexus-calendar" => Self::Calendar,

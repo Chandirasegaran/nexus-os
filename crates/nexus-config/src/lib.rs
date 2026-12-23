@@ -25,7 +25,7 @@ pub struct Appearance {
 impl Default for Appearance {
     fn default() -> Self {
         Self {
-            dark: false,
+            dark: true,
             accent: "#F4C430".into(),
             reduce_motion: false,
         }
@@ -126,7 +126,7 @@ impl Default for Start {
                 "nexus-files",
                 "org.nexusos.Terminal",
                 "firefox",
-                "nexus-calculator",
+                "org.nexusos.Calculator",
                 "nexus-settings",
                 "nexus-photos",
                 "nexus-music",

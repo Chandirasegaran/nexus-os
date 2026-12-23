@@ -1,0 +1,681 @@
+//! The program: every window, its overlays and what the desktop tells it.
+
+use crate::{App, Ask, Cx, Dialog, Info, Item, KeyPress, chrome, debug, ipc, probe, size};
+use iced::{
+    Element, Point, Size, Subscription, Task, event,
+    futures::channel::{mpsc::UnboundedReceiver, mpsc::UnboundedSender, mpsc::unbounded, oneshot},
+    keyboard::{self, Key, Modifiers, key::Named},
+    mouse,
+    widget::{column, container, operation, stack},
+    window,
+};
+use nexus_config::Appearance;
+use nexus_ui::{Ui, nav, tabs};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    process::ExitCode,
+    sync::{Mutex, PoisonError},
+    time::Duration,
+};
+
+/// What reaches the program from its own threads.
+#[derive(Debug, Clone)]
+pub(crate) enum Outside {
+    Open(Vec<String>),
+    Config,
+    Debug(String, std::sync::mpsc::Sender<String>),
+}
+
+static SENDER: Mutex<Option<UnboundedSender<Outside>>> = Mutex::new(None);
+static INBOX: Mutex<Option<UnboundedReceiver<Outside>>> = Mutex::new(None);
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn send(msg: Outside) {
+    if let Some(s) = lock(&SENDER).as_ref() {
+        let _ = s.unbounded_send(msg);
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum Msg<M> {
+    Outside(Outside),
+    App(window::Id, M),
+    Bar(window::Id, chrome::Act<M>),
+    Key(window::Id, KeyPress),
+    Opened(window::Id),
+    Resized(window::Id, Size),
+    Focus(window::Id, bool),
+    Pointer(window::Id, Point),
+    CloseRequested(window::Id),
+    Maximized(window::Id, bool),
+    Gone(window::Id),
+    Pick(window::Id, usize),
+    Query(window::Id, String),
+    Answer(window::Id, usize),
+    Dismiss(window::Id),
+    ToastDone(window::Id, u64),
+}
+
+/// What a menu row stands for: the app's own, or the framework's.
+#[derive(Debug, Clone)]
+enum Choice<M> {
+    App(M),
+    Window(tabs::Event),
+    NewWindow,
+    Close,
+}
+
+enum Overlay<M> {
+    Menu {
+        items: Vec<Item<Choice<M>>>,
+        search: bool,
+        query: String,
+        ring: nav::Ring,
+        at: Point,
+    },
+    Dialog(Dialog<M>, usize),
+}
+
+struct Window<A: App> {
+    app: A,
+    cx: Cx<A::Message>,
+    overlay: Option<Overlay<A::Message>>,
+    toast: Option<(String, u64)>,
+    pointer: Point,
+}
+
+struct Runtime<A: App> {
+    info: Info,
+    appearance: Appearance,
+    windows: BTreeMap<window::Id, Window<A>>,
+    toasts: u64,
+}
+
+fn outside() -> impl iced::futures::Stream<Item = Outside> {
+    lock(&INBOX).take().unwrap_or_else(|| unbounded().1)
+}
+
+fn events<M>(event: iced::Event, status: event::Status, id: window::Id) -> Option<Msg<M>> {
+    match event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key,
+            modified_key,
+            text,
+            modifiers,
+            ..
+        }) => Some(Msg::Key(
+            id,
+            KeyPress {
+                key,
+                modified: modified_key,
+                text: text.map(|t| t.to_string()),
+                modifiers,
+                captured: status == event::Status::Captured,
+            },
+        )),
+        iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
+            Some(Msg::Pointer(id, position))
+        }
+        iced::Event::Window(e) => match e {
+            window::Event::Resized(size) => Some(Msg::Resized(id, size)),
+            window::Event::Focused => Some(Msg::Focus(id, true)),
+            window::Event::Unfocused => Some(Msg::Focus(id, false)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A task that ends after `wait`, without any timer running before or after.
+fn after(wait: Duration) -> Task<()> {
+    let (tx, rx) = oneshot::channel();
+    std::thread::spawn(move || {
+        std::thread::sleep(wait);
+        let _ = tx.send(());
+    });
+    Task::perform(rx, |_| ())
+}
+
+impl<A: App> Runtime<A> {
+    fn ui(&self) -> Ui {
+        Ui::new(&self.appearance)
+    }
+
+    fn cx(&self, size: Size) -> Cx<A::Message> {
+        Cx {
+            ui: self.ui(),
+            size,
+            focused: true,
+            reduce_motion: self.appearance.reduce_motion,
+            asks: Vec::new(),
+        }
+    }
+
+    fn open(&mut self, args: &[String]) -> Task<Msg<A::Message>> {
+        let info = self.info;
+        let size = size::load(info.slug, info.min_size).unwrap_or(info.size);
+        let (id, task) = window::open(window::Settings {
+            size,
+            min_size: Some(info.min_size),
+            decorations: false,
+            exit_on_close_request: false,
+            platform_specific: window::settings::PlatformSpecific {
+                application_id: info.app_id.into(),
+                ..Default::default()
+            },
+            ..window::Settings::default()
+        });
+        let mut cx = self.cx(size);
+        let app = A::new(args, &mut cx);
+        self.windows.insert(
+            id,
+            Window {
+                app,
+                cx,
+                overlay: None,
+                toast: None,
+                pointer: Point::new(8.0, chrome::BAR),
+            },
+        );
+        let asks = self.asked(id);
+        Task::batch([task.map(Msg::Opened), asks])
+    }
+
+    /// Do what the app asked through its `Cx`.
+    fn asked(&mut self, id: window::Id) -> Task<Msg<A::Message>> {
+        let Some(w) = self.windows.get_mut(&id) else {
+            return Task::none();
+        };
+        let asks = std::mem::take(&mut w.cx.asks);
+        let mut tasks = Vec::new();
+        let mut open = Vec::new();
+        for ask in asks {
+            let Some(w) = self.windows.get_mut(&id) else {
+                break;
+            };
+            match ask {
+                Ask::Toast(words) => {
+                    self.toasts += 1;
+                    let n = self.toasts;
+                    w.toast = Some((words, n));
+                    tasks.push(after(Duration::from_secs(2)).map(move |()| Msg::ToastDone(id, n)));
+                }
+                Ask::Menu { items, search } => {
+                    let ring = nav::Ring {
+                        at: items.iter().position(|i| i.checked),
+                    };
+                    let items = items
+                        .into_iter()
+                        .map(|i| Item {
+                            label: i.label,
+                            detail: i.detail,
+                            checked: i.checked,
+                            message: Choice::App(i.message),
+                        })
+                        .collect();
+                    w.overlay = Some(Overlay::Menu {
+                        items,
+                        search,
+                        query: String::new(),
+                        ring,
+                        at: w.pointer,
+                    });
+                    if search {
+                        tasks.push(operation::focus(chrome::SEARCH_ID));
+                    }
+                }
+                Ask::Dialog(d) => {
+                    let focus = d.actions.len().saturating_sub(1);
+                    w.overlay = Some(Overlay::Dialog(d, focus));
+                }
+                Ask::Close => tasks.push(self.request_close(id)),
+                Ask::NewWindow(args) => open.push(args),
+            }
+        }
+        for args in open {
+            tasks.push(self.open(&args));
+        }
+        Task::batch(tasks)
+    }
+
+    fn request_close(&mut self, id: window::Id) -> Task<Msg<A::Message>> {
+        window::is_maximized(id).map(move |m| Msg::Maximized(id, m))
+    }
+
+    fn app(&mut self, id: window::Id, message: A::Message) -> Task<Msg<A::Message>> {
+        let Some(w) = self.windows.get_mut(&id) else {
+            return Task::none();
+        };
+        let task = w
+            .app
+            .update(message, &mut w.cx)
+            .map(move |m| Msg::App(id, m));
+        Task::batch([task, self.asked(id)])
+    }
+
+    /// Take the overlay away and run what its row or button stood for.
+    fn choose(&mut self, id: window::Id, at: usize) -> Task<Msg<A::Message>> {
+        let Some(w) = self.windows.get_mut(&id) else {
+            return Task::none();
+        };
+        let choice = match w.overlay.take() {
+            Some(Overlay::Menu { items, query, .. }) => chrome::matching(&items, &query)
+                .get(at)
+                .map(|i| i.message.clone()),
+            Some(Overlay::Dialog(d, _)) => {
+                d.actions.get(at).and_then(|a| a.1.clone()).map(Choice::App)
+            }
+            None => None,
+        };
+        match choice {
+            Some(Choice::App(m)) => self.app(id, m),
+            Some(Choice::Window(e)) => tabs::window_task(e, id),
+            Some(Choice::NewWindow) => self.open(&[]),
+            Some(Choice::Close) => self.request_close(id),
+            None => Task::none(),
+        }
+    }
+
+    /// Right click on the title line, or F10.
+    fn window_menu(&mut self, id: window::Id) {
+        let Some(w) = self.windows.get_mut(&id) else {
+            return;
+        };
+        let items = vec![
+            Item::new("Minimise", Choice::Window(tabs::Event::Minimize)),
+            Item::new(
+                "Maximise or restore",
+                Choice::Window(tabs::Event::ToggleMaximize),
+            ),
+            Item::new("New window", Choice::NewWindow).detail("Ctrl+N"),
+            Item::new("Close", Choice::Close).detail("Ctrl+W"),
+        ];
+        w.overlay = Some(Overlay::Menu {
+            items,
+            search: false,
+            query: String::new(),
+            ring: nav::Ring::default(),
+            at: w.pointer,
+        });
+    }
+
+    fn key(&mut self, id: window::Id, press: KeyPress) -> Task<Msg<A::Message>> {
+        let Some(w) = self.windows.get_mut(&id) else {
+            return Task::none();
+        };
+        let named = match press.key {
+            Key::Named(n) => Some(n),
+            _ => None,
+        };
+        if let Some(overlay) = &mut w.overlay {
+            let chosen = match overlay {
+                Overlay::Menu {
+                    items,
+                    query,
+                    ring,
+                    search,
+                    ..
+                } => {
+                    let len = chrome::matching(items, query).len();
+                    // Space and the side arrows belong to the search field.
+                    let typing = *search
+                        && matches!(
+                            named,
+                            Some(
+                                Named::Space
+                                    | Named::ArrowLeft
+                                    | Named::ArrowRight
+                                    | Named::Home
+                                    | Named::End
+                            )
+                        );
+                    if typing {
+                        None
+                    } else {
+                        match ring.key(&press.key, press.modifiers, len, 1) {
+                            nav::Act::Activate(i) => Some(Some(i)),
+                            nav::Act::Cancel => Some(None),
+                            _ if named == Some(Named::Enter) && len > 0 => Some(Some(0)),
+                            _ => None,
+                        }
+                    }
+                }
+                Overlay::Dialog(d, focus) => {
+                    let mut ring = nav::Ring { at: Some(*focus) };
+                    let act = ring.key(&press.key, press.modifiers, d.actions.len(), 1);
+                    *focus = ring.at.unwrap_or(0);
+                    match act {
+                        nav::Act::Activate(i) => Some(Some(i)),
+                        nav::Act::Cancel => Some(None),
+                        _ => None,
+                    }
+                }
+            };
+            return match chosen {
+                Some(Some(i)) => self.choose(id, i),
+                Some(None) => {
+                    w.overlay = None;
+                    Task::none()
+                }
+                None => Task::none(),
+            };
+        }
+        if press.modifiers == Modifiers::CTRL
+            && let Key::Character(c) = &press.key
+        {
+            match c.as_str() {
+                "n" => return self.open(&[]),
+                "w" => return self.request_close(id),
+                "q" => {
+                    let ids: Vec<_> = self.windows.keys().copied().collect();
+                    return Task::batch(ids.into_iter().map(|id| self.request_close(id)));
+                }
+                _ => {}
+            }
+        }
+        if named == Some(Named::F10) {
+            w.pointer = Point::new(8.0, chrome::BAR);
+            self.window_menu(id);
+            return Task::none();
+        }
+        match w.app.key(&press) {
+            Some(m) => self.app(id, m),
+            None => Task::none(),
+        }
+    }
+
+    fn update(&mut self, msg: Msg<A::Message>) -> Task<Msg<A::Message>> {
+        match msg {
+            Msg::Outside(Outside::Open(args)) => return self.open(&args),
+            Msg::Outside(Outside::Config) => {
+                self.appearance = nexus_config::load().settings.appearance;
+                let ui = self.ui();
+                for w in self.windows.values_mut() {
+                    w.cx.ui = ui;
+                    w.cx.reduce_motion = self.appearance.reduce_motion;
+                }
+            }
+            Msg::Outside(Outside::Debug(command, reply)) => {
+                let _ = reply.send(self.debug(&command));
+            }
+            Msg::App(id, m) => return self.app(id, m),
+            Msg::Bar(id, chrome::Act::App(m)) => return self.app(id, m),
+            Msg::Bar(id, chrome::Act::Window(tabs::Event::CloseWindow)) => {
+                return self.request_close(id);
+            }
+            Msg::Bar(id, chrome::Act::Window(e)) => return tabs::window_task(e, id),
+            Msg::Bar(id, chrome::Act::TabMenu) => {
+                if let Some(w) = self.windows.get_mut(&id)
+                    && let Some(t) = w.app.tabs()
+                {
+                    let items = t
+                        .labels
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, (l, m))| Item::new(l, m).checked(i == t.selected))
+                        .collect();
+                    w.cx.menu(items);
+                    return self.asked(id);
+                }
+            }
+            Msg::Bar(id, chrome::Act::WindowMenu) => self.window_menu(id),
+            Msg::Key(id, press) => return self.key(id, press),
+            Msg::Opened(id) => return window::gain_focus(id),
+            Msg::Resized(id, size) => {
+                if let Some(w) = self.windows.get_mut(&id) {
+                    w.cx.size = size;
+                }
+            }
+            Msg::Focus(id, on) => {
+                if let Some(w) = self.windows.get_mut(&id) {
+                    w.cx.focused = on;
+                }
+            }
+            Msg::Pointer(id, at) => {
+                if let Some(w) = self.windows.get_mut(&id)
+                    && w.overlay.is_none()
+                {
+                    w.pointer = at;
+                }
+            }
+            Msg::CloseRequested(id) => return self.request_close(id),
+            Msg::Maximized(id, maximized) => {
+                if let Some(w) = self.windows.get(&id)
+                    && !maximized
+                {
+                    size::save(self.info.slug, w.cx.size);
+                }
+                return window::close(id);
+            }
+            Msg::Gone(id) => {
+                self.windows.remove(&id);
+                if self.windows.is_empty() {
+                    if let Some(path) = ipc::socket_path(self.info.slug) {
+                        let _ = std::fs::remove_file(path);
+                    }
+                    return iced::exit();
+                }
+            }
+            Msg::Pick(id, i) | Msg::Answer(id, i) => return self.choose(id, i),
+            Msg::Query(id, q) => {
+                if let Some(w) = self.windows.get_mut(&id)
+                    && let Some(Overlay::Menu { query, ring, .. }) = &mut w.overlay
+                {
+                    *query = q;
+                    ring.at = Some(0);
+                }
+            }
+            Msg::Dismiss(id) => {
+                if let Some(w) = self.windows.get_mut(&id) {
+                    w.overlay = None;
+                }
+            }
+            Msg::ToastDone(id, n) => {
+                if let Some(w) = self.windows.get_mut(&id)
+                    && w.toast.as_ref().is_some_and(|t| t.1 == n)
+                {
+                    w.toast = None;
+                }
+            }
+        }
+        Task::none()
+    }
+
+    fn debug(&self, command: &str) -> String {
+        match command {
+            "state" => {
+                let windows: Vec<Value> = self
+                    .windows
+                    .values()
+                    .map(|w| {
+                        let (overlay, rows) = match &w.overlay {
+                            None => ("", Vec::new()),
+                            Some(Overlay::Menu { items, query, .. }) => (
+                                "menu",
+                                chrome::matching(items, query)
+                                    .iter()
+                                    .map(|i| i.label.clone())
+                                    .collect(),
+                            ),
+                            Some(Overlay::Dialog(d, _)) => {
+                                ("dialog", d.actions.iter().map(|a| a.0.to_owned()).collect())
+                            }
+                        };
+                        json!({
+                            "width": w.cx.size.width,
+                            "height": w.cx.size.height,
+                            "focused": w.cx.focused,
+                            "overlay": overlay,
+                            "rows": rows,
+                            "toast": w.toast.as_ref().map(|t| t.0.clone()),
+                            "app": w.app.debug(),
+                        })
+                    })
+                    .collect();
+                json!({
+                    "dark": self.appearance.dark,
+                    "accent": self.appearance.accent,
+                    "windows": windows,
+                })
+                .to_string()
+            }
+            "stats" => json!({
+                "draws": probe::draws(),
+                "first_draw_ms": probe::first_draw_ms(),
+                "pss_kb": debug::pss_kb(),
+            })
+            .to_string(),
+            _ => "unknown".into(),
+        }
+    }
+
+    fn view(&self, id: window::Id) -> Element<'_, Msg<A::Message>> {
+        let Some(w) = self.windows.get(&id) else {
+            return iced::widget::Space::new().into();
+        };
+        let ui = w.cx.ui;
+        let title = w.app.title().unwrap_or_else(|| self.info.name.into());
+        let bar = chrome::title_line(
+            ui,
+            &self.info,
+            title,
+            w.app.tabs(),
+            w.app.buttons(),
+            w.cx.size.width,
+        )
+        .map(move |a| Msg::Bar(id, a));
+        let body = w.app.view(&w.cx).map(move |m| Msg::App(id, m));
+        let surface = ui.surface();
+        let page = container(column![bar, body])
+            .width(iced::Length::Fill)
+            .height(iced::Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(surface.into()),
+                text_color: Some(ui.ink()),
+                ..container::Style::default()
+            });
+        let mut layers = stack![tabs::resize_edges(page, move |e| {
+            Msg::Bar(id, chrome::Act::Window(e))
+        })];
+        if let Some((words, _)) = &w.toast {
+            layers = layers.push(chrome::toast(ui, words));
+        }
+        match &w.overlay {
+            None => {}
+            Some(Overlay::Menu {
+                items,
+                search,
+                query,
+                ring,
+                at,
+            }) => {
+                let found = chrome::matching(items, query);
+                let typed: Option<chrome::Typed<'_, Msg<A::Message>>> = search.then(|| {
+                    let typed: Box<dyn Fn(String) -> Msg<A::Message>> =
+                        Box::new(move |q| Msg::Query(id, q));
+                    (query.as_str(), typed)
+                });
+                layers = layers.push(chrome::menu(
+                    ui,
+                    &found,
+                    typed,
+                    ring.at,
+                    *at,
+                    w.cx.size,
+                    move |i| Msg::Pick(id, i),
+                    Msg::Dismiss(id),
+                ));
+            }
+            Some(Overlay::Dialog(d, focus)) => {
+                let actions = d
+                    .actions
+                    .iter()
+                    .enumerate()
+                    .map(|(i, a)| (a.0, Msg::Answer(id, i)))
+                    .collect();
+                layers = layers.push(chrome::dialog(
+                    ui,
+                    &d.title,
+                    &d.body,
+                    actions,
+                    *focus,
+                    Msg::Dismiss(id),
+                ));
+            }
+        }
+        layers = layers.push(probe::Probe);
+        layers.into()
+    }
+
+    fn title(&self, id: window::Id) -> String {
+        self.windows
+            .get(&id)
+            .and_then(|w| w.app.title())
+            .unwrap_or_else(|| self.info.name.into())
+    }
+
+    fn subscription(&self) -> Subscription<Msg<A::Message>> {
+        Subscription::batch([
+            Subscription::run(outside).map(Msg::Outside),
+            event::listen_with(events),
+            window::close_requests().map(Msg::CloseRequested),
+            window::close_events().map(Msg::Gone),
+        ])
+    }
+}
+
+/// Run the program: its first window here, or in the instance already running.
+/// `--standalone` keeps to itself.
+pub fn run<A: App>(info: Info) -> ExitCode {
+    probe::start();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let alone = args.iter().any(|a| a == "--standalone");
+    args.retain(|a| a != "--standalone" && a != "--new-window");
+    let path = ipc::socket_path(info.slug).filter(|_| !alone);
+    let listener = match ipc::claim(path, &args) {
+        ipc::Start::Sent => return ExitCode::SUCCESS,
+        ipc::Start::Listen(l) => Some(l),
+        ipc::Start::Alone => None,
+    };
+    let (tx, rx) = unbounded();
+    *lock(&SENDER) = Some(tx);
+    *lock(&INBOX) = Some(rx);
+    if let Some(l) = listener {
+        ipc::serve(l, |args| send(Outside::Open(args)));
+    }
+    if let Err(e) = nexus_config::watch(|| send(Outside::Config)) {
+        eprintln!("{}: settings are not watched: {e}", info.slug);
+    }
+    if let Some(path) = debug::path(info.slug) {
+        debug::serve(path, |c, reply| send(Outside::Debug(c, reply)));
+    }
+    let boot = move || {
+        let mut runtime: Runtime<A> = Runtime {
+            info,
+            appearance: nexus_config::load().settings.appearance,
+            windows: BTreeMap::new(),
+            toasts: 0,
+        };
+        let task = runtime.open(&args);
+        (runtime, task)
+    };
+    let result = iced::daemon(boot, Runtime::update, Runtime::view)
+        .title(Runtime::title)
+        .subscription(Runtime::subscription)
+        .font(nexus_ui::FONT_UI)
+        .font(nexus_ui::FONT_MONO)
+        .default_font(nexus_ui::ui_font())
+        .antialiasing(true)
+        .run();
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{}: {e}", info.slug);
+            ExitCode::FAILURE
+        }
+    }
+}

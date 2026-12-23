@@ -1,0 +1,24 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Calculator
+Name[ta]=கணிப்பான்
+GenericName=Calculator
+GenericName[ta]=கணிப்பான்
+Comment=Sums, science, programmer numbers, unit conversion and dates
+Comment[ta]=கணக்கீடுகள், அறிவியல், நிரலாளர் எண்கள், அலகு மாற்றம், தேதிகள்
+Exec=nexus-calc
+TryExec=nexus-calc
+Icon=org.nexusos.Calculator
+Terminal=false
+Categories=Utility;Calculator;
+Keywords=calculate;sum;math;convert;units;date;hex;
+Keywords[ta]=கணக்கு;கூட்டல்;மாற்று;அலகு;
+StartupNotify=true
+StartupWMClass=org.nexusos.Calculator
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Name[ta]=புதிய சாளரம்
+Exec=nexus-calc --new-window

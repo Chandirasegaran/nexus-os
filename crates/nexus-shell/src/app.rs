@@ -1664,6 +1664,9 @@ impl Shell {
             "clipboard-history" => Kind::Clipboard,
             "emoji" => Kind::Emoji,
             "run" => Kind::Run,
+            "calculator" => {
+                return self.effect(Effect::Exec(vec!["nexus-calc".into()]));
+            }
             "power-menu" | "secure-menu" => Kind::Power,
             "snap-layouts" => Kind::Snap,
             "focus-taskbar" => return self.focus_bar(Role::TaskBar),

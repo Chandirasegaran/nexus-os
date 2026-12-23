@@ -50,3 +50,9 @@ Each folder holds its licence, and `NEXUS.md` lists what we changed.
 Terminal emulation by `alacritty_terminal` (Apache-2.0). The colour palettes
 Solarized, Gruvbox, Nord, Dracula and Catppuccin are under the MIT licence;
 Tango is in the public domain. No code of a GPL terminal was used.
+
+## Calculator numbers
+
+`num-bigint`, `num-integer` and `num-traits` (the rust-num project,
+https://github.com/rust-num), unmodified from crates.io, under MIT or
+Apache-2.0. `shell-core` uses them for exact sums.

@@ -32,6 +32,12 @@ if [ -x "$root/usr/bin/nexus-terminal" ]; then
   install -D -m 644 "$data/org.nexusos.Terminal.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Terminal.svg"
   chroot "$root" update-alternatives --install /usr/bin/x-terminal-emulator x-terminal-emulator /usr/bin/nexus-terminal 90
 fi
+# Our calculator: its menu entry and icon.
+if [ -x "$root/usr/bin/nexus-calc" ]; then
+  data="$src/apps/nexus-calc/data"
+  install -D -m 644 "$data/org.nexusos.Calculator.desktop" "$root/usr/share/applications/org.nexusos.Calculator.desktop"
+  install -D -m 644 "$data/org.nexusos.Calculator.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Calculator.svg"
+fi
 
 chroot "$root" locale-gen
 

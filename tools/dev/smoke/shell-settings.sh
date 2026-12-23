@@ -9,6 +9,11 @@ settings() {
 start_comp
 start_shell
 msg action search >/dev/null
+see 700 160 14211C "a new system starts dark"
+key Escape
+settings '[appearance]\ndark = false\n'
+sleep 1
+msg action search >/dev/null
 see 700 160 FBFCFA "light search"
 shot light-search
 key Escape
@@ -27,11 +32,11 @@ for panel in start clipboard-history emoji quick-settings notifications snap-lay
 done
 pass "dark mode applies live"
 
-settings '[taskbar]\nalign = "left"\nsize = "large"\nlabels = true\n'
+settings '[appearance]\ndark = false\n[taskbar]\nalign = "left"\nsize = "large"\nlabels = true\n'
 see 640 732 153A30 "large bar"
 shot left
 pass "task bar size, alignment and labels apply live"
-settings '[taskbar]\nauto_hide = true\n'
+settings '[appearance]\ndark = false\n[taskbar]\nauto_hide = true\n'
 move 640 300
 sleep 1
 gone 640 745 153A30 "auto-hide"
@@ -40,13 +45,13 @@ see 640 745 153A30 "the bar comes back at the edge"
 move 640 300
 gone 640 745 153A30 "and hides again"
 pass "auto-hide"
-settings '[wallpaper]\npicture = "delta"\n'
+settings '[appearance]\ndark = false\n[wallpaper]\npicture = "delta"\n'
 sleep 1.5
 shot delta
 settings '[appearance\nbroken'
 sleep 1.5
 shot broken-file
-see 2 797 153A30 "defaults after a bad file"
+see 2 797 0B1915 "dark defaults after a bad file"
 kill -0 "$shell_pid" || fail "shell died on a bad file"
 pass "a bad settings file is survived"
 

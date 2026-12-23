@@ -1,0 +1,218 @@
+//! What every NexusOS app window needs: the one-line title bar, resize edges,
+//! live theme, menus, dialogs, toasts, the saved window size, one process for
+//! all windows and a socket for tests.
+//!
+//! One value of your [`App`] type is one window. Give [`run`] an [`Info`]:
+//!
+//! ```no_run
+//! use nexus_app::{App, Cx, Info};
+//! use iced::{Element, Task, widget::button};
+//!
+//! struct Hello(u32);
+//! impl App for Hello {
+//!     type Message = ();
+//!     fn new(_args: &[String], _: &mut Cx<()>) -> Self { Hello(0) }
+//!     fn update(&mut self, (): (), cx: &mut Cx<()>) -> Task<()> {
+//!         self.0 += 1;
+//!         cx.toast("Hello");
+//!         Task::none()
+//!     }
+//!     fn view<'a>(&'a self, cx: &'a Cx<()>) -> Element<'a, ()> {
+//!         cx.ui.button(format!("{}", self.0), nexus_app::Kind::Solid, Some(()), false).into()
+//!     }
+//! }
+//!
+//! fn main() -> std::process::ExitCode {
+//!     nexus_app::run::<Hello>(Info::new("org.nexusos.Hello", "hello", "Hello"))
+//! }
+//! ```
+#![forbid(unsafe_code)]
+
+mod chrome;
+mod debug;
+mod ipc;
+mod probe;
+mod run;
+mod size;
+mod widgets;
+
+use iced::{Element, Size, Task, keyboard};
+pub use nexus_ui::{Kind, Ui};
+pub use run::run;
+use shell_core::icons::IconId;
+pub use widgets::{search, sidebar};
+
+/// What the program is. `app_id` matches the name of its `.desktop` file.
+#[derive(Debug, Clone, Copy)]
+pub struct Info {
+    pub app_id: &'static str,
+    /// The program's name, for files and the socket: `calculator`.
+    pub slug: &'static str,
+    pub name: &'static str,
+    pub icon: Option<IconId>,
+    /// Size of a first window; later ones open as the last was closed.
+    pub size: Size,
+    pub min_size: Size,
+}
+
+impl Info {
+    pub fn new(app_id: &'static str, slug: &'static str, name: &'static str) -> Self {
+        Self {
+            app_id,
+            slug,
+            name,
+            icon: None,
+            size: Size::new(640.0, 600.0),
+            min_size: Size::new(320.0, 400.0),
+        }
+    }
+}
+
+/// A button on the title line, before minimize.
+pub struct BarButton<M> {
+    /// An SVG path in a 24 by 24 box, as in `nexus_ui::glyph`.
+    pub glyph: &'static str,
+    pub label: &'static str,
+    pub on: bool,
+    pub message: M,
+}
+
+/// The tabs on the title line; they fold into one menu button when narrow.
+pub struct Tabs<M> {
+    pub labels: Vec<(String, M)>,
+    pub selected: usize,
+}
+
+/// A row of a menu.
+#[derive(Debug, Clone)]
+pub struct Item<M> {
+    pub label: String,
+    /// Shown at the right: a shortcut or a short note.
+    pub detail: String,
+    pub checked: bool,
+    pub message: M,
+}
+
+impl<M> Item<M> {
+    pub fn new(label: impl Into<String>, message: M) -> Self {
+        Self {
+            label: label.into(),
+            detail: String::new(),
+            checked: false,
+            message,
+        }
+    }
+
+    pub fn detail(mut self, detail: impl Into<String>) -> Self {
+        self.detail = detail.into();
+        self
+    }
+
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.checked = checked;
+        self
+    }
+}
+
+/// A question; the last action is the default. Escape closes it.
+pub struct Dialog<M> {
+    pub title: String,
+    pub body: String,
+    pub actions: Vec<(&'static str, Option<M>)>,
+}
+
+/// A key the framework did not use itself.
+#[derive(Debug, Clone)]
+pub struct KeyPress {
+    pub key: keyboard::Key,
+    /// With Shift and the like applied.
+    pub modified: keyboard::Key,
+    pub text: Option<String>,
+    pub modifiers: keyboard::Modifiers,
+    /// A text field has already used it.
+    pub captured: bool,
+}
+
+/// The window, as the app sees and steers it.
+pub struct Cx<M> {
+    pub ui: Ui,
+    pub size: Size,
+    pub focused: bool,
+    pub reduce_motion: bool,
+    pub(crate) asks: Vec<Ask<M>>,
+}
+
+pub(crate) enum Ask<M> {
+    Toast(String),
+    Menu { items: Vec<Item<M>>, search: bool },
+    Dialog(Dialog<M>),
+    Close,
+    NewWindow(Vec<String>),
+}
+
+impl<M> Cx<M> {
+    /// Words at the bottom of the window for a moment.
+    pub fn toast(&mut self, text: impl Into<String>) {
+        self.asks.push(Ask::Toast(text.into()));
+    }
+
+    /// A menu at the pointer.
+    pub fn menu(&mut self, items: Vec<Item<M>>) {
+        self.asks.push(Ask::Menu {
+            items,
+            search: false,
+        });
+    }
+
+    /// A long menu with a search field above it.
+    pub fn picker(&mut self, items: Vec<Item<M>>) {
+        self.asks.push(Ask::Menu {
+            items,
+            search: true,
+        });
+    }
+
+    pub fn dialog(&mut self, dialog: Dialog<M>) {
+        self.asks.push(Ask::Dialog(dialog));
+    }
+
+    pub fn close(&mut self) {
+        self.asks.push(Ask::Close);
+    }
+
+    pub fn new_window(&mut self, args: Vec<String>) {
+        self.asks.push(Ask::NewWindow(args));
+    }
+}
+
+/// One window of a program.
+pub trait App: Sized + 'static {
+    type Message: Clone + std::fmt::Debug + Send + 'static;
+
+    /// `args` are the command line of whoever asked for the window.
+    fn new(args: &[String], cx: &mut Cx<Self::Message>) -> Self;
+    fn update(&mut self, message: Self::Message, cx: &mut Cx<Self::Message>)
+    -> Task<Self::Message>;
+    /// Everything below the title line.
+    fn view<'a>(&'a self, cx: &'a Cx<Self::Message>) -> Element<'a, Self::Message>;
+
+    /// The window's name in the task bar, and on the title line without tabs.
+    fn title(&self) -> Option<String> {
+        None
+    }
+    fn tabs(&self) -> Option<Tabs<Self::Message>> {
+        None
+    }
+    fn buttons(&self) -> Vec<BarButton<Self::Message>> {
+        Vec::new()
+    }
+    /// Keys nothing else took. Ctrl+N, Ctrl+W, Ctrl+Q and Escape in an open
+    /// menu or dialog are the framework's.
+    fn key(&self, _press: &KeyPress) -> Option<Self::Message> {
+        None
+    }
+    /// What the tests read through the debug socket.
+    fn debug(&self) -> serde_json::Value {
+        serde_json::Value::Null
+    }
+}

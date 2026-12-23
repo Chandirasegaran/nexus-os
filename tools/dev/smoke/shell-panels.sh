@@ -5,6 +5,8 @@ PANEL=FBFCFA
 mkdir -p "$HOME/Documents"
 echo hi >"$HOME/Documents/report-final.txt"
 
+mkdir -p "$XDG_CONFIG_HOME/nexus"
+printf '[appearance]\ndark = false\n' >"$XDG_CONFIG_HOME/nexus/settings.toml"
 start_comp
 start_shell NEXUS_SHELL_PANIC=run
 # Bottom bar, 1280 wide with two installed pins: Start, search, foot, Firefox.
@@ -104,7 +106,7 @@ move 640 300
 drag 718 770 770 770
 pins="$XDG_CONFIG_HOME/nexus/settings.toml"
 for _ in $(seq 30); do
-    [[ -f $pins ]] && break
+    grep -q "^pins" "$pins" && break
     sleep 0.1
 done
 python3 - "$pins" <<'PY' || fail "dragging did not reorder the pins"

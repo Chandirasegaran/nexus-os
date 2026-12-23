@@ -1,7 +1,11 @@
 [package]
 name = "shell-core"
 version.workspace = true
-edition.workspace = true
+edition = "2024"
 license.workspace = true
 
 [dependencies]
+# Exact numbers for the calculator engine (MIT or Apache-2.0).
+num-bigint = "0.4"
+num-integer = "0.1"
+num-traits = "0.2"

@@ -3,6 +3,8 @@
 source "$(dirname "$0")/lib.sh"
 CARD=EDF2EC
 
+mkdir -p "$XDG_CONFIG_HOME/nexus"
+printf '[appearance]\ndark = false\n' >"$XDG_CONFIG_HOME/nexus/settings.toml"
 start_comp
 start_shell
 notify-send -a Mail -t 0 "Lunch?" "At one by the door" >"$out/n1.log" 2>&1 ||
@@ -36,7 +38,7 @@ see 1200 700 FBFCFA "the centre opens from the clock"
 key Escape
 
 mkdir -p "$XDG_CONFIG_HOME/nexus"
-printf '[notifications]\ndo_not_disturb = true\n' >"$XDG_CONFIG_HOME/nexus/settings.toml"
+printf '[appearance]\ndark = false\n[notifications]\ndo_not_disturb = true\n' >"$XDG_CONFIG_HOME/nexus/settings.toml"
 sleep 1
 notify-send -a Mail "Quiet" "Should not pop up"
 sleep 1

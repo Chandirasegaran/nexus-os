@@ -169,6 +169,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("XF86AudioStop", "media-stop"),
     ("XF86AudioNext", "media-next"),
     ("XF86AudioPrev", "media-previous"),
+    ("XF86Calculator", "calculator"),
     ("XF86RFKill", "airplane-mode"),
     ("XF86WLAN", "airplane-mode"),
 ];

@@ -2,6 +2,8 @@
 # Nothing moves, nothing is drawn. Task bar layout and memory.
 source "$(dirname "$0")/lib.sh"
 
+mkdir -p "$XDG_CONFIG_HOME/nexus"
+printf '[appearance]\ndark = false\n' >"$XDG_CONFIG_HOME/nexus/settings.toml"
 start_comp
 start_shell
 move 640 400

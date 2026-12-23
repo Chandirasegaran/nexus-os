@@ -5,6 +5,7 @@ members = [
     "crates/shell-core",
     "crates/nexus-config",
     "crates/nexus-ui",
+    "crates/nexus-app",
     "crates/nexus-greeter",
     "crates/nexus-taskbar",
     "crates/nexus-launcher",

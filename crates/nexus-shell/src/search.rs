@@ -3,6 +3,7 @@
 
 use crate::{apps::Catalogue, effect::Effect, index::Index, session::Verb};
 use nexus_ui::glyph;
+use shell_core::calc;
 use std::path::Path;
 
 #[derive(Debug, Clone)]
@@ -27,91 +28,6 @@ pub fn word_match(name: &str, query: &str) -> bool {
         || name
             .match_indices(query)
             .any(|(i, _)| name[..i].ends_with([' ', '-', '_', '.']))
-}
-
-pub fn is_sum(q: &str) -> bool {
-    q.chars().any(|c| c.is_ascii_digit()) && q.chars().any(|c| "+-*/^%×÷()".contains(c))
-}
-
-pub fn number(v: f64) -> String {
-    if v == v.trunc() && v.abs() < 1e15 {
-        format!("{v:.0}")
-    } else {
-        let s = format!("{v:.10}");
-        s.trim_end_matches('0').trim_end_matches('.').to_owned()
-    }
-}
-
-pub fn sum(q: &str) -> Option<String> {
-    if !is_sum(q) {
-        return None;
-    }
-    let q = q.replace('×', "*").replace('÷', "/");
-    nexus_calc::eval(&q).ok().map(number)
-}
-
-/// Unit, the names it goes by, and its size in the kind's base unit.
-const UNITS: &[(&str, &[&str], &str, f64)] = &[
-    ("length", &["mm"], "mm", 0.001),
-    ("length", &["cm"], "cm", 0.01),
-    (
-        "length",
-        &["m", "metre", "metres", "meter", "meters"],
-        "m",
-        1.0,
-    ),
-    ("length", &["km"], "km", 1000.0),
-    ("length", &["in", "inch", "inches"], "in", 0.0254),
-    ("length", &["ft", "foot", "feet"], "ft", 0.3048),
-    ("length", &["mi", "mile", "miles"], "mi", 1609.344),
-    ("mass", &["g", "gram", "grams"], "g", 0.001),
-    ("mass", &["kg", "kilo", "kilos"], "kg", 1.0),
-    ("mass", &["oz", "ounce", "ounces"], "oz", 0.028_349_523_125),
-    (
-        "mass",
-        &["lb", "lbs", "pound", "pounds"],
-        "lb",
-        0.453_592_37,
-    ),
-    ("data", &["kb"], "kB", 1e3),
-    ("data", &["mb"], "MB", 1e6),
-    ("data", &["gb"], "GB", 1e9),
-    ("data", &["tb"], "TB", 1e12),
-    ("data", &["kib"], "KiB", 1024.0),
-    ("data", &["mib"], "MiB", 1_048_576.0),
-    ("data", &["gib"], "GiB", 1_073_741_824.0),
-    ("speed", &["km/h", "kmh", "kph"], "km/h", 1.0),
-    ("speed", &["mph"], "mph", 1.609_344),
-    ("temperature", &["c", "celsius", "°c"], "°C", 0.0),
-    ("temperature", &["f", "fahrenheit", "°f"], "°F", 1.0),
-];
-
-/// `10 km in mi`, `100 f to c`.
-pub fn convert(q: &str) -> Option<String> {
-    let q = q.trim().to_lowercase();
-    let split = q.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))?;
-    let value: f64 = q[..split].parse().ok()?;
-    let mut words = q[split..].split_whitespace();
-    let (from, mid, to) = (words.next()?, words.next()?, words.next()?);
-    if !matches!(mid, "in" | "to" | "as") || words.next().is_some() {
-        return None;
-    }
-    let find = |name: &str| UNITS.iter().find(|u| u.1.contains(&name));
-    let (a, b) = (find(from)?, find(to)?);
-    if a.0 != b.0 {
-        return None;
-    }
-    let result = if a.0 == "temperature" {
-        match (a.2, b.2) {
-            ("°C", "°F") => value * 9.0 / 5.0 + 32.0,
-            ("°F", "°C") => (value - 32.0) * 5.0 / 9.0,
-            _ => value,
-        }
-    } else {
-        value * a.3 / b.3
-    };
-    let rounded = (result * 1e4).round() / 1e4;
-    Some(format!("{} {}", number(rounded), b.2))
 }
 
 /// The pages of Settings, as the prototype lists them.
@@ -171,13 +87,14 @@ pub fn results(query: &str, cx: &Context) -> Vec<Hit> {
     if q.is_empty() {
         return out;
     }
-    if let Some(v) = sum(&q).or_else(|| convert(&q)) {
+    // The same engine as the Calculator app, so that both agree.
+    if let Some(v) = calc::quick(query, &calc::Style::from_env()) {
         out.push(Hit {
             group: "Calculator",
-            label: format!("= {v}"),
+            label: format!("= {}", v.shown),
             detail: "Copy".into(),
             picture: Picture::Symbol(glyph::SUM),
-            effect: Effect::Copy(v),
+            effect: Effect::Copy(v.copy),
         });
     }
     out.extend(
@@ -315,18 +232,6 @@ pub fn file_glyph(path: &Path, dir: bool) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn sums_and_units() {
-        assert_eq!(sum("12*(3+1)").as_deref(), Some("48"));
-        assert_eq!(sum("10/4").as_deref(), Some("2.5"));
-        assert_eq!(sum("2024"), None);
-        assert_eq!(convert("10 km in mi").as_deref(), Some("6.2137 mi"));
-        assert_eq!(convert("100 c to f").as_deref(), Some("212 °F"));
-        assert_eq!(convert("1gib to mib").as_deref(), Some("1024 MiB"));
-        assert_eq!(convert("10 km in kg"), None);
-        assert_eq!(convert("10 things"), None);
-    }
 
     #[test]
     fn groups_come_in_order() {

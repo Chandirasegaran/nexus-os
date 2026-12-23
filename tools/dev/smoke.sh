@@ -7,7 +7,7 @@ cd "$(dirname "$0")/../.."
 [[ -f /.dockerenv ]] || { echo "run this inside the container (tools/dev/run.sh)"; exit 2; }
 
 echo "== build (release)"
-cargo build -q --release -p nexus-shell -p nexus-comp -p nexus-ipc
+cargo build -q --release -p nexus-shell -p nexus-comp -p nexus-ipc -p nexus-calc
 cargo build -q --release -p nexus-comp --example chaos --example probe
 
 scenarios=("$@")
