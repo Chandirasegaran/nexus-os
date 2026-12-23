@@ -1,20 +1,34 @@
 #!/usr/bin/env python3
-"""Draw the splash pictures. Needs rsvg-convert. Run from anywhere:
+"""Draw the logo files and the splash pictures. Needs rsvg-convert, fontTools
+and our fonts. Run from anywhere:
     python3 assets/plymouth/nexusos/render.py
-The mark is the Start button of prototypes/desktop: two lines that join, and a
-yellow dot. Frame 0 is the dot alone; the lines grow out of it until frame 15."""
+The mark is the Power ring: a ring open at the top right, with a yellow dot in
+the opening. Frame 0 is the dot alone. The ring fills clockwise until frame 15."""
 import math, os, subprocess
 
 OUT = os.path.dirname(os.path.abspath(__file__))
+ASSETS = os.path.dirname(os.path.dirname(OUT))
 FRAMES, SIZE = 16, 192
-INK, YELLOW = "#DCE9E2", "#F4C430"
-DOT = (18.5, 16.0)
-LINES = [((5, 7), (14, 7), (14, 16), (27, 16)), ((5, 25), (14, 25), (14, 16), (27, 16))]
+INK, YELLOW, GREEN = "#DCE9E2", "#F4C430", "#153A30"
+# In a 32 unit square. The whole mark is 26.3 units wide: nexus-comp's boot
+# animation relies on that (DRAWN_WIDTH in render/intro.rs).
+CENTRE, RADIUS, WIDTH = 16.0, 11.09, 4.16
+DOT, DOT_RADIUS = (24.32, 7.68), 3.8
 
 
-def bezier(p, t):
-    u = 1 - t
-    return tuple(u**3 * p[0][i] + 3 * u * u * t * p[1][i] + 3 * u * t * t * p[2][i] + t**3 * p[3][i] for i in (0, 1))
+def ring(grow, ink):
+    """The ring from the right end, clockwise; `grow` from 0 to 1."""
+    if grow <= 0:
+        return ""
+    angle = math.radians(270 * grow)
+    x, y = CENTRE + RADIUS * math.cos(angle), CENTRE + RADIUS * math.sin(angle)
+    large = 1 if grow > 2 / 3 else 0
+    return (f'<path d="M{CENTRE + RADIUS:.2f} {CENTRE:.2f}A{RADIUS} {RADIUS} 0 {large} 1 {x:.2f} {y:.2f}" '
+            f'fill="none" stroke="{ink}" stroke-width="{WIDTH}" stroke-linecap="round"/>')
+
+
+def dot(colour=YELLOW):
+    return f'<circle cx="{DOT[0]}" cy="{DOT[1]}" r="{DOT_RADIUS}" fill="{colour}"/>'
 
 
 def png(name, width, height, body, view):
@@ -22,21 +36,45 @@ def png(name, width, height, body, view):
     subprocess.run(["rsvg-convert", "-o", os.path.join(OUT, name)], input=svg.encode(), check=True)
 
 
+def write(path, view, body):
+    with open(os.path.join(ASSETS, path), "w") as f:
+        f.write(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{view}">\n  {body}\n</svg>\n')
+
+
+def wordmark(ink, x, baseline, size):
+    """"NexusOS" as shapes, so the logo needs no font."""
+    from fontTools.pens.svgPathPen import SVGPathPen
+    from fontTools.pens.transformPen import TransformPen
+    from fontTools.ttLib import TTFont
+    from fontTools.varLib.instancer import instantiateVariableFont
+
+    folder = os.path.join(ASSETS, "fonts", "hanken-grotesk")
+    file = next(f for f in sorted(os.listdir(folder)) if f.endswith(".ttf") and "Italic" not in f)
+    font = instantiateVariableFont(TTFont(os.path.join(folder, file)), {"wght": 650})
+    glyphs, names, scale = font.getGlyphSet(), font.getBestCmap(), size / font["head"].unitsPerEm
+    pen = SVGPathPen(glyphs, ntos=lambda v: f"{v:.2f}".rstrip("0").rstrip("."))
+    for letter in "NexusOS":
+        glyph = glyphs[names[ord(letter)]]
+        glyph.draw(TransformPen(pen, (scale, 0, 0, -scale, x, baseline)))
+        x += glyph.width * scale - 0.01 * size
+    return f'<path d="{pen.getCommands()}" fill="{ink}"/>', x
+
+
+for name, ink in (("mark-on-dark", INK), ("mark-on-light", GREEN)):
+    write(f"logo/{name}.svg", "0 0 32 32", ring(1, ink) + dot())
+write("logo/mark-one-colour.svg", "0 0 32 32", ring(1, "currentColor") + dot("currentColor"))
+write("logo/app-icon.svg", "0 0 64 64",
+      f'<rect width="64" height="64" rx="15" fill="{GREEN}"/><g transform="translate(10 10) scale(1.375)">'
+      f'{ring(1, INK)}{dot()}</g>')
+for name, ink in (("logo-on-dark", INK), ("logo-on-light", GREEN)):
+    word, end = wordmark(ink, 38, 23.2, 21)
+    write(f"logo/{name}.svg", f"0 0 {end + 3:.1f} 32", ring(1, ink) + dot() + word)
+write("icons/apps/start.svg", "0 0 32 32", ring(1, INK) + dot())
+
 for n in range(FRAMES):
-    grow = n / (FRAMES - 1)
-    body = ""
-    for line in LINES:
-        pts = [bezier(line, i / 200) for i in range(201)]
-        near = min(range(201), key=lambda i: math.dist(pts[i], DOT))
-        a, b = round(near * (1 - grow)), round(near + (200 - near) * grow)
-        if grow > 0:
-            d = "M" + " L".join(f"{x:.2f} {y:.2f}" for x, y in pts[a:b + 1])
-            body += f'<path d="{d}" fill="none" stroke="{INK}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>'
-    radius = 2.0 + 3.0 * grow
-    body += f'<circle cx="{DOT[0]}" cy="{DOT[1]}" r="{radius:.2f}" fill="{YELLOW}"/>'
-    png(f"frame-{n}.png", SIZE, SIZE, body, "0 0 32 32")
+    png(f"frame-{n}.png", SIZE, SIZE, ring(n / (FRAMES - 1), INK) + dot(), "0 0 32 32")
 
 # Disk password prompt: pre-drawn, so the initramfs needs no fonts.
-png("prompt.png", 320, 32, f'<text x="160" y="22" text-anchor="middle" font-family="DejaVu Sans" '
+png("prompt.png", 320, 32, f'<text x="160" y="22" text-anchor="middle" font-family="Hanken Grotesk" '
     f'font-size="18" fill="{INK}">Disk password</text>', "0 0 320 32")
 png("bullet.png", 12, 12, f'<circle cx="6" cy="6" r="5" fill="{YELLOW}"/>', "0 0 12 12")

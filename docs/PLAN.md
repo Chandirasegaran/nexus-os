@@ -76,7 +76,7 @@ Every animation comes from `nexus-motion`, so it all feels related. It uses spri
 ### Boot, as one shot
 
 1. **Start:** deep green screen (`#153A30`) with a small yellow point.
-2. **Loading:** lines grow out from the point and join into the Nexus mark. Real boot progress drives them, so nothing loops while waiting.
+2. **Loading:** a ring fills clockwise beside the point until it is the Power ring, our logo. Real boot progress fills it, so nothing loops while waiting.
 3. **Login:** the mark moves up and the clock and user appear below it.
 4. **Desktop:** the mark shrinks into the Start button, the task bar rises, and the wallpaper opens behind it.
 
@@ -163,7 +163,7 @@ A small card appears when known earphones connect, with their picture and batter
 | Wi-Fi | Arcs fill one by one | Arcs settle at signal strength | Arcs fade, small cross |
 | Bluetooth | Two waves move outwards | Mark joins the device's picture | Mark dims |
 | Battery | | Bolt drops in when charging starts | Colour change at 20% and 10% |
-| Network boost | Lines run towards one point | Lines join, like the Nexus mark | Line drops off, the rest stay |
+| Network boost | Lines run towards one point | Lines join in one point | Line drops off, the rest stay |
 
 "Connected" means the internet was reached, not just the router. Without internet the icon shows a small warning.
 

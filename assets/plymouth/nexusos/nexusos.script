@@ -1,4 +1,4 @@
-# NexusOS boot splash. Pictures come from render.py. The lines follow real boot
+# NexusOS boot splash. Pictures come from render.py. The ring follows real boot
 # progress; nothing loops while waiting. Background is #153A30.
 Window.SetBackgroundTopColor(0.0824, 0.2275, 0.1882);
 Window.SetBackgroundBottomColor(0.0824, 0.2275, 0.1882);
@@ -68,12 +68,16 @@ prompt.SetPosition(Window.GetX() + (Window.GetWidth() - 320) / 2,
 prompt.SetOpacity(0);
 bullet_image = Image("bullet.png");
 dots = 0;
+# Made here, not in the callback: what a function creates is gone when it ends.
+for (i = 0; i < 32; i++) {
+    bullet[i] = Sprite(bullet_image);
+    bullet[i].SetOpacity(0);
+}
 
 fun password_callback(text, count) {
     prompt.SetOpacity(1);
     if (count > 32) count = 32;
     for (i = 0; i < count; i++) {
-        if (!bullet[i]) bullet[i] = Sprite(bullet_image);
         bullet[i].SetPosition(Window.GetX() + Window.GetWidth() / 2 - count * 9 + i * 18,
                               Window.GetY() + Window.GetHeight() / 2 + 176, 12);
         bullet[i].SetOpacity(1);

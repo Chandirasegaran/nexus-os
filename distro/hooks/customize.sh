@@ -32,6 +32,10 @@ fi
 
 chroot "$root" locale-gen
 
+# Our logo, under the name os-release gives it (LOGO=nexusos).
+install -D -m 644 "$src/assets/logo/app-icon.svg" "$root/usr/share/icons/hicolor/scalable/apps/nexusos.svg"
+install -D -m 644 "$src/assets/logo/mark-one-colour.svg" \
+  "$root/usr/share/icons/hicolor/symbolic/apps/nexusos-symbolic.svg"
 # Our fonts, for every program, and our defaults for GTK programs.
 mkdir -p "$root/usr/share/fonts/truetype/nexusos"
 cp "$src"/assets/fonts/*/*.ttf "$root/usr/share/fonts/truetype/nexusos/"

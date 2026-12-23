@@ -59,6 +59,7 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 
 ## In progress
 
+- [ ] New logo, Power ring: files, Start button and boot animation are made, not yet seen on an ISO. Trademark search before the release
 - [ ] Shell: Start, search, top bar, notifications, clipboard history, emoji, wallpapers, shared look for apps
 - [ ] `nexus-terminal`, with every feature of Ubuntu's terminal
 
@@ -67,7 +68,7 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 ### Known problems
 
 - [ ] A power cut while Windows is being shrunk can leave its disk needing `chkdsk`. Files were unharmed in the test. The installer now refuses on battery and asks for a backup
-- [ ] No dots appear while typing the disk password at boot
+- [ ] No dots appear while typing the disk password at boot. Fix written, not tested yet
 - [ ] X11 support starts with the desktop instead of on first use, about 39 MB
 - [ ] A window manager stress test levels off at 85 to 174 MB. Check on a real graphics chip
 
