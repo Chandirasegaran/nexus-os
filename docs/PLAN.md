@@ -277,6 +277,19 @@ Double-click a file in Files, or drop it on Settings. One window shows the app's
 
 **Checks:** install, upgrade and remove one of each kind in a virtual machine and find no leftovers beyond the ones we list. Try a broken `.deb`, a harmful archive, a full disk, and a power cut during install. Try to remove the desktop and be refused.
 
+## Fonts, languages and developer tools
+
+**In the ISO**
+
+- **Developer tools:** `build-essential`, cmake, gdb, git, Python with pip and venv, `rustup`, and kernel headers with DKMS so extra drivers can build.
+- **Tamil:** Noto Sans and Serif Tamil, Lohit and Samyak fonts, Tamil99 and InScript keyboards, typing Tamil by sound, and Tamil Firefox. The installer and Settings can choose Tamil. Our own apps get a Tamil translation in phase 6.
+- **Office fonts:** Liberation, Carlito and Caladea. They have the same letter widths as Arial, Times New Roman, Courier New, Calibri and Cambria, so documents keep their layout.
+
+**Microsoft fonts** cannot be built into the ISO, because their licence does not allow us to ship them inside another product. Two easy ways instead:
+
+- The installer and Settings, Fonts have one button, "Get Microsoft fonts". It shows Microsoft's licence, then downloads Arial, Times New Roman, Verdana, Georgia and the others that Microsoft released for the web.
+- On a dual-boot PC, Settings offers to use the fonts from the user's own Windows, including Calibri and Segoe UI. They are read from there, not copied into our files. The user confirms that their Windows licence allows it.
+
 ## Zsh first
 
 Zsh is the shell for every account, in our terminal, on the text console and over SSH. It works fully at first start, with nothing to install and no first-run questions.

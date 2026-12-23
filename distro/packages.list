@@ -181,6 +181,19 @@ fonts-noto-mono
 fonts-noto-cjk
 fonts-noto-color-emoji
 fonts-dejavu-core
+# Same letter widths as Arial, Times New Roman, Courier New, Calibri, Cambria
+fonts-liberation
+fonts-crosextra-carlito
+fonts-crosextra-caladea
+# Tamil (Noto Sans and Serif Tamil are in fonts-noto-core)
+fonts-lohit-taml
+fonts-lohit-taml-classical
+fonts-samyak-taml
+# Tamil typing by sound and other input methods
+fcitx5
+fcitx5-m17n
+m17n-db
+firefox-esr-l10n-ta
 
 # --- shell (zsh first; settings in /usr/share/nexus/zsh)
 # zsh-completions is not packaged in trixie. bat is "batcat", fd is "fdfind".
@@ -198,3 +211,16 @@ git
 # --- programs
 foot
 firefox-esr
+
+# --- developer tools, also needed to build extra drivers
+build-essential
+pkg-config
+cmake
+gdb
+dkms
+linux-headers-amd64
+python3-venv
+python3-pip
+pipx
+rustup
+cabextract
