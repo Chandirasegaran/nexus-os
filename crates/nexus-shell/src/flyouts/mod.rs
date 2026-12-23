@@ -14,6 +14,8 @@ pub mod run;
 pub mod snap;
 pub mod spot;
 pub mod start;
+pub mod strip;
+pub mod tiles;
 pub mod widgets;
 
 use crate::{app::Data, app::Message, effect::Effect, session::Verb};

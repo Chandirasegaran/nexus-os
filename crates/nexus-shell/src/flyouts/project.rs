@@ -65,6 +65,32 @@ fn picture<'a>(ui: Ui, p: Projection, ink: iced::Color) -> Element<'a, Message> 
         .into()
 }
 
+/// The outside monitors with no brightness over DDC/CI, once they were asked.
+fn buttons_only(data: &Data) -> Vec<String> {
+    let power = &data.sys.power;
+    if !power.detected {
+        return Vec::new();
+    }
+    let answers = |name: &str, model: &str| {
+        power.external.iter().any(|m| {
+            m.percent.is_some()
+                && (m.output.as_deref() == Some(name)
+                    || m.output.is_none() && !model.is_empty() && m.name.contains(model))
+        })
+    };
+    data.outputs
+        .iter()
+        .filter(|o| !crate::sys::internal(&o.name) && !answers(&o.name, &o.model))
+        .map(|o| {
+            if o.model.is_empty() {
+                o.name.clone()
+            } else {
+                o.model.clone()
+            }
+        })
+        .collect()
+}
+
 #[derive(Debug, Default)]
 pub struct Project {
     focus: usize,
@@ -107,6 +133,14 @@ impl Panel for Project {
                     self.focus == i && !single,
                 )
                 .height(46),
+            );
+        }
+        // A monitor that does not answer over the cable has no slider.
+        for name in buttons_only(data) {
+            list = list.push(
+                ui.muted(format!("{name}: can only be dimmed with its own buttons."))
+                    .size(12)
+                    .width(Length::Fill),
             );
         }
         ui.panel(list.padding(12), 16.0).width(300).into()

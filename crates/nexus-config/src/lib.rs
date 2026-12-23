@@ -299,6 +299,81 @@ impl NightLight {
     }
 }
 
+/// Where the battery's percent is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Percent {
+    #[default]
+    Off,
+    Inside,
+    Next,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Battery {
+    pub percent: Percent,
+}
+
+/// Which on-screen notices are shown.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Notices {
+    pub volume: bool,
+    pub brightness: bool,
+    pub microphone: bool,
+    pub caps_lock: bool,
+    pub num_lock: bool,
+    pub airplane: bool,
+    pub charger: bool,
+    pub media: bool,
+    pub keyboard_layout: bool,
+}
+
+impl Default for Notices {
+    fn default() -> Self {
+        Self {
+            volume: true,
+            brightness: true,
+            microphone: true,
+            caps_lock: true,
+            num_lock: true,
+            airplane: true,
+            charger: true,
+            media: true,
+            keyboard_layout: true,
+        }
+    }
+}
+
+/// One tile of quick settings. Names this version does not know are kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tile {
+    pub name: String,
+    #[serde(default = "wide")]
+    pub wide: bool,
+}
+
+fn wide() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct QuickSettings {
+    /// In order; empty means the default. A list that cannot be read is the
+    /// default too, and the rest of the section stays.
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Vec::is_empty")]
+    pub tiles: Vec<Tile>,
+    /// Moving one screen's brightness moves the others by the same share.
+    pub all_screens_together: bool,
+}
+
+fn lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Tile>, D::Error> {
+    let value = toml::Value::deserialize(d)?;
+    Ok(value.try_into().unwrap_or_default())
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Settings {
     pub appearance: Appearance,
@@ -312,6 +387,9 @@ pub struct Settings {
     pub emoji: Emoji,
     pub clipboard: Clipboard,
     pub night_light: NightLight,
+    pub battery: Battery,
+    pub notices: Notices,
+    pub quick_settings: QuickSettings,
 }
 
 /// The file as read.
@@ -357,6 +435,9 @@ pub fn parse(text: &str) -> Loaded {
         emoji: section(&table, "emoji", w),
         clipboard: section(&table, "clipboard", w),
         night_light: section(&table, "night_light", w),
+        battery: section(&table, "battery", w),
+        notices: section(&table, "notices", w),
+        quick_settings: section(&table, "quick_settings", w),
     };
     Loaded {
         settings,
@@ -449,6 +530,9 @@ pub fn merge(old: &str, s: &Settings) -> io::Result<String> {
     put(&mut t, "emoji", &s.emoji)?;
     put(&mut t, "clipboard", &s.clipboard)?;
     put(&mut t, "night_light", &s.night_light)?;
+    put(&mut t, "battery", &s.battery)?;
+    put(&mut t, "notices", &s.notices)?;
+    put(&mut t, "quick_settings", &s.quick_settings)?;
     toml::to_string_pretty(&t).map_err(io::Error::other)
 }
 
@@ -506,6 +590,29 @@ pub fn watch(mut changed: impl FnMut() + Send + 'static) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_broken_tile_list_is_the_default_and_nothing_else_is_lost() {
+        let text = "[quick_settings]\ntiles = 7\nall_screens_together = true\n[battery]\npercent = \"inside\"\n";
+        let loaded = super::parse(text);
+        assert!(loaded.settings.quick_settings.tiles.is_empty());
+        assert!(loaded.settings.quick_settings.all_screens_together);
+        assert_eq!(loaded.settings.battery.percent, super::Percent::Inside);
+    }
+
+    #[test]
+    fn tiles_keep_their_order_through_a_save() {
+        let mut s = super::Settings::default();
+        s.quick_settings.tiles = ["dark", "from-the-future", "wifi"]
+            .map(|n| super::Tile {
+                name: n.into(),
+                wide: n != "dark",
+            })
+            .to_vec();
+        let text = super::merge("[bindings]\nx = 1\n", &s).unwrap();
+        assert_eq!(super::parse(&text).settings, s);
+        assert!(text.contains("[bindings]"));
+    }
+
     use super::*;
 
     #[test]

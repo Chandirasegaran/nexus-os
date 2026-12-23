@@ -31,11 +31,14 @@
 //! flag that draws the ring, and [`nav::Ring`] moves it with Tab and the
 //! arrow keys. Window tabs for our own apps are in [`tabs`].
 
+pub mod fonts;
 pub mod glyph;
 pub mod icons;
 pub mod motion;
 pub mod nav;
+pub mod status;
 pub mod tabs;
+pub mod tokens;
 mod widgets;
 
 use iced::{Color, Font, font};
@@ -79,6 +82,10 @@ pub struct Ui {
 
 impl Ui {
     pub fn new(appearance: &Appearance) -> Self {
+        // Every program of ours makes one before it draws its first window.
+        // Tests build their own font system.
+        #[cfg(not(test))]
+        fonts::install();
         let mut tokens = if appearance.dark {
             Theme::DARK
         } else {
@@ -146,5 +153,22 @@ impl Ui {
     }
     pub fn on_accent(&self) -> Color {
         self.color(self.tokens.on_accent)
+    }
+
+    /// A theme colour as this `Ui` shows it, faded with the rest.
+    pub fn color_of(&self, c: Color) -> Color {
+        Color {
+            a: c.a * self.alpha,
+            ..c
+        }
+    }
+
+    /// The status colours for this theme's panels.
+    pub fn states(&self) -> tokens::States {
+        if self.dark {
+            tokens::DARK
+        } else {
+            tokens::LIGHT
+        }
     }
 }

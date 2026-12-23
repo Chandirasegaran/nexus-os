@@ -59,6 +59,15 @@ pub enum Effect {
     PromptDone,
     Project(nexus_system::screens::Projection),
     Keep(bool),
+    /// New order and sizes of the tiles; empty is the default.
+    Tiles(Vec<nexus_config::Tile>),
+    /// A screen's slider was moved; `None` is the built-in screen.
+    Brightness {
+        display: Option<u32>,
+        percent: u8,
+    },
+    Together(bool),
+    BatteryPercent(nexus_config::Percent),
 }
 
 impl Effect {

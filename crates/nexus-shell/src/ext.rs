@@ -32,6 +32,12 @@ pub enum Ext {
     /// The preview or the shown auto-hidden bar may close now.
     Unhover(u64),
     OsdTimeout(u64),
+    /// The leaving notice has faded away.
+    OsdGone(u64),
+    /// A tile has been held this long.
+    LongPress(u64),
+    /// A tile has been held at the edge of its page.
+    EdgeHold(u64),
     /// The workspace maps shown after a switch have had their time.
     MapsTimeout(u64),
     /// Flash the screen in place of a sound.

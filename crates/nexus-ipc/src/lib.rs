@@ -227,6 +227,14 @@ pub enum Event {
     /// A shortcut meant for the shell, such as `start` or `clipboard-history`.
     Action {
         name: String,
+        /// The screen under the pointer, for keys that act on one screen.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output: Option<String>,
+    },
+    /// Caps Lock or Num Lock was switched; only the one that changed is given.
+    Lock {
+        caps: Option<bool>,
+        num: Option<bool>,
     },
 }
 
@@ -308,7 +316,8 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_string(&Event::Action {
-                name: "start".into()
+                name: "start".into(),
+                output: None,
             })
             .unwrap(),
             r#"{"event":"action","name":"start"}"#

@@ -2579,6 +2579,7 @@ dependencies = [
  "nexus-launcher",
  "nexus-motion",
  "shell-core",
+ "unicode-script",
 ]
 
 [[package]]

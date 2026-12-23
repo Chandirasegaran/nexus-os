@@ -129,6 +129,27 @@ def main():
         for call in auto.GetCalls():
             if call[1] == "SetBrightness":
                 print(int(call[2][2]))
+    elif what in ("plug", "unplug"):
+        # The charger goes in or comes out.
+        plugged = what == "plug"
+        display = obj(UP, "/org/freedesktop/UPower/devices/DisplayDevice", UP + ".Device")
+        display.Set(UP + ".Device", "State", dbus.UInt32(1 if plugged else 2),
+                    dbus_interface="org.freedesktop.DBus.Properties")
+        obj(UP, "/org/freedesktop/UPower").SetDeviceProperties(
+            "/org/freedesktop/UPower/devices/DisplayDevice",
+            {"State": dbus.UInt32(1 if plugged else 2),
+             "TimeToFull": dbus.Int64(2880 if plugged else 0),
+             "TimeToEmpty": dbus.Int64(0 if plugged else 11400)})
+        obj(UP, "/org/freedesktop/UPower").UpdateProperties(UP, {"OnBattery": not plugged})
+    elif what == "hold":
+        # Plugged in and staying at the limit.
+        obj(UP, "/org/freedesktop/UPower").SetDeviceProperties(
+            "/org/freedesktop/UPower/devices/DisplayDevice", {"State": dbus.UInt32(5)})
+        obj(UP, "/org/freedesktop/UPower").UpdateProperties(UP, {"OnBattery": False})
+    elif what == "percent":
+        obj(UP, "/org/freedesktop/UPower").SetDeviceProperties(
+            "/org/freedesktop/UPower/devices/DisplayDevice",
+            {"Percentage": dbus.Double(float(sys.argv[2]))})
     elif what == "pair-question":
         b = bus()
         for name in b.list_names():

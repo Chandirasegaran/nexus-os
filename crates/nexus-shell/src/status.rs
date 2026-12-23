@@ -4,23 +4,32 @@
 
 use crate::{app::Message, sys::Sys};
 use iced::{
-    Color, Element, Padding,
-    widget::{container, stack},
+    Alignment, Color, Element,
+    widget::{row, text},
 };
-use nexus_system::{
-    network::{Internet, Link},
-    power::Charge,
+use nexus_config::Percent;
+use nexus_system::network::{Internet, Link};
+use nexus_ui::{
+    Ui, glyph,
+    status::{self as art, Cell, Palette, Signal},
+    tokens::size,
 };
-use nexus_ui::{Ui, glyph};
 use std::time::{Duration, Instant};
 
 /// How long a change takes to play.
 const TRANSITION: Duration = Duration::from_millis(600);
 /// How long "connecting" keeps moving.
 const CONNECTING: Duration = Duration::from_secs(30);
+/// How long the battery breathes after the charger goes in.
+const BREATHING: Duration = Duration::from_secs(5);
 /// Time between two pictures of a moving icon.
 pub const TICK: Duration = Duration::from_millis(50);
-const SIZE: f32 = 18.0;
+const SIZE: f32 = size::STATUS_ICON;
+
+/// The strength of a charging battery's fill `since` it began to breathe.
+pub fn breath(since: Duration) -> f32 {
+    0.8 + 0.2 * (since.as_secs_f32() * std::f32::consts::TAU / 2.2).cos()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Net {
@@ -36,28 +45,12 @@ pub enum Net {
 /// What one icon shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Look {
-    Wifi {
-        state: Net,
-        bars: u8,
-    },
-    Ethernet {
-        state: Net,
-    },
-    Bluetooth {
-        connecting: bool,
-        connected: bool,
-    },
-    Hotspot {
-        starting: bool,
-    },
-    Volume {
-        level: u8,
-    },
-    Battery {
-        fifth: u8,
-        charging: bool,
-        warning: u8,
-    },
+    Wifi { state: Net, bars: u8 },
+    Ethernet { state: Net },
+    Bluetooth { connecting: bool, connected: bool },
+    Hotspot { starting: bool },
+    Volume { level: u8 },
+    Battery { percent: u8, cell: Cell },
 }
 
 impl Look {
@@ -79,13 +72,7 @@ impl Look {
             Look::Volume { level } => Look::Volume {
                 level: level.min(1),
             },
-            Look::Battery {
-                charging, warning, ..
-            } => Look::Battery {
-                fifth: 0,
-                charging,
-                warning,
-            },
+            Look::Battery { cell, .. } => Look::Battery { percent: 0, cell },
             other => other,
         }
     }
@@ -189,18 +176,8 @@ pub fn looks(sys: &Sys) -> Vec<Look> {
         };
         out.push(Look::Volume { level });
     }
-    if let Some(bat) = &sys.power.battery {
-        let charging = matches!(bat.charge, Charge::Charging);
-        out.push(Look::Battery {
-            fifth: bat.percent.min(100).div_ceil(20),
-            charging,
-            warning: match bat.percent {
-                _ if charging => 0,
-                0..=10 => 2,
-                11..=20 => 1,
-                _ => 0,
-            },
-        });
+    if let Some((percent, cell)) = sys.battery() {
+        out.push(Look::Battery { percent, cell });
     }
     out
 }
@@ -243,7 +220,17 @@ impl Status {
 
     fn moving(&self, icon: &Icon, now: Instant) -> bool {
         let age = now.saturating_duration_since(icon.since);
-        !self.reduce && (age < TRANSITION || icon.look.connecting() && age < CONNECTING)
+        let charging = matches!(
+            icon.look,
+            Look::Battery {
+                cell: Cell::Charging,
+                ..
+            }
+        );
+        !self.reduce
+            && (age < TRANSITION
+                || icon.look.connecting() && age < CONNECTING
+                || charging && age < BREATHING)
     }
 
     /// Whether a timer is needed.
@@ -260,8 +247,9 @@ impl Status {
         self.icons.is_empty()
     }
 
-    pub fn view<'a>(&self, ui: Ui, ink: Color) -> Vec<Element<'a, Message>> {
+    pub fn view<'a>(&self, ui: Ui, ink: Color, percent: Percent) -> Vec<Element<'a, Message>> {
         let now = self.now.unwrap_or_else(Instant::now);
+        let palette = Palette::new(ink, ui.rail());
         self.icons
             .iter()
             .map(|icon| {
@@ -278,161 +266,119 @@ impl Status {
                 } else {
                     2
                 };
-                draw(ui, ink, icon.look, t, phase)
+                let fill = if moving { breath(age) } else { 1.0 };
+                draw(&palette, icon.look, t, phase, fill, percent)
             })
             .collect()
     }
 }
 
-/// One drawn path: the path, its colour, and how far down it still is.
-type Layer = (String, Color, f32);
+fn signal(state: Net, phase: u8) -> Signal {
+    match state {
+        Net::Off | Net::Lost => Signal::Off,
+        Net::Disconnected => Signal::Idle,
+        Net::Connecting => Signal::Connecting(phase),
+        Net::Connected => Signal::Up,
+        Net::NoInternet => Signal::NoInternet,
+    }
+}
 
-fn layers(ui: Ui, ink: Color, look: Look, t: f32, phase: u8) -> Vec<Layer> {
+/// The battery as the settings ask, `height` tall.
+pub fn battery<'a>(
+    palette: &Palette,
+    percent: u8,
+    cell: Cell,
+    mode: Percent,
+    breath: f32,
+    height: f32,
+) -> Element<'a, Message> {
+    let picture = art::Battery {
+        percent,
+        cell,
+        inside: mode == Percent::Inside,
+        breath: if cell == Cell::Charging { breath } else { 1.0 },
+    };
+    let width = picture.width() * height / 24.0;
+    let drawn = art::picture(picture.source(palette), width, height, 1.0);
+    if mode != Percent::Next {
+        return drawn.into();
+    }
+    row![
+        drawn,
+        text(format!("{percent}%"))
+            .size(13)
+            .wrapping(text::Wrapping::None)
+    ]
+    .spacing(4)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+fn draw<'a>(
+    p: &Palette,
+    look: Look,
+    t: f32,
+    phase: u8,
+    breath: f32,
+    percent: Percent,
+) -> Element<'a, Message> {
+    let ink = p.ink;
     let faint = ink.scale_alpha(0.28);
-    let amber = ui.color(shell_core::theme::Color::rgb(0xF4C430));
-    let red = ui.color(shell_core::theme::Color::rgb(0xF2766B));
-    let of = |p: &str, c: Color| (p.to_owned(), c, 0.0);
-    let cross = |alpha: f32| of("M16 15l5 5M21 15l-5 5", ink.scale_alpha(alpha));
-    let warn = of("M18 13l4 7h-8zM18 16v1.500M18 19v.01", amber);
-    match look {
-        Look::Wifi { state, bars } => {
-            const ARCS: [&str; 3] = [
-                "M10 17a3 3 0 0 1 4 0",
-                "M6.500 13a8 8 0 0 1 11 0",
-                "M3 9a13 13 0 0 1 18 0",
-            ];
-            let lit = match state {
-                Net::Connected | Net::NoInternet => bars,
-                Net::Connecting => phase + 1,
-                _ => 0,
-            };
-            let mut out: Vec<Layer> = ARCS
-                .iter()
-                .enumerate()
-                .map(|(i, arc)| {
-                    let color = if (i as u8) < lit {
-                        ink
-                    } else if state == Net::Lost {
-                        // The arcs fade away.
-                        ink.scale_alpha(1.0 - 0.72 * t)
-                    } else {
-                        faint
-                    };
-                    of(arc, color)
-                })
-                .collect();
-            match state {
-                Net::NoInternet => out.push(warn),
-                Net::Lost => out.push(cross(t)),
-                Net::Off => out.push(of("M4 4l16 16", ink)),
-                _ => {}
-            }
-            out
-        }
+    let source = match look {
+        Look::Wifi { state, bars } => art::wifi(signal(state, phase), bars, p, t),
+        // Nothing plugged in is struck through too.
         Look::Ethernet { state } => {
-            const PLUG: &str = "M7 8h10v5a3 3 0 0 1-3 3h-4a3 3 0 0 1-3-3zM9.500 8V4M14.500 8V4";
-            const CABLE: &str = "M12 16v5";
-            let (color, slide) = match state {
-                // The plug clicks in from above.
-                Net::Connected | Net::NoInternet => (ink, -4.0 * (1.0 - t)),
-                Net::Lost => (ink.scale_alpha(1.0 - 0.6 * t), -4.0 * t),
-                Net::Connecting => (ink, 0.0),
-                _ => (faint, -3.0),
+            let state = if state == Net::Disconnected {
+                Net::Off
+            } else {
+                state
             };
-            let mut out = vec![(PLUG.to_owned(), color, slide), of(CABLE, color)];
-            match state {
-                // Dots travel along the cable.
-                Net::Connecting => {
-                    out[1].1 = faint;
-                    out.push(of(&format!("M12 {}v.01", 21 - 2 * i32::from(phase)), ink));
-                }
-                Net::Connected if t < 1.0 => {
-                    out.push(of("M4 13l-2 1M20 13l2 1", amber.scale_alpha(1.0 - t)));
-                }
-                Net::NoInternet => out.push(warn),
-                Net::Lost => out.push(cross(t)),
-                _ => {}
-            }
-            out
+            art::ethernet(signal(state, phase), p, t)
         }
+        Look::Battery {
+            percent: level,
+            cell,
+        } => return battery(p, level, cell, percent, breath, SIZE),
         Look::Bluetooth {
             connecting,
             connected,
         } => {
-            let mut out = vec![of(glyph::BLUETOOTH, ink)];
+            let mut path = glyph::BLUETOOTH.to_owned();
             if connecting {
                 let far = 2 + phase;
-                out.push(of(
-                    &format!("M{} 10v4M{} 10v4", 5 - i32::from(far), 19 + i32::from(far)),
-                    ink,
-                ));
+                path += &format!("M{} 10v4M{} 10v4", 5 - i32::from(far), 19 + i32::from(far));
             } else if connected {
-                out.push(of("M4 12h.01M20 12h.01", ink.scale_alpha(t)));
+                path += "M4 12h.01M20 12h.01";
             }
-            out
+            art::glyph_picture(&path, ink)
         }
         Look::Hotspot { starting } => {
-            let second = if starting && phase == 0 { faint } else { ink };
-            let third = if starting && phase < 2 { faint } else { ink };
-            vec![
-                of("M12 11.500v.01", ink),
-                of("M8.500 15a5 5 0 1 1 7 0", second),
-                of("M5.500 18a9 9 0 1 1 13 0", third),
+            return iced::widget::stack![
+                glyph::line("M12 11.500v.01", SIZE, ink),
+                glyph::line(
+                    "M8.500 15a5 5 0 1 1 7 0",
+                    SIZE,
+                    if starting && phase == 0 { faint } else { ink }
+                ),
+                glyph::line(
+                    "M5.500 18a9 9 0 1 1 13 0",
+                    SIZE,
+                    if starting && phase < 2 { faint } else { ink }
+                ),
             ]
+            .into();
         }
         Look::Volume { level } => {
-            let mut out = vec![of(glyph::SPEAKER, ink)];
-            match level {
-                0 => out.push(of("M16 10l4 4M20 10l-4 4", ink.scale_alpha(t))),
-                1 => out.push(of("M17 9a4 4 0 0 1 0 6", ink)),
-                _ => out.push(of("M16.500 9a4 4 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11", ink)),
-            }
-            out
-        }
-        Look::Battery {
-            fifth,
-            charging,
-            warning,
-        } => {
-            let level = match warning {
-                2 => red,
-                1 => amber,
-                _ => ink,
+            let mut path = glyph::SPEAKER.to_owned();
+            path += match level {
+                0 => "M16 10l4 4M20 10l-4 4",
+                1 => "M17 9a4 4 0 0 1 0 6",
+                _ => "M16.500 9a4 4 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11",
             };
-            let mut out = vec![of("M3 8h16v8H3zM22 11v2", ink)];
-            let strokes: String = (0..fifth).map(|i| format!("M{} 11v2", 6 + 2 * i)).collect();
-            if !strokes.is_empty() && !charging {
-                out.push(of(&strokes, level));
-            }
-            if charging {
-                // The bolt drops in.
-                out.push((
-                    "M12 6l-4 7h4l-1 5 5-8h-4z".to_owned(),
-                    amber,
-                    -6.0 * (1.0 - t),
-                ));
-            }
-            out
+            art::glyph_picture(&path, ink)
         }
-    }
-}
-
-fn draw<'a>(ui: Ui, ink: Color, look: Look, t: f32, phase: u8) -> Element<'a, Message> {
-    let drawn = layers(ui, ink, look, t, phase)
-        .into_iter()
-        .map(|(path, color, down)| {
-            let svg = glyph::path_of(&path, SIZE, color);
-            // Negative padding is not possible; shift inside a taller box.
-            container(svg)
-                .padding(Padding {
-                    top: (6.0 + down).max(0.0),
-                    ..Padding::ZERO
-                })
-                .width(SIZE)
-                .height(SIZE + 12.0)
-                .into()
-        });
-    stack(drawn).width(SIZE).height(SIZE + 12.0).into()
+    };
+    art::picture(source, SIZE, SIZE, ink.a).into()
 }
 
 #[cfg(test)]

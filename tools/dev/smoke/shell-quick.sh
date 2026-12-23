@@ -35,8 +35,10 @@ count() { msg windows | python3 -c 'import json,sys; print(len(json.load(sys.std
 
 # Places in the panel on a 1280x800 screen.
 BACK=(934 82) WIFI_PAGE=(1065 88) BT_PAGE=(1240 88) HOTSPOT_PAGE=(1065 145)
-DND=(970 202) DARK=(1170 202) NIGHT=(970 259) SOUND_PAGE=(1086 418)
-PLAY=(1044 624) NEXT=(1090 624)
+DND=(970 202) DARK=(1170 202) NIGHT=(970 259) SOUND_PAGE=(1086 383)
+PLAY=(1044 592) NEXT=(1090 592)
+# The dots under the two pages of tiles; VPN is on the second.
+PAGE_1=(1076 298) PAGE_2=(1095 298)
 open_panel() {
     msg action quick-settings >/dev/null
     sleep 1.2
@@ -125,9 +127,13 @@ expect "output back" speakers pactl get-default-sink
 pass "sound: the output is switched by a click"
 back
 
-page 1065 316
+click "${PAGE_2[@]}"
+sleep 0.6
+page 1065 88
 shot light-vpn
 back
+click "${PAGE_1[@]}"
+sleep 0.6
 
 page "${NIGHT[0]}" "${NIGHT[1]}" # the tile itself: toggles
 expect "night light on" 4000 stat_of night_light
@@ -144,7 +150,7 @@ click "${NEXT[@]}"
 expect "next song" 1 titled "Next song"
 click "${PLAY[@]}"
 expect "pause" Paused playing
-click 944 624
+click 944 592
 expect "shuffle" true sh -c "dbus-send --session --print-reply --dest=org.mpris.MediaPlayer2.one /org/mpris/MediaPlayer2 org.freedesktop.DBus.Properties.GetAll string:org.mpris.MediaPlayer2.Player | grep -A1 '\"Shuffle\"' | grep -oE 'true|false'"
 pass "song card: play, next, pause, shuffle"
 
@@ -162,8 +168,12 @@ click "${DARK[@]}"
 sleep 1
 shot dark-main
 for p in "wifi ${WIFI_PAGE[*]}" "bluetooth ${BT_PAGE[*]}" "hotspot ${HOTSPOT_PAGE[*]}" \
-    "sound ${SOUND_PAGE[*]}" "night 1065 259" "vpn 1065 316"; do
+    "sound ${SOUND_PAGE[*]}" "night 1065 259" "vpn 1065 88"; do
     read -r what x y <<<"$p"
+    if [[ $what == vpn ]]; then
+        click "${PAGE_2[@]}"
+        sleep 0.6
+    fi
     page "$x" "$y"
     shot "dark-$what"
     back

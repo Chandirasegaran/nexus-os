@@ -68,6 +68,8 @@ pub struct External {
     pub display: u32,
     pub name: String,
     pub percent: Option<u8>,
+    /// The connector it is plugged into, such as `DP-1`, when ddcutil says.
+    pub output: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
@@ -88,6 +90,8 @@ pub struct State {
     /// (level, highest) of the keyboard light.
     pub keyboard_light: Option<(u32, u32)>,
     pub external: Vec<External>,
+    /// Whether the monitors have been asked since the last `DetectMonitors`.
+    pub detected: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -243,6 +247,16 @@ pub fn parse_detect(text: &str) -> Vec<External> {
         } else if !line.starts_with(' ') {
             valid = false;
         } else if valid
+            && let Some((key, connector)) = line.split_once(':')
+            && key.to_ascii_lowercase().ends_with("connector")
+            && let Some(last) = out.last_mut()
+        {
+            // `card1-DP-1` is `DP-1`.
+            last.output = connector
+                .trim()
+                .split_once('-')
+                .map(|(_, name)| name.to_string());
+        } else if valid
             && let Some(monitor) = line.trim().strip_prefix("Monitor:")
             && let Some(last) = out.last_mut()
         {
@@ -278,6 +292,54 @@ async fn ddc(args: &[&str]) -> Result<String, String> {
     }
 }
 
+enum Ddc {
+    Detect,
+    Set { display: u32, percent: u8 },
+}
+
+/// DDC/CI takes up to seconds, so it runs beside the service: one `ddcutil` at
+/// a time, and of the values waiting for a monitor only the newest.
+async fn ddc_worker(jobs: async_channel::Receiver<Ddc>, done: async_channel::Sender<Input>) {
+    while let Ok(first) = jobs.recv().await {
+        let mut detect = false;
+        let mut sets: Vec<(u32, u8)> = Vec::new();
+        let mut next = Some(first);
+        while let Some(job) = next {
+            match job {
+                Ddc::Detect => detect = true,
+                Ddc::Set { display, percent } => {
+                    sets.retain(|s| s.0 != display);
+                    sets.push((display, percent));
+                }
+            }
+            next = jobs.try_recv().ok();
+        }
+        if detect {
+            let found = match ddc(&["detect", "--terse"]).await {
+                Ok(text) => {
+                    let mut found = parse_detect(&text);
+                    for monitor in &mut found {
+                        let n = monitor.display.to_string();
+                        monitor.percent = ddc(&["--display", &n, "getvcp", "10", "--terse"])
+                            .await
+                            .ok()
+                            .and_then(|t| parse_vcp(&t));
+                    }
+                    Ok(found)
+                }
+                Err(e) => Err(e),
+            };
+            let _ = done.try_send(Input::Monitors(found));
+        }
+        for (display, percent) in sets {
+            let (n, value) = (display.to_string(), percent.to_string());
+            if let Err(e) = ddc(&["--display", &n, "setvcp", "10", &value]).await {
+                let _ = done.try_send(Input::DdcFailed(e));
+            }
+        }
+    }
+}
+
 fn charge_of(state: u32) -> Charge {
     match state {
         1 => Charge::Charging,
@@ -292,6 +354,8 @@ enum Input {
     Command(Command),
     Changed,
     Sleep(bool),
+    Monitors(Result<Vec<External>, String>),
+    DdcFailed(String),
 }
 
 struct Service {
@@ -300,6 +364,8 @@ struct Service {
     profiles_at: Option<(&'static str, &'static str)>,
     auto: (Option<String>, Option<String>),
     external: Vec<External>,
+    detected: bool,
+    ddc: async_channel::Sender<Ddc>,
     warned: Option<Warning>,
     seen: bool,
 }
@@ -336,12 +402,16 @@ pub fn start() -> Handle<State, Command, Event> {
         }
         forward_into(executor, commands, queue.clone(), Input::Command);
         forward_into(executor, changes, queue.clone(), |()| Input::Changed);
+        let (ddc_jobs, jobs) = async_channel::unbounded();
+        executor.spawn(ddc_worker(jobs, queue.clone())).detach();
         let mut service = Service {
             conn,
             hub,
             profiles_at: None,
             auto: (None, None),
             external: Vec::new(),
+            detected: false,
+            ddc: ddc_jobs,
             warned: None,
             seen: false,
         };
@@ -356,6 +426,15 @@ pub fn start() -> Handle<State, Command, Event> {
                     service.command(command).await;
                     service.refresh().await;
                 }
+                Input::Monitors(found) => {
+                    service.detected = true;
+                    match found {
+                        Ok(found) => service.external = found,
+                        Err(e) => service.failed(e),
+                    }
+                    service.refresh().await;
+                }
+                Input::DdcFailed(e) => service.failed(e),
                 Input::Sleep(before) => {
                     service
                         .hub
@@ -409,6 +488,7 @@ impl Service {
             ))
         });
         state.external = self.external.clone();
+        state.detected = self.detected;
 
         let before = self.hub.state();
         let discharging = state
@@ -599,32 +679,19 @@ impl Service {
                     self.failed(e);
                 }
             }
-            Command::DetectMonitors => match ddc(&["detect", "--terse"]).await {
-                Ok(text) => {
-                    let mut found = parse_detect(&text);
-                    for monitor in &mut found {
-                        let n = monitor.display.to_string();
-                        monitor.percent = ddc(&["--display", &n, "getvcp", "10", "--terse"])
-                            .await
-                            .ok()
-                            .and_then(|t| parse_vcp(&t));
-                    }
-                    self.external = found;
-                }
-                Err(e) => self.failed(e),
-            },
+            Command::DetectMonitors => {
+                self.detected = false;
+                let _ = self.ddc.try_send(Ddc::Detect);
+            }
             Command::SetMonitorBrightness { display, percent } => {
-                let (n, value) = (display.to_string(), percent.min(100).to_string());
-                match ddc(&["--display", &n, "setvcp", "10", &value]).await {
-                    Ok(_) => {
-                        for m in &mut self.external {
-                            if m.display == display {
-                                m.percent = Some(percent.min(100));
-                            }
-                        }
+                let percent = percent.min(100);
+                // Shown at once; the monitor follows when it can.
+                for m in &mut self.external {
+                    if m.display == display {
+                        m.percent = Some(percent);
                     }
-                    Err(e) => self.failed(e),
                 }
+                let _ = self.ddc.try_send(Ddc::Set { display, percent });
             }
         }
     }
@@ -658,6 +725,10 @@ mod tests {
         let found = parse_detect(text);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].name, "DELL U2720Q");
+        let two = parse_detect(
+            "Display 1\n   DRM connector:    card1-DP-2\n   Monitor:  DEL:DELL U2720Q:A\n",
+        );
+        assert_eq!(two[0].output.as_deref(), Some("DP-2"));
         assert_eq!(parse_vcp("VCP 10 C 30 100\n"), Some(30));
         assert_eq!(parse_vcp("VCP 10 ERR"), None);
     }

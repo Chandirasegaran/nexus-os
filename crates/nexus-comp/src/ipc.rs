@@ -29,6 +29,8 @@ pub struct Ipc {
     published: (Vec<WindowInfo>, Vec<OutputInfo>),
     /// What subscribers were last told about a drag.
     dragging: bool,
+    /// Caps Lock and Num Lock as last seen.
+    locks: (bool, bool),
 }
 
 impl Ipc {
@@ -58,6 +60,7 @@ impl Ipc {
             next: 0,
             published: Default::default(),
             dragging: false,
+            locks: (false, false),
         })
     }
 
@@ -95,7 +98,27 @@ impl Ipc {
 
     /// Forward a shortcut to the shell.
     pub fn action(&mut self, name: &str) {
-        self.broadcast(&Event::Action { name: name.into() });
+        self.action_on(name, None);
+    }
+
+    /// As [`Ipc::action`], naming the screen it is meant for.
+    pub fn action_on(&mut self, name: &str, output: Option<String>) {
+        self.broadcast(&Event::Action {
+            name: name.into(),
+            output,
+        });
+    }
+
+    /// Say which of Caps Lock and Num Lock was switched.
+    pub fn locks(&mut self, caps: bool, num: bool) {
+        let was = std::mem::replace(&mut self.locks, (caps, num));
+        let (caps, num) = (
+            (was.0 != caps).then_some(caps),
+            (was.1 != num).then_some(num),
+        );
+        if caps.is_some() || num.is_some() {
+            self.broadcast(&Event::Lock { caps, num });
+        }
     }
 }
 

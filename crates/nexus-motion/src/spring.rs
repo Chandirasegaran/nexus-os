@@ -52,6 +52,21 @@ impl Spring {
         s
     }
 
+    /// From its natural frequency (radians a second) and damping ratio.
+    pub fn tuned(from: f64, to: f64, start: Duration, omega: f64, zeta: f64) -> Self {
+        let length = Duration::from_secs_f64(9.23 / (zeta.clamp(0.1, 1.0) * omega.max(0.1)));
+        Self::with_damping(from, to, start, length, zeta)
+    }
+
+    /// Push it, `velocity` in units per second.
+    pub fn kick(&mut self, velocity: f64, now: Duration) {
+        let (position, v) = (self.value(now), self.velocity(now));
+        self.start = now;
+        self.x0 = position - self.target;
+        self.v0 = v + velocity;
+        self.settle = self.settle_time();
+    }
+
     /// Displacement and velocity `t` seconds after `start`.
     fn solve(&self, t: f64) -> (f64, f64) {
         let (w, z, x0, v0) = (self.omega, self.zeta, self.x0, self.v0);

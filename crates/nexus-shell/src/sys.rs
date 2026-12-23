@@ -7,9 +7,14 @@ use iced::{
     widget::image,
 };
 use nexus_system::{
-    Handle, Secret, Update, audio, bluetooth, hotspot, media, network, power, sounds,
+    Handle, Secret, Update, audio, bluetooth, hotspot, media, network,
+    power::{self, Charge},
+    sounds,
 };
-use std::{io::Write, os::unix::fs::OpenOptionsExt, sync::Arc, sync::OnceLock};
+use nexus_ui::status::Cell;
+use std::{
+    collections::HashMap, io::Write, os::unix::fs::OpenOptionsExt, sync::Arc, sync::OnceLock,
+};
 
 pub struct Services {
     pub network: Handle<network::State, network::Command, network::Event>,
@@ -129,6 +134,24 @@ pub struct Sys {
     /// Where the brightness keys are taking it, until the service says so.
     pub brightness_goal: Option<u8>,
     pub hotspot_settings: Option<hotspot::Settings>,
+    /// Outside monitors on their way to a value.
+    monitor_goals: HashMap<u32, u8>,
+}
+
+/// One screen whose brightness can be changed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Screen {
+    /// `None` is the built-in one; otherwise ddcutil's number.
+    pub display: Option<u32>,
+    pub name: String,
+    pub percent: u8,
+    /// The connector, when known.
+    pub output: Option<String>,
+}
+
+/// A laptop's own panel.
+pub fn internal(output: &str) -> bool {
+    ["eDP", "LVDS", "DSI"].iter().any(|p| output.starts_with(p))
 }
 
 impl Sys {
@@ -216,6 +239,11 @@ impl Sys {
             }
             Msg::Power(Update::State(s)) => {
                 self.brightness_goal = None;
+                self.monitor_goals.retain(|display, goal| {
+                    s.external
+                        .iter()
+                        .any(|m| m.display == *display && m.percent != Some(*goal))
+                });
                 self.power = s;
             }
             Msg::Power(Update::Event(e)) => return Some(Msg::Power(Update::Event(e))),
@@ -247,6 +275,104 @@ impl Sys {
 
     pub fn microphone(&self) -> Option<&audio::Device> {
         self.audio.inputs.iter().find(|d| d.default)
+    }
+
+    /// Every screen with a slider: the built-in one first. Two monitors of
+    /// the same name get a number.
+    pub fn screens(&self) -> Vec<Screen> {
+        let mut out = Vec::new();
+        if let Some(percent) = self.power.brightness {
+            out.push(Screen {
+                display: None,
+                name: "Built-in screen".into(),
+                percent: self.brightness_goal.unwrap_or(percent),
+                output: None,
+            });
+        }
+        let external = &self.power.external;
+        for (i, m) in external.iter().enumerate() {
+            let Some(percent) = m.percent else { continue };
+            let name = if external.iter().filter(|o| o.name == m.name).count() > 1 {
+                let n = external[..i].iter().filter(|o| o.name == m.name).count() + 1;
+                format!("{} {n}", m.name)
+            } else {
+                m.name.clone()
+            };
+            out.push(Screen {
+                display: Some(m.display),
+                name,
+                percent: self
+                    .monitor_goals
+                    .get(&m.display)
+                    .copied()
+                    .unwrap_or(percent),
+                output: m.output.clone(),
+            });
+        }
+        out
+    }
+
+    /// Set one screen; with `together` the others move by as much.
+    pub fn dim(&mut self, display: Option<u32>, percent: u8, together: bool) {
+        let screens = self.screens();
+        let Some(moved) = screens.iter().find(|s| s.display == display) else {
+            return;
+        };
+        let step = i16::from(percent) - i16::from(moved.percent);
+        for screen in &screens {
+            if screen.display != display && !together {
+                continue;
+            }
+            // The built-in one never goes black.
+            let low = i16::from(screen.display.is_none());
+            let next = if screen.display == display {
+                i16::from(percent)
+            } else {
+                i16::from(screen.percent) + step
+            }
+            .clamp(low, 100) as u8;
+            if next == screen.percent {
+                continue;
+            }
+            match screen.display {
+                None => {
+                    self.brightness_goal = Some(next);
+                    send(Cmd::Power(power::Command::SetBrightness { percent: next }));
+                }
+                Some(display) => {
+                    self.monitor_goals.insert(display, next);
+                    send(Cmd::Power(power::Command::SetMonitorBrightness {
+                        display,
+                        percent: next,
+                    }));
+                }
+            }
+        }
+    }
+
+    /// The battery's percent and what colour and mark it gets.
+    pub fn battery(&self) -> Option<(u8, Cell)> {
+        let b = self.power.battery.as_ref()?;
+        let charging = b.charge == Charge::Charging;
+        let held = self.held(b);
+        let profile = self.power.profile.as_deref();
+        Some((
+            b.percent,
+            Cell::of(
+                charging,
+                held.is_some(),
+                b.percent,
+                profile == Some("power-saver"),
+                profile == Some("performance"),
+            ),
+        ))
+    }
+
+    /// The limit, while the charger is in and the battery stays at it.
+    pub fn held(&self, b: &power::Battery) -> Option<u8> {
+        let limit = b.charge_limit.filter(|l| *l < 100)?;
+        let there = b.charge == Charge::Holding || b.percent >= limit;
+        (!self.power.on_battery && b.charge != Charge::Charging && there).then_some(limit)
     }
 
     pub fn airplane(&self) -> bool {

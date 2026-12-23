@@ -89,11 +89,11 @@ pub fn toasts(height: u32) -> NewLayerShellSettings {
     }
 }
 
-pub fn osd() -> NewLayerShellSettings {
+/// A notice: at the top for the charger, at the bottom for the rest.
+pub fn osd(top: bool) -> NewLayerShellSettings {
     NewLayerShellSettings {
-        size: Some((280, 56)),
-        anchor: Anchor::Bottom,
-        margin: Some((0, 0, 24, 0)),
+        size: Some((crate::notice::WIDTH, crate::notice::HEIGHT)),
+        anchor: if top { Anchor::Top } else { Anchor::Bottom },
         events_transparent: true,
         ..base(Role::Osd, None)
     }

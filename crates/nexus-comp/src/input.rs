@@ -577,7 +577,13 @@ impl Nexus {
             }
             Action::Shell(name) => {
                 tracing::info!(name, "action");
-                self.ipc.action(name);
+                // Brightness keys change the screen the pointer is on.
+                let output = name
+                    .starts_with("brightness-")
+                    .then(|| self.screens.get(self.current_screen()))
+                    .flatten()
+                    .map(|s| s.output.name());
+                self.ipc.action_on(name, output);
             }
         }
         self.schedule_redraw();

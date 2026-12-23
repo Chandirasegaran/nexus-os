@@ -245,14 +245,14 @@ pub fn view<'a>(
         focus == Some(0),
     );
     let mut status = row![].spacing(8).align_y(Alignment::Center);
-    for icon in data.status.view(ui, ink) {
+    for icon in data.status.view(ui, ink, data.settings.battery.percent) {
         status = status.push(icon);
     }
     if data.status.is_empty() {
         status = status.push(glyph::line(glyph::SLIDERS, 18.0, ink));
     }
     if data.settings.notifications.do_not_disturb {
-        status = status.push(glyph::bell_off(18.0, ink));
+        status = status.push(glyph::bell_off(19.0, ink));
     }
     let quick = small(status.into(), open(Kind::Quick), false, focus == Some(1));
 

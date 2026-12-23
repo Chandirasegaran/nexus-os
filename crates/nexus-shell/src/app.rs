@@ -7,8 +7,10 @@ use crate::{
     clock,
     effect::Effect,
     ext::{self, Ext},
-    flyouts::{self, Input, Kind, Panel, Press, Room, widgets},
-    index, link, screens, search,
+    flyouts::{self, Input, Kind, Panel, Press, Room, quick, widgets},
+    index, link,
+    notice::{self, Notice, Pill},
+    screens, search,
     session::{self, Verb},
     status,
     surfaces::{self, Role},
@@ -32,7 +34,7 @@ use nexus_config::Settings;
 use nexus_ipc::{Event as Compositor, OutputInfo, Rect, Request, WindowInfo};
 use nexus_notifications::{self as notes, Center, Note, Urgency};
 use nexus_system::{Update, audio, media, power, sounds};
-use nexus_ui::{Ui, glyph, icons::Icons, motion::Appear};
+use nexus_ui::{Ui, glyph, icons::Icons, motion::Appear, status::Cell};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -151,25 +153,36 @@ struct Toast {
     note: u32,
 }
 
-struct Osd {
-    id: window::Id,
-    serial: u64,
-    content: OsdContent,
-}
-
-#[derive(Debug, Clone)]
-enum OsdContent {
-    Text(&'static str, String),
-    /// These read the service's state while shown.
-    Volume,
-    Microphone,
-    Brightness,
-    Media,
-}
-
 struct Preview {
     id: window::Id,
     task: String,
+}
+
+/// What a key handled by the firmware changes.
+struct Watched {
+    brightness: Option<u8>,
+    microphone: Option<(String, bool)>,
+    airplane: Option<(bool, bool, bool)>,
+}
+
+/// The notice a change from outside asks for.
+fn outside(before: &Watched, now: &Watched) -> Option<Notice> {
+    if let (Some(a), Some(b)) = (before.brightness, now.brightness)
+        && a != b
+    {
+        return Some(Notice::Brightness(None));
+    }
+    if let (Some(a), Some(b)) = (&before.microphone, &now.microphone)
+        && a.0 == b.0
+        && a.1 != b.1
+    {
+        return Some(Notice::Microphone(b.1));
+    }
+    match (before.airplane, now.airplane) {
+        // Not when a service has just come or gone.
+        (Some(a), Some(b)) if (a.0, a.1) == (b.0, b.1) && a.2 != b.2 => Some(Notice::Airplane(b.2)),
+        _ => None,
+    }
 }
 
 pub struct Shell {
@@ -179,7 +192,7 @@ pub struct Shell {
     toasts: Vec<Toast>,
     toast_surface: Option<(window::Id, u32)>,
     next_toast: u32,
-    osd: Option<Osd>,
+    osd: Option<Pill>,
     preview: Option<Preview>,
     server: Option<notes::Server>,
     wayland: Option<wayland::Handle>,
@@ -217,6 +230,8 @@ pub enum Message {
     CursorIn(window::Id),
     CursorOut(window::Id),
     Released,
+    /// A button or finger went down.
+    Pressed,
     /// This window was drawn.
     Frame(window::Id),
     /// The pointer is on a workspace map (output, index), or has left.
@@ -235,7 +250,10 @@ fn listen(event: Event, _: iced::event::Status, id: window::Id) -> Option<Messag
         }
         Event::Mouse(mouse::Event::CursorEntered) => Some(Message::CursorIn(id)),
         Event::Mouse(mouse::Event::CursorLeft) => Some(Message::CursorOut(id)),
-        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some(Message::Released),
+        Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+        | Event::Touch(iced::touch::Event::FingerPressed { .. }) => Some(Message::Pressed),
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+        | Event::Touch(iced::touch::Event::FingerLifted { .. }) => Some(Message::Released),
         _ => None,
     }
 }
@@ -386,7 +404,15 @@ impl Shell {
         if pending && self.data.screens.deadline().is_none() {
             self.countdown += 1;
         }
+        let names = |list: &[OutputInfo]| list.iter().map(|o| o.name.clone()).collect::<Vec<_>>();
+        let before = names(&self.data.outputs);
         self.data.outputs = all.into_iter().filter(OutputInfo::shows_desktop).collect();
+        // Ask a monitor that appears for its brightness, once.
+        if names(&self.data.outputs) != before
+            && self.data.outputs.iter().any(|o| !sys::internal(&o.name))
+        {
+            sys::send(Cmd::Power(power::Command::DetectMonitors));
+        }
     }
 
     fn sound_context(&mut self) {
@@ -527,9 +553,11 @@ impl Shell {
     /// News from a system service.
     fn system(&mut self, msg: sys::Msg) -> Do<Message> {
         let field = self.flyout.as_ref().and_then(|f| f.panel.field());
+        let before = self.watched();
         let event = self.data.sys.take(msg);
         self.update_status();
         let mut tasks = Vec::new();
+        tasks.extend(self.changed_elsewhere(before));
         match event {
             // A device asks to pair: show the question.
             Some(sys::Msg::Bluetooth(_))
@@ -540,6 +568,12 @@ impl Shell {
             }
             Some(sys::Msg::Power(Update::Event(power::Event::Warning { percent, .. }))) => {
                 tasks.push(self.say("Battery low", &format!("{percent}% left. Plug in soon.")));
+            }
+            Some(sys::Msg::Power(Update::Event(
+                e @ (power::Event::ChargerIn | power::Event::ChargerOut),
+            ))) => {
+                let plugged = matches!(e, power::Event::ChargerIn);
+                tasks.push(self.show_notice(Notice::Charger(plugged)));
             }
             Some(sys::Msg::Power(Update::Event(power::Event::Failed { message }))) => {
                 eprintln!("nexus-shell: power: {message}");
@@ -552,43 +586,117 @@ impl Shell {
         {
             open.focusing = 4;
         }
+        if let Some(pill) = &mut self.osd {
+            pill.follow(&self.data);
+            pill.announce(&self.data);
+        }
         Do::batch(tasks)
     }
 
+    /// What a key that the firmware handles itself would change.
+    fn watched(&self) -> Watched {
+        let sys = &self.data.sys;
+        let (n, b) = (sys.network.available, sys.bluetooth.available);
+        Watched {
+            // Ours to change while a goal is pending.
+            brightness: sys
+                .power
+                .brightness
+                .filter(|_| sys.brightness_goal.is_none()),
+            microphone: sys.microphone().map(|d| (d.name.clone(), d.muted)),
+            airplane: (n || b).then(|| (n, b, sys.airplane())),
+        }
+    }
+
+    /// Say what changed from outside, but not what was done in the open panel.
+    fn changed_elsewhere(&mut self, before: Watched) -> Option<Do<Message>> {
+        if matches!(self.flyout.as_ref().map(|f| &f.kind), Some(Kind::Quick)) {
+            return None;
+        }
+        let notice = outside(&before, &self.watched())?;
+        Some(self.show_notice(notice))
+    }
+
+    /// The screen a brightness key changes: the one the pointer is on.
+    fn dimmed(&self, output: Option<&str>) -> Option<sys::Screen> {
+        let screens = self.data.sys.screens();
+        let under = output.filter(|o| !sys::internal(o)).and_then(|name| {
+            let model = self.data.output(name).map_or("", |o| o.model.as_str());
+            screens.iter().find(|s| {
+                s.display.is_some()
+                    && (s.output.as_deref() == Some(name)
+                        || s.output.is_none() && !model.is_empty() && s.name.contains(model))
+            })
+        });
+        under.or_else(|| screens.first()).cloned()
+    }
+
     /// A key of the sound, brightness, music or airplane sort.
-    fn hardware_key(&mut self, name: &str) -> Option<Do<Message>> {
-        let sys = &mut self.data.sys;
-        let content = match name {
+    fn hardware_key(&mut self, name: &str, output: Option<&str>) -> Option<Do<Message>> {
+        let task = match name {
             "volume-up" | "volume-down" => {
-                let delta = if name == "volume-up" { 5 } else { -5 };
+                let delta: i32 = if name == "volume-up" { 5 } else { -5 };
+                let now = self
+                    .data
+                    .sys
+                    .speaker()
+                    .map(|d| i32::try_from(d.volume).unwrap_or(100));
                 sys::send(Cmd::Audio(audio::Command::Step {
                     input: false,
                     delta,
                 }));
-                OsdContent::Volume
+                let task = self.show_notice(Notice::Volume);
+                if let (Some(pill), Some(now)) = (&mut self.osd, now) {
+                    let next = now + delta;
+                    pill.aim(f64::from(next) / 100.0, Some(false));
+                    if (next > 100 && now >= 100) || (next < 0 && now <= 0) {
+                        pill.bump(delta > 0);
+                    }
+                }
+                task
             }
             "volume-mute" => {
+                let muted = self.data.sys.speaker().map(|d| !d.muted);
                 sys::send(Cmd::Audio(audio::Command::ToggleMute { input: false }));
-                OsdContent::Volume
+                let task = self.show_notice(Notice::Volume);
+                if let (Some(pill), Some(muted)) = (&mut self.osd, muted) {
+                    let level = notice::level(&Notice::Volume, &self.data).0;
+                    pill.aim(level, Some(muted));
+                }
+                task
             }
             "volume-mic-mute" => {
+                let Some(muted) = self.data.sys.microphone().map(|d| !d.muted) else {
+                    return Some(Do::none());
+                };
                 sys::send(Cmd::Audio(audio::Command::ToggleMute { input: true }));
-                OsdContent::Microphone
+                self.show_notice(Notice::Microphone(muted))
             }
             "brightness-up" | "brightness-down" => {
                 // Nothing to dim: say nothing.
-                let now = sys.brightness_goal.or(sys.power.brightness)?;
+                let screen = self.dimmed(output)?;
+                let low = u8::from(screen.display.is_none());
                 let next = if name == "brightness-up" {
-                    now.saturating_add(5).min(100)
+                    screen.percent.saturating_add(5).min(100)
                 } else {
-                    now.saturating_sub(5).max(1)
+                    screen.percent.saturating_sub(5).max(low)
                 };
-                sys.brightness_goal = Some(next);
-                sys::send(Cmd::Power(power::Command::SetBrightness { percent: next }));
-                OsdContent::Brightness
+                let notice = Notice::Brightness(screen.display);
+                let task = self.show_notice(notice);
+                let together = self.data.settings.quick_settings.all_screens_together;
+                self.data.sys.dim(screen.display, next, together);
+                if let Some(pill) = &mut self.osd {
+                    pill.follow(&self.data);
+                    pill.announce(&self.data);
+                    if next == screen.percent {
+                        pill.bump(name == "brightness-up");
+                    }
+                }
+                self.refresh_flyout();
+                task
             }
             "media-play-pause" | "media-pause" | "media-stop" | "media-next" | "media-previous" => {
-                let status = sys.media.active_player().map(|p| p.status)?;
+                let status = self.data.sys.media.active_player().map(|p| p.status)?;
                 let command = match name {
                     "media-next" => media::Command::Next,
                     "media-previous" => media::Command::Previous,
@@ -597,22 +705,16 @@ impl Shell {
                     _ => return Some(Do::none()),
                 };
                 sys::send(Cmd::Media(command));
-                OsdContent::Media
+                self.show_notice(Notice::Media)
             }
             "airplane-mode" => {
-                let on = !sys.airplane();
+                let on = !self.data.sys.airplane();
                 let effect = self.effect(Effect::Airplane(on));
-                let label = if on {
-                    "Airplane mode on"
-                } else {
-                    "Airplane mode off"
-                };
-                let content = OsdContent::Text(glyph::PLANE, label.into());
-                return Some(Do::batch([effect, self.show_osd(content, (280, 56))]));
+                Do::batch([effect, self.show_notice(Notice::Airplane(on))])
             }
             _ => return None,
         };
-        Some(self.show_osd(content, (280, 56)))
+        Some(task)
     }
 
     fn fetch_weather(&mut self) {
@@ -905,6 +1007,27 @@ impl Shell {
                 let mut s = self.data.settings.clone();
                 s.notifications.do_not_disturb = on;
                 self.change(s)
+            }
+            Effect::Tiles(tiles) => {
+                let mut s = self.data.settings.clone();
+                s.quick_settings.tiles = tiles;
+                self.change(s)
+            }
+            Effect::Together(on) => {
+                let mut s = self.data.settings.clone();
+                s.quick_settings.all_screens_together = on;
+                self.change(s)
+            }
+            Effect::BatteryPercent(percent) => {
+                let mut s = self.data.settings.clone();
+                s.battery.percent = percent;
+                self.change(s)
+            }
+            Effect::Brightness { display, percent } => {
+                let together = self.data.settings.quick_settings.all_screens_together;
+                self.data.sys.dim(display, percent, together);
+                self.refresh_flyout();
+                Do::none()
             }
             Effect::SkinTone(tone) => {
                 let mut s = self.data.settings.clone();
@@ -1254,30 +1377,45 @@ impl Shell {
         }
     }
 
-    fn show_osd(&mut self, content: OsdContent, size: (u32, u32)) -> Do<Message> {
+    /// Show a notice, or change the one showing: there is only ever one pill.
+    fn show_notice(&mut self, notice: Notice) -> Do<Message> {
+        let on = &self.data.settings.notices;
+        let allowed = match notice {
+            Notice::Volume => on.volume,
+            Notice::Brightness(_) => on.brightness,
+            Notice::Microphone(_) => on.microphone,
+            Notice::Caps(_) => on.caps_lock,
+            Notice::Num(_) => on.num_lock,
+            Notice::Airplane(_) => on.airplane,
+            Notice::Charger(_) => on.charger,
+            Notice::Media => on.media,
+            Notice::Layout(_) => on.keyboard_layout,
+        };
+        if !allowed {
+            return Do::none();
+        }
         self.hover_serial += 1;
-        // A held key steps the level already shown.
-        if let Some(osd) = &mut self.osd
-            && std::mem::discriminant(&osd.content) == std::mem::discriminant(&content)
-            && !matches!(content, OsdContent::Text(..))
+        let serial = self.hover_serial;
+        ext::after(notice.stays(), Ext::OsdTimeout(serial));
+        if let Some(pill) = &mut self.osd
+            && pill.notice.top() == notice.top()
         {
-            osd.serial = self.hover_serial;
-            ext::after(1100, Ext::OsdTimeout(self.hover_serial));
+            pill.serial = serial;
+            pill.show(notice, false, &self.data);
+            pill.announce(&self.data);
             return Do::none();
         }
         let closed = self
             .osd
             .take()
             .map_or_else(Do::none, |o| close_surface(o.id));
-        let mut settings = surfaces::osd();
-        settings.size = Some(size);
-        let (id, opened) = open_surface(settings);
-        self.osd = Some(Osd {
-            id,
-            serial: self.hover_serial,
-            content,
-        });
-        ext::after(1100, Ext::OsdTimeout(self.hover_serial));
+        let (id, opened) = open_surface(surfaces::osd(notice.top()));
+        let still = nexus_ui::motion::policy(self.data.settings.appearance.reduce_motion)
+            != nexus_motion::Policy::Full;
+        let mut pill = Pill::new(id, notice, still, &self.data);
+        pill.serial = serial;
+        pill.announce(&self.data);
+        self.osd = Some(pill);
         Do::batch([closed, opened])
     }
 
@@ -1509,7 +1647,7 @@ impl Shell {
     }
 
     /// A shortcut the window manager passed on.
-    fn action(&mut self, name: &str) -> Do<Message> {
+    fn action(&mut self, name: &str, under: Option<&str>) -> Do<Message> {
         let here = self.here();
         let kind = match name {
             "start" => Kind::Start,
@@ -1532,12 +1670,11 @@ impl Shell {
             "focus-status" => return self.focus_bar(Role::TopBar),
             "lock" if session::can_lock() => return self.effect(Effect::Session(Verb::Lock)),
             _ => {
-                if let Some(done) = self.hardware_key(name) {
+                if let Some(done) = self.hardware_key(name, under) {
                     return done;
                 }
                 if let Some(layout) = name.strip_prefix("layout-changed ") {
-                    let content = OsdContent::Text(glyph::GLOBE, layout.to_owned());
-                    return self.show_osd(content, (280, 56));
+                    return self.show_notice(Notice::Layout(layout.to_owned()));
                 }
                 if let Some(n) = name
                     .strip_prefix("taskbar-")
@@ -1614,7 +1751,11 @@ impl Shell {
                 self.data.maps.dragging = on;
                 Do::none()
             }
-            Compositor::Action { name } => self.action(&name),
+            Compositor::Action { name, output } => self.action(&name, output.as_deref()),
+            Compositor::Lock { caps, num } => {
+                let notice = caps.map(Notice::Caps).or(num.map(Notice::Num));
+                notice.map_or_else(Do::none, |n| self.show_notice(n))
+            }
         }
     }
 
@@ -1747,7 +1888,23 @@ impl Shell {
                 Do::none()
             }
             Ext::OsdTimeout(serial) => {
-                if self.osd.as_ref().is_some_and(|o| o.serial == serial) {
+                if let Some(pill) = &mut self.osd
+                    && pill.serial == serial
+                {
+                    pill.leave();
+                    ext::after(notice::LEAVING, Ext::OsdGone(serial));
+                }
+                Do::none()
+            }
+            Ext::OsdGone(serial) => {
+                if self
+                    .osd
+                    .as_ref()
+                    .is_some_and(|o| o.serial == serial && o.leaving)
+                {
+                    if std::env::var_os("NEXUS_DEBUG_SEARCH").is_some() {
+                        eprintln!("nexus-shell: notice gone");
+                    }
                     return self
                         .osd
                         .take()
@@ -1755,7 +1912,21 @@ impl Shell {
                 }
                 Do::none()
             }
+            Ext::LongPress(press) => {
+                self.with_panel(|p, d| p.input(Input::Quick(quick::Do::LongPress(press)), d))
+            }
+            Ext::EdgeHold(hold) => {
+                self.with_panel(|p, d| p.input(Input::Quick(quick::Do::Held(hold)), d))
+            }
         }
+    }
+
+    /// A press or release, for quick settings' long press and dragging.
+    fn panel_touch(&mut self, what: quick::Do) -> Do<Message> {
+        if !matches!(self.flyout.as_ref().map(|f| &f.kind), Some(Kind::Quick)) {
+            return Do::none();
+        }
+        self.with_panel(|p, d| p.input(Input::Quick(what), d))
     }
 
     fn update(&mut self, message: Message) -> Do<Message> {
@@ -1866,13 +2037,14 @@ impl Shell {
                 self.data.maps.hover = map;
                 Do::none()
             }
+            Message::Pressed => self.panel_touch(quick::Do::Pressed),
             Message::Released => {
                 // A drag let go away from any button.
                 if self.hovered.is_none() {
                     self.pressed = None;
                     self.dragged = false;
                 }
-                Do::none()
+                self.panel_touch(quick::Do::Released)
             }
             Message::Frame(id) => {
                 // Only the panel's own frames count: the bar animates too, often
@@ -1954,8 +2126,8 @@ impl Shell {
         if self.toast_surface.is_some_and(|t| t.0 == window) {
             return self.toast_view();
         }
-        if let Some(osd) = self.osd.as_ref().filter(|o| o.id == window) {
-            return self.osd_view(&osd.content);
+        if let Some(pill) = self.osd.as_ref().filter(|o| o.id == window) {
+            return pill.view(data);
         }
         if let Some(p) = self.preview.as_ref().filter(|p| p.id == window) {
             return self.preview_view(p);
@@ -1981,82 +2153,6 @@ impl Shell {
             .height(Length::Fill)
             .align_y(Alignment::End)
             .into()
-    }
-
-    fn osd_view(&self, content: &OsdContent) -> Element<'_, Message> {
-        let data = &self.data;
-        let ui = data.ui;
-        let words = |icon: &'static str, label: String| -> Element<'_, Message> {
-            row![
-                ui.symbol(icon, 20.0),
-                container(text(label).wrapping(text::Wrapping::None))
-                    .max_width(200)
-                    .clip(true)
-            ]
-            .spacing(12)
-            .align_y(Alignment::Center)
-            .into()
-        };
-        let level = |icon: &'static str, percent: u32| -> Element<'_, Message> {
-            let filled = percent.min(100) as f32 * 1.4;
-            let bar = |width: f32, color: iced::Color| {
-                container(Space::new().width(width).height(6)).style(move |_| container::Style {
-                    background: Some(color.into()),
-                    border: iced::border::rounded(3),
-                    ..container::Style::default()
-                })
-            };
-            row![
-                ui.symbol(icon, 20.0),
-                iced::widget::stack![bar(140.0, ui.line()), bar(filled, ui.accent())],
-                container(ui.text(format!("{percent}%")))
-                    .width(44)
-                    .align_x(Alignment::End)
-            ]
-            .spacing(12)
-            .align_y(Alignment::Center)
-            .into()
-        };
-        let sys = &data.sys;
-        let inside = match content {
-            OsdContent::Text(icon, label) => words(icon, label.clone()),
-            OsdContent::Volume => match sys.speaker() {
-                Some(d) if d.muted => words(glyph::SPEAKER, "Muted".into()),
-                Some(d) => level(glyph::SPEAKER, d.volume),
-                None => words(glyph::SPEAKER, "No sound device".into()),
-            },
-            OsdContent::Microphone => words(
-                glyph::MIC,
-                match sys.microphone() {
-                    Some(d) if d.muted => "Microphone off".into(),
-                    Some(_) => "Microphone on".into(),
-                    None => "No microphone".into(),
-                },
-            ),
-            OsdContent::Brightness => level(
-                glyph::SUN,
-                u32::from(sys.brightness_goal.or(sys.power.brightness).unwrap_or(0)),
-            ),
-            OsdContent::Media => match sys.media.active_player() {
-                Some(p) => words(
-                    if p.status == media::Status::Playing {
-                        glyph::PLAY
-                    } else {
-                        glyph::PAUSE
-                    },
-                    if p.title.is_empty() {
-                        p.identity.clone()
-                    } else {
-                        p.title.clone()
-                    },
-                ),
-                None => words(glyph::PAUSE, "Nothing playing".into()),
-            },
-        };
-        let body: Element<'_, Message> = ui
-            .panel(container(inside).padding([0, 18]).center_y(44), 14.0)
-            .into();
-        container(body).center(Length::Fill).into()
     }
 
     fn preview_view(&self, preview: &Preview) -> Element<'_, Message> {
@@ -2119,6 +2215,17 @@ impl Shell {
             Subscription::run(sys::stream).map(Message::Sys),
         ];
         // Timers only while something on screen moves by itself.
+        let quick = self
+            .flyout
+            .as_ref()
+            .is_some_and(|f| matches!(f.kind, Kind::Quick));
+        // The open panel's charging battery breathes.
+        let breathing = quick
+            && !self.data.settings.appearance.reduce_motion
+            && matches!(self.data.sys.battery(), Some((_, Cell::Charging)));
+        if breathing && !self.data.status.animating() {
+            all.push(iced::time::every(Duration::from_millis(100)).map(|_| Message::Animate));
+        }
         if self.data.status.animating() {
             all.push(iced::time::every(status::TICK).map(|_| Message::Animate));
         }
@@ -2142,6 +2249,7 @@ impl Shell {
             .as_ref()
             .is_some_and(|f| !f.appear.done() || f.focusing > 0 || f.panel.animating())
             || self.data.maps.appear.is_some_and(|a| !a.done())
+            || self.osd.as_ref().is_some_and(Pill::animating)
         {
             all.push(iced::event::listen_raw(drawn));
         }
@@ -2173,4 +2281,36 @@ pub fn run() -> Result<(), iced_layershell::Error> {
         ..LayerSettings::default()
     })
     .run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_the_firmware_handles_are_told() {
+        let watched = |brightness, muted, airplane| Watched {
+            brightness: Some(brightness),
+            microphone: Some(("mic".into(), muted)),
+            airplane: Some((true, true, airplane)),
+        };
+        let before = watched(50, false, false);
+        assert_eq!(outside(&before, &before), None);
+        assert_eq!(
+            outside(&before, &watched(60, false, false)),
+            Some(Notice::Brightness(None))
+        );
+        assert_eq!(
+            outside(&before, &watched(50, true, false)),
+            Some(Notice::Microphone(true))
+        );
+        assert_eq!(
+            outside(&before, &watched(50, false, true)),
+            Some(Notice::Airplane(true))
+        );
+        // A service that has only now appeared is not a key.
+        let mut late = watched(50, false, true);
+        late.airplane = Some((true, false, true));
+        assert_eq!(outside(&before, &late), None);
+    }
 }

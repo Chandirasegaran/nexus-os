@@ -77,6 +77,55 @@ const SYMBOLS: &[(&str, &str)] = &[
     ("³", "cubed"),
 ];
 
+/// Emoji 16.0: the font draws them, Debian's list (15.1) does not have them
+/// yet. The group each goes in, the emoji and its name.
+const NEWER: [(&str, &str, &str); 8] = [
+    (
+        "Smileys & Emotion",
+        "\u{1FAE9}",
+        "face with bags under eyes",
+    ),
+    ("People & Body", "\u{1FAC6}", "fingerprint"),
+    ("Animals & Nature", "\u{1FABE}", "leafless tree"),
+    ("Food & Drink", "\u{1FADC}", "root vegetable"),
+    ("Activities", "\u{1FA89}", "harp"),
+    ("Objects", "\u{1FA8F}", "shovel"),
+    ("Smileys & Emotion", "\u{1FADF}", "splatter"),
+    ("Flags", "\u{1F1E8}\u{1F1F6}", "flag: Sark"),
+];
+
+/// Other words people look for.
+const ALSO: [(&str, &str); 2] = [
+    ("\u{1F642}\u{200D}\u{2195}\u{FE0F}", "nod yes"),
+    ("\u{1F642}\u{200D}\u{2194}\u{FE0F}", "nod shake no"),
+];
+
+/// Whether a search for `q` (in small letters) finds it.
+fn found(emoji: &Emoji1, q: &str) -> bool {
+    emoji.name.to_lowercase().contains(q)
+        || ALSO.iter().any(|a| a.0 == emoji.chars && a.1.contains(q))
+}
+
+/// Add what is newer than the file, unless the file has it by now.
+pub fn add_newer(set: &mut Set) {
+    for (group, chars, name) in NEWER {
+        if set
+            .groups
+            .iter()
+            .any(|g| g.1.iter().any(|e| e.chars == chars))
+        {
+            continue;
+        }
+        if let Some(g) = set.groups.iter_mut().find(|g| g.0 == group) {
+            g.1.push(Emoji1 {
+                chars: chars.into(),
+                name: name.into(),
+                tones: Vec::new(),
+            });
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Emoji1 {
     pub chars: String,
@@ -179,7 +228,8 @@ pub struct Emoji {
 
 impl Emoji {
     pub fn new(data: &Data) -> Self {
-        let set = parse(&std::fs::read_to_string(SOURCE).unwrap_or_default());
+        let mut set = parse(&std::fs::read_to_string(SOURCE).unwrap_or_default());
+        add_newer(&mut set);
         Self {
             set,
             tab: usize::from(data.settings.emoji.recent.is_empty()),
@@ -196,10 +246,7 @@ impl Emoji {
         let shown = |e: &Emoji1| (e.with_tone(tone).to_owned(), e.name.clone());
         let q = self.query.trim().to_lowercase();
         if !q.is_empty() {
-            return all
-                .filter(|e| e.name.to_lowercase().contains(&q))
-                .map(shown)
-                .collect();
+            return all.filter(|e| found(e, &q)).map(shown).collect();
         }
         match self.tab.checked_sub(1) {
             Some(g) => self
@@ -219,10 +266,16 @@ impl Emoji {
     }
 }
 
+/// Emoji are drawn with Google's font by name; the symbols stay as text.
 fn glyph(chars: &str, size: f32) -> iced::widget::Text<'static> {
-    text(chars.to_owned())
+    let shown = text(chars.to_owned())
         .size(size)
-        .shaping(text::Shaping::Advanced)
+        .shaping(text::Shaping::Advanced);
+    if SYMBOLS.iter().any(|s| s.0 == chars) {
+        shown
+    } else {
+        shown.font(nexus_ui::fonts::EMOJI)
+    }
 }
 
 impl Panel for Emoji {
@@ -231,7 +284,8 @@ impl Panel for Emoji {
             .text_field("Search emoji and symbols", &self.query)
             .id(FIELD)
             .on_input(|t| Message::Input(Input::Text(t)));
-        let mut tabs = row![].spacing(2);
+        // One row: the tabs share the panel's width.
+        let mut tabs = row![];
         let marks = std::iter::once("\u{1F558}".to_owned()).chain(
             self.set
                 .groups
@@ -246,7 +300,7 @@ impl Panel for Emoji {
                     self.tab == i && self.query.is_empty(),
                     false,
                 )
-                .width(32)
+                .width(Length::Fill)
                 .height(32),
             );
         }
@@ -326,7 +380,7 @@ impl Panel for Emoji {
         .align_y(Alignment::Center);
         let content = column![
             search,
-            tabs.wrap(),
+            tabs,
             container(grid).height(250),
             container(ui.muted(name).size(13)).height(18).clip(true),
             row![tones, Space::new().width(Length::Fill), pager].align_y(Alignment::Center),
@@ -412,6 +466,140 @@ impl Panel for Emoji {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iced::advanced::graphics::text::cosmic_text::{
+        Attrs, Buffer, Family, FontSystem, Metrics, Shaping,
+    };
+
+    /// The system's fonts, ours, and those in NEXUS_TEST_FONTS.
+    fn system() -> FontSystem {
+        let mut fonts = FontSystem::new();
+        fonts.db_mut().load_font_data(nexus_ui::FONT_UI.to_vec());
+        if let Ok(dir) = std::env::var("NEXUS_TEST_FONTS") {
+            fonts.db_mut().load_fonts_dir(dir);
+        }
+        fonts
+    }
+
+    fn has(fonts: &FontSystem, family: &str) -> bool {
+        let db = fonts.db();
+        db.faces().any(|f| f.families.iter().any(|n| n.0 == family))
+    }
+
+    /// The families `words` are drawn from, asked for in `family`.
+    fn drawn(fonts: &mut FontSystem, words: &str, family: &str) -> Vec<String> {
+        let mut buffer = Buffer::new(fonts, Metrics::new(16.0, 20.0));
+        let attrs = Attrs::new().family(Family::Name(family));
+        buffer.set_text(fonts, words, &attrs, Shaping::Advanced, None);
+        buffer.shape_until_scroll(fonts, false);
+        let ids: Vec<_> = buffer
+            .layout_runs()
+            .flat_map(|r| r.glyphs.iter().map(|g| g.font_id))
+            .collect();
+        ids.into_iter()
+            .filter_map(|id| fonts.db().face(id).map(|f| f.families[0].0.clone()))
+            .collect()
+    }
+
+    #[test]
+    fn every_emoji_of_the_grid_is_googles() {
+        let mut fonts = nexus_ui::fonts::with_fallback(system());
+        let Ok(source) = std::fs::read_to_string(SOURCE) else {
+            eprintln!("skipped: no {SOURCE}");
+            return;
+        };
+        if !has(&fonts, "Noto Color Emoji") {
+            eprintln!("skipped: no Noto Color Emoji");
+            return;
+        }
+        let mut set = parse(&source);
+        add_newer(&mut set);
+        let (mut all, mut others) = (0, Vec::new());
+        for emoji in set.groups.iter().flat_map(|g| &g.1) {
+            if SYMBOLS.iter().any(|s| s.0 == emoji.chars) {
+                continue;
+            }
+            for chars in std::iter::once(&emoji.chars).chain(&emoji.tones) {
+                all += 1;
+                let from = drawn(&mut fonts, chars, "Noto Color Emoji");
+                if from.iter().any(|f| f != "Noto Color Emoji") {
+                    others.push((chars.clone(), from));
+                }
+            }
+        }
+        println!("{all} emoji, {} not from Noto Color Emoji", others.len());
+        // The list may be a Unicode version ahead of the font: those are the
+        // only ones allowed to miss, and they come from no other emoji font.
+        assert!(all > 1000 && others.len() * 100 < all, "{others:?}");
+    }
+
+    #[test]
+    fn joined_emoji_are_one_picture() {
+        let mut fonts = nexus_ui::fonts::with_fallback(system());
+        if !has(&fonts, "Noto Color Emoji") {
+            eprintln!("skipped: no Noto Color Emoji");
+            return;
+        }
+        for chars in [
+            "\u{1F642}\u{200D}\u{2195}\u{FE0F}",
+            "\u{1F642}\u{200D}\u{2194}\u{FE0F}",
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+            "\u{1F1EE}\u{1F1F3}",
+            "\u{1F44B}\u{1F3FD}",
+        ] {
+            let from = drawn(&mut fonts, chars, "Noto Color Emoji");
+            assert_eq!(from, ["Noto Color Emoji"], "{chars}");
+        }
+    }
+
+    #[test]
+    fn the_newer_ones_are_added_once_and_searched() {
+        let mut set = parse(
+            "# group: Smileys & Emotion\n\
+             1F642 200D 2194 FE0F ; fully-qualified # x E15.1 head shaking horizontally\n\
+             1F642 200D 2195 FE0F ; fully-qualified # x E15.1 head shaking vertically\n\
+             1FAE9 ; fully-qualified # x E16.0 face with bags under eyes\n",
+        );
+        add_newer(&mut set);
+        add_newer(&mut set);
+        let names = |q: &str| -> Vec<&str> {
+            set.groups[0]
+                .1
+                .iter()
+                .filter(|e| found(e, q))
+                .map(|e| e.name.as_str())
+                .collect()
+        };
+        assert_eq!(names("head shaking").len(), 2);
+        assert_eq!(names("nod").len(), 2);
+        assert_eq!(names("bags under").len(), 1);
+        assert_eq!(names("splatter"), ["splatter"]);
+    }
+
+    #[test]
+    fn plain_signs_stay_text_and_tamil_does_not_change() {
+        let mut before = system();
+        let mut after = nexus_ui::fonts::with_fallback(system());
+        if !has(&after, "Noto Sans Symbols2") {
+            eprintln!("skipped: no Noto symbol fonts (set NEXUS_TEST_FONTS)");
+            return;
+        }
+        for sign in ["©", "®", "™", "✓", "→", "▶", "★", "❤", "☺"] {
+            let from = drawn(&mut after, sign, "Hanken Grotesk");
+            assert!(
+                !from.iter().any(|f| f == "Noto Color Emoji"),
+                "{sign}: {from:?}"
+            );
+        }
+        // A face in ordinary text is Google's.
+        assert_eq!(
+            drawn(&mut after, "😀", "Hanken Grotesk"),
+            ["Noto Color Emoji"]
+        );
+        let tamil = "தமிழ் வணக்கம்";
+        let now = drawn(&mut after, tamil, "Hanken Grotesk");
+        assert_eq!(drawn(&mut before, tamil, "Hanken Grotesk"), now);
+        println!("Tamil is drawn from {:?}", now.first());
+    }
 
     #[test]
     fn groups_names_and_tones() {

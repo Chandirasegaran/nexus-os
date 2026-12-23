@@ -11,6 +11,7 @@ mod ext;
 mod flyouts;
 mod index;
 mod link;
+mod notice;
 mod screens;
 mod search;
 mod session;
@@ -22,5 +23,6 @@ mod wall;
 mod wayland;
 
 fn main() -> Result<(), iced_layershell::Error> {
+    nexus_ui::fonts::install();
     app::run()
 }

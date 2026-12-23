@@ -158,6 +158,8 @@ impl SeatHandler for Nexus {
 
     fn led_state_changed(&mut self, _: &Seat<Self>, leds: LedState) {
         crate::backend::drm::set_leds(self, leds);
+        self.ipc
+            .locks(leds.caps == Some(true), leds.num == Some(true));
     }
 
     fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&Focus>) {

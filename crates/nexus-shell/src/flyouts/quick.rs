@@ -1,7 +1,11 @@
 //! Quick settings: one panel, tiles and sliders on its first page, and a page
 //! for each thing that needs choosing, sliding in with a way back.
 
-use super::{Input, Panel, Place, Press, Room};
+use super::{
+    Input, Panel, Place, Press, Room,
+    strip::{Strip, Swipe},
+    tiles::{self, Edit, Touch},
+};
 use crate::{
     app::{Data, Message},
     effect::Effect,
@@ -11,19 +15,36 @@ use crate::{
 };
 use iced::{
     Alignment, Background, Border, Element, Length, Padding,
-    keyboard::key::Named,
-    widget::{Space, column, container, image, row, text},
+    keyboard::{Key, key::Named},
+    widget::{Space, column, container, image, mouse_area, pin, row, text},
 };
+use nexus_config::Percent;
+use nexus_motion::Spring;
 use nexus_motion::motion;
 use nexus_system::{
     Secret, audio, bluetooth, hotspot, media,
     network::{self, Failure, Link, Network, Security},
     power::{self, Charge},
 };
-use nexus_ui::{Kind as Button, Ui, glyph, motion::Appear};
+use nexus_ui::{
+    Kind as Button, Ui, glyph,
+    motion::Appear,
+    status::{self as art, Palette},
+    tokens::size,
+};
+use std::time::Duration;
+use std::{collections::HashMap, time::Instant};
+
+/// How long a tile's change plays.
+const CHANGE: std::time::Duration = std::time::Duration::from_millis(300);
+/// How long a press is held to start editing.
+const LONG: u64 = 600;
+const PENCIL: &str = "M4 20l1-4L16 5l3 3L8 19zM14 7l3 3";
 
 pub const WIDTH: f32 = 372.0;
 const INNER: f32 = 340.0;
+/// How long a tile is held at the edge before the page turns.
+const HOLD: u64 = 500;
 /// Networks and devices listed at most; the nearest come first.
 const LIST: usize = 14;
 
@@ -37,6 +58,8 @@ pub enum Page {
     Sound,
     Vpn,
     Night,
+    Screens,
+    Battery,
 }
 
 impl Page {
@@ -49,6 +72,8 @@ impl Page {
             Page::Sound => "Sound",
             Page::Vpn => "VPN",
             Page::Night => "Night light",
+            Page::Screens => "Brightness",
+            Page::Battery => "Battery",
         }
     }
 }
@@ -75,12 +100,30 @@ pub enum Do {
     SaveHours,
     Volume(u32),
     AppVolume(u32, u32),
-    Brightness(u32),
+    /// A screen's slider; `None` is the built-in one.
+    Dim(Option<u32>, u32),
+    Together(bool),
+    Percent(Percent),
     Warmth(u32),
     WarmthDone,
     Seek(u32),
     SeekDone,
     Outputs,
+    Edit,
+    EndEdit,
+    Swipe(Swipe),
+    TilePage(usize),
+    /// A tile has been held at the edge.
+    Held(u64),
+    AskReset,
+    Reset(bool),
+    Touch(Touch),
+    Hover(&'static str),
+    Unhover(&'static str),
+    /// A button or finger went down, or came up, anywhere in the panel.
+    Pressed,
+    Released,
+    LongPress(u64),
 }
 
 #[derive(Debug, Default)]
@@ -103,10 +146,24 @@ pub struct Quick {
     /// A slider being dragged, shown before the service answers.
     volume: Option<u32>,
     app_volume: Option<(u32, u32)>,
-    brightness: Option<u32>,
+    brightness: Option<(Option<u32>, u32)>,
+    edit: Option<Box<Edit>>,
+    /// The tile under the pointer, and the number of the press on it.
+    hover: Option<&'static str>,
+    press: u64,
+    /// Whether each tile was on, and since when a change is playing.
+    was_on: HashMap<&'static str, bool>,
+    changed: HashMap<&'static str, Instant>,
     warmth: Option<u32>,
     seek: Option<u32>,
     outputs: bool,
+    /// The page of tiles on show, the spring turning to it, and how far a
+    /// swipe has pulled it.
+    tile_page: usize,
+    turning: Option<(Spring, Instant)>,
+    pull: Option<f32>,
+    /// Since when the panel is open, for the breathing battery.
+    opened: Option<Instant>,
 }
 
 fn send(command: Cmd) -> Effect {
@@ -197,7 +254,14 @@ pub fn battery_words(device: &bluetooth::Device) -> Option<String> {
     device.battery.map(|b| format!("Battery {b}%"))
 }
 
-fn duration(seconds: u64) -> String {
+/// Whether the helper that sets the charge limit is on this computer.
+fn helper_installed() -> bool {
+    let path = std::env::var("NEXUS_SYSTEM_HELPER")
+        .unwrap_or_else(|_| nexus_system::helper::HELPER.to_string());
+    std::path::Path::new(&path).exists()
+}
+
+pub fn duration(seconds: u64) -> String {
     let minutes = seconds.div_ceil(60);
     match (minutes / 60, minutes % 60) {
         (0, m) => format!("{m} min"),
@@ -252,7 +316,7 @@ fn one_line<'a>(content: impl text::IntoFragment<'a>, size: u32) -> Element<'a, 
 }
 
 struct Tile {
-    name: &'static str,
+    id: &'static str,
     state: String,
     on: bool,
     press: Message,
@@ -287,7 +351,7 @@ impl Quick {
                 _ => "Not connected".into(),
             };
             tiles.push(Tile {
-                name: "Wi-Fi",
+                id: "wifi",
                 state,
                 on: n.wifi_enabled,
                 press: toggle(send(Cmd::Network(network::Command::WifiEnable {
@@ -296,11 +360,10 @@ impl Quick {
                 page: Some(Page::Wifi),
             });
         }
-        // Without a Wi-Fi card the wired network has the first place.
-        if n.available && !n.has_wifi && !n.wired.is_empty() {
+        if n.available && !n.wired.is_empty() {
             let up = n.wired.iter().any(|d| d.link == Link::Connected);
             tiles.push(Tile {
-                name: "Ethernet",
+                id: "ethernet",
                 state: if up { "Connected" } else { "Not connected" }.into(),
                 on: up,
                 press: does(Do::Go(Page::Wifi)),
@@ -322,7 +385,7 @@ impl Quick {
                 (_, n) => format!("{n} devices"),
             };
             tiles.push(Tile {
-                name: "Bluetooth",
+                id: "bluetooth",
                 state,
                 on: b.powered,
                 press: toggle(send(Cmd::Bluetooth(bluetooth::Command::Power {
@@ -349,7 +412,7 @@ impl Quick {
                 }
             };
             tiles.push(Tile {
-                name: "Hotspot",
+                id: "hotspot",
                 state,
                 on: h.on,
                 press,
@@ -359,7 +422,7 @@ impl Quick {
         if n.available || b.available {
             let on = sys.airplane();
             tiles.push(Tile {
-                name: "Airplane mode",
+                id: "airplane",
                 state: if on { "On" } else { "Off" }.into(),
                 on,
                 press: toggle(Effect::Airplane(!on)),
@@ -368,7 +431,7 @@ impl Quick {
         }
         let dnd = data.settings.notifications.do_not_disturb;
         tiles.push(Tile {
-            name: "Do not disturb",
+            id: "dnd",
             state: if dnd { "On" } else { "Off" }.into(),
             on: dnd,
             press: toggle(Effect::Dnd(!dnd)),
@@ -376,7 +439,7 @@ impl Quick {
         });
         let dark = data.settings.appearance.dark;
         tiles.push(Tile {
-            name: "Dark mode",
+            id: "dark",
             state: if dark { "On" } else { "Off" }.into(),
             on: dark,
             press: toggle(Effect::Dark(!dark)),
@@ -391,7 +454,7 @@ impl Quick {
             _ => "Off".into(),
         };
         tiles.push(Tile {
-            name: "Night light",
+            id: "night",
             state,
             on,
             press: toggle(Effect::NightToggle),
@@ -403,7 +466,7 @@ impl Quick {
             let at = p.profiles.iter().position(|x| *x == now).unwrap_or(0);
             let next = p.profiles[(at + 1) % p.profiles.len()].clone();
             tiles.push(Tile {
-                name: "Power mode",
+                id: "power",
                 state: mode_name(&now).to_owned(),
                 on: now == "power-saver",
                 press: toggle(send(Cmd::Power(power::Command::SetProfile {
@@ -421,7 +484,7 @@ impl Quick {
                 network::Command::VpnUp { uuid }
             };
             tiles.push(Tile {
-                name: "VPN",
+                id: "vpn",
                 state: up.map_or_else(|| "Off".into(), |v| v.name.clone()),
                 on: up.is_some(),
                 press: toggle(send(Cmd::Network(command))),
@@ -430,7 +493,7 @@ impl Quick {
         }
         let count = data.screens.monitors.len();
         tiles.push(Tile {
-            name: "Screens",
+            id: "screens",
             state: match data.screens.shown() {
                 _ if count < 2 => "One screen".into(),
                 Some(p) => super::project::name(p).into(),
@@ -440,34 +503,136 @@ impl Quick {
             press: toggle(Effect::Open(Kind::Project)),
             page: None,
         });
+        if let Some(mic) = sys.microphone() {
+            let on = !mic.muted;
+            tiles.push(Tile {
+                id: "microphone",
+                state: if on { "On" } else { "Off" }.into(),
+                on,
+                press: toggle(send(Cmd::Audio(audio::Command::ToggleMute { input: true }))),
+                page: None,
+            });
+        }
+        if let Some((level, max)) = p.keyboard_light.filter(|k| k.1 > 0) {
+            let next = if level >= max { 0 } else { level + 1 };
+            tiles.push(Tile {
+                id: "keyboard",
+                state: if level == 0 {
+                    "Off".into()
+                } else {
+                    format!("{level} of {max}")
+                },
+                on: level > 0,
+                press: toggle(send(Cmd::Power(power::Command::SetKeyboardLight {
+                    level: next,
+                }))),
+                page: None,
+            });
+        }
+        if let Some(limit) = p.battery.as_ref().and_then(|b| b.charge_limit)
+            && helper_installed()
+        {
+            let on = limit < 100;
+            tiles.push(Tile {
+                id: "limit",
+                state: if on {
+                    format!("Stops at {limit}%")
+                } else {
+                    "Off".into()
+                },
+                on,
+                press: toggle(send(Cmd::Power(power::Command::SetChargeLimit {
+                    percent: if on { 100 } else { 80 },
+                }))),
+                page: None,
+            });
+        }
+        if p.battery.is_some() && p.profiles.iter().any(|x| x == "power-saver") {
+            let on = p.profile.as_deref() == Some("power-saver");
+            tiles.push(Tile {
+                id: "saver",
+                state: if on { "On" } else { "Off" }.into(),
+                on,
+                press: toggle(send(Cmd::Power(power::Command::SetProfile {
+                    profile: if on { "balanced" } else { "power-saver" }.into(),
+                }))),
+                page: None,
+            });
+        }
         tiles
     }
 
-    fn tile<'a>(&self, ui: Ui, tile: Tile, focused: bool) -> Element<'a, Message> {
-        let on = tile.on;
+    /// What can be shown, and the user's own in their order with their sizes.
+    fn ordered(&self, data: &Data) -> (Vec<&'static str>, Vec<(Tile, bool)>) {
+        let mut all = self.tiles(data);
+        let available: Vec<&'static str> = all.iter().map(|t| t.id).collect();
+        let list = tiles::list(
+            &data.settings.quick_settings.tiles,
+            data.sys.network.has_wifi,
+        );
+        let out = tiles::shown(&list, &available)
+            .into_iter()
+            .filter_map(|t| {
+                let at = all.iter().position(|x| x.id == t.name)?;
+                Some((all.swap_remove(at), t.wide))
+            })
+            .collect();
+        (available, out)
+    }
+
+    fn tile<'a>(
+        &self,
+        ui: Ui,
+        tile: Tile,
+        wide: bool,
+        width: f32,
+        focused: bool,
+    ) -> Element<'a, Message> {
+        let (id, on) = (tile.id, tile.on);
         let ink = if on { ui.on_accent() } else { ui.ink() };
-        let words = column![one_line(tile.name, 14), one_line(tile.state, 12)].spacing(1);
-        let mut content = row![].spacing(8).align_y(Alignment::Center);
-        if tile.name == "Do not disturb" {
-            content = content.push(if on {
-                glyph::bell_off(18.0, ink)
-            } else {
-                glyph::line(glyph::BELL, 18.0, ink)
-            });
-        }
+        let fill = if on { ui.accent() } else { ui.panel_fill() };
+        let t = self.changed.get(id).map_or(1.0, |since| {
+            (since.elapsed().as_secs_f32() / CHANGE.as_secs_f32()).min(1.0)
+        });
+        let solid = iced::Color { a: 1.0, ..ink };
+        let icon = art::picture(
+            art::tile(id, on, t, solid, fill),
+            size::TILE_ICON,
+            size::TILE_ICON,
+            ink.a,
+        );
+        let content: Element<'a, Message> = if wide {
+            row![
+                icon,
+                column![one_line(tiles::label(id), 14), one_line(tile.state, 12)].spacing(1)
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .into()
+        } else {
+            icon.into()
+        };
+        let chevron = tile.page.filter(|_| wide);
         let body = ui
             .tile_button(
-                container(content.push(words))
+                container(content)
                     .center_y(Length::Fill)
-                    .padding(Padding::from([0, 12])),
+                    .align_x(if wide {
+                        Alignment::Start
+                    } else {
+                        Alignment::Center
+                    })
+                    .width(Length::Fill)
+                    .clip(true)
+                    .padding(Padding::from([0, if wide { 10 } else { 0 }])),
                 Some(tile.press),
                 on,
                 focused,
             )
             .width(Length::Fill)
-            .height(50);
+            .height(size::TILE_HEIGHT);
         let mut whole = row![body];
-        if let Some(page) = tile.page {
+        if let Some(page) = chevron {
             whole = whole.push(
                 ui.tile_button(
                     container(glyph::line(glyph::CHEVRON_RIGHT, 16.0, ink)).center(Length::Fill),
@@ -475,21 +640,24 @@ impl Quick {
                     on,
                     false,
                 )
-                .width(32)
-                .height(50),
+                .width(28)
+                .height(size::TILE_HEIGHT),
             );
         }
-        let fill = if on { ui.accent() } else { ui.panel_fill() };
-        container(whole)
-            .width(Length::FillPortion(1))
+        let face = container(whole)
+            .width(width)
             .style(move |_| container::Style {
                 background: Some(Background::Color(fill)),
                 border: Border {
-                    radius: 12.0.into(),
+                    radius: size::TILE_RADIUS.into(),
                     ..Border::default()
                 },
                 ..container::Style::default()
-            })
+            });
+        mouse_area(face)
+            .on_enter(does(Do::Hover(id)))
+            .on_exit(does(Do::Unhover(id)))
+            .on_right_press(does(Do::Edit))
             .into()
     }
 
@@ -501,24 +669,114 @@ impl Quick {
         .into()
     }
 
-    fn main<'a>(&'a self, data: &'a Data, ui: Ui) -> Element<'a, Message> {
-        let sys = &data.sys;
-        let mut grid = column![].spacing(7);
-        let mut line = row![].spacing(8);
-        let mut in_line = 0;
-        for (i, tile) in self.tiles(data).into_iter().enumerate() {
-            line = line.push(self.tile(ui, tile, self.focus == i + 1));
-            in_line += 1;
-            if in_line == 2 {
-                grid = grid.push(line);
-                line = row![].spacing(8);
-                in_line = 0;
+    /// Where the pages are, counted in pages.
+    fn tiles_at(&self, pages: usize) -> f32 {
+        let last = pages.saturating_sub(1) as f32;
+        if let Some(pull) = self.pull {
+            let at = self.tile_page as f32 - pull / tiles::stride(INNER);
+            // Past an end it gives only a little.
+            return if at < 0.0 {
+                at / 4.0
+            } else if at > last {
+                last + (at - last) / 4.0
+            } else {
+                at
+            };
+        }
+        match &self.turning {
+            Some((spring, born)) if !spring.is_done(born.elapsed()) => {
+                spring.value(born.elapsed()) as f32
+            }
+            _ => (self.tile_page as f32).min(last),
+        }
+    }
+
+    fn turn_tiles(&mut self, to: usize, data: &Data) {
+        let wide: Vec<bool> = self.ordered(data).1.iter().map(|t| t.1).collect();
+        let pages = tiles::page_count(&wide);
+        let to = to.min(pages - 1);
+        let from = f64::from(self.tiles_at(pages));
+        self.pull = None;
+        self.tile_page = to;
+        self.turning = (!data.settings.appearance.reduce_motion).then(|| {
+            let spring = Spring::tuned(from, to as f64, Duration::ZERO, 20.0, 0.9);
+            (spring, Instant::now())
+        });
+    }
+
+    fn swiped(&mut self, swipe: Swipe, data: &Data) -> Vec<Effect> {
+        if let Some(edit) = &mut self.edit {
+            if let Swipe::Notch(by) = swipe {
+                edit.turn(edit.page as isize + by as isize);
+            }
+            return Vec::new();
+        }
+        match swipe {
+            Swipe::Pull(by) => {
+                // A swipe is not a long press.
+                self.press += 1;
+                self.pull = Some(by);
+            }
+            Swipe::Let(by) => {
+                let far = tiles::stride(INNER) / 4.0;
+                let to = if by < -far {
+                    self.tile_page + 1
+                } else if by > far {
+                    self.tile_page.saturating_sub(1)
+                } else {
+                    self.tile_page
+                };
+                self.pull = Some(by);
+                self.turn_tiles(to, data);
+            }
+            Swipe::Notch(by) => {
+                let to = self.tile_page.saturating_add_signed(by as isize);
+                self.turn_tiles(to, data);
             }
         }
-        if in_line == 1 {
-            grid = grid.push(line.push(Space::new().width(Length::FillPortion(1))));
+        Vec::new()
+    }
+
+    fn main<'a>(&'a self, data: &'a Data, ui: Ui) -> Element<'a, Message> {
+        let sys = &data.sys;
+        let (_, ordered) = self.ordered(data);
+        let wide: Vec<bool> = ordered.iter().map(|t| t.1).collect();
+        // Four rows a page; the sliders below never move.
+        let pages = tiles::page_count(&wide);
+        let high = tiles::area_height(&wide);
+        let (places, _) = tiles::layout(&wide, INNER);
+        let stride = tiles::stride(INNER);
+        let across = pages as f32 * stride;
+        let mut layers: Vec<Element<'a, Message>> =
+            vec![Space::new().width(across).height(high).into()];
+        for (i, ((tile, wide), place)) in ordered.into_iter().zip(places).enumerate() {
+            let (on, mut place) = tiles::paged(place);
+            place.x += on as f32 * stride;
+            let face = self.tile(ui, tile, wide, place.width, self.focus == i + 1);
+            layers.push(pin(face).position(place.position()).into());
         }
-        let mut page = column![grid].spacing(10);
+        let grid = iced::widget::stack(layers).width(across).height(high);
+        let grid = Strip::new(grid, INNER, high, |s| does(Do::Swipe(s)));
+        let mut page = column![].spacing(10);
+        page = if pages > 1 {
+            let current = self.tile_page.min(pages - 1);
+            let dots = (0..pages).fold(row![], |dots, i| {
+                dots.push(
+                    iced::widget::mouse_area(tiles::dot(ui, i == current))
+                        .on_press(does(Do::TilePage(i)))
+                        .interaction(iced::mouse::Interaction::Pointer),
+                )
+            });
+            page.push(
+                column![
+                    grid.swipes(self.tiles_at(pages) * stride),
+                    container(dots).center_x(Length::Fill),
+                ]
+                .spacing(4),
+            )
+        } else {
+            page.push(grid)
+        };
 
         if let Some(speaker) = sys.speaker() {
             let value = self.volume.unwrap_or(speaker.volume).min(100);
@@ -574,38 +832,205 @@ impl Quick {
                 .spacing(2),
             );
         }
-        if let Some(percent) = sys.power.brightness {
-            let value = self
-                .brightness
-                .or(sys.brightness_goal.map(u32::from))
-                .unwrap_or(u32::from(percent));
-            page = page.push(column![
-                self.labelled(ui, "Brightness".into(), format!("{value}%")),
-                ui.slider(1..=100, value, |v| does(Do::Brightness(v)))
-                    .on_release(does(Do::SeekDone))
-            ]);
-        }
-        for monitor in &sys.power.external {
-            if let Some(percent) = monitor.percent {
-                let display = monitor.display;
-                page = page.push(column![
-                    self.labelled(ui, monitor.name.clone(), format!("{percent}%")),
-                    ui.slider(0..=100, u32::from(percent), move |v| Message::Do(send(
-                        Cmd::Power(power::Command::SetMonitorBrightness {
-                            display,
-                            percent: v as u8,
-                        })
-                    )))
-                ]);
+        let screens = sys.screens();
+        let many = screens.len() > 2;
+        if !screens.is_empty() {
+            let shown = if many { 1 } else { screens.len() };
+            let lone = screens.len() == 1 && screens[0].display.is_none();
+            let mut rows = column![].spacing(6);
+            for screen in screens.iter().take(shown) {
+                let name = if lone {
+                    "Brightness".to_owned()
+                } else {
+                    screen.name.clone()
+                };
+                rows = rows.push(self.dimmer(ui, name, screen));
             }
+            if many {
+                rows = rows.push(
+                    ui.row_button(
+                        row![
+                            one_line(format!("{} more screens", screens.len() - 1), 13),
+                            glyph::line(glyph::CHEVRON_RIGHT, 14.0, ui.ink())
+                        ]
+                        .align_y(Alignment::Center)
+                        .spacing(6),
+                        Some(does(Do::Go(Page::Screens))),
+                        false,
+                        false,
+                    )
+                    .height(30),
+                );
+            } else if screens.len() > 1 {
+                rows = rows.push(self.together(data, ui));
+            }
+            page = page.push(rows);
         }
         if let Some(player) = sys.media.active_player() {
             page = page.push(self.song(data, ui, player));
         }
-        if let Some(b) = &sys.power.battery {
-            page = page.push(ui.muted(battery_line(b)).size(13));
+        let pencil = ui
+            .icon_button(
+                glyph::line(PENCIL, 16.0, ui.ink()),
+                Some(does(Do::Edit)),
+                false,
+                self.focus == wide.len() + 1,
+            )
+            .width(30)
+            .height(30);
+        let mut foot = row![].spacing(8).align_y(Alignment::Center);
+        match (&sys.power.battery, sys.battery()) {
+            (Some(b), Some((percent, cell))) => {
+                let mode = data.settings.battery.percent;
+                // The line beside it already says the number.
+                let mode = if mode == Percent::Next {
+                    Percent::Off
+                } else {
+                    mode
+                };
+                let line = row![
+                    self.battery_icon(data, ui, percent, cell, mode),
+                    container(ui.muted(battery_line(b)).size(13)).width(Length::Fill),
+                    glyph::line(glyph::CHEVRON_RIGHT, 14.0, ui.ink())
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center);
+                foot = foot.push(
+                    ui.row_button(line, Some(does(Do::Go(Page::Battery))), false, false)
+                        .height(30),
+                );
+            }
+            _ => foot = foot.push(Space::new().width(Length::Fill)),
         }
-        page.into()
+        page.push(foot.push(pencil)).into()
+    }
+
+    fn battery_icon<'a>(
+        &self,
+        data: &'a Data,
+        ui: Ui,
+        percent: u8,
+        cell: art::Cell,
+        mode: Percent,
+    ) -> Element<'a, Message> {
+        let ink = iced::Color { a: 1.0, ..ui.ink() };
+        let palette = Palette::new(ink, ui.surface());
+        let breath = self
+            .opened
+            .filter(|_| !data.settings.appearance.reduce_motion)
+            .map_or(1.0, |at| status::breath(at.elapsed()));
+        status::battery(&palette, percent, cell, mode, breath, 22.0)
+    }
+
+    /// The battery, and how its percent is written on the icon.
+    fn battery_page<'a>(&'a self, data: &'a Data, ui: Ui) -> Element<'a, Message> {
+        let sys = &data.sys;
+        let (Some(b), Some((percent, cell))) = (&sys.power.battery, sys.battery()) else {
+            return self.note(ui, "There is no battery.");
+        };
+        let mode = data.settings.battery.percent;
+        let now = match mode {
+            Percent::Off => 0,
+            Percent::Inside => 1,
+            Percent::Next => 2,
+        };
+        column![
+            row![
+                self.battery_icon(data, ui, percent, cell, mode),
+                container(ui.text(battery_line(b))).width(Length::Fill)
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+            row![
+                container(ui.text("Percent on the icon")).width(Length::Fill),
+                ui.segmented(
+                    &["Off", "Inside", "Next to"],
+                    now,
+                    |i| does(Do::Percent(
+                        [Percent::Off, Percent::Inside, Percent::Next][i]
+                    )),
+                    None
+                )
+            ]
+            .align_y(Alignment::Center)
+        ]
+        .spacing(12)
+        .into()
+    }
+
+    /// The sun, the slider and the percent of one screen.
+    fn dimmer<'a>(&self, ui: Ui, name: String, screen: &sys::Screen) -> Element<'a, Message> {
+        let display = screen.display;
+        let value = self
+            .brightness
+            .filter(|b| b.0 == display)
+            .map_or(u32::from(screen.percent), |b| b.1);
+        let ink = iced::Color { a: 1.0, ..ui.ink() };
+        let sun = art::picture(art::sun(value as f32 / 100.0, ink), 20.0, 20.0, ui.ink().a);
+        let low = u32::from(display.is_none());
+        column![
+            self.labelled(ui, name, format!("{value}%")),
+            row![
+                container(sun).center_x(32).center_y(30),
+                ui.slider(low..=100, value, move |v| does(Do::Dim(display, v)))
+                    .on_release(does(Do::SeekDone))
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+        ]
+        .spacing(2)
+        .into()
+    }
+
+    fn together<'a>(&self, data: &'a Data, ui: Ui) -> Element<'a, Message> {
+        let on = data.settings.quick_settings.all_screens_together;
+        row![
+            container(ui.text("All screens together")).width(Length::Fill),
+            ui.toggle(on, Some(does(Do::Together(!on))), false)
+        ]
+        .align_y(Alignment::Center)
+        .into()
+    }
+
+    fn screens_page<'a>(&'a self, data: &'a Data, ui: Ui) -> Element<'a, Message> {
+        let mut page = column![].spacing(8);
+        for screen in data.sys.screens() {
+            page = page.push(self.dimmer(ui, screen.name.clone(), &screen));
+        }
+        page.push(self.together(data, ui)).into()
+    }
+
+    fn editing<'a>(&'a self, data: &'a Data, ui: Ui, edit: &'a Edit) -> Element<'a, Message> {
+        let head = row![
+            container(ui.heading("Edit tiles")).width(Length::Fill),
+            ui.button("Reset", Button::Plain, Some(does(Do::AskReset)), false),
+            ui.button("Done", Button::Solid, Some(does(Do::EndEdit)), false)
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        let mut page = column![head].spacing(10);
+        if edit.confirm {
+            page = page.push(
+                column![
+                    ui.text("Put the tiles back as they were at first?"),
+                    row![
+                        Space::new().width(Length::Fill),
+                        ui.button("Cancel", Button::Plain, Some(does(Do::Reset(false))), false),
+                        ui.button("Reset", Button::Solid, Some(does(Do::Reset(true))), true)
+                    ]
+                    .spacing(8)
+                ]
+                .spacing(8),
+            );
+        }
+        let on: HashMap<&str, bool> = self.tiles(data).iter().map(|t| (t.id, t.on)).collect();
+        let area = edit.view(
+            ui,
+            &|id| on.get(id).copied().unwrap_or(false),
+            |t| does(Do::Touch(t)),
+            |w| does(Do::Swipe(w)),
+        );
+        page.push(area).into()
     }
 
     fn song<'a>(
@@ -1439,6 +1864,78 @@ impl Quick {
         page.into()
     }
 
+    /// A tile held at the edge turns the page after half a second.
+    fn time_hold(&mut self) {
+        if let Some(hold) = self.edit.as_mut().and_then(|e| e.hold.take()) {
+            crate::ext::after(HOLD, crate::ext::Ext::EdgeHold(hold));
+        }
+    }
+
+    fn start_edit(&mut self, data: &Data) {
+        let (available, _) = self.ordered(data);
+        let list = tiles::list(
+            &data.settings.quick_settings.tiles,
+            data.sys.network.has_wifi,
+        );
+        let still = data.settings.appearance.reduce_motion;
+        self.hover = None;
+        self.press += 1;
+        self.edit = Some(Box::new(Edit::new(list, available, INNER, still)));
+    }
+
+    /// Run a change on the edited list and save it at once.
+    fn edited(&mut self, change: impl FnOnce(&mut Edit) -> bool) -> Vec<Effect> {
+        let Some(edit) = &mut self.edit else {
+            return Vec::new();
+        };
+        if change(edit) {
+            vec![Effect::Tiles(edit.list.clone())]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn edit_key(&mut self, press: &Press, data: &Data) -> Vec<Effect> {
+        if self.edit.as_ref().is_some_and(|e| e.confirm) {
+            if press.is(Named::Enter) || press.is(Named::Space) {
+                return self.input(Input::Quick(Do::Reset(true)), data);
+            }
+            return Vec::new();
+        }
+        let typed = |c: &str| matches!(&press.key, Key::Character(k) if k.as_str() == c);
+        if press.is(Named::PageDown) || press.is(Named::PageUp) {
+            let step = if press.is(Named::PageDown) { 1 } else { -1 };
+            self.edited(|e| {
+                e.page_key(step);
+                false
+            })
+        } else if press.is(Named::ArrowRight) || press.is(Named::Tab) && !press.modifiers.shift() {
+            self.edited(|e| e.arrow(1))
+        } else if press.is(Named::ArrowLeft) || press.is(Named::Tab) {
+            self.edited(|e| e.arrow(-1))
+        } else if press.is(Named::ArrowDown) {
+            self.edited(|e| e.arrow(2))
+        } else if press.is(Named::ArrowUp) {
+            self.edited(|e| e.arrow(-2))
+        } else if press.is(Named::Space) || typed(" ") {
+            self.edited(|e| {
+                e.pick();
+                false
+            })
+        } else if press.is(Named::Delete) || press.is(Named::Backspace) {
+            self.edited(Edit::delete)
+        } else if typed("+") || typed("=") {
+            self.edited(Edit::add)
+        } else if typed("s") {
+            // The size, for those without the pointer.
+            self.edited(Edit::resize_focused)
+        } else if press.is(Named::Enter) {
+            self.input(Input::Quick(Do::EndEdit), data)
+        } else {
+            Vec::new()
+        }
+    }
+
     fn go(&mut self, page: Page, data: &Data) -> Vec<Effect> {
         let from = self.page;
         if from == page {
@@ -1501,7 +1998,10 @@ impl Quick {
 impl Panel for Quick {
     fn view<'a>(&'a self, data: &'a Data, ui: Ui, room: Room) -> Element<'a, Message> {
         let body: Element<'a, Message> = match self.page {
-            Page::Main => self.main(data, ui),
+            Page::Main => match &self.edit {
+                Some(edit) => self.editing(data, ui, edit),
+                None => self.main(data, ui),
+            },
             page => {
                 let content = match page {
                     Page::Wifi => self.wifi(data, ui),
@@ -1509,6 +2009,8 @@ impl Panel for Quick {
                     Page::Hotspot => self.hotspot(data, ui),
                     Page::Sound => self.sound(data, ui),
                     Page::Vpn => self.vpn(data, ui),
+                    Page::Screens => self.screens_page(data, ui),
+                    Page::Battery => self.battery_page(data, ui),
                     Page::Night | Page::Main => self.night(data, ui),
                 };
                 column![self.header(data, ui), content].spacing(10).into()
@@ -1551,6 +2053,18 @@ impl Panel for Quick {
     }
 
     fn refresh(&mut self, data: &Data) {
+        self.opened.get_or_insert_with(Instant::now);
+        let still = data.settings.appearance.reduce_motion;
+        let now: Vec<(&'static str, bool)> =
+            self.tiles(data).iter().map(|t| (t.id, t.on)).collect();
+        for &(id, on) in &now {
+            if self.was_on.insert(id, on).is_some_and(|was| was != on) && !still {
+                self.changed.insert(id, Instant::now());
+            }
+        }
+        if let Some(edit) = &mut self.edit {
+            edit.offer(now.iter().map(|t| t.0).collect());
+        }
         if let Some(s) = &data.sys.hotspot_settings {
             // Follow the saved ones unless the user is typing.
             if self.hotspot_name.is_empty() && self.hotspot_password.is_empty() {
@@ -1599,10 +2113,20 @@ impl Panel for Quick {
 
     fn animating(&self) -> bool {
         self.slide.is_some_and(|s| !s.done())
+            || self.changed.values().any(|at| at.elapsed() < CHANGE)
+            || self.edit.as_ref().is_some_and(|e| e.animating())
+            || self
+                .turning
+                .as_ref()
+                .is_some_and(|(s, born)| !s.is_done(born.elapsed()))
     }
 
     /// Escape: from a page back to the first one.
     fn back(&mut self, data: &Data) -> Option<Vec<Effect>> {
+        // Esc ends editing and keeps the changes.
+        if self.edit.take().is_some() {
+            return Some(Vec::new());
+        }
         (self.page != Page::Main).then(|| self.go(Page::Main, data))
     }
 
@@ -1610,22 +2134,53 @@ impl Panel for Quick {
         if self.page != Page::Main {
             return Vec::new();
         }
-        let tiles = self.tiles(data);
-        let count = tiles.len();
+        if self.edit.is_some() {
+            return self.edit_key(press, data);
+        }
+        let (_, ordered) = self.ordered(data);
+        let count = ordered.len();
+        let wide: Vec<bool> = ordered.iter().map(|t| t.1).collect();
+        let on = tiles::pages_of(&wide);
+        if press.is(Named::PageDown) || press.is(Named::PageUp) {
+            let step = if press.is(Named::PageDown) { 1 } else { -1 };
+            self.turn_tiles(self.tile_page.saturating_add_signed(step), data);
+            if self.focus > 0
+                && let Some(first) = on.iter().position(|p| *p == self.tile_page)
+            {
+                self.focus = first + 1;
+            }
+            return Vec::new();
+        }
+        // After the tiles comes the pencil.
+        if self.focus == count + 1 && (press.is(Named::Enter) || press.is(Named::Space)) {
+            self.start_edit(data);
+            return Vec::new();
+        }
         // 0 is nothing; tiles are 1 to `count`, two in a row.
-        let to = |step: isize| (self.focus as isize + step).clamp(1, count as isize) as usize;
-        if press.is(Named::ArrowRight) || (press.is(Named::Tab) && !press.modifiers.shift()) {
-            self.focus = to(1);
-        } else if press.is(Named::ArrowLeft) || press.is(Named::Tab) {
-            self.focus = to(-1);
-        } else if press.is(Named::ArrowDown) {
-            self.focus = to(if self.focus == 0 { 1 } else { 2 });
-        } else if press.is(Named::ArrowUp) {
-            self.focus = to(-2);
+        let to = |step: isize| (self.focus as isize + step).clamp(1, count as isize + 1) as usize;
+        let next =
+            if press.is(Named::ArrowRight) || (press.is(Named::Tab) && !press.modifiers.shift()) {
+                Some(to(1))
+            } else if press.is(Named::ArrowLeft) || press.is(Named::Tab) {
+                Some(to(-1))
+            } else if press.is(Named::ArrowDown) {
+                Some(to(if self.focus == 0 { 1 } else { 2 }))
+            } else if press.is(Named::ArrowUp) {
+                Some(to(-2))
+            } else {
+                None
+            };
+        if let Some(next) = next {
+            self.focus = next;
+            if let Some(&page) = on.get(next - 1)
+                && page != self.tile_page
+            {
+                self.turn_tiles(page, data);
+            }
         } else if let Some(tile) = self
             .focus
             .checked_sub(1)
-            .and_then(|i| tiles.into_iter().nth(i))
+            .and_then(|i| ordered.into_iter().nth(i).map(|t| t.0))
         {
             if press.is(Named::ContextMenu) || (press.is(Named::Enter) && press.modifiers.shift()) {
                 return tile.page.map_or_else(Vec::new, |p| self.go(p, data));
@@ -1736,11 +2291,70 @@ impl Panel for Quick {
                     percent: v,
                 }))];
             }
-            Do::Brightness(v) => {
-                self.brightness = Some(v);
-                return vec![send(Cmd::Power(power::Command::SetBrightness {
-                    percent: v as u8,
-                }))];
+            Do::Dim(display, v) => {
+                self.brightness = Some((display, v));
+                return vec![Effect::Brightness {
+                    display,
+                    percent: v.min(100) as u8,
+                }];
+            }
+            Do::Together(on) => return vec![Effect::Together(on)],
+            Do::Percent(mode) => return vec![Effect::BatteryPercent(mode)],
+            Do::Edit => {
+                if self.edit.is_none() {
+                    self.start_edit(data);
+                }
+            }
+            Do::EndEdit => self.edit = None,
+            Do::AskReset => {
+                if let Some(edit) = &mut self.edit {
+                    edit.confirm = true;
+                }
+            }
+            Do::Reset(yes) => {
+                if let Some(edit) = &mut self.edit {
+                    edit.confirm = false;
+                    if yes {
+                        edit.list = tiles::default_list(data.sys.network.has_wifi);
+                        edit.touch(Touch::Move(iced::Point::new(-1.0, -1.0)));
+                        return vec![Effect::Tiles(Vec::new())];
+                    }
+                }
+            }
+            Do::Touch(touch) => {
+                let effects = self.edited(|e| e.touch(touch));
+                self.time_hold();
+                return effects;
+            }
+            Do::Swipe(swipe) => return self.swiped(swipe, data),
+            Do::TilePage(page) => self.turn_tiles(page, data),
+            Do::Held(hold) => {
+                if let Some(edit) = &mut self.edit {
+                    edit.held(hold);
+                }
+                self.time_hold();
+            }
+            Do::Hover(id) => self.hover = Some(id),
+            Do::Unhover(id) => {
+                if self.hover == Some(id) {
+                    self.hover = None;
+                    self.press += 1;
+                }
+            }
+            Do::Pressed => {
+                self.press += 1;
+                if self.edit.is_none() && self.page == Page::Main && self.hover.is_some() {
+                    crate::ext::after(LONG, crate::ext::Ext::LongPress(self.press));
+                }
+            }
+            Do::Released => {
+                self.press += 1;
+                return self.edited(|e| e.touch(Touch::Up));
+            }
+            Do::LongPress(press) => {
+                if press == self.press && self.hover.is_some() {
+                    self.start_edit(data);
+                }
             }
             Do::Warmth(v) => self.warmth = Some(v),
             Do::WarmthDone => {

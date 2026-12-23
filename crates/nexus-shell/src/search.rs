@@ -124,7 +124,7 @@ const SETTINGS: &[(&str, &str)] = &[
     ("Wi-Fi networks", "net"),
     ("Mobile hotspot", "net"),
     ("VPN", "net"),
-    ("Airplane mode", "net"),
+    ("Aeroplane mode", "net"),
     ("Bluetooth devices", "dev"),
     ("Hot corners", "input"),
     ("Trackpad gestures", "input"),
