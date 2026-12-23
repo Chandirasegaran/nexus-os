@@ -69,6 +69,25 @@ use, also over full screen apps, 1.5 s (charger 2.5 s) after the last change.
 - Tests: every notice by its real key or a fake source, a picture of each at the
   start, middle and end, 0 frames after it is gone.
 
+## Quick settings panel (user, 23 December 2026)
+
+- **Brightness row like the volume row:** the animated sun of the brightness
+  notice sits left of the slider, the percent right above it.
+- **One slider for each screen** when more than one can be dimmed: the laptop
+  screen ("Built-in screen") by its backlight, outside monitors by DDC/CI, each
+  under its own name (two of the same name get a number). With more than two,
+  the first is shown and the rest open on a sub-page, like the speakers.
+- **"All screens together"**, a switch under the sliders, off by default: moving
+  one slider moves the others by the same share of their range. Kept in Settings.
+- A monitor without DDC/CI gets no slider; its row on the Screens page says that
+  it can only be dimmed with its own buttons. Never a slider that does nothing.
+- DDC/CI is slow: send at most one value at a time and only the newest, never
+  block the panel, read the value once when a monitor appears. No polling.
+- Brightness keys change the screen the pointer is on; the notice shows there.
+- Access: `i2c-dev` loaded, the seat's user may use the monitors' i2c buses only
+  (udev `uaccess` rule), no root helper that takes free commands.
+- **Every tile has an icon**, not only Do not disturb, from the same Line set.
+
 ## Prototypes
 
 `prototypes/status/osd.html` is the confirmed motion of the notices (user: "Build
