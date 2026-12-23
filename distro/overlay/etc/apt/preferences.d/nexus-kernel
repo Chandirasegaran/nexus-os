@@ -1,0 +1,5 @@
+# Take the kernel, its headers and matching firmware from Debian backports,
+# now and on updates. Everything else stays on Debian stable.
+Package: linux-image-amd64 linux-headers-amd64 linux-base src:linux src:linux-signed-amd64 src:firmware-nonfree src:firmware-free
+Pin: release n=trixie-backports
+Pin-Priority: 600

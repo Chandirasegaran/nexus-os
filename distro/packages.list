@@ -23,6 +23,7 @@ bash-completion
 man-db
 
 # --- kernel, initramfs, live boot
+# 7.3 from trixie-backports: see overlay/etc/apt/preferences.d/nexus-kernel
 linux-image-amd64
 initramfs-tools
 live-boot
@@ -41,6 +42,8 @@ os-prober
 
 # --- firmware: all redistributable Wi-Fi, Bluetooth, sound and graphics
 # (not included: firmware-ipw2x00 and firmware-ivtv need a licence to be accepted)
+# (left out: Qualcomm firmware for ARM devices, and Netronome, Cavium and
+# Prestera firmware for servers and network switches; about 750 MB)
 firmware-linux-free
 firmware-linux-nonfree
 firmware-misc-nonfree
@@ -51,17 +54,12 @@ firmware-ath9k-htc
 firmware-brcm80211
 firmware-mediatek
 firmware-libertas
-firmware-marvell-prestera
 firmware-ti-connectivity
 firmware-zd1211
 firmware-carl9170
 firmware-qlogic
-firmware-qcom-soc
-firmware-qcom-media
 firmware-bnx2
 firmware-bnx2x
-firmware-cavium
-firmware-netronome
 firmware-netxen
 firmware-myricom
 firmware-ast
@@ -176,6 +174,9 @@ xdg-desktop-portal
 xdg-desktop-portal-gtk
 xdg-user-dirs
 xdg-utils
+libglib2.0-bin
+gsettings-desktop-schemas
+fontconfig
 fonts-noto-core
 fonts-noto-mono
 fonts-noto-cjk
@@ -188,7 +189,6 @@ fonts-crosextra-caladea
 # Tamil (Noto Sans and Serif Tamil are in fonts-noto-core)
 fonts-lohit-taml
 fonts-lohit-taml-classical
-fonts-samyak-taml
 # Tamil typing by sound and other input methods
 fcitx5
 fcitx5-m17n
@@ -209,6 +209,7 @@ command-not-found
 git
 
 # --- programs
+# stand-in until nexus-terminal is ready
 foot
 firefox-esr
 

@@ -29,6 +29,12 @@ fi
 
 chroot "$root" locale-gen
 
+# Our fonts, for every program, and our defaults for GTK programs.
+mkdir -p "$root/usr/share/fonts/truetype/nexusos"
+cp "$src"/assets/fonts/*/*.ttf "$root/usr/share/fonts/truetype/nexusos/"
+chroot "$root" fc-cache -s
+chroot "$root" glib-compile-schemas /usr/share/glib-2.0/schemas
+
 # Zsh first: the login shell of root and of every account made later. /bin/sh
 # stays dash and bash stays installed.
 cat >>"$root/etc/zsh/zshrc" <<'ZSH'

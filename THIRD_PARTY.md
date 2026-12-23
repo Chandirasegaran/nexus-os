@@ -2,8 +2,8 @@
 
 ## Fonts
 
-`assets/fonts/hanken-grotesk` (Hanken Grotesk) and `assets/fonts/spline-sans-mono`
-(Spline Sans Mono) come from https://github.com/google/fonts, unmodified, under
+`assets/fonts/hanken-grotesk` (Hanken Grotesk), `assets/fonts/anek-tamil` (Anek
+Tamil) and `assets/fonts/spline-sans-mono` (Spline Sans Mono) come from https://github.com/google/fonts, unmodified, under
 the SIL Open Font License 1.1. Each directory holds its `OFL.txt`.
 
 ## Smithay (smallvil and anvil examples)

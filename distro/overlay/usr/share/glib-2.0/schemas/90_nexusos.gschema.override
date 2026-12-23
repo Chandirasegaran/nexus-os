@@ -1,0 +1,7 @@
+[org.gnome.desktop.wm.preferences]
+button-layout=':minimize,maximize,close'
+
+[org.gnome.desktop.interface]
+font-name='Hanken Grotesk 11'
+document-font-name='Hanken Grotesk 11'
+monospace-font-name='Spline Sans Mono 11'

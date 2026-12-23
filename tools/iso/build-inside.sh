@@ -13,13 +13,15 @@ comp="main non-free-firmware"
 mmdebstrap --mode=root --variant=minbase --format=directory \
   --aptopt='APT::Install-Recommends "false"' \
   --include="$packages" \
-  --setup-hook='mkdir -p "$1/var/cache/apt/archives"' \
+  --setup-hook='mkdir -p "$1/var/cache/apt/archives" "$1/etc/apt/preferences.d"' \
+  --setup-hook="copy-in $src/distro/overlay/etc/apt/preferences.d/nexus-kernel /etc/apt/preferences.d" \
   --setup-hook="sync-in $build/apt-cache /var/cache/apt/archives" \
   --customize-hook="sync-out /var/cache/apt/archives $build/apt-cache" \
   --customize-hook="$src/distro/hooks/customize.sh \"\$1\"" \
   trixie "$rootfs" \
   "deb $mirror trixie $comp" \
   "deb $mirror trixie-updates $comp" \
+  "deb $mirror trixie-backports $comp" \
   "deb http://security.debian.org/debian-security trixie-security $comp"
 
 # Report sizes before the package database is out of reach.
