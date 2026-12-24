@@ -16,8 +16,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Every tile there is, with its name on screen. Casting and screen recording
-/// have no feature behind them yet, so they are never offered.
+/// Every tile there is, with its name on screen. Casting has no feature behind
+/// it yet, so it is never offered.
 pub const ALL: [(&str, &str); 20] = [
     ("wifi", "Wi-Fi"),
     ("ethernet", "Ethernet"),

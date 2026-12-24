@@ -259,6 +259,11 @@ fn helper_installed() -> bool {
     std::path::Path::new(nexus_system::helper::HELPER).exists()
 }
 
+fn recorder_installed() -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("nexus-snip").is_file()))
+}
+
 pub fn duration(seconds: u64) -> String {
     let minutes = seconds.div_ceil(60);
     match (minutes / 60, minutes % 60) {
@@ -501,6 +506,17 @@ impl Quick {
             press: toggle(Effect::Open(Kind::Project)),
             page: None,
         });
+        if recorder_installed() {
+            // The same as Win+Shift+R: it starts the recorder, or stops it.
+            let on = data.marks.recording().is_some();
+            tiles.push(Tile {
+                id: "record",
+                state: if on { "Recording" } else { "Off" }.into(),
+                on,
+                press: toggle(Effect::Action("record-screen".into())),
+                page: None,
+            });
+        }
         if let Some(mic) = sys.microphone() {
             let on = !mic.muted;
             tiles.push(Tile {
