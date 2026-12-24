@@ -3,6 +3,7 @@
 
 mod camera;
 mod location;
+mod recording;
 mod sharing;
 mod streams;
 
@@ -43,6 +44,8 @@ impl Kind {
 pub enum Action {
     /// End a screen share.
     StopSharing { share: u64 },
+    /// Finish the screen recording.
+    StopRecording,
     /// Silence this program's microphone, or let it hear again.
     Mute { node: u32, muted: bool },
     /// End the program.
@@ -189,6 +192,7 @@ pub fn watch(changed: impl Fn(Vec<Use>) + Send + 'static) {
     spawn("inuse-streams", streams::run);
     spawn("inuse-camera", camera::run);
     spawn("inuse-sharing", sharing::run);
+    spawn("inuse-recording", recording::run);
     spawn("inuse-location", location::run);
 }
 
@@ -196,6 +200,7 @@ pub fn watch(changed: impl Fn(Vec<Use>) + Send + 'static) {
 pub fn perform(action: &Action) {
     let result: crate::capture::Result<()> = match action {
         Action::StopSharing { share } => sharing::stop(*share),
+        Action::StopRecording => crate::recorder::stop().map_err(Into::into),
         Action::Mute { node, muted } => std::process::Command::new("wpctl")
             .args([
                 "set-mute",

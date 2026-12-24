@@ -490,7 +490,7 @@ impl Shell {
                 .windows
                 .iter()
                 .any(|w| w.focused && w.state == "fullscreen"),
-            recording: false,
+            recording: self.data.marks.recording().is_some(),
             night: !(7..22).contains(&hour),
         };
         if self.quiet != Some(context) {
@@ -1876,6 +1876,17 @@ impl Shell {
             "calculator" => {
                 return self.effect(Effect::Exec(vec!["nexus-calc".into()]));
             }
+            // The bar opens on the screen with the pointer.
+            "snip" | "snip-screen" | "record-screen" => {
+                let mut words = vec!["nexus-snip".into()];
+                match name {
+                    "snip-screen" => words.push("--full".into()),
+                    "record-screen" => words.push("--record".into()),
+                    _ => {}
+                }
+                words.extend(["--on".into(), here]);
+                return self.effect(Effect::Exec(words));
+            }
             "files" => return self.effect(Effect::Exec(vec!["nexus-files".into()])),
             "task-manager" => {
                 return self.effect(Effect::Exec(vec!["nexus-tasks".into()]));
@@ -2030,12 +2041,26 @@ impl Shell {
                     self.data.icons.learn(&u.app_id, &icon);
                 }
                 let reduce = self.data.settings.appearance.reduce_motion;
+                let was = self.data.marks.recording().is_some();
                 self.data.marks.set(uses, reduce);
+                // A sound as it starts, then quiet until it has ended.
+                let is = self.data.marks.recording().is_some();
+                if is && !was {
+                    sys::effects().play(sounds::Event::RecordingStart);
+                }
+                self.sound_context();
+                if was && !is {
+                    sys::effects().play(sounds::Event::RecordingStop);
+                }
                 self.sync_marks()
             }
             Ext::MarkSlot(output, right) => {
                 self.data.marks.slot(output, right);
                 self.sync_marks()
+            }
+            Ext::MarkTick(clock) => {
+                self.data.marks.tick(clock);
+                Do::none()
             }
             Ext::MarkShrink(serial) => {
                 self.data.marks.shrink(serial);

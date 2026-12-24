@@ -51,6 +51,8 @@ pub enum Ext {
     MarkSlot(String, i32),
     /// The pill has been named long enough.
     MarkShrink(u64),
+    /// A second of a screen recording has passed.
+    MarkTick(u64),
     /// A second of the "keep this layout?" countdown has passed.
     Countdown(u64),
 }

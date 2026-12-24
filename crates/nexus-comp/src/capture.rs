@@ -71,6 +71,8 @@ pub struct Rights {
     pub capture: bool,
     /// Its captures are shares the user should see marked on screen.
     pub marked: bool,
+    /// Its captures are over, not paused, once the screen locks.
+    pub ends_on_lock: bool,
 }
 
 /// Decide by the program at the other end of the socket: one of our own
@@ -81,13 +83,15 @@ pub struct Rights {
 /// of the same user that is set on getting in (the peer's memory and start-up
 /// environment are its own to change); only a sandbox does that.
 pub fn rights(stream: &UnixStream, open_for_tests: bool) -> Rights {
+    let own = rights_of(stream).unwrap_or_default();
     if open_for_tests {
         return Rights {
             capture: true,
             marked: false,
+            ..own
         };
     }
-    rights_of(stream).unwrap_or_default()
+    own
 }
 
 fn rights_of(stream: &UnixStream) -> Option<Rights> {
@@ -104,7 +108,7 @@ fn rights_of(stream: &UnixStream) -> Option<Rights> {
         .strip_prefix('/')?;
     let marked = match name {
         "nexus-portal" => true,
-        "nexus-portal-chooser" | "nexus-shell" => false,
+        "nexus-portal-chooser" | "nexus-shell" | "nexus-snip" => false,
         _ => return None,
     };
     let status = std::fs::read_to_string(format!("{proc}/status")).ok()?;
@@ -120,6 +124,7 @@ fn rights_of(stream: &UnixStream) -> Option<Rights> {
     (!traced && !preloaded).then_some(Rights {
         capture: true,
         marked,
+        ends_on_lock: name == "nexus-snip",
     })
 }
 
@@ -167,6 +172,7 @@ struct Capture {
     source: Source,
     cursors: bool,
     marked: bool,
+    ends_on_lock: bool,
     size: Size<i32, Physical>,
     stopped: bool,
     frame: Option<Frame>,
@@ -305,15 +311,17 @@ impl Dispatch<CopyManager, ()> for Nexus {
                     session.stopped();
                     return;
                 }
-                let marked = client
+                let rights = client
                     .get_data::<ClientState>()
-                    .is_some_and(|c| c.rights.marked);
+                    .map(|c| c.rights)
+                    .unwrap_or_default();
                 state.captures.sessions.push(Capture {
                     id,
                     session,
                     source,
                     cursors: options.contains(copy_manager::Options::PaintCursors),
-                    marked,
+                    marked: rights.marked,
+                    ends_on_lock: rights.ends_on_lock,
                     size: Size::default(),
                     stopped: false,
                     frame: None,
@@ -515,7 +523,8 @@ pub fn refresh(state: &mut Nexus) {
     let mut sessions = std::mem::take(&mut state.captures.sessions);
     let mut ended = false;
     for c in sessions.iter_mut().filter(|c| !c.stopped) {
-        match size_of(state, &c.source) {
+        let locked_out = c.ends_on_lock && state.guarded();
+        match size_of(state, &c.source).filter(|_| !locked_out) {
             None => {
                 c.stopped = true;
                 ended = true;

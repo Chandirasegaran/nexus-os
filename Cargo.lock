@@ -3225,6 +3225,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-snip"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "cosmic-text",
+ "iced",
+ "image",
+ "nexus-app",
+ "nexus-config",
+ "nexus-ipc",
+ "nexus-portal",
+ "nexus-ui",
+ "rustix 1.1.7",
+ "serde",
+ "serde_json",
+ "shell-core",
+ "tiny-skia",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-wlr",
+ "zbus",
+]
+
+[[package]]
 name = "nexus-splash"
 version = "0.1.0"
 dependencies = [
