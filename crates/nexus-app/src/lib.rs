@@ -265,6 +265,19 @@ pub trait App: Sized + 'static {
     fn may_close(&self) -> Option<Self::Message> {
         None
     }
+    /// The mouse's back button.
+    fn back(&self) -> Option<Self::Message> {
+        None
+    }
+    /// While true, [`App::frame`] is called for each frame drawn. An app that
+    /// is at rest says no, and then nothing is drawn at all.
+    fn animating(&self) -> bool {
+        false
+    }
+    /// A frame's time, while [`App::animating`].
+    fn frame(&self, _now: std::time::Instant) -> Option<Self::Message> {
+        None
+    }
     /// Stay alive after the last window closes, for background playback.
     fn keep_alive(&self) -> bool {
         false

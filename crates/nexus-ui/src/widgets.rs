@@ -12,6 +12,8 @@ use iced::{
 pub enum Kind {
     Plain,
     Solid,
+    /// For a button on a card, which has the colour of a plain one.
+    Raised,
 }
 
 /// One line of a [`Ui::menu`].
@@ -124,6 +126,7 @@ impl Ui {
         let (fill, ink) = match kind {
             Kind::Plain => (self.panel_fill(), self.ink()),
             Kind::Solid => (self.accent(), self.on_accent()),
+            Kind::Raised => (self.line(), self.ink()),
         };
         let label = container(text(label).font(crate::weight(iced::font::Weight::Medium)))
             .center_y(Length::Fill)

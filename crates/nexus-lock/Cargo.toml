@@ -6,6 +6,7 @@ license.workspace = true
 description = "NexusOS lock screen; started and trusted by nexus-comp only"
 
 [dependencies]
+nexus-forecast = { path = "../nexus-forecast" }
 nexus-auth = { path = "../nexus-auth" }
 nexus-ui = { path = "../nexus-ui" }
 zbus = "5"

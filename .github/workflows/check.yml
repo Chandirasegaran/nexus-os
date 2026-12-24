@@ -50,15 +50,19 @@ jobs:
         if: always()
         run: |
           sudo chown -R "$USER" ~/target ~/registry
+          # Only plain files: sockets and links left by a test break the upload.
+          mkdir -p ~/pictures
+          if [ -d .scratch/smoke ]; then
+            sudo chown -R "$USER" .scratch
+            (cd .scratch/smoke && find . -type f \( -name '*.png' -o -name '*.log' -o -name '*.out' \) -exec cp --parents -t ~/pictures {} +)
+          fi
           df -h / | tail -1; du -sh ~/target
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Pictures
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && matrix.part == 'desktop'
         with:
           name: smoke
-          path: |
-            .scratch/smoke/**/*.png
-            .scratch/smoke/**/*.log
-            .scratch/smoke/*.out
-          include-hidden-files: true
+          path: ~/pictures
           if-no-files-found: ignore
           retention-days: 3

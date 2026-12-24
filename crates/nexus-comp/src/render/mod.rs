@@ -303,12 +303,13 @@ fn outline(
     let program = &pass.shaders.as_ref()?.ring;
     let area = Rectangle::new(rect.loc - pass.origin, rect.size);
     let [r, g, b, _] = color.to_f32();
+    let tint = i32::from_be_bytes([0, color.r, color.g, color.b]).wrapping_mul(0x4F1B_BCDD);
     Some(pixel(
         slot,
         program,
         area,
         [
-            area.size.w * 8191 + area.size.h,
+            (area.size.w * 8191 + area.size.h) ^ tint,
             // Uniforms are only set on a new element, so all that changes
             // them is in the key; the boot disc changes its width.
             (radius as i32) << 16 | (width as i32 & 0xffff),
@@ -333,7 +334,7 @@ fn window_parts(
     w: &mut Window,
     place: Placement,
     active: bool,
-    dark: bool,
+    theme: Theme,
     out: &mut Vec<Element>,
 ) {
     let Some(surface) = w.surface() else {
@@ -360,7 +361,7 @@ fn window_parts(
                     &mut w.deco.ring,
                     pass,
                     outer,
-                    Theme::LIGHT.accent,
+                    theme.accent,
                     1.0,
                     radius,
                     2.0,
@@ -407,7 +408,7 @@ fn window_parts(
             active,
             title: w.title.clone(),
             app_id: w.app_id.clone(),
-            dark,
+            theme,
             maximized: w.place == Place::Maximized,
             radius: radius as i32,
             hover: w.deco.hover,
@@ -959,8 +960,8 @@ fn screen_elements(
         let painter = state.gfx.painter.get_or_insert_with(Painter::new);
         let w = &mut state.windows[i];
         let active = focused == Some(w.id);
-        let dark = state.config.dark;
-        window_parts(renderer, pass, painter, w, place, active, dark, out);
+        let theme = state.config.theme;
+        window_parts(renderer, pass, painter, w, place, active, theme, out);
         if drawn_dragged && dragged == Some(state.windows[i].id) {
             snap_hint_elements(state, pass, si, out);
         }
@@ -998,7 +999,7 @@ fn snap_hint_elements(state: &mut Nexus, pass: &Pass, si: usize, out: &mut Vec<E
     }
     let mut border = None;
     let mut fill = None;
-    let t = Theme::LIGHT;
+    let t = state.config.theme;
     if let Some(e) = outline(&mut border, pass, r, t.accent, 1.0, 14.0, 3.0, 1.0) {
         out.push(Element::Flat(Part::Shader(e)));
     }
@@ -1035,7 +1036,7 @@ fn thumbnail(
     painter: &mut Painter,
     w: &mut Window,
     slot: Rectangle<f64, Logical>,
-    dark: bool,
+    theme: Theme,
     out: &mut Vec<Element>,
 ) {
     let from = w.outer();
@@ -1059,7 +1060,7 @@ fn thumbnail(
     // Thumbnails have no shadow or ring: those are sized for the real window.
     let deco_shadow = w.deco.shadow.take();
     let start = out.len();
-    window_parts(renderer, pass, painter, w, place, false, dark, out);
+    window_parts(renderer, pass, painter, w, place, false, theme, out);
     // The shadow is drawn last by `window_parts`; drop it.
     if pass.shaders.is_some() && !w.fullscreen && w.place != Place::Maximized && out.len() > start {
         out.pop();
@@ -1102,14 +1103,14 @@ fn strip_elements(
                     (f64::from(r.size.w) * k, f64::from(r.size.h) * k).into(),
                 );
                 let painter = state.gfx.painter.get_or_insert_with(Painter::new);
-                let dark = state.config.dark;
+                let theme = state.config.theme;
                 thumbnail(
                     renderer,
                     pass,
                     painter,
                     &mut state.windows[i],
                     small,
-                    dark,
+                    theme,
                     out,
                 );
             }
@@ -1129,7 +1130,12 @@ fn strip_elements(
     };
     let width = slots.last().map_or(0, |l| l.loc.x + l.size.w) - first.loc.x;
     let k = pass.s.ceil() as i32;
-    let key = format!("{count}/{active}/{hot:?}/{width}x{}/{k}", first.size.h);
+    let look = state.config.theme;
+    let key = format!(
+        "{count}/{active}/{hot:?}/{width}x{}/{k}/{}",
+        first.size.h,
+        look.accent.hex()
+    );
     if state
         .gfx
         .strips
@@ -1148,14 +1154,14 @@ fn strip_elements(
                 let ring = if hot == Some(i) {
                     Theme::LIGHT.surface
                 } else {
-                    Theme::LIGHT.accent
+                    look.accent
                 };
                 decor::fill_round(&mut pm, [x, 0.0, w + 8.0, h + 8.0], [11.0; 4], ring, t);
             }
             let fill = if i == count {
                 Color::rgba(0xFBFCFA, 90)
             } else {
-                Color::rgb(0x2F5C4E)
+                Color::rgb(0x2F5C4E).with_hue_of(look.rail)
             };
             decor::fill_round(&mut pm, [x + 4.0, 4.0, w, h], [8.0; 4], fill, t);
             if i == count {
@@ -1242,14 +1248,14 @@ fn switcher_elements(
         );
         if let Some(index) = state.windows.iter().position(|w| w.id == *id) {
             let painter = state.gfx.painter.get_or_insert_with(Painter::new);
-            let dark = state.config.dark;
+            let theme = state.config.theme;
             thumbnail(
                 renderer,
                 pass,
                 painter,
                 &mut state.windows[index],
                 slot,
-                dark,
+                theme,
                 out,
             );
         }
@@ -1262,7 +1268,13 @@ fn switcher_elements(
         .map(|w| w.title.clone())
         .unwrap_or_default();
     let k = pass.s.ceil() as i32;
-    let key = format!("{shown:?}/{}/{title}/{w}x{h}/{k}", sw.selected);
+    let theme = state.config.theme;
+    let key = format!(
+        "{shown:?}/{}/{title}/{w}x{h}/{k}/{}{}",
+        sw.selected,
+        theme.surface.hex(),
+        theme.accent.hex()
+    );
     if state
         .gfx
         .switcher
@@ -1273,7 +1285,6 @@ fn switcher_elements(
             return;
         };
         let t = SkTransform::from_scale(k as f32, k as f32);
-        let theme = Theme::LIGHT;
         decor::fill_round(
             &mut pm,
             [0.0, 0.0, w as f32, h as f32],
@@ -1384,7 +1395,7 @@ fn lock_elements(
     let part = state.gfx.solid(
         format!("lock-{name}-{}x{}", phys.size.w, phys.size.h),
         phys,
-        Theme::LIGHT.rail.to_f32(),
+        state.config.theme.rail.to_f32(),
     );
     out.push(Element::Flat(part));
 }

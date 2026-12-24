@@ -1,0 +1,15 @@
+[package]
+name = "nexus-forecast"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "NexusOS weather: the one fetcher for the desktop, its cache and what readers need"
+
+[dependencies]
+nexus-config = { path = "../nexus-config" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[[bin]]
+name = "nexus-weather-service"
+path = "src/main.rs"

@@ -2,22 +2,23 @@
 //! the window. Each page turns the state into rows and a row's change into
 //! the real setting.
 
-mod about;
+pub mod about;
 mod access;
-mod devices;
+pub mod accounts;
+pub mod devices;
 pub mod display;
-mod network;
+pub mod network;
 mod notifications;
-mod personalize;
-mod power;
-mod privacy;
-mod sound;
+pub mod personalize;
+pub mod power;
+pub mod privacy;
+pub mod sound;
 mod system;
-mod time;
+pub mod time;
 mod windows;
 
 use crate::{
-    rows::{Group, Value},
+    rows::{Control, Group, Row, Value, group},
     sheet::{self, Sheet},
 };
 use iced::Task;
@@ -26,14 +27,30 @@ use nexus_config::{Loaded, Settings, toml};
 use nexus_ipc::{OutputInfo, Request};
 use nexus_system::{
     Handle, Secret, Update, audio, bluetooth, hotspot, network as nm, power as battery,
+    privacy as switches,
 };
 use std::path::PathBuf;
 
 pub type Power = Handle<battery::State, battery::Command, battery::Event>;
+pub type Switches = Handle<switches::State, switches::Command, switches::Event>;
 
 #[derive(Debug, Clone)]
 pub enum Msg {
     Side(usize),
+    /// Open a page or category.
+    Go(&'static str),
+    /// Up one level.
+    Back,
+    Frame(std::time::Instant),
+    Accounts(Box<accounts::Accounts>, Option<String>),
+    /// A form of the account pages that was not accepted, and why.
+    AccountRefused(Box<Then>, String),
+    /// What the fingerprint reader asks now.
+    Finger(String),
+    FingerDone,
+    Switches(Update<switches::State, switches::Event>),
+    /// What upower has of the battery's last day.
+    History(Vec<power::Point>),
     Query(String),
     Submit,
     Row(String, Value),
@@ -80,6 +97,13 @@ pub enum Then {
     BluetoothAnswer(u64),
     BluetoothForget(String),
     PrinterRemove(String),
+    FullName,
+    Password,
+    PinSet,
+    PinRemove,
+    PinAtStart(bool),
+    FingerAdd,
+    FingerRemove,
 }
 
 /// What a page asks of the window.
@@ -119,8 +143,16 @@ pub struct State {
     pub time: Option<time::Time>,
     pub privacy: Option<privacy::Privacy>,
     pub about: Option<about::About>,
-    /// The page on screen.
+    /// The page or category on screen.
     pub in_view: &'static str,
+    pub me: accounts::Me,
+    pub accounts: Option<accounts::Accounts>,
+    /// Gives up saving a finger.
+    pub finger: Option<async_channel::Sender<()>>,
+    pub switches: Option<Switches>,
+    pub history: Vec<power::Point>,
+    /// What filters the shortcuts.
+    pub filter: String,
 }
 
 impl State {
@@ -138,6 +170,12 @@ impl State {
             privacy: None,
             about: None,
             in_view: "",
+            me: accounts::me(),
+            accounts: None,
+            finger: None,
+            switches: None,
+            history: Vec::new(),
+            filter: String::new(),
         }
     }
 
@@ -208,6 +246,10 @@ impl State {
             "tap" | "dwt" | "touchpad-speed" | "touchpad-natural" | "gesture-workspaces"
             | "gesture-overview" | "gesture-desktop" => devices::has_touchpad(),
             "battery" | "charge-limit" | "battery-percent" => has_battery(),
+            "pin" | "finger" => std::path::Path::new(nexus_auth::pin::SOCKET).exists(),
+            "camera-allowed" | "microphone-allowed" | "location-allowed" => {
+                std::path::Path::new(nexus_system::helper::HELPER).exists()
+            }
             _ => true,
         }
     }
@@ -231,7 +273,7 @@ impl State {
     }
 }
 
-fn has_battery() -> bool {
+pub fn has_battery() -> bool {
     let root = std::env::var_os("NEXUS_SYSFS").map_or_else(|| "/sys".into(), PathBuf::from);
     std::fs::read_dir(root.join("class/power_supply")).is_ok_and(|d| {
         d.flatten()
@@ -285,8 +327,58 @@ pub fn raise(app_id: &str) {
     }
 }
 
-pub fn groups(state: &State, page: &str) -> Vec<Group> {
+/// The module that holds the rows of a page.
+pub fn module(page: &str) -> &'static str {
     match page {
+        "display" => "display",
+        "sound" => "sound",
+        "notifications" => "notifications",
+        "power" => "power",
+        "windows" => "windows",
+        "about" => "about",
+        "shortcuts" => "shortcuts",
+        "bluetooth" | "mouse" | "keyboard" | "printers" => "devices",
+        "wifi" | "ethernet" | "hotspot" | "vpn" | "proxy" => "network",
+        "colours" | "background" | "taskbar" | "motion" => "personalize",
+        "account" | "signin" => "accounts",
+        "date" | "language" => "time",
+        "seeing" | "movement" => "accessibility",
+        "camera" | "firewall" | "lock" | "recent" => "privacy",
+        _ => "",
+    }
+}
+
+/// Whether a row of a module belongs on this page of it.
+fn belongs(page: &str, group: &str, id: &str) -> bool {
+    match page {
+        "bluetooth" => matches!(group, "Bluetooth" | "Nearby"),
+        "printers" => group == "Printers",
+        "mouse" => matches!(group, "Mouse" | "Touchpad" | "Three fingers"),
+        "keyboard" => group == "Keyboard",
+        "wifi" => matches!(group, "" | "Known networks" | "Other networks" | "This connection"),
+        "ethernet" => matches!(group, "Cable" | "This connection"),
+        "hotspot" => group == "Hotspot",
+        "vpn" => group == "VPN",
+        "proxy" => group == "Proxy",
+        "colours" => group == "Look",
+        "background" => group == "Wallpaper",
+        "motion" => id == "motion",
+        "taskbar" => group == "Task bar and Start" || matches!(id, "top-bar" | "clock-date"),
+        "date" => group == "Date and time",
+        "language" => matches!(group, "Language and region" | "Typing"),
+        "seeing" => id != "less-motion",
+        "movement" => id == "less-motion",
+        "camera" => matches!(group, "Camera" | "Microphone" | "Location" | "Screen"),
+        "firewall" => group == "Security",
+        "lock" => group == "On the lock screen",
+        "recent" => group == "Recently used",
+        _ => true,
+    }
+}
+
+/// The rows of one page.
+pub fn groups(state: &State, page: &str) -> Vec<Group> {
+    let mut all = match module(page) {
         "display" => display::groups(state),
         "sound" => sound::groups(state),
         "notifications" => notifications::groups(state),
@@ -298,28 +390,81 @@ pub fn groups(state: &State, page: &str) -> Vec<Group> {
         "time" => time::groups(state),
         "privacy" => privacy::groups(state),
         "accessibility" => access::groups(state),
+        "accounts" => accounts::groups(state, page),
+        "shortcuts" => shortcuts(state),
         "about" => about::groups(state),
         _ => Vec::new(),
+    };
+    for g in &mut all {
+        let title = g.title.clone();
+        g.rows.retain(|r| belongs(page, &title, &r.id));
     }
+    all.retain(|g| !g.rows.is_empty());
+    // One group needs no title under the page's own.
+    if let [only] = all.as_mut_slice() {
+        only.title.clear();
+    }
+    all
 }
 
-/// A page has come into view: start what it needs.
-pub fn enter(state: &mut State, page: &'static str, fx: &mut Fx) {
-    state.in_view = page;
-    match page {
-        "network" => network::enter(state, fx),
-        "devices" => devices::enter(state, fx),
-        "power" => {
+/// The shortcuts in use that match what was typed.
+fn shortcuts(state: &State) -> Vec<Group> {
+    let wanted = state.filter.trim().to_lowercase();
+    let mut rows = vec![Row::new(
+        "shortcut-search",
+        "Search the shortcuts",
+        Control::Field(state.filter.clone()),
+    )];
+    rows.extend(
+        nexus_config::shortcuts::list(&state.loaded.table)
+            .into_iter()
+            .enumerate()
+            .filter(|(_, (what, keys))| format!("{what} {keys}").to_lowercase().contains(&wanted))
+            .map(|(i, (what, keys))| Row::new(format!("shortcut:{i}"), what, Control::Keys(keys))),
+    );
+    vec![group("", rows)]
+}
+
+/// Start what the page, category or home page needs.
+pub fn enter(state: &mut State, at: &'static str, fx: &mut Fx) {
+    state.in_view = at;
+    match at {
+        "home" => {
+            network::enter(state, fx);
+            devices::enter(state, fx, false);
+            personalize::enter(state, fx);
             state.power(fx);
+            display::enter(state, fx);
+            sound::start(state, fx);
+            accounts::enter(fx);
         }
-        "time" => time::enter(fx),
-        "privacy" => privacy::enter(fx),
-        "about" => about::enter(fx),
-        "display" => display::enter(state, fx),
-        "sound" => sound::enter(state, fx),
-        "notifications" => notifications::enter(state),
-        "personalize" => personalize::enter(state, fx),
-        _ => {}
+        "system" => {
+            display::enter(state, fx);
+            sound::start(state, fx);
+            state.power(fx);
+            notifications::enter(state);
+            about::enter(fx);
+        }
+        "devices" => devices::enter(state, fx, false),
+        "accounts" => accounts::enter(fx),
+        _ => match if at == "network" || at == "personalize" || at == "time" || at == "privacy" {
+            at
+        } else {
+            module(at)
+        } {
+            "network" => network::enter(state, fx),
+            "devices" => devices::enter(state, fx, at == "bluetooth"),
+            "power" => power::enter(state, fx),
+            "time" => time::enter(fx),
+            "privacy" => privacy::enter(state, fx),
+            "about" => about::enter(fx),
+            "display" => display::enter(state, fx),
+            "sound" => sound::enter(state, fx),
+            "notifications" => notifications::enter(state),
+            "personalize" => personalize::enter(state, fx),
+            "accounts" => accounts::enter(fx),
+            _ => {}
+        },
     }
 }
 
@@ -327,13 +472,14 @@ pub fn enter(state: &mut State, page: &'static str, fx: &mut Fx) {
 pub fn leave(state: &mut State, page: &str) {
     match page {
         "sound" => sound::leave(state),
-        "devices" => devices::leave(state),
+        "bluetooth" => devices::leave(state),
+        "shortcuts" => state.filter.clear(),
         _ => {}
     }
 }
 
 pub fn act(state: &mut State, page: &str, id: &str, value: Value, fx: &mut Fx) {
-    match page {
+    match module(page) {
         "display" => display::act(state, id, value, fx),
         "sound" => sound::act(state, id, value, fx),
         "notifications" => notifications::act(state, id, value, fx),
@@ -345,6 +491,12 @@ pub fn act(state: &mut State, page: &str, id: &str, value: Value, fx: &mut Fx) {
         "time" => time::act(state, id, value, fx),
         "privacy" => privacy::act(state, id, value, fx),
         "accessibility" => access::act(state, id, value, fx),
+        "accounts" => accounts::act(state, id, value, fx),
+        "shortcuts" => {
+            if let Value::Typed(words) = value {
+                state.filter = words.as_str().to_owned();
+            }
+        }
         "about" => about::act(state, id, value, fx),
         _ => {}
     }
@@ -392,6 +544,27 @@ pub fn message(state: &mut State, msg: Msg, fx: &mut Fx) {
             fx.toast = said;
         }
         Msg::Tick => display::tick(state, fx),
+        Msg::Accounts(accounts, said) => {
+            state.me = accounts.me.clone();
+            state.accounts = Some(*accounts);
+            fx.toast = said;
+        }
+        Msg::AccountRefused(then, why) => {
+            state.finger = None;
+            fx.sheet = Some(accounts::refused(&then, why));
+        }
+        Msg::Finger(words) => {
+            // Not shown again once the person has given up.
+            if state.finger.is_some() {
+                fx.sheet = Some(Sheet::Finger(words));
+            }
+        }
+        Msg::FingerDone => {
+            state.finger = None;
+            fx.close_sheet = true;
+        }
+        Msg::Switches(update) => privacy::switched(update, fx),
+        Msg::History(history) => state.history = history,
         Msg::Closing => display::keep(state, false, fx),
         _ => {}
     }
@@ -418,6 +591,13 @@ pub fn submit(
         Then::BluetoothAnswer(_) | Then::BluetoothForget(_) | Then::PrinterRemove(_) => {
             devices::submit(state, then, values, fx)
         }
+        Then::FullName
+        | Then::Password
+        | Then::PinSet
+        | Then::PinRemove
+        | Then::PinAtStart(_)
+        | Then::FingerAdd
+        | Then::FingerRemove => accounts::submit(state, then, values, fx),
     }
 }
 

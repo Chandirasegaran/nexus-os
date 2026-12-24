@@ -1,5 +1,6 @@
 //! The configurable shortcut table and the "tap Win alone" rule.
 
+use nexus_config::shortcuts::DEFAULTS;
 use smithay::input::keyboard::{Keysym, xkb};
 use std::collections::HashMap;
 
@@ -104,80 +105,6 @@ impl Action {
         matches!(self, Action::SwitchNext | Action::SwitchPrevious)
     }
 }
-
-const DEFAULTS: &[(&str, &str)] = &[
-    ("alt+F4", "close-window"),
-    ("super+Left", "snap-left"),
-    ("super+Right", "snap-right"),
-    ("super+Up", "snap-up"),
-    ("super+Down", "snap-down"),
-    ("super+shift+Left", "window-to-left-output"),
-    ("super+shift+Right", "window-to-right-output"),
-    ("super+d", "show-desktop"),
-    ("super+m", "minimize-all"),
-    ("super+shift+m", "restore-all"),
-    ("alt+Tab", "switch-next"),
-    ("alt+shift+Tab", "switch-previous"),
-    ("super+Tab", "overview"),
-    ("super+ctrl+d", "workspace-new"),
-    ("super+ctrl+F4", "workspace-close"),
-    ("super+ctrl+Left", "workspace-left"),
-    ("super+ctrl+Right", "workspace-right"),
-    ("super+space", "next-layout"),
-    // Phase 2 and later: recognised now, handled by the shell.
-    ("super+s", "search"),
-    ("super+q", "search"),
-    ("alt+space", "search-centre"),
-    ("super+z", "snap-layouts"),
-    ("super+t", "focus-taskbar"),
-    ("super+b", "focus-status"),
-    ("super+shift+i", "in-use"),
-    ("super+a", "quick-settings"),
-    ("super+n", "notifications"),
-    ("super+w", "widgets"),
-    ("super+v", "clipboard-history"),
-    ("super+period", "emoji"),
-    ("super+r", "run"),
-    ("super+x", "power-menu"),
-    ("super+p", "project-screen"),
-    ("super+k", "connect-device"),
-    ("super+l", "lock"),
-    ("ctrl+alt+Delete", "secure-menu"),
-    ("ctrl+shift+Escape", "task-manager"),
-    ("super+e", "files"),
-    ("super+i", "settings"),
-    ("super+shift+s", "snip"),
-    ("Print", "snip-screen"),
-    ("super+Print", "screenshot-screen"),
-    ("super+shift+r", "record-screen"),
-    ("super+plus", "magnifier-in"),
-    ("super+equal", "magnifier-in"),
-    ("super+minus", "magnifier-out"),
-    ("super+Escape", "magnifier-off"),
-    ("super+1", "taskbar-1"),
-    ("super+2", "taskbar-2"),
-    ("super+3", "taskbar-3"),
-    ("super+4", "taskbar-4"),
-    ("super+5", "taskbar-5"),
-    ("super+6", "taskbar-6"),
-    ("super+7", "taskbar-7"),
-    ("super+8", "taskbar-8"),
-    ("super+9", "taskbar-9"),
-    ("XF86AudioRaiseVolume", "volume-up"),
-    ("XF86AudioLowerVolume", "volume-down"),
-    ("XF86AudioMute", "volume-mute"),
-    ("XF86AudioMicMute", "volume-mic-mute"),
-    ("XF86MonBrightnessUp", "brightness-up"),
-    ("XF86MonBrightnessDown", "brightness-down"),
-    ("XF86AudioPlay", "media-play-pause"),
-    ("XF86AudioPause", "media-pause"),
-    ("XF86AudioStop", "media-stop"),
-    ("XF86AudioNext", "media-next"),
-    ("XF86AudioPrev", "media-previous"),
-    ("XF86Calculator", "calculator"),
-    ("XF86RFKill", "airplane-mode"),
-    ("XF86WLAN", "airplane-mode"),
-];
 
 /// Parses `super+shift+s`. Modifier names are not case sensitive.
 pub fn parse_combo(text: &str) -> Option<(Mods, Keysym)> {

@@ -2,6 +2,9 @@
 button-layout=':minimize,maximize,close'
 
 [org.gnome.desktop.interface]
+color-scheme='prefer-dark'
+gtk-theme='Adwaita-dark'
+icon-theme='Adwaita'
 font-name='Hanken Grotesk 11'
 document-font-name='Hanken Grotesk 11'
 monospace-font-name='Spline Sans Mono 11'

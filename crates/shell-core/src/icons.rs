@@ -5,6 +5,7 @@
 pub enum IconId {
     // Apps
     Start,
+    Apps,
     Files,
     Settings,
     Terminal,
@@ -40,6 +41,7 @@ pub enum IconId {
 impl IconId {
     pub const ALL: &'static [IconId] = &[
         Self::Start,
+        Self::Apps,
         Self::Files,
         Self::Settings,
         Self::Terminal,
@@ -73,6 +75,7 @@ impl IconId {
     /// Our own drawing for a program we know by its app id or icon name.
     pub fn for_app(name: &str) -> Option<Self> {
         Some(match name {
+            "org.nexusos.Apps" | "nexus-apps" => Self::Apps,
             "org.nexusos.Files" | "nexus-files" | "system-file-manager" => Self::Files,
             "nexus-notes" => Self::Notes,
             "org.nexusos.TextEditor"
@@ -107,6 +110,7 @@ impl IconId {
             return self.svg_bytes();
         }
         match self {
+            Self::Apps => include_bytes!("../../../assets/icons/apps-dark/app-manager.svg"),
             Self::Files => include_bytes!("../../../assets/icons/apps-dark/files.svg"),
             Self::Settings => include_bytes!("../../../assets/icons/apps-dark/settings.svg"),
             Self::Terminal => include_bytes!("../../../assets/icons/apps-dark/terminal.svg"),
@@ -127,6 +131,7 @@ impl IconId {
     pub const fn svg_bytes(self) -> &'static [u8] {
         match self {
             Self::Start => include_bytes!("../../../assets/icons/apps/start.svg"),
+            Self::Apps => include_bytes!("../../../assets/icons/apps/app-manager.svg"),
             Self::Files => include_bytes!("../../../assets/icons/apps/files.svg"),
             Self::Settings => include_bytes!("../../../assets/icons/apps/settings.svg"),
             Self::Terminal => include_bytes!("../../../assets/icons/apps/terminal.svg"),
@@ -161,6 +166,7 @@ impl IconId {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Start => "start",
+            Self::Apps => "app-manager",
             Self::Files => "files",
             Self::Settings => "settings",
             Self::Terminal => "terminal",
@@ -203,7 +209,7 @@ mod tests {
 
     #[test]
     fn all_icons_are_valid_lightweight_svgs() {
-        assert_eq!(IconId::ALL.len(), 29);
+        assert_eq!(IconId::ALL.len(), 30);
         for icon in IconId::ALL {
             let text = std::str::from_utf8(icon.svg_bytes()).expect("valid utf-8 SVG");
             assert!(

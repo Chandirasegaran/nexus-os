@@ -84,6 +84,17 @@ if [ -x "$root/usr/bin/nexus-photos" ]; then
   install -D -m 644 "$data/org.nexusos.Photos.desktop" "$root/usr/share/applications/org.nexusos.Photos.desktop"
   install -D -m 644 "$data/org.nexusos.Photos.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Photos.svg"
 fi
+# Weather: the app, and the one program that asks for it, every half hour.
+if [ -x "$root/usr/bin/nexus-weather" ]; then
+  data="$src/apps/nexus-weather/data"
+  install -D -m 644 "$data/org.nexusos.Weather.desktop" "$root/usr/share/applications/org.nexusos.Weather.desktop"
+  install -D -m 644 "$data/org.nexusos.Weather.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Weather.svg"
+  data="$src/crates/nexus-forecast/data"
+  install -D -m 644 "$data/nexus-weather.service" "$root/usr/lib/systemd/user/nexus-weather.service"
+  install -D -m 644 "$data/nexus-weather.timer" "$root/usr/lib/systemd/user/nexus-weather.timer"
+  chroot "$root" systemctl --global enable nexus-weather.timer
+fi
+
 # Our music player: menu entry and icon.
 if [ -x "$root/usr/bin/nexus-music" ]; then
   data="$src/apps/nexus-music/data"
@@ -99,6 +110,20 @@ if [ -x "$root/usr/bin/nexus-admin-helper" ]; then
   install -D -m 755 "$root/usr/bin/nexus-admin-helper" "$root/usr/libexec/nexusos/nexus-admin-helper"
   rm -f "$root/usr/bin/nexus-admin-helper"
   install -D -m 644 "$src/crates/nexus-admin/data/org.nexusos.admin.policy" "$root/usr/share/polkit-1/actions/org.nexusos.admin.policy"
+fi
+# The app window, its root service and what starts it.
+if [ -x "$root/usr/bin/nexus-appd" ]; then
+  mv "$root/usr/bin/nexus-appd" "$root/usr/libexec/nexus-appd"
+  data="$src/apps/nexus-apps/data"
+  install -D -m 644 "$data/org.nexusos.Apps.desktop" "$root/usr/share/applications/org.nexusos.Apps.desktop"
+  install -D -m 644 "$data/org.nexusos.Apps.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Apps.svg"
+  chmod 755 "$root/etc/grub.d/11_nexus_undo"
+  chroot "$root" systemctl enable nexus-appd-repair.service nexus-boot-good.service
+  # Packages that hold the libraries of our own programs cannot be removed.
+  mkdir -p "$root/usr/share/nexusos"
+  chroot "$root" sh -c 'for f in /usr/bin/nexus-* /usr/libexec/nexus-*; do ldd "$f" 2>/dev/null; done |
+    sed -n "s/.* => \(\/[^ ]*\) .*/\1/p" | sort -u | xargs -r readlink -f | sort -u |
+    xargs -r dpkg -S 2>/dev/null | cut -d: -f1 | sort -u' >"$root/usr/share/nexusos/protected-packages"
 fi
 # Our Settings: its menu entry and icon.
 if [ -x "$root/usr/bin/nexus-settings" ]; then

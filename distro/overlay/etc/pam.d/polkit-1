@@ -1,0 +1,17 @@
+# The password window of administrator actions (polkit). Replaces Debian's file
+# of this name in /usr/lib/pam.d; everything from common-auth on is as there.
+#
+# An empty answer means: this conversation is for the fingerprint reader. It
+# counts only once the password was used since start-up. Never both in one.
+auth    [success=ignore default=1]    pam_nexus_pin.so finger
+auth    [success=done default=die]    pam_fprintd.so max-tries=3 timeout=10
+# The PIN, if one is set; five wrong ones switch it off until the password is
+# used. Anything it does not accept goes on to the usual check.
+auth    [success=done default=ignore]    pam_nexus_pin.so
+@include common-auth
+auth    optional    pam_nexus_pin.so reset
+@include common-account
+@include common-password
+session       required   pam_env.so readenv=1 user_readenv=0
+session       required   pam_env.so readenv=1 envfile=/etc/default/locale user_readenv=0
+@include common-session-noninteractive

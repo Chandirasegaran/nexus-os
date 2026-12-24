@@ -6,6 +6,7 @@ mod back;
 pub mod corner;
 pub mod cover;
 pub mod osk;
+mod print;
 pub mod sign;
 
 pub use corner::{Access, Power, Signs};
@@ -126,6 +127,10 @@ pub struct Screen {
     pub chosen: usize,
     /// Buttons at the bottom, such as "Restart".
     pub buttons: Vec<&'static str>,
+    /// The button that is filled with the accent: the one Enter stands for.
+    pub main: Option<&'static str>,
+    /// The field is as wide as its place, not a fixed width.
+    pub wide: bool,
     /// Which control Tab has reached. On the password step the field is 0.
     focus: Option<usize>,
     pub step: Step,
@@ -171,6 +176,8 @@ impl Screen {
             people,
             chosen: 0,
             buttons: Vec::new(),
+            main: None,
+            wide: false,
             focus: Some(0),
             step: Step::Password,
             has_cover: false,
@@ -683,14 +690,16 @@ impl Screen {
     pub fn colours(&self) -> Colours {
         let ui = self.ui;
         let strong = self.access.contrast;
+        // The ground follows the accent, as everywhere.
+        let ground = |rgb| ui.in_hue(rgb);
         let ink = match (ui.dark, strong) {
             (true, false) => Color::from_rgb8(0xF3, 0xF7, 0xF5),
             (true, true) => Color::WHITE,
-            (false, false) => Color::from_rgb8(0x10, 0x1C, 0x18),
+            (false, false) => ground(0x101C18),
             (false, true) => Color::BLACK,
         };
         let card = match (ui.dark, strong) {
-            (true, false) => Color::from_rgb8(0x14, 0x1F, 0x1B),
+            (true, false) => ground(0x141F1B),
             (true, true) => Color::BLACK,
             (false, false) => Color::from_rgb8(0xFB, 0xFC, 0xFA),
             (false, true) => Color::WHITE,
@@ -701,7 +710,7 @@ impl Screen {
                 (false, true) => 0.78,
                 (false, false) => 0.85,
             },
-            ..if ui.dark { Color::from_rgb8(0x0D, 0x14, 0x12) } else { Color::WHITE }
+            ..if ui.dark { ground(0x0D1412) } else { Color::WHITE }
         };
         Colours {
             ink,
@@ -798,7 +807,7 @@ impl Screen {
             left: 18.0,
             right: 4.0,
         })
-        .width(320)
+        .width(if self.wide { Length::Fill } else { 320.into() })
         .height(46)
         .style(move |_| container::background(surface).border(ring(focus)))
         .into()
@@ -852,11 +861,12 @@ impl Screen {
 
     /// Button `i` of [`Screen::buttons`], marked when Tab is on it.
     pub fn button(&self, i: usize) -> Element<'_, Message> {
+        let label = self.buttons.get(i).copied().unwrap_or_default();
         self.chip(
-            self.buttons.get(i).copied().unwrap_or_default().to_owned(),
+            label.to_owned(),
             Message::Act(Act::Button(i)),
             self.focused(Control::Button(i)),
-            false,
+            self.main == Some(label),
         )
     }
 

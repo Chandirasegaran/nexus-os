@@ -46,6 +46,15 @@ fn read_events(effects: &Effects) -> Vec<Sounding> {
         .collect()
 }
 
+/// Listen to the sound service, without the microphone's level.
+pub fn start(s: &mut Shared, fx: &mut Fx) {
+    s.sound.audio.get_or_insert_with(|| {
+        let handle = audio::start();
+        fx.task(Task::run(handle.updates(), Msg::Audio));
+        handle
+    });
+}
+
 pub fn enter(s: &mut Shared, fx: &mut Fx) {
     let sound = &mut s.sound;
     let handle = sound.audio.get_or_insert_with(|| {

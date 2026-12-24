@@ -5,7 +5,7 @@ use crate::{
     app::{Data, Message},
     apps::Task,
     effect::Effect,
-    flyouts::{Kind, widgets},
+    flyouts::Kind,
 };
 use iced::{
     Alignment, Element, Length, Padding,
@@ -192,6 +192,13 @@ pub fn task_menu(data: &Data, task: &Task, x: f32) -> Kind {
             },
             pin(false, !start),
         ));
+        // The app manager offers the removal; nothing is removed from here.
+        if crate::apps::in_path("nexus-apps") {
+            items.push(MenuItem::new(
+                "Uninstall",
+                Effect::Exec(vec!["nexus-apps".into(), "--uninstall".into(), id.clone()]),
+            ));
+        }
     }
     if !task.windows.is_empty() {
         let close: Vec<Effect> = task
@@ -444,22 +451,28 @@ pub fn view<'a>(data: &'a Data, output: &'a OutputInfo, state: State<'_>) -> Ele
     }
 
     if let Some(x) = l.weather_x {
-        let city = data.settings.weather.city.as_ref();
-        let forecast = data
-            .forecast
-            .as_ref()
-            .filter(|f| city.is_some_and(|c| c.name == f.city));
-        let label = match forecast {
-            Some(f) => format!(
-                "{}  {}",
-                widgets::degrees(f.temperature, data.settings.weather.fahrenheit),
-                widgets::words(f.code)
-            ),
-            None => "Weather".into(),
+        // Icon and temperature; only the word until there is something to show.
+        let label: Element<'_, Message> = match &data.forecast {
+            Some(f) => row![
+                glyph::path_of(&nexus_forecast::icon(f.code, f.day), 20.0, ink),
+                text(nexus_forecast::degrees(
+                    f.temperature,
+                    data.settings.weather.fahrenheit
+                ))
+                .color(ink)
+                .wrapping(text::Wrapping::None),
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center)
+            .into(),
+            None => text("Weather")
+                .color(ink)
+                .wrapping(text::Wrapping::None)
+                .into(),
         };
         let chip = chip(
             ui,
-            text(label).color(ink).wrapping(text::Wrapping::None),
+            label,
             (WEATHER, l.button),
             10.0,
             if hovered("@weather") { 0.12 } else { 0.0 },

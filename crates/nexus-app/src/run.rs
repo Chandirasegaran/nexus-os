@@ -57,6 +57,8 @@ pub(crate) enum Msg<M> {
     App(window::Id, M),
     Bar(window::Id, chrome::Act<M>),
     Key(window::Id, KeyPress),
+    Back(window::Id),
+    Frame(std::time::Instant),
     Opened(window::Id),
     Resized(window::Id, Size),
     Sheet(window::Id),
@@ -104,6 +106,8 @@ struct Runtime<A: App> {
     info: Info,
     appearance: Appearance,
     windows: BTreeMap<window::Id, Window<A>>,
+    /// The one that had the keyboard last.
+    last: Option<window::Id>,
     toasts: u64,
     stay_alive: bool,
 }
@@ -133,6 +137,7 @@ fn events<M>(event: iced::Event, status: event::Status, id: window::Id) -> Optio
         iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
             Some(Msg::Pointer(id, position))
         }
+        iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Back)) => Some(Msg::Back(id)),
         iced::Event::Window(e) => match e {
             window::Event::Resized(size) => Some(Msg::Resized(id, size)),
             window::Event::Focused => Some(Msg::Focus(id, true)),
@@ -197,6 +202,12 @@ impl<A: App> Runtime<A> {
         );
         let asks = self.asked(id);
         Task::batch([task.map(Msg::Opened), asks])
+    }
+
+    /// Bring a window that is already open before the others.
+    fn front(&self, id: window::Id) -> Task<Msg<A::Message>> {
+        nexus_ipc::present(self.title(id));
+        window::gain_focus(id)
     }
 
     /// Do what the app asked through its `Cx`.
@@ -427,7 +438,7 @@ impl<A: App> Runtime<A> {
                     if let Some(task) = w.app.reuse(&args, &mut w.cx) {
                         let asks = self.asked(id);
                         return Task::batch([
-                            window::gain_focus(id),
+                            self.front(id),
                             task.map(move |m| Msg::App(id, m)),
                             asks,
                         ]);
@@ -440,11 +451,11 @@ impl<A: App> Runtime<A> {
                     .windows
                     .iter()
                     .rev()
-                    .max_by_key(|(_, w)| w.cx.focused)
+                    .max_by_key(|(id, w)| (w.cx.focused, self.last == Some(**id)))
                     .filter(|_| !new)
                     .and_then(|(&id, w)| Some((id, w.app.adopt(&args)?)));
                 return match taker {
-                    Some((id, m)) => Task::batch([window::gain_focus(id), self.app(id, m)]),
+                    Some((id, m)) => Task::batch([self.front(id), self.app(id, m)]),
                     None => self.open(&args),
                 };
             }
@@ -501,6 +512,26 @@ impl<A: App> Runtime<A> {
             }
             Msg::Bar(id, chrome::Act::WindowMenu) => self.window_menu(id),
             Msg::Key(id, press) => return self.key(id, press),
+            Msg::Back(id) => {
+                let back = self
+                    .windows
+                    .get(&id)
+                    .filter(|w| w.overlay.is_none())
+                    .and_then(|w| w.app.back());
+                return match back {
+                    Some(m) => self.app(id, m),
+                    None => Task::none(),
+                };
+            }
+            Msg::Frame(now) => {
+                let moving: Vec<_> = self
+                    .windows
+                    .iter()
+                    .filter(|(_, w)| w.app.animating())
+                    .filter_map(|(id, w)| Some((*id, w.app.frame(now)?)))
+                    .collect();
+                return Task::batch(moving.into_iter().map(|(id, m)| self.app(id, m)));
+            }
             Msg::Opened(id) => {
                 let Some(w) = self.windows.get_mut(&id) else {
                     return Task::none();
@@ -525,6 +556,9 @@ impl<A: App> Runtime<A> {
             Msg::Focus(id, on) => {
                 if let Some(w) = self.windows.get_mut(&id) {
                     w.cx.focused = on;
+                    if on {
+                        self.last = Some(id);
+                    }
                 }
             }
             Msg::Pointer(id, at) => {
@@ -731,7 +765,13 @@ impl<A: App> Runtime<A> {
     }
 
     fn subscription(&self) -> Subscription<Msg<A::Message>> {
+        let frames = if self.windows.values().any(|w| w.app.animating()) {
+            window::frames().map(Msg::Frame)
+        } else {
+            Subscription::none()
+        };
         Subscription::batch([
+            frames,
             Subscription::run(outside).map(Msg::Outside),
             event::listen_with(events),
             window::close_requests().map(Msg::CloseRequested),
@@ -771,6 +811,7 @@ pub fn run<A: App>(info: Info) -> ExitCode {
             info,
             appearance: nexus_config::load().settings.appearance,
             windows: BTreeMap::new(),
+            last: None,
             toasts: 0,
             stay_alive: false,
         };

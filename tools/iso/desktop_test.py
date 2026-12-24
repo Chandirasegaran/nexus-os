@@ -609,8 +609,9 @@ def run(vm, report, payload, boot_only):
     report.check("second monitor plugged in", two, [o["name"] for o in vm.outputs()])
     if two:
         vm.key("meta_l", "shift", "right")
-        time.sleep(1.5)
-        moved = [x["output"] for x in vm.windows() if x["focused"]]
+        where = lambda: [x["output"] for x in vm.windows() if x["focused"]]
+        until(lambda: where() == ["Virtual-2"], 8)
+        moved = where()
         report.check("Win+Shift+Right moves the window there", moved == ["Virtual-2"], moved)
         ppm = os.path.join(vm.run, "second.ppm")
         if not vm.gl:
