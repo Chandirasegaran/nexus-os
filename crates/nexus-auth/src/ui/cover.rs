@@ -5,6 +5,10 @@ use iced::{
     Alignment, Background, Border, Color, Element, Length,
     widget::{button, column, container, image, row, space, text},
 };
+use iced::advanced::{
+    graphics::text::Paragraph,
+    text::{Paragraph as _, Text},
+};
 use nexus_ui::{glyph, icons::Picture, weight};
 
 /// Longest title, artist or notice shown.
@@ -37,6 +41,41 @@ pub enum Media {
     Previous,
     PlayPause,
     Next,
+}
+
+/// `words`, or as much of them as fits in `width` with "…" after it.
+fn fit(words: &str, size: f32, font: iced::Font, width: f32) -> String {
+    let wide = |s: &str| {
+        Paragraph::with_text(Text {
+            content: s,
+            bounds: iced::Size::INFINITE,
+            size: size.into(),
+            line_height: text::LineHeight::default(),
+            font,
+            align_x: text::Alignment::Default,
+            align_y: iced::alignment::Vertical::Top,
+            shaping: text::Shaping::Advanced,
+            wrapping: text::Wrapping::None,
+        })
+        .min_bounds()
+        .width
+    };
+    if wide(words) <= width {
+        return words.to_owned();
+    }
+    let ends: Vec<usize> = words.char_indices().map(|c| c.0).collect();
+    let cut = |n: usize| format!("{}…", words[..ends[n]].trim_end());
+    // The longest beginning that still fits.
+    let (mut low, mut high) = (0, ends.len() - 1);
+    while low < high {
+        let mid = (low + high).div_ceil(2);
+        if wide(&cut(mid)) <= width {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    cut(low)
 }
 
 /// Another program's words made fit to show: one line, no marks that turn the
@@ -92,13 +131,16 @@ impl Screen {
                 })
                 .into(),
         };
+        // What the picture, the three buttons and the gaps leave over.
+        let room = width - 232.0;
+        let bold = weight(iced::font::Weight::Semibold);
         let words = column![
-            text(music.title.clone())
+            text(fit(&music.title, 15.0, bold, room))
                 .size(15)
                 .color(ink)
-                .font(weight(iced::font::Weight::Semibold))
+                .font(bold)
                 .wrapping(text::Wrapping::None),
-            text(music.artist.clone())
+            text(fit(&music.artist, 13.0, nexus_ui::ui_font(), room))
                 .size(13)
                 .color(soft)
                 .wrapping(text::Wrapping::None),
@@ -144,7 +186,8 @@ impl Screen {
         }
         let mut all = column![head].spacing(4).align_x(Alignment::Center);
         for line in &cover.lines {
-            all = all.push(text(line.clone()).size(13).color(soft).wrapping(text::Wrapping::None));
+            let line = fit(line, 13.0, nexus_ui::ui_font(), 390.0);
+            all = all.push(text(line).size(13).color(soft).wrapping(text::Wrapping::None));
         }
         container(container(all).max_width(420).clip(true))
             .padding([6, 14])

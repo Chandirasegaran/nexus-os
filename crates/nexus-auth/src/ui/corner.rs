@@ -187,7 +187,9 @@ impl Screen {
             .into()
     }
 
-    pub(super) fn corner_view<'a>(&self) -> Element<'a, Message> {
+    /// The corner buttons, with the network and battery signs when there is
+    /// room for them.
+    pub(super) fn corner_view<'a>(&self, with_signs: bool) -> Element<'a, Message> {
         let Colours {
             ink, surface, card, ..
         } = self.colours();
@@ -214,13 +216,13 @@ impl Screen {
             .padding([0, 14])
             .center_y(44)
             .style(move |_| container::background(surface).border(Border::default().rounded(22)));
-        row![
-            signs,
-            self.corner_button(PERSON, Kind::Access),
-            self.corner_button(glyph::POWER, Kind::Power),
-        ]
-        .spacing(8)
-        .into()
+        let mut all = row![].spacing(8);
+        if with_signs {
+            all = all.push(signs);
+        }
+        all.push(self.corner_button(PERSON, Kind::Access))
+            .push(self.corner_button(glyph::POWER, Kind::Power))
+            .into()
     }
 
     fn entry<'a>(&self, label: &'a str, mark: Option<bool>, path: Option<&'static str>, i: usize, at: usize) -> Element<'a, Message> {
@@ -256,8 +258,9 @@ impl Screen {
             .into()
     }
 
-    /// The open menu above the corner, with a sheet behind it that closes it.
-    pub(super) fn menu_view(&self) -> Option<Element<'_, Message>> {
+    /// The open menu above the corner, or below it when the corner is at the
+    /// top, with a sheet behind it that closes it.
+    pub(super) fn menu_view(&self, top: bool) -> Option<Element<'_, Message>> {
         let menu = self.menu?;
         let Colours { ink, soft, card, .. } = self.colours();
         let mut list = column![].spacing(2);
@@ -303,12 +306,13 @@ impl Screen {
         let sheet = mouse_area(space().width(Length::Fill).height(Length::Fill)).on_press(Message::Dismiss);
         let placed = container(mouse_area(panel).on_press(Message::Nothing))
             .align_right(Length::Fill)
-            .align_bottom(Length::Fill)
             .padding(iced::Padding {
+                top: if top { 64.0 } else { 0.0 },
                 right: 20.0,
-                bottom: 72.0,
-                ..iced::Padding::ZERO
+                bottom: if top { 0.0 } else { 72.0 },
+                left: 0.0,
             });
+        let placed = if top { placed } else { placed.align_bottom(Length::Fill) };
         Some(iced::widget::stack![sheet, placed].into())
     }
 }

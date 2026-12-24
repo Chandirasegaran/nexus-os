@@ -873,29 +873,39 @@ impl Screen {
     /// The whole screen.
     pub fn view(&self) -> Element<'_, Message> {
         let t = self.shown();
-        let body = responsive(move |size| match self.step {
-            Step::Cover => self.cover_view(size),
-            Step::Password => self.password_view(size, t),
-        });
-        let mut all = stack![self.wall(t), body]
-            .width(Length::Fill)
-            .height(Length::Fill);
-        if self.corner {
-            all = all.push(
-                container(self.corner_view())
+        responsive(move |size| {
+            let body = match self.step {
+                Step::Cover => self.cover_view(size),
+                Step::Password => self.password_view(size, t),
+            };
+            let tight = self.tight(size);
+            let mut all = stack![self.wall(t), body]
+                .width(Length::Fill)
+                .height(Length::Fill);
+            if self.corner {
+                let at = container(self.corner_view(!tight))
                     .align_right(Length::Fill)
-                    .align_bottom(Length::Fill)
                     .padding(iced::Padding {
+                        top: if tight { 12.0 } else { 0.0 },
                         right: 20.0,
-                        bottom: 18.0,
-                        ..iced::Padding::ZERO
-                    }),
-            );
-        }
-        if let Some(menu) = self.menu_view() {
-            all = all.push(menu);
-        }
-        all.into()
+                        bottom: if tight { 0.0 } else { 18.0 },
+                        left: 0.0,
+                    });
+                all = all.push(if tight { at } else { at.align_bottom(Length::Fill) });
+            }
+            if let Some(menu) = self.menu_view(tight) {
+                all = all.push(menu);
+            }
+            all.into()
+        })
+        .into()
+    }
+
+    /// The keyboard leaves so little room that the corner buttons move to the
+    /// top, so that the name and the field stay in view.
+    fn tight(&self, size: iced::Size) -> bool {
+        let beside = (size.width - keyboard_width(size.width)) / 2.0 >= 250.0;
+        self.step == Step::Password && self.access.keyboard && size.height < 600.0 && !beside
     }
 
     /// The person, the field and, when chosen, the keyboard. `t` rises from 0
@@ -911,6 +921,7 @@ impl Screen {
         let keys = self.access.keyboard;
         let high: f32 = if size.height < 700.0 { 44.0 } else { 48.0 };
         // What is left above the keyboard decides what fits.
+        let tight = self.tight(size);
         let room = size.height - if keys { osk::Osk::height(high) } else { 0.0 };
         let (clock, picture) = match room {
             r if r >= 620.0 => (60.0, 96.0),
@@ -940,7 +951,9 @@ impl Screen {
 
         let person = self.person().cloned().unwrap_or_default();
         let name = person.shown().to_owned();
-        let mut middle = column![].align_x(Alignment::Center).spacing(10);
+        let mut middle = column![]
+            .align_x(Alignment::Center)
+            .spacing(if tight { 4 } else { 10 });
         if picture > 0.0 {
             let first = name.split_whitespace().next().unwrap_or_default();
             if let Some(sign) = self.sign {
@@ -962,8 +975,8 @@ impl Screen {
         } else if let Some(sign) = self.sign {
             middle = middle.push(text(sign.words(&name)).size(14).color(ink));
         }
-        if room >= 240.0 {
-            middle = middle.push(text(name).size(22).color(ink).font(weight(Weight::Semibold)));
+        if room >= 110.0 {
+            middle = middle.push(text(name).size(if tight { 18 } else { 22 }).color(ink).font(weight(Weight::Semibold)));
         }
         middle = middle
             .push(self.field())
@@ -992,16 +1005,26 @@ impl Screen {
         }
         all = all.push(middle).push(space().height(Length::FillPortion(3)));
         if keys {
-            let width = (size.width - 16.0).min(780.0);
+            let width = keyboard_width(size.width);
             all = all.push(self.keyboard_view(width, high));
             // Beside the corner where there is room, else above it.
             let beside = (size.width - width) / 2.0 >= 250.0;
-            all = all.push(space().height(if beside { 16.0 } else { 70.0 }));
+            all = all.push(space().height(if beside {
+                16.0
+            } else if tight {
+                8.0
+            } else {
+                70.0
+            }));
         } else {
             all = all.push(space().height(24));
         }
         all.into()
     }
+}
+
+fn keyboard_width(screen: f32) -> f32 {
+    (screen - 16.0).min(780.0)
 }
 
 #[derive(Debug, Clone, Copy)]
