@@ -12,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 pub mod pages;
+pub mod shortcuts;
 pub mod used;
 pub use toml;
 

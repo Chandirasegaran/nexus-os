@@ -8,10 +8,10 @@ use crate::{
     take::{Area, Shot},
     wl::{Event, Place, Result, Wl},
 };
+use image::RgbaImage;
 use nexus_ipc::WindowInfo;
 use serde::{Deserialize, Serialize};
-use shell_core::theme::Theme;
-use image::RgbaImage;
+use shell_core::theme::{Appearance, Theme};
 use std::{
     io::Write,
     time::{Duration, Instant},
@@ -87,22 +87,19 @@ pub struct Look {
 impl Look {
     pub fn load() -> Self {
         let a = nexus_config::load().settings.appearance;
-        let t = if a.dark { Theme::DARK } else { Theme::LIGHT };
+        let look = if a.dark {
+            Appearance::Dark
+        } else {
+            Appearance::Light
+        };
+        let t = Theme::with_accent(look, shell_core::theme::Color::rgb(a.accent_rgb()));
         let rgb = |c: shell_core::theme::Color| [c.r, c.g, c.b];
-        let accent = rgb(shell_core::theme::Color::rgb(a.accent_rgb()));
-        let light = 0.2126 * f32::from(accent[0])
-            + 0.7152 * f32::from(accent[1])
-            + 0.0722 * f32::from(accent[2]);
         Self {
             panel: rgb(t.surface),
             ink: rgb(t.ink),
             line: rgb(t.line),
-            accent,
-            on_accent: rgb(if light > 110.0 {
-                Theme::LIGHT.ink
-            } else {
-                Theme::LIGHT.surface
-            }),
+            accent: rgb(t.accent),
+            on_accent: rgb(t.on_accent),
             reduce_motion: a.reduce_motion,
         }
     }
@@ -235,7 +232,13 @@ fn items(record: bool, marking: bool) -> Vec<Item> {
         Item::Shape(Shape::Full),
     ];
     if record {
-        all.extend([Item::Line, Item::Sound, Item::Mic, Item::Pointer, Item::Delay]);
+        all.extend([
+            Item::Line,
+            Item::Sound,
+            Item::Mic,
+            Item::Pointer,
+            Item::Delay,
+        ]);
     } else {
         all.extend([
             Item::Shape(Shape::Free),
@@ -699,7 +702,9 @@ impl Picker<'_> {
                 self.drag = Drag::Resize(sides);
             } else if a.contains(p) {
                 let at = (p.0 as f32, p.1 as f32);
-                m.chosen.marks.push(Op::new(m.tool, at, COLOURS[m.colour], 3.0));
+                m.chosen
+                    .marks
+                    .push(Op::new(m.tool, at, COLOURS[m.colour], 3.0));
                 m.drawing = true;
             }
             return None;
@@ -900,12 +905,11 @@ impl Picker<'_> {
                 if self.shape == Shape::Rect || self.marking.is_some() {
                     for hx in [r.left(), r.x() + r.width() / 2.0, r.right()] {
                         for hy in [r.top(), r.y() + r.height() / 2.0, r.bottom()] {
-                            let middle = hx == r.x() + r.width() / 2.0
-                                && hy == r.y() + r.height() / 2.0;
+                            let middle =
+                                hx == r.x() + r.width() / 2.0 && hy == r.y() + r.height() / 2.0;
                             let q = 4.0 * k32;
                             if !middle
-                                && let Some(dot) =
-                                    Rect::from_xywh(hx - q, hy - q, 2.0 * q, 2.0 * q)
+                                && let Some(dot) = Rect::from_xywh(hx - q, hy - q, 2.0 * q, 2.0 * q)
                             {
                                 ink.fill(&mut map, dot, q, self.look.accent, 255);
                             }
@@ -1004,7 +1008,14 @@ impl Picker<'_> {
         let text = self.text.get_or_insert_with(Text::new);
         let (tw, _) = text.measure(&words, 14.0 * k);
         let c = ink.order(self.look.ink);
-        text.draw(map, &words, 14.0 * k, x + (side - tw) / 2.0, y + side + 4.0 * k, c);
+        text.draw(
+            map,
+            &words,
+            14.0 * k,
+            x + (side - tw) / 2.0,
+            y + side + 4.0 * k,
+            c,
+        );
     }
 
     fn paint_bar(&mut self, map: &mut PixmapMut, k: f64) {
@@ -1044,9 +1055,12 @@ impl Picker<'_> {
             x += w + GAP;
             let mut p = own.as_mut();
             if item == Item::Line {
-                if let Some(r) =
-                    Rect::from_xywh(ix + 4.0 * k32, iy + 6.0 * k32, k32, (BUTTON - 12.0) as f32 * k32)
-                {
+                if let Some(r) = Rect::from_xywh(
+                    ix + 4.0 * k32,
+                    iy + 6.0 * k32,
+                    k32,
+                    (BUTTON - 12.0) as f32 * k32,
+                ) {
                     ink.fill(&mut p, r, 0.0, look.line, 255);
                 }
                 continue;
@@ -1067,7 +1081,8 @@ impl Picker<'_> {
                 ink.stroke(&mut p, &ring, 2.0 * k32, look.ink, 255);
             }
             let colour = if chosen { look.on_accent } else { look.ink };
-            if let Some(path) = icons::path(icon(item), ix + 8.0 * k32, iy + 8.0 * k32, 20.0 * k32) {
+            if let Some(path) = icons::path(icon(item), ix + 8.0 * k32, iy + 8.0 * k32, 20.0 * k32)
+            {
                 ink.stroke(&mut p, &path, 1.7 * k32, colour, 255);
             }
         }
@@ -1105,7 +1120,10 @@ impl Picker<'_> {
     }
 
     fn animating(&self) -> bool {
-        !self.look.reduce_motion && self.opened.is_some_and(|o| o.elapsed().as_secs_f32() < SLIDE)
+        !self.look.reduce_motion
+            && self
+                .opened
+                .is_some_and(|o| o.elapsed().as_secs_f32() < SLIDE)
     }
 }
 
@@ -1180,7 +1198,11 @@ fn trace_bar(p: &Picker<'_>) {
         })
         .flatten()
         .collect();
-    let what = if p.marking.is_some() { "marking" } else { "ready" };
+    let what = if p.marking.is_some() {
+        "marking"
+    } else {
+        "ready"
+    };
     trace(&format!("{what} {}", spots.join(" ")));
 }
 
@@ -1266,7 +1288,10 @@ pub fn run(
                     p.dirty();
                 } else if p.animating() {
                     p.screens[p.active].dirty = true;
-                } else if p.opened.is_some_and(|o| o.elapsed() < Duration::from_millis(400)) {
+                } else if p
+                    .opened
+                    .is_some_and(|o| o.elapsed() < Duration::from_millis(400))
+                {
                     // The end of the slide, drawn once.
                     p.screens[p.active].dirty = true;
                     p.opened = Instant::now().checked_sub(Duration::from_secs(1));

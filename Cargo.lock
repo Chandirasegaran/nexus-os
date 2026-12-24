@@ -3205,10 +3205,14 @@ name = "nexus-settings"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "async-io",
+ "futures-lite",
  "iced",
  "nexus-app",
+ "nexus-auth",
  "nexus-config",
  "nexus-ipc",
+ "nexus-motion",
  "nexus-system",
  "nexus-ui",
  "qrcode",
@@ -3372,6 +3376,7 @@ dependencies = [
  "nexus-config",
  "nexus-launcher",
  "nexus-motion",
+ "resvg",
  "shell-core",
  "tiny-skia",
  "unicode-script",
