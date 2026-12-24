@@ -2,7 +2,28 @@
 //! says about itself. Pure, so it is tested without a graphics card.
 
 use nexus_ipc::{Mode, OutputSetting};
+use smithay::utils::Transform;
 use std::collections::BTreeMap;
+
+/// Parse `"normal"`, `"90"`, `"180"`, or `"270"`.
+pub fn parse_transform(name: &str) -> Option<Transform> {
+    match name {
+        "normal" => Some(Transform::Normal),
+        "90" => Some(Transform::_90),
+        "180" => Some(Transform::_180),
+        "270" => Some(Transform::_270),
+        _ => None,
+    }
+}
+
+pub fn transform_name(transform: Transform) -> &'static str {
+    match transform {
+        Transform::_90 => "90",
+        Transform::_180 => "180",
+        Transform::_270 => "270",
+        _ => "normal",
+    }
+}
 
 /// What the screens were last asked to do, by connector name.
 pub type Wanted = BTreeMap<String, OutputSetting>;
@@ -126,6 +147,7 @@ mod tests {
                 scale: 1.0,
                 mode: None,
                 mirror_of: mirror.map(Into::into),
+                transform: None,
             },
         )
     }
@@ -183,5 +205,14 @@ mod tests {
         let [r, g, b] = white_point(3500);
         assert!(r == 1.0 && g < 0.85 && b < g && b > 0.3, "{r} {g} {b}");
         assert!(white_point(2500)[2] < b);
+    }
+
+    #[test]
+    fn transform_names_round_trip() {
+        for name in ["normal", "90", "180", "270"] {
+            let t = parse_transform(name).unwrap();
+            assert_eq!(transform_name(t), name);
+        }
+        assert_eq!(parse_transform("flipped"), None);
     }
 }

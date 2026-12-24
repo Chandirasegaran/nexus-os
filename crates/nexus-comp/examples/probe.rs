@@ -22,6 +22,7 @@ use wayland_client::{
     protocol::{
         wl_buffer, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer,
         wl_data_source, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
+        wl_touch,
     },
 };
 use wayland_protocols::{
@@ -205,9 +206,33 @@ impl Dispatch<wl_seat::WlSeat, ()> for State {
         if let wl_seat::Event::Capabilities {
             capabilities: WEnum::Value(c),
         } = event
-            && c.contains(wl_seat::Capability::Pointer)
         {
-            seat.get_pointer(qh, ());
+            if c.contains(wl_seat::Capability::Pointer) {
+                seat.get_pointer(qh, ());
+            }
+            if c.contains(wl_seat::Capability::Touch) {
+                seat.get_touch(qh, ());
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_touch::WlTouch, ()> for State {
+    fn event(
+        _: &mut Self,
+        _: &wl_touch::WlTouch,
+        event: wl_touch::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_touch::Event::Down { id, x, y, .. } => println!("touch down {id} {x:.0} {y:.0}"),
+            wl_touch::Event::Motion { id, x, y, .. } => println!("touch motion {id} {x:.0} {y:.0}"),
+            wl_touch::Event::Up { id, .. } => println!("touch up {id}"),
+            wl_touch::Event::Cancel => println!("touch cancel"),
+            wl_touch::Event::Frame => println!("touch frame"),
+            _ => {}
         }
     }
 }

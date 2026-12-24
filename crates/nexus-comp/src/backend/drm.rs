@@ -122,6 +122,14 @@ pub struct Drm {
     shown: bool,
 }
 
+impl Drm {
+    pub fn has_touch(&self) -> bool {
+        self.devices
+            .iter()
+            .any(|d| d.has_capability(DeviceCapability::Touch))
+    }
+}
+
 /// Ask the boot splash for the screen and wait until it has let go. It keeps the
 /// display until now so that the text console cannot show in between.
 fn take_over_from_splash() {
@@ -395,7 +403,7 @@ fn input(state: &mut Nexus, mut event: InputEvent<LibinputInputBackend>) {
                 device.led_update(led_bits(leds));
             }
             tracing::info!(name = device.name(), "input device");
-            if device.has_capability(DeviceCapability::Touch) {
+            if device.has_capability(DeviceCapability::Touch) && state.seat.get_touch().is_none() {
                 state.seat.add_touch();
             }
             let device = device.clone();
@@ -553,6 +561,10 @@ fn scan(state: &mut Nexus, drm: &mut Drm, strict: bool) -> Vec<String> {
                 state.scale_of(of)
             }
         };
+        let transform = match &mirror_of {
+            Some(of) => state.transform_of(of),
+            None => state.transform_of(&name),
+        };
         if let Some(head) = drm.heads.iter_mut().find(|h| h.connector == info.handle()) {
             head.mirror_of = mirror_of;
             if head.mode != mode
@@ -560,8 +572,12 @@ fn scan(state: &mut Nexus, drm: &mut Drm, strict: bool) -> Vec<String> {
             {
                 refused.push(format!("{name}: {err}"));
             }
-            head.output
-                .change_current_state(None, None, Some(Scale::Fractional(scale)), None);
+            head.output.change_current_state(
+                None,
+                Some(transform),
+                Some(Scale::Fractional(scale)),
+                None,
+            );
             head.surface.reset_buffers();
             continue;
         }
@@ -575,6 +591,7 @@ fn scan(state: &mut Nexus, drm: &mut Drm, strict: bool) -> Vec<String> {
             crtc,
             mode,
             scale,
+            transform,
             name: name.clone(),
             mirror_of,
         };
@@ -715,6 +732,7 @@ struct Lit {
     crtc: crtc::Handle,
     mode: smithay::reexports::drm::control::Mode,
     scale: f64,
+    transform: Transform,
     name: String,
     mirror_of: Option<String>,
 }
@@ -729,6 +747,7 @@ fn light(
         crtc,
         mode,
         scale,
+        transform,
         name,
         mirror_of,
     } = lit;
@@ -746,7 +765,7 @@ fn light(
     output.set_preferred(wl_mode);
     output.change_current_state(
         Some(wl_mode),
-        Some(Transform::Normal),
+        Some(transform),
         Some(Scale::Fractional(scale)),
         None,
     );
@@ -762,8 +781,12 @@ fn light(
     }
     // Switching the screen on shows a picture at once: the splash's, not black.
     let mut first = DrmOutputRenderElements::default();
-    let (elements, colour) =
-        render::intro::first_picture(state, &mut drm.renderer, wl_mode.size, scale);
+    let (elements, colour) = render::intro::first_picture(
+        state,
+        &mut drm.renderer,
+        transform.transform_size(wl_mode.size),
+        scale,
+    );
     first.add_output(&crtc, colour, elements);
     let surface = drm.manager.initialize_output::<_, Element>(
         crtc,
@@ -916,7 +939,11 @@ fn fit(
     head: &Output,
     elements: Vec<Element>,
 ) -> Vec<RelocateRenderElement<RescaleRenderElement<Element>>> {
-    let size = |o: &Output| o.current_mode().map(|m| m.size).unwrap_or_default();
+    let size = |o: &Output| {
+        o.current_mode()
+            .map(|m| o.current_transform().transform_size(m.size))
+            .unwrap_or_default()
+    };
     let (from, to) = (size(&state.screens[si].output), size(head));
     let k = (f64::from(to.w) / f64::from(from.w.max(1)))
         .min(f64::from(to.h) / f64::from(from.h.max(1)));

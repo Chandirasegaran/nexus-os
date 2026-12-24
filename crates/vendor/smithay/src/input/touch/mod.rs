@@ -621,9 +621,6 @@ impl<D: SeatHandler + 'static> TouchInternal<D> {
 
     fn cancel(&mut self, data: &mut D, seat: &Seat<D>, seq: Serial) {
         for state in self.focus.values_mut() {
-            if state.current.map(|c| c >= state.pending).unwrap_or(false) {
-                continue;
-            }
             state.current = Some(seq);
             if let Some((focus, _)) = state.focus.take() {
                 focus.cancel(seat, data, seq);

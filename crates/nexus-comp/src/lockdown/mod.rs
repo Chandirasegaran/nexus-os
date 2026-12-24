@@ -276,6 +276,8 @@ impl Nexus {
         self.release_input();
         self.overview.set(0.0);
         self.gestures = Default::default();
+        self.gesture_screen = None;
+        self.touch.reset();
         self.dnd_icon = None;
         self.cursor.status = CursorImageStatus::default_named();
         for screen in &mut self.screens {

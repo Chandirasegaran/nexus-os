@@ -515,11 +515,10 @@ pub fn frame(
     let mut out = intro::elements(state, renderer, now, si)
         .unwrap_or_else(|| elements(state, renderer, now, Some(si), true));
     share_frames(state, &mut out, Some(si));
-    let size = state
-        .screens
-        .get(si)
-        .and_then(|s| s.output.current_mode())
-        .map(|m| m.size);
+    let size = state.screens.get(si).and_then(|s| {
+        let mode = s.output.current_mode()?;
+        Some(s.output.current_transform().transform_size(mode.size))
+    });
     if let Some(size) = size {
         warm(state, &mut out, size);
     }

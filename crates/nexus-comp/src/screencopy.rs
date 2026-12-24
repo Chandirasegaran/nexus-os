@@ -23,7 +23,7 @@ use smithay::{
             protocol::{wl_buffer::WlBuffer, wl_shm},
         },
     },
-    utils::{Physical, Rectangle, Size, Transform},
+    utils::{Physical, Rectangle, Size},
     wayland::shm::with_buffer_contents,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -94,18 +94,20 @@ impl Dispatch<ZwlrScreencopyManagerV1, ()> for Nexus {
         };
         let screen = smithay::output::Output::from_resource(&output)
             .and_then(|o| state.screens.iter().find(|s| s.output == o));
-        let (name, full, scale) = match screen {
+        let (name, full, scale, transform) = match screen {
             Some(s) => (
                 s.name(),
                 s.output.current_mode().map(|m| m.size).unwrap_or_default(),
                 s.output.current_scale().fractional_scale(),
+                s.output.current_transform(),
             ),
             None => Default::default(),
         };
-        let full = Rectangle::<i32, Physical>::from_size(full);
+        let full_rect = Rectangle::<i32, Physical>::from_size(full);
+        let logical_phys = transform.transform_size(full);
         // Regions are in logical coordinates of the output.
         let region = match region {
-            None => Some(full),
+            None => Some(full_rect),
             Some((x, y, w, h)) => {
                 let px = |v: i32| (f64::from(v) * scale).round() as i32;
                 (w > 0 && h > 0)
@@ -114,7 +116,8 @@ impl Dispatch<ZwlrScreencopyManagerV1, ()> for Nexus {
                             (px(x), px(y)).into(),
                             (px(w), px(h)).into(),
                         )
-                        .intersection(full)
+                        .intersection(Rectangle::from_size(logical_phys))
+                        .map(|r| transform.invert().transform_rect_in(r, &logical_phys))
                     })
                     .flatten()
             }
@@ -250,6 +253,7 @@ fn copy(
     let output = &state.screens[index].output;
     let size: Size<i32, Physical> = output.current_mode().ok_or("no mode")?.size;
     let scale = output.current_scale().fractional_scale();
+    let transform = output.current_transform();
 
     let now = state.now();
     let elements = render::without_marks(state, |state| {
@@ -258,7 +262,7 @@ fn copy(
     let mut texture: GlesTexture =
         renderer.create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())?;
     let mut target = renderer.bind(&mut texture)?;
-    let mut damage = OutputDamageTracker::new(size, scale, Transform::Normal);
+    let mut damage = OutputDamageTracker::new(size, scale, transform);
     damage.render_output(renderer, &mut target, 0, &elements, WALLPAPER.to_f32())?;
     let region = data.region;
     let mapping = renderer.copy_framebuffer(

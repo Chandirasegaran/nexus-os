@@ -732,14 +732,18 @@ impl Nexus {
             return;
         }
         self.last_areas = areas;
-        let ids: Vec<u64> = self
+        let ids: Vec<(u64, bool)> = self
             .windows
             .iter()
-            .filter(|w| w.mapped && (w.place != Place::Floating || w.fullscreen))
-            .map(|w| w.id)
+            .filter(|w| w.mapped)
+            .map(|w| (w.id, w.place != Place::Floating || w.fullscreen))
             .collect();
-        for id in ids {
-            self.arrange(id, false);
+        for (id, placed) in ids {
+            if placed {
+                self.arrange(id, false);
+            } else {
+                self.clamp_floating(id);
+            }
         }
         self.schedule_redraw();
     }

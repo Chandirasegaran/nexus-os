@@ -968,7 +968,7 @@ impl Nexus {
     }
 
     /// Never let a title bar end up out of reach.
-    fn clamp_floating(&mut self, id: u64) {
+    pub fn clamp_floating(&mut self, id: u64) {
         let Some(w) = self.window(id) else { return };
         let Some(s) = self.screens.get(self.screen_index(&w.screen)) else {
             return;

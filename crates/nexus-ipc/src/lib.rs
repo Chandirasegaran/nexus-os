@@ -71,13 +71,20 @@ pub struct OutputSetting {
     /// The connector this one shows a copy of.
     #[serde(default)]
     pub mirror_of: Option<String>,
+    /// `"normal"`, `"90"`, `"180"`, or `"270"`.
+    #[serde(default)]
+    pub transform: Option<String>,
 }
 
 fn yes() -> bool {
     true
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+fn normal() -> String {
+    "normal".into()
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OutputInfo {
     pub name: String,
     pub rect: Rect,
@@ -102,6 +109,30 @@ pub struct OutputInfo {
     pub mode: Option<Mode>,
     #[serde(default)]
     pub mirror_of: Option<String>,
+    /// `"normal"`, `"90"`, `"180"`, or `"270"`.
+    #[serde(default = "normal")]
+    pub transform: String,
+}
+
+impl Default for OutputInfo {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            rect: Rect::default(),
+            work_area: Rect::default(),
+            scale: 0.0,
+            workspaces: 0,
+            active_workspace: 0,
+            enabled: false,
+            make: String::new(),
+            model: String::new(),
+            serial: String::new(),
+            modes: Vec::new(),
+            mode: None,
+            mirror_of: None,
+            transform: normal(),
+        }
+    }
 }
 
 impl OutputInfo {
@@ -131,6 +162,9 @@ pub struct Stats {
     /// Whether Caps Lock is on, for password fields.
     #[serde(default)]
     pub caps: bool,
+    /// Whether a touch screen is present.
+    #[serde(default)]
+    pub touch: bool,
 }
 
 /// Synthetic input, accepted only when the compositor runs with
@@ -141,6 +175,9 @@ pub enum TestInput {
     SwipeBegin { fingers: u32 },
     SwipeUpdate { dx: f64, dy: f64 },
     SwipeEnd { cancelled: bool },
+    TouchDown { finger: u32, x: f64, y: f64 },
+    TouchMotion { finger: u32, x: f64, y: f64 },
+    TouchUp { finger: u32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -358,6 +395,25 @@ mod tests {
             },
             Request::Test {
                 input: TestInput::SwipeUpdate { dx: 1.5, dy: -2.0 },
+            },
+            Request::Test {
+                input: TestInput::TouchDown {
+                    finger: 0,
+                    x: 100.0,
+                    y: 200.0,
+                },
+            },
+            Request::ConfigureOutputs {
+                outputs: vec![OutputSetting {
+                    name: "eDP-1".into(),
+                    enabled: true,
+                    x: 0,
+                    y: 0,
+                    scale: 1.0,
+                    mode: None,
+                    mirror_of: None,
+                    transform: Some("90".into()),
+                }],
             },
         ] {
             let line = serde_json::to_string(&request).unwrap();

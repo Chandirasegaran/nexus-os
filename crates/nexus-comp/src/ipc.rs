@@ -281,7 +281,18 @@ impl Nexus {
         };
         // While locked, only what a lock screen may need: looking, the screens'
         // power and layout, night light and the settings file.
+        // Test fingers stand for hardware, which a lock does not take away.
+        let hardware = self.config.test_input
+            && matches!(
+                request,
+                Request::Test {
+                    input: TestInput::TouchDown { .. }
+                        | TestInput::TouchMotion { .. }
+                        | TestInput::TouchUp { .. }
+                }
+            );
         if self.guarded()
+            && !hardware
             && !matches!(
                 request,
                 Request::Windows
@@ -327,6 +338,7 @@ impl Nexus {
                         .seat
                         .get_keyboard()
                         .is_some_and(|k| k.modifier_state().caps_lock),
+                    touch: self.has_touch(),
                 };
                 Reply::Stats { stats }
             }
@@ -404,9 +416,37 @@ impl Nexus {
                 }
                 let time = self.now().as_millis() as u32;
                 match input {
-                    TestInput::SwipeBegin { fingers } => self.swipe_begin(fingers, time),
+                    TestInput::SwipeBegin { fingers } => {
+                        self.gesture_screen = None;
+                        self.swipe_begin(fingers, time);
+                    }
                     TestInput::SwipeUpdate { dx, dy } => self.swipe_update(dx, dy, time),
                     TestInput::SwipeEnd { cancelled } => self.swipe_end(cancelled, time),
+                    TestInput::TouchDown { finger, x, y } => {
+                        if !x.is_finite() || !y.is_finite() {
+                            return Reply::Error {
+                                message: "bad touch position".into(),
+                            };
+                        }
+                        self.activity();
+                        self.touch_down(Some(finger).into(), (x, y).into(), time);
+                        self.touch_frame();
+                    }
+                    TestInput::TouchMotion { finger, x, y } => {
+                        if !x.is_finite() || !y.is_finite() {
+                            return Reply::Error {
+                                message: "bad touch position".into(),
+                            };
+                        }
+                        self.activity();
+                        self.touch_motion(Some(finger).into(), (x, y).into(), time);
+                        self.touch_frame();
+                    }
+                    TestInput::TouchUp { finger } => {
+                        self.activity();
+                        self.touch_up(Some(finger).into(), time);
+                        self.touch_frame();
+                    }
                 }
                 Reply::Ok
             }
@@ -535,6 +575,8 @@ impl Nexus {
                         refresh: m.refresh,
                     }),
                     mirror_of: None,
+                    transform: crate::monitors::transform_name(s.output.current_transform())
+                        .to_owned(),
                     name,
                 }
             })
@@ -550,6 +592,7 @@ impl Nexus {
                 crate::monitors::Role::Mirror(of) => Some(of.clone()),
                 _ => None,
             };
+            let transform = crate::monitors::transform_name(self.transform_of(&info.name)).to_owned();
             list.push(OutputInfo {
                 scale: self.scale_of(&info.name),
                 enabled: role != crate::monitors::Role::Off,
@@ -560,6 +603,7 @@ impl Nexus {
                 serial: info.serial,
                 modes: info.modes,
                 mode: info.mode,
+                transform,
                 ..OutputInfo::default()
             });
         }

@@ -1,13 +1,13 @@
 //! Keyboard, shortcuts, gestures and event dispatch for any input backend.
 
 use crate::{
-    focus::Focus,
     gestures::Step,
     layout::{self, ArrowResult, Direction, Snap},
-    pointer::{BTN_LEFT, BTN_RIGHT, Hit},
+    pointer::{BTN_LEFT, BTN_RIGHT},
     recorder,
     shortcuts::{Action, Mods, combo_name},
-    state::Nexus,
+    state::{Nexus, Screen},
+    touch::{Turn, clamp_inside, map_position, pick_screen},
     window::Place,
 };
 use smithay::{
@@ -17,7 +17,6 @@ use smithay::{
         InputEvent, KeyState, KeyboardKeyEvent, Keycode, PointerAxisEvent, PointerButtonEvent,
         PointerMotionEvent, Switch, SwitchState, SwitchToggleEvent as _,
         TabletToolButtonEvent as _, TabletToolTipEvent as _, TabletToolTipState, TouchEvent as _,
-        TouchSlot,
     },
     input::{
         keyboard::{FilterResult, Keysym},
@@ -26,10 +25,9 @@ use smithay::{
             GesturePinchEndEvent, GesturePinchUpdateEvent, GestureSwipeBeginEvent,
             GestureSwipeEndEvent, GestureSwipeUpdateEvent,
         },
-        touch::{DownEvent, MotionEvent as TouchMotion, UpEvent},
     },
     reexports::calloop::timer::{TimeoutAction, Timer},
-    utils::{Logical, Point, SERIAL_COUNTER},
+    utils::{Logical, Point, SERIAL_COUNTER, Transform},
     wayland::{keyboard_shortcuts_inhibit::KeyboardShortcutsInhibitorSeat, seat::WaylandFocus},
 };
 
@@ -39,8 +37,35 @@ use std::time::Duration;
 const XF86_VT_1: u32 = 0x1008_fe01;
 const BTN_MIDDLE: u32 = 0x112;
 
+/// Input devices that libinput can tie to one named monitor.
+pub trait OutputBound {
+    fn bound_output(&self) -> Option<&str> {
+        None
+    }
+}
+
+impl OutputBound for smithay::reexports::input::Device {
+    fn bound_output(&self) -> Option<&str> {
+        self.output_name()
+    }
+}
+
+impl OutputBound for smithay::backend::winit::WinitVirtualDevice {}
+
+fn turn_of(transform: Transform) -> Turn {
+    match transform {
+        Transform::_90 => Turn::R90,
+        Transform::_180 => Turn::R180,
+        Transform::_270 => Turn::R270,
+        _ => Turn::Normal,
+    }
+}
+
 impl Nexus {
-    pub fn input<B: InputBackend>(&mut self, event: InputEvent<B>) {
+    pub fn input<B: InputBackend>(&mut self, event: InputEvent<B>)
+    where
+        B::Device: OutputBound,
+    {
         self.activity();
         match event {
             InputEvent::Keyboard { event } => {
@@ -50,20 +75,7 @@ impl Nexus {
                 self.pointer_relative(event.delta(), event.delta_unaccel(), event.time());
             }
             InputEvent::PointerMotionAbsolute { event } => {
-                // Spread the device over all screens.
-                let right = self
-                    .screens
-                    .iter()
-                    .map(|s| s.rect().loc.x + s.rect().size.w)
-                    .max()
-                    .unwrap_or(0);
-                let height = self
-                    .screens
-                    .iter()
-                    .map(|s| s.rect().size.h)
-                    .max()
-                    .unwrap_or(0);
-                let pos = event.position_transformed((right, height).into());
+                let pos = self.absolute_pointer(&event);
                 let delta = pos - self.pointer_location();
                 if delta.x != 0.0 || delta.y != 0.0 {
                     self.pointer_relative(delta, delta, event.time());
@@ -97,6 +109,7 @@ impl Nexus {
                 pointer.frame(self);
             }
             InputEvent::GestureSwipeBegin { event } => {
+                self.gesture_screen = None;
                 self.swipe_begin(event.fingers(), event.time_msec());
             }
             InputEvent::GestureSwipeUpdate { event } => {
@@ -177,36 +190,27 @@ impl Nexus {
                 }
             }
             InputEvent::TouchDown { event } => {
-                let pos = self.absolute(&event);
+                let pos = self.absolute_for_device(&event);
                 self.touch_down(event.slot(), pos, event.time_msec());
             }
             InputEvent::TouchMotion { event } => {
-                let pos = self.absolute(&event);
+                let pos = self.absolute_for_device(&event);
                 self.touch_motion(event.slot(), pos, event.time_msec());
             }
             InputEvent::TouchUp { event } => self.touch_up(event.slot(), event.time_msec()),
-            InputEvent::TouchFrame { .. } => {
-                if let Some(touch) = self.seat.get_touch() {
-                    touch.frame(self);
-                }
-            }
-            InputEvent::TouchCancel { .. } => {
-                if let Some(touch) = self.seat.get_touch() {
-                    touch.cancel(self);
-                }
-                self.pointer_touch = None;
-            }
+            InputEvent::TouchFrame { .. } => self.touch_frame(),
+            InputEvent::TouchCancel { event } => self.touch_cancel(event.time_msec()),
             // A pen works as an absolute pointer; its tip is the left button.
             InputEvent::TabletToolAxis { event } => {
-                let pos = self.absolute(&event);
+                let pos = self.absolute_for_device(&event);
                 self.pointer_to(pos, Event::time(&event));
             }
             InputEvent::TabletToolProximity { event } => {
-                let pos = self.absolute(&event);
+                let pos = self.absolute_for_device(&event);
                 self.pointer_to(pos, Event::time(&event));
             }
             InputEvent::TabletToolTip { event } => {
-                let pos = self.absolute(&event);
+                let pos = self.absolute_for_device(&event);
                 self.pointer_to(pos, Event::time(&event));
                 let state = match event.tip_state() {
                     TabletToolTipState::Down => ButtonState::Pressed,
@@ -227,11 +231,15 @@ impl Nexus {
         }
     }
 
-    /// Where an absolute device points, spread over all screens.
-    fn absolute<B: InputBackend>(
+    /// Where an absolute pointer points: the single screen with its turn, else
+    /// spread over all screens.
+    fn absolute_pointer<B: InputBackend>(
         &self,
         event: &impl AbsolutePositionEvent<B>,
     ) -> Point<f64, Logical> {
+        if self.screens.len() == 1 {
+            return self.absolute_on_screen(event, 0);
+        }
         let right = self
             .screens
             .iter()
@@ -247,82 +255,42 @@ impl Nexus {
         event.position_transformed((right, bottom).into())
     }
 
-    fn pointer_to(&mut self, pos: Point<f64, Logical>, time: u64) {
+    /// Where a touch or pen points on its own monitor.
+    fn absolute_for_device<B: InputBackend>(
+        &self,
+        event: &impl AbsolutePositionEvent<B>,
+    ) -> Point<f64, Logical>
+    where
+        B::Device: OutputBound,
+    {
+        let device = event.device();
+        let names: Vec<String> = self.screens.iter().map(Screen::name).collect();
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let si = pick_screen(device.bound_output(), &refs).unwrap_or(0);
+        self.absolute_on_screen(event, si)
+    }
+
+    fn absolute_on_screen<B: InputBackend>(
+        &self,
+        event: &impl AbsolutePositionEvent<B>,
+        si: usize,
+    ) -> Point<f64, Logical> {
+        let Some(screen) = self.screens.get(si) else {
+            return Point::default();
+        };
+        const RES: i32 = 1_000_000;
+        let u = event.x_transformed(RES) / f64::from(RES);
+        let v = event.y_transformed(RES) / f64::from(RES);
+        let r = screen.rect();
+        let rect = (r.loc.x, r.loc.y, r.size.w, r.size.h);
+        let turn = turn_of(screen.output.current_transform());
+        clamp_inside(map_position(u, v, rect, turn), rect).into()
+    }
+
+    pub fn pointer_to(&mut self, pos: Point<f64, Logical>, time: u64) {
         let delta = pos - self.pointer_location();
         if delta.x != 0.0 || delta.y != 0.0 {
             self.pointer_relative(delta, delta, time);
-        }
-    }
-
-    /// Touches go to the program under the finger. On our own title bars and
-    /// borders the first finger works as the pointer.
-    fn touch_down(&mut self, slot: TouchSlot, pos: Point<f64, Logical>, time: u32) {
-        let serial = SERIAL_COUNTER.next_serial();
-        match self.hit(pos) {
-            Hit::Surface {
-                surface,
-                at,
-                window,
-                focusable,
-            } => {
-                if let Some(id) = window {
-                    self.focus(Some(id));
-                } else if focusable && !self.locked {
-                    self.set_keyboard_focus(Some(Focus::Wayland(surface.clone())));
-                }
-                if let Some(touch) = self.seat.get_touch() {
-                    touch.down(
-                        self,
-                        Some((surface, at)),
-                        &DownEvent {
-                            slot,
-                            location: pos,
-                            serial,
-                            time,
-                        },
-                    );
-                }
-            }
-            _ if self.pointer_touch.is_none() => {
-                self.pointer_touch = Some(slot);
-                self.pointer_to(pos, u64::from(time) * 1000);
-                self.button(BTN_LEFT, ButtonState::Pressed, time);
-            }
-            _ => {}
-        }
-        self.schedule_redraw();
-    }
-
-    fn touch_motion(&mut self, slot: TouchSlot, pos: Point<f64, Logical>, time: u32) {
-        if self.pointer_touch == Some(slot) {
-            self.pointer_to(pos, u64::from(time) * 1000);
-        } else if let Some(touch) = self.seat.get_touch() {
-            // The grab made at touch-down keeps the original surface.
-            touch.motion(
-                self,
-                None,
-                &TouchMotion {
-                    slot,
-                    location: pos,
-                    time,
-                },
-            );
-        }
-    }
-
-    fn touch_up(&mut self, slot: TouchSlot, time: u32) {
-        if self.pointer_touch == Some(slot) {
-            self.pointer_touch = None;
-            self.button(BTN_LEFT, ButtonState::Released, time);
-        } else if let Some(touch) = self.seat.get_touch() {
-            touch.up(
-                self,
-                &UpEvent {
-                    slot,
-                    serial: SERIAL_COUNTER.next_serial(),
-                    time,
-                },
-            );
         }
     }
 
@@ -373,10 +341,11 @@ impl Nexus {
                 },
             );
         }
+        self.gesture_screen = None;
     }
 
     fn gesture_step(&mut self, step: Step) {
-        let si = self.current_screen();
+        let si = self.gesture_screen.unwrap_or_else(|| self.current_screen());
         let allowed = &self.config.gestures;
         match step {
             Step::WorkspaceDrag(_) | Step::WorkspaceEnd(_) if !allowed.workspaces => return,

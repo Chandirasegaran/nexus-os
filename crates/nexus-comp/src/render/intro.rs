@@ -304,7 +304,10 @@ pub(super) fn elements(
     let screen = state.screens.get(si)?;
     let rect = screen.rect();
     let s = screen.output.current_scale().fractional_scale();
-    let mode = screen.output.current_mode()?.size;
+    let mode = screen
+        .output
+        .current_transform()
+        .transform_size(screen.output.current_mode()?.size);
     let shaders = state.gfx.shaders(renderer);
     let pass = Pass {
         now,
