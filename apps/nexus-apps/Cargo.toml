@@ -1,8 +1,31 @@
 [package]
 name = "nexus-apps"
 version.workspace = true
-edition.workspace = true
+edition = "2024"
 license.workspace = true
+description = "NexusOS app manager: installed apps, updates, the store and opened package files"
 
 [dependencies]
 shell-core = { path = "../../crates/shell-core" }
+nexus-app = { path = "../../crates/nexus-app" }
+nexus-ui = { path = "../../crates/nexus-ui" }
+nexus-fs = { path = "../../crates/nexus-fs" }
+nexus-launcher = { path = "../../crates/nexus-launcher" }
+nexus-appd = { path = "../../crates/nexus-appd" }
+iced = { version = "0.14", default-features = false, features = [
+    "tiny-skia",
+    "smol",
+    "wayland",
+    "advanced",
+    "svg",
+    "image-without-codecs",
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+flate2 = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# PNG pictures of the store and of installed apps.
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[dev-dependencies]
+tar = { version = "0.4", default-features = false }

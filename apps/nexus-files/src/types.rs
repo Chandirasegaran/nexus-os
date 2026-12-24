@@ -69,15 +69,22 @@ pub fn mime(ending: &str, is_dir: bool) -> Option<String> {
     // The last part of a longer ending, then a few for bare systems.
     let last = ending.rsplit('.').next().unwrap_or(ending);
     globs().get(last).cloned().or_else(|| {
-        let m = match last {
-            "txt" | "md" | "log" => "text/plain",
-            "pdf" => "application/pdf",
-            "png" => "image/png",
-            "jpg" | "jpeg" => "image/jpeg",
-            "zip" => "application/zip",
-            "desktop" => "application/x-desktop",
-            "sh" => "application/x-shellscript",
-            _ => return None,
+        let m = match ending {
+            "tar.gz" | "tgz" => "application/x-compressed-tar",
+            "tar.xz" | "txz" => "application/x-xz-compressed-tar",
+            _ => match last {
+                "txt" | "md" | "log" => "text/plain",
+                "pdf" => "application/pdf",
+                "png" => "image/png",
+                "jpg" | "jpeg" => "image/jpeg",
+                "zip" => "application/zip",
+                "deb" => "application/vnd.debian.binary-package",
+                "appimage" => "application/vnd.appimage",
+                "rpm" => "application/x-rpm",
+                "desktop" => "application/x-desktop",
+                "sh" => "application/x-shellscript",
+                _ => return None,
+            },
         };
         Some(m.into())
     })

@@ -61,15 +61,69 @@ pub fn note_picture<'a>(note: &Note, ui: Ui, size: f32) -> Option<Element<'a, Me
     )
 }
 
-/// One notification with its buttons.
-pub fn note_card<'a>(note: &'a Note, ui: Ui, focused: bool) -> Element<'a, Message> {
-    let words = column![
+const SUMMARY_LINES: f32 = 2.0;
+const BODY_LINES: f32 = 4.0;
+const BUTTON: f32 = 28.0;
+const PICTURE: f32 = 40.0;
+const ABOVE_BUTTONS: f32 = 10.0;
+/// What the card takes beside the words: its own edges, the gap and the cross.
+const BESIDE: f32 = 12.0 + 6.0 + 10.0 + 28.0;
+
+fn line_height() -> f32 {
+    crate::notice::height("A", nexus_ui::ui_font(), f32::INFINITY)
+}
+
+fn short<'a>(words: text::Text<'a>, lines: Option<f32>) -> Element<'a, Message> {
+    match lines {
+        Some(n) => container(words)
+            .max_height((n * line_height()).ceil())
+            .clip(true)
+            .into(),
+        None => words.into(),
+    }
+}
+
+/// How tall the popped up card is at this width, measured in the fonts it is
+/// drawn in: its window has to be exactly as tall.
+pub fn toast_height(note: &Note, ui: Ui, width: f32) -> f32 {
+    let picture = if note_picture(note, ui, PICTURE).is_some() {
+        PICTURE
+    } else {
+        0.0
+    };
+    let room = width - BESIDE - if picture > 0.0 { picture + 10.0 } else { 0.0 };
+    let block = |words: &str, font, lines: f32| {
+        if words.is_empty() {
+            return 0.0;
+        }
+        crate::notice::height(words, font, room).min((lines * line_height()).ceil())
+    };
+    let words = block(&note.summary, nexus_ui::bold(), SUMMARY_LINES).max(line_height())
+        + block(&note.body, nexus_ui::ui_font(), BODY_LINES);
+    let buttons = if note.actions.iter().any(|a| a.0 != "default") {
+        ABOVE_BUTTONS + BUTTON
+    } else {
+        0.0
+    };
+    (20.0 + words.max(picture).max(28.0) + buttons).ceil()
+}
+
+/// The card of one notification. `toast`: the one that pops up, which shows
+/// no more than the first lines; the list in the calendar shows everything.
+pub fn note_card<'a>(note: &'a Note, ui: Ui, focused: bool, toast: bool) -> Element<'a, Message> {
+    let mut words = column![short(
         text(note.summary.as_str())
             .font(nexus_ui::bold())
             .color(ui.ink()),
-        ui.muted(note.body.as_str()),
-    ]
+        toast.then_some(SUMMARY_LINES),
+    )]
     .width(Length::Fill);
+    if !note.body.is_empty() {
+        words = words.push(short(
+            ui.muted(note.body.as_str()),
+            toast.then_some(BODY_LINES),
+        ));
+    }
     let close = ui
         .icon_button(
             ui.symbol(glyph::CLOSE, 16.0),
@@ -80,7 +134,7 @@ pub fn note_card<'a>(note: &'a Note, ui: Ui, focused: bool) -> Element<'a, Messa
         .width(28)
         .height(28);
     let mut top = row![].spacing(10);
-    if let Some(picture) = note_picture(note, ui, 40.0) {
+    if let Some(picture) = note_picture(note, ui, PICTURE) {
         top = top.push(picture);
     }
     let click = note
@@ -90,19 +144,20 @@ pub fn note_card<'a>(note: &'a Note, ui: Ui, focused: bool) -> Element<'a, Messa
         .tile_button(words, click.clone(), false, false)
         .width(Length::Fill)
         .into();
-    let mut card = column![top.push(words).push(close)].spacing(6);
+    let mut card = column![top.push(words).push(close)].spacing(ABOVE_BUTTONS);
     let buttons: Vec<Element<'a, Message>> = note
         .actions
         .iter()
         .filter(|(k, _)| k != "default")
-        .map(|(key, label)| {
+        .enumerate()
+        .map(|(n, (key, label))| {
             ui.button(
                 label.as_str(),
-                Kind::Plain,
+                if n == 0 { Kind::Solid } else { Kind::Raised },
                 Some(Message::Do(Effect::Invoke(note.id, key.clone()))),
                 false,
             )
-            .height(28)
+            .height(BUTTON)
             .into()
         })
         .collect();
@@ -198,7 +253,7 @@ impl Panel for Calendar {
         for (app, notes) in data.notes.groups() {
             list = list.push(ui.muted(app.to_owned()).size(13));
             for note in notes {
-                list = list.push(note_card(note, ui, self.ring.is(n)));
+                list = list.push(note_card(note, ui, self.ring.is(n), false));
                 n += 1;
             }
         }

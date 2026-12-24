@@ -44,6 +44,16 @@ impl Color {
     }
 
     /// `#rrggbb`, ignoring alpha.
+    /// This colour, as light and as strong as before, in the hue of `other`.
+    /// A grey `other` makes it grey.
+    pub fn with_hue_of(self, other: Color) -> Color {
+        let [l, a, b] = to_lab(self);
+        let [_, oa, ob] = to_lab(other);
+        let (strength, of) = (a.hypot(b), oa.hypot(ob));
+        let part = if of < 0.02 { 0.0 } else { strength / of };
+        from_lab([l, oa * part, ob * part], self.a)
+    }
+
     pub fn hex(self) -> String {
         format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
     }
@@ -106,6 +116,101 @@ impl Theme {
     }
 }
 
+/// The accent the greens of [`Theme::LIGHT`] and [`Theme::DARK`] belong to.
+const POLLEN: Color = Theme::LIGHT.accent;
+
+impl Theme {
+    /// The colours with this accent. Every accent brings its own ground, as in
+    /// the start animation: green for Pollen, navy for Sky, plum for Rose. Only
+    /// the hue turns; how light things are stays, and so does the contrast.
+    pub fn with_accent(appearance: Appearance, accent: Color) -> Self {
+        let base = Self::of(appearance);
+        let turn = |c: Color| {
+            if accent == POLLEN {
+                c
+            } else {
+                c.with_hue_of(accent)
+            }
+        };
+        Self {
+            appearance,
+            surface: turn(base.surface),
+            panel: turn(base.panel),
+            line: turn(base.line),
+            ink: turn(base.ink),
+            mute: turn(base.mute),
+            hover: turn(base.hover),
+            rail: turn(base.rail),
+            rail_ink: turn(base.rail_ink),
+            accent,
+            // Whichever of the two reads better on it.
+            on_accent: turn(
+                if contrast(Self::LIGHT.ink, accent) > contrast(Self::LIGHT.surface, accent) {
+                    Self::LIGHT.ink
+                } else {
+                    Self::LIGHT.surface
+                },
+            ),
+        }
+    }
+
+    pub fn is_dark(&self) -> bool {
+        self.appearance == Appearance::Dark
+    }
+}
+
+/// How well one colour reads on the other, 1 to 21.
+fn contrast(a: Color, b: Color) -> f32 {
+    let light = |c: Color| {
+        let lin = |v: u8| (f32::from(v) / 255.0).powf(2.2);
+        0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b) + 0.05
+    };
+    let (a, b) = (light(a), light(b));
+    (a / b).max(b / a)
+}
+
+/// Lightness and the two colour axes of Oklab, where turning the hue does not
+/// change how light a colour looks.
+fn to_lab(c: Color) -> [f32; 3] {
+    let lin = |v: u8| {
+        let v = f32::from(v) / 255.0;
+        if v <= 0.040_45 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let (r, g, b) = (lin(c.r), lin(c.g), lin(c.b));
+    let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
+    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+    [
+        0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+        1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+        0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
+    ]
+}
+
+fn from_lab([l, a, b]: [f32; 3], alpha: u8) -> Color {
+    let x = (l + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
+    let y = (l - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
+    let z = (l - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
+    let out = |v: f32| {
+        let v = if v <= 0.003_130_8 {
+            v * 12.92
+        } else {
+            1.055 * v.powf(1.0 / 2.4) - 0.055
+        };
+        (v.clamp(0.0, 1.0) * 255.0).round() as u8
+    };
+    Color {
+        r: out(4.076_741_7 * x - 3.307_711_6 * y + 0.230_969_94 * z),
+        g: out(-1.268_438 * x + 2.609_757_4 * y - 0.341_319_4 * z),
+        b: out(-0.004_196_086_3 * x - 0.703_418_6 * y + 1.707_614_7 * z),
+        a: alpha,
+    }
+}
+
 /// Plain wallpaper until real ones arrive: a mid green from the prototype's
 /// default "Confluence" wallpaper, light enough that the rail stands out.
 pub const WALLPAPER: Color = Color::rgb(0x417A68);
@@ -125,5 +230,26 @@ mod tests {
         assert_eq!(Theme::LIGHT.rail.hex(), "#153a30");
         assert_eq!(Theme::DARK.rail.hex(), "#0b1915");
         assert_eq!(Theme::DARK.accent.hex(), "#f4c430");
+    }
+
+    #[test]
+    fn every_accent_brings_its_ground_and_stays_readable() {
+        for look in [Appearance::Light, Appearance::Dark] {
+            assert_eq!(Theme::with_accent(look, POLLEN), Theme::of(look));
+            for accent in [
+                0xFFAA5C, 0xFF9478, 0xF5A3C0, 0xC9A9F2, 0x7CC4E8, 0x7FD8BE, 0xA5D67A, 0x112233,
+                0x808080, 0xFFFFFF, 0x000000,
+            ] {
+                let t = Theme::with_accent(look, Color::rgb(accent));
+                assert!(contrast(t.ink, t.surface) > 11.0, "{accent:06x} ink");
+                assert!(contrast(t.mute, t.panel) > 4.5, "{accent:06x} mute");
+                assert!(contrast(t.rail_ink, t.rail) > 7.0, "{accent:06x} rail");
+                assert!(contrast(t.on_accent, t.accent) > 3.8, "{accent:06x} on it");
+            }
+        }
+        let sky = Theme::with_accent(Appearance::Dark, Color::rgb(0x7CC4E8)).surface;
+        assert!(sky.b > sky.g && sky.g > sky.r, "{}", sky.hex());
+        let rose = Theme::with_accent(Appearance::Dark, Color::rgb(0xF5A3C0)).surface;
+        assert!(rose.r > rose.g && rose.b > rose.g, "{}", rose.hex());
     }
 }

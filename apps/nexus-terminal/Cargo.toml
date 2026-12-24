@@ -14,6 +14,7 @@ wgpu = ["iced/wgpu"]
 [dependencies]
 shell-core = { path = "../../crates/shell-core" }
 nexus-config = { path = "../../crates/nexus-config" }
+nexus-ipc = { path = "../../crates/nexus-ipc" }
 nexus-motion = { path = "../../crates/nexus-motion" }
 nexus-ui = { path = "../../crates/nexus-ui" }
 alacritty_terminal = "0.26"

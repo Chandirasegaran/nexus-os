@@ -92,6 +92,12 @@ impl Grab {
     }
 }
 
+/// The surface and where it begins, or the window button.
+pub type Over = (
+    Option<(WlSurface, Point<f64, Logical>)>,
+    Option<(u64, Button)>,
+);
+
 /// What is under the pointer.
 pub enum Hit {
     Surface {
@@ -448,6 +454,7 @@ impl Nexus {
             Hit::Surface { surface, at, .. } => Some((surface, at)),
             _ => None,
         };
+        self.pointer_over = (focus.clone(), hover);
         pointer.motion(
             self,
             focus.clone(),
@@ -469,6 +476,28 @@ impl Nexus {
         }
         self.hot_corner(pos);
         self.schedule_redraw();
+    }
+
+    /// Windows also open, close and move under a mouse that lies still: tell
+    /// the one that is under it now, or its first click would be lost.
+    pub fn refresh_pointer(&mut self) {
+        let Some(pointer) = self.seat.get_pointer() else {
+            return;
+        };
+        if self.grab.is_some() || pointer.is_grabbed() {
+            return;
+        }
+        let pos = pointer.current_location();
+        let over: Over = match self.hit(pos) {
+            Hit::Surface { surface, at, .. } => (Some((surface, at)), None),
+            Hit::Button { window, button } => (None, Some((window, button))),
+            _ => (None, None),
+        };
+        let told = pointer.current_focus();
+        if over == self.pointer_over && told.as_ref() == over.0.as_ref().map(|(s, _)| s) {
+            return;
+        }
+        self.pointer_moved(pos, self.now().as_millis() as u32);
     }
 
     fn set_hover(&mut self, hover: Option<(u64, Button)>) {
@@ -1161,9 +1190,10 @@ impl Nexus {
     fn empty_desktop(&self, pos: Point<f64, Logical>) -> bool {
         !self.guarded()
             && !self.greeter
-            && !self.windows.iter().any(|w| {
-                self.visible(w) && w.outer().to_f64().contains(pos)
-            })
+            && !self
+                .windows
+                .iter()
+                .any(|w| self.visible(w) && w.outer().to_f64().contains(pos))
     }
 
     /// Ask the shell for the desktop's menu at `pos`.

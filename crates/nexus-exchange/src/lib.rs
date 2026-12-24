@@ -8,9 +8,7 @@
 
 mod icon;
 
-use raw_window_handle::{
-    HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle,
-};
+use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Write};
@@ -21,8 +19,7 @@ use wayland_backend::client::{Backend, ObjectId};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{
     wl_buffer, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer,
-    wl_data_source, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool,
-    wl_surface,
+    wl_data_source, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop};
 
@@ -42,7 +39,11 @@ pub enum Action {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Drag {
     /// Over the window registered as `window`, at its coordinates.
-    Over { window: u64, x: f32, y: f32 },
+    Over {
+        window: u64,
+        x: f32,
+        y: f32,
+    },
     Leave,
     /// The files let go here, as a URI list.
     Drop {
@@ -70,6 +71,10 @@ struct State {
     serial_button: u32,
     /// The surface the pointer is on: where a drag starts from.
     pointer_on: Option<wl_surface::WlSurface>,
+    /// The surface with the keyboard. We listen to the pointer later than the
+    /// window does, and nobody repeats that it was on it already; a click has
+    /// brought the keyboard there too.
+    keys_on: Option<wl_surface::WlSurface>,
     offers: HashMap<ObjectId, Offer>,
     selection: Option<ObjectId>,
     /// The offer of the drag over one of our windows.
@@ -227,7 +232,10 @@ impl Exchange {
     pub fn drag(&self, contents: Contents, count: usize) -> bool {
         let (origin, serial) = {
             let s = lock(&self.state);
-            (s.pointer_on.clone(), s.serial_button)
+            (
+                s.pointer_on.clone().or_else(|| s.keys_on.clone()),
+                s.serial_button,
+            )
         };
         let Some(origin) = origin else { return false };
         let source = self.source(&Arc::new(contents));
@@ -264,7 +272,12 @@ impl Exchange {
     }
 }
 
-fn answer(offer: &wl_data_offer::WlDataOffer, mimes: &[String], serial: u32, wanted: Option<Action>) {
+fn answer(
+    offer: &wl_data_offer::WlDataOffer,
+    mimes: &[String],
+    serial: u32,
+    wanted: Option<Action>,
+) {
     use wl_data_device_manager::DndAction as D;
     let takes = wanted.filter(|_| mimes.iter().any(|m| m == URI_LIST));
     offer.accept(serial, takes.map(|_| URI_LIST.to_owned()));
@@ -400,7 +413,14 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Worker {
         _: &QueueHandle<Self>,
     ) {
         match event {
-            wl_keyboard::Event::Enter { serial, .. } | wl_keyboard::Event::Key { serial, .. } => {
+            wl_keyboard::Event::Enter {
+                serial, surface, ..
+            } => {
+                let mut s = lock(&w.state);
+                s.serial_key = serial;
+                s.keys_on = Some(surface);
+            }
+            wl_keyboard::Event::Key { serial, .. } => {
                 lock(&w.state).serial_key = serial;
             }
             // The usual places of Shift and Control among the modifiers.

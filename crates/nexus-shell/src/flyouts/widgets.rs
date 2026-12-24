@@ -1,13 +1,11 @@
-//! Weather (Win+W). Nothing is asked of anyone until the user names a city;
-//! the answer comes from Open-Meteo, is cached, and says where it came from.
-//! `curl` fetches, so the shell carries no network code of its own.
+//! Weather (Win+W). The weather service fetches and caches; this only shows the
+//! cache. Nothing is asked of anyone until the user names a city.
 
 use super::{Input, Panel, Place, Press, Room};
 use crate::{
     app::{Data, Message},
     effect::Effect,
     ext::{self, Ext},
-    search::url_encode,
 };
 use iced::{
     Alignment, Element, Length,
@@ -15,170 +13,15 @@ use iced::{
     widget::{Space, column, row, text},
 };
 use nexus_config::City;
+use nexus_forecast::{CREDIT, degrees, words};
 use nexus_ui::{Kind, Ui, nav::Ring};
-use serde::{Deserialize, Serialize};
-use std::time::{Duration, SystemTime};
 
 pub const FIELD: &str = "city-search";
-/// How long an answer is good for.
-const FRESH: Duration = Duration::from_secs(30 * 60);
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Day {
-    pub date: String,
-    pub code: u32,
-    pub high: f64,
-    pub low: f64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Forecast {
-    pub city: String,
-    pub temperature: f64,
-    pub code: u32,
-    pub days: Vec<Day>,
-    /// Seconds since 1970 when it was fetched.
-    pub at: u64,
-}
-
-/// What a WMO weather code means.
-pub fn words(code: u32) -> &'static str {
-    match code {
-        0 => "Clear",
-        1 | 2 => "Partly cloudy",
-        3 => "Cloudy",
-        45 | 48 => "Fog",
-        51..=57 => "Drizzle",
-        61..=67 | 80..=82 => "Rain",
-        71..=77 | 85 | 86 => "Snow",
-        95..=99 => "Thunderstorm",
-        _ => "Unknown",
-    }
-}
-
-pub fn degrees(celsius: f64, fahrenheit: bool) -> String {
-    let v = if fahrenheit {
-        celsius * 9.0 / 5.0 + 32.0
-    } else {
-        celsius
-    };
-    format!("{:.0}°", v.round() + 0.0)
-}
-
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
-
-fn cache() -> Option<std::path::PathBuf> {
-    Some(nexus_config::cache_dir()?.join("weather.json"))
-}
-
-pub fn cached() -> Option<Forecast> {
-    serde_json::from_str(&std::fs::read_to_string(cache()?).ok()?).ok()
-}
-
-fn get(url: &str) -> Result<serde_json::Value, String> {
-    let out = std::process::Command::new("curl")
-        .args([
-            "--silent",
-            "--fail",
-            "--proto",
-            "=https",
-            "--max-time",
-            "10",
-            "--max-filesize",
-            "200000",
-            url,
-        ])
-        .output()
-        .map_err(|e| format!("cannot run curl: {e}"))?;
-    if !out.status.success() {
-        return Err("Open-Meteo could not be reached".into());
-    }
-    serde_json::from_slice(&out.stdout).map_err(|_| "Open-Meteo sent something unexpected".into())
-}
-
-pub fn parse_cities(v: &serde_json::Value) -> Vec<City> {
-    v["results"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|r| {
-            let mut name = r["name"].as_str()?.to_owned();
-            for part in ["admin1", "country"] {
-                if let Some(p) = r[part].as_str().filter(|p| *p != name) {
-                    name = format!("{name}, {p}");
-                }
-            }
-            Some(City {
-                name,
-                latitude: r["latitude"].as_f64()?,
-                longitude: r["longitude"].as_f64()?,
-            })
-        })
-        .collect()
-}
-
-pub fn parse_forecast(v: &serde_json::Value, city: &str, at: u64) -> Option<Forecast> {
-    let daily = &v["daily"];
-    let days = daily["time"]
-        .as_array()?
-        .iter()
-        .enumerate()
-        .map(|(i, date)| {
-            Some(Day {
-                date: date.as_str()?.to_owned(),
-                code: daily["weather_code"][i].as_u64()? as u32,
-                high: daily["temperature_2m_max"][i].as_f64()?,
-                low: daily["temperature_2m_min"][i].as_f64()?,
-            })
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(Forecast {
-        city: city.to_owned(),
-        temperature: v["current"]["temperature_2m"].as_f64()?,
-        code: v["current"]["weather_code"].as_u64()? as u32,
-        days,
-        at,
-    })
-}
 
 fn search(name: String) {
     std::thread::spawn(move || {
-        let url = format!(
-            "https://geocoding-api.open-meteo.com/v1/search?count=5&name={}",
-            url_encode(&name)
-        );
-        ext::send(Ext::Cities(get(&url).map(|v| parse_cities(&v))));
-    });
-}
-
-/// Ask for the city's weather unless the answer we have is still good.
-pub fn refresh(city: Option<&City>, have: Option<&Forecast>) {
-    let Some(city) = city else { return };
-    if have.is_some_and(|f| f.city == city.name && now().saturating_sub(f.at) < FRESH.as_secs()) {
-        return;
-    }
-    let city = city.clone();
-    std::thread::spawn(move || {
-        let url = format!(
-            "https://api.open-meteo.com/v1/forecast?latitude={:.3}&longitude={:.3}\
-             &current=temperature_2m,weather_code\
-             &daily=weather_code,temperature_2m_max,temperature_2m_min\
-             &timezone=auto&forecast_days=5",
-            city.latitude, city.longitude
-        );
-        let result = get(&url).and_then(|v| {
-            parse_forecast(&v, &city.name, now()).ok_or_else(|| "incomplete forecast".into())
-        });
-        if let (Ok(f), Some(path)) = (&result, cache())
-            && let Ok(json) = serde_json::to_vec(f)
-        {
-            let _ = nexus_config::write_atomic(&path, &json);
-        }
-        ext::send(Ext::Weather(result));
+        let found = nexus_forecast::search(&name).map_err(|e| e.to_string());
+        ext::send(Ext::Cities(found));
     });
 }
 
@@ -210,7 +53,7 @@ impl Panel for Widgets {
                             .spacing(12)
                             .align_y(Alignment::Center),
                         );
-                        for day in &w.days {
+                        for day in w.days.iter().take(5) {
                             let name = chrono::NaiveDate::parse_from_str(&day.date, "%Y-%m-%d")
                                 .map_or_else(
                                     |_| day.date.clone(),
@@ -226,20 +69,24 @@ impl Panel for Widgets {
                                 )),
                             ]);
                         }
-                        let age = now().saturating_sub(w.at) / 60;
-                        content = content.push(
-                            ui.muted(format!("From open-meteo.com, {age} min ago"))
-                                .size(12),
-                        );
+                        let age = nexus_forecast::now().saturating_sub(w.at) / 60;
+                        content =
+                            content.push(ui.muted(format!("{CREDIT}, {age} min ago")).size(12));
                     }
                     None => {
                         content = content.push(ui.muted(if self.message.is_empty() {
-                            "Asking open-meteo.com…"
+                            "No recent weather. It is asked for when this computer is online."
                         } else {
                             self.message.as_str()
                         }));
                     }
                 }
+                content = content.push(ui.button(
+                    "Open Weather",
+                    Kind::Solid,
+                    Some(Message::Do(Effect::Exec(vec!["nexus-weather".into()]))),
+                    false,
+                ));
                 content = content.push(
                     row![
                         ui.button(
@@ -348,29 +195,5 @@ impl Panel for Widgets {
 
     fn field(&self) -> Option<&'static str> {
         Some(FIELD)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn answers_are_read() {
-        let cities = parse_cities(&serde_json::json!({"results":[
-            {"name":"Chennai","admin1":"Tamil Nadu","country":"India","latitude":13.08,"longitude":80.27}]}));
-        assert_eq!(cities[0].name, "Chennai, Tamil Nadu, India");
-        let f = parse_forecast(
-            &serde_json::json!({"current":{"temperature_2m":30.4,"weather_code":2},
-                "daily":{"time":["2026-12-23"],"weather_code":[61],
-                "temperature_2m_max":[31.0],"temperature_2m_min":[24.5]}}),
-            "Chennai",
-            5,
-        )
-        .unwrap();
-        assert_eq!(degrees(f.temperature, false), "30°");
-        assert_eq!(degrees(-0.4, false), "0°");
-        assert_eq!(words(f.days[0].code), "Rain");
-        assert!(parse_forecast(&serde_json::json!({}), "x", 0).is_none());
     }
 }

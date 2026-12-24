@@ -143,7 +143,7 @@ pub fn miniature<'a>(
         let fill = if win.focused {
             ui.accent()
         } else {
-            ui.color(shell_core::theme::Color::rgb(0x9DBBAE))
+            ui.color(shell_core::theme::Color::rgb(0x9DBBAE).with_hue_of(ui.tokens.rail_ink))
         };
         layers.push(
             container(

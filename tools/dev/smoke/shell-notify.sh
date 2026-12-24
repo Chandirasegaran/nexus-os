@@ -26,6 +26,24 @@ wait "$waiting" || fail "notify-send --wait failed"
 [[ $(cat "$out/action.log") == yes ]] || fail "action was '$(cat "$out/action.log")', wanted yes"
 pass "action buttons answer the sender"
 
+# The window is as tall as the card: a thin edge under it and nothing more.
+under() { # picture
+    convert "$out/$1.png" -crop 1x248+1240+500 +repage -depth 8 txt:- |
+        awk -v card="#$CARD" '/^0,/ {n = substr($1, 3) + 0; if (index($0, card)) last = n; else if (/#FBFCFA/) panel[n] = 1}
+            END {for (n = last + 2; n in panel; n++) c++; print c + 0}'
+}
+for words in "NexusOS is running from the stick|Look around. Install it when you are ready." \
+    "A longer heading that needs a second line to fit|One. Two words. And a body that goes on for long enough to need three lines, or perhaps even four of them." \
+    "Only a heading|"; do
+    notify-send -a NexusOS -t 1500 -A install="Install NexusOS" "${words%|*}" "${words#*|}" >/dev/null &
+    sleep 1
+    shot "size-${#words}"
+    edge=$(under "size-${#words}")
+    ((edge >= 3 && edge <= 8)) || fail "$edge rows of nothing under the card (${words%|*})"
+    sleep 1.2
+done
+pass "a toast is as tall as its card"
+
 notify-send -a Mail -t 700 "Short" "Gone soon"
 see 1000 712 $CARD "short toast"
 gone 1000 712 $CARD "it expires"

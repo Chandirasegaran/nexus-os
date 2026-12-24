@@ -253,6 +253,7 @@ pub fn spawn(argv: &[std::ffi::OsString], dir: Option<&Path>) -> std::io::Result
     if let Some(dir) = dir {
         c.current_dir(dir);
     }
+    nexus_ipc::pass_to(&mut c);
     let mut child = c.spawn()?;
     std::thread::spawn(move || {
         let _ = child.wait();
@@ -321,7 +322,7 @@ pub fn risk(path: &Path) -> Option<Risk> {
             (!system).then_some(Risk::Shortcut(exec))
         }
         "exe" | "msi" | "bat" => Some(Risk::Windows),
-        "appimage" => Some(Risk::Program),
+        "appimage" => None,
         "sh" | "bash" | "zsh" | "py" | "pl" | "rb" | "run" | "bin" => Some(Risk::Script),
         _ if head.starts_with(b"\x7fELF") => Some(Risk::Program),
         _ if head.starts_with(b"#!") => Some(Risk::Script),

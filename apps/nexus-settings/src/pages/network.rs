@@ -42,7 +42,7 @@ pub struct Active {
 
 #[derive(Default)]
 pub struct State {
-    network: Option<Network>,
+    pub network: Option<Network>,
     hotspot: Option<Hotspot>,
     pub extra: Option<Extra>,
 }

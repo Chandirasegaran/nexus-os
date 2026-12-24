@@ -1474,6 +1474,7 @@ impl App {
                 match target {
                     Some(w) if request.new_tab && !request.new_window => {
                         self.new_tab(w, &request);
+                        nexus_ipc::present(self.title(w));
                         return window::gain_focus(w);
                     }
                     _ => return self.open_window(&request),

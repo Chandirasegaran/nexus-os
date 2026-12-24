@@ -31,6 +31,7 @@
 //! flag that draws the ring, and [`nav::Ring`] moves it with Tab and the
 //! arrow keys. Window tabs for our own apps are in [`tabs`].
 
+pub mod anim_icon;
 pub mod fonts;
 pub mod glyph;
 pub mod icons;
@@ -89,22 +90,12 @@ impl Ui {
         // Tests build their own font system.
         #[cfg(not(test))]
         fonts::install();
-        let mut tokens = if appearance.dark {
-            Theme::DARK
+        let look = if appearance.dark {
+            theme::Appearance::Dark
         } else {
-            Theme::LIGHT
+            theme::Appearance::Light
         };
-        let accent = theme::Color::rgb(appearance.accent_rgb());
-        tokens.accent = accent;
-        // Text on the accent stays readable for dark accents.
-        let light = 0.2126 * f32::from(accent.r)
-            + 0.7152 * f32::from(accent.g)
-            + 0.0722 * f32::from(accent.b);
-        tokens.on_accent = if light > 110.0 {
-            Theme::LIGHT.ink
-        } else {
-            Theme::LIGHT.surface
-        };
+        let mut tokens = Theme::with_accent(look, theme::Color::rgb(appearance.accent_rgb()));
         if appearance.contrast {
             // Quiet words and lines come most of the way to the ink.
             let ink = tokens.ink;
@@ -121,6 +112,11 @@ impl Ui {
     pub fn faded(mut self, alpha: f32) -> Self {
         self.alpha *= alpha.clamp(0.0, 1.0);
         self
+    }
+
+    /// A ground colour `0xRRGGBB` turned to the hue of this theme's surfaces.
+    pub fn in_hue(&self, rgb: u32) -> Color {
+        self.color(theme::Color::rgb(rgb).with_hue_of(self.tokens.surface))
     }
 
     pub fn color(&self, c: theme::Color) -> Color {

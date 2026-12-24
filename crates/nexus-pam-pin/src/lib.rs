@@ -3,6 +3,8 @@
 //! In a `auth` line:
 //! - no argument: the typed text is the PIN;
 //! - `reset`: after the password was accepted, tell the service so;
+//! - `finger`: succeed only for an empty answer, and only if the password was
+//!   used since the computer started: the caller wants the fingerprint reader;
 //! - `boot`: succeed only if the password was used since the computer started,
 //!   for the fingerprint reader.
 //!
@@ -72,6 +74,13 @@ fn run(handle: *mut c_void, args: &[String]) -> c_int {
         }
         CStr::from_ptr(token).to_bytes()
     };
+    if args.iter().any(|a| a == "finger") {
+        return if typed.is_empty() {
+            answer(&[b"boot", user])
+        } else {
+            AUTH_ERR
+        };
+    }
     // Longer or shorter than any PIN: a password, and no try is used up.
     let length = std::str::from_utf8(typed).map_or(0, |t| t.chars().count());
     if !PIN_LENGTH.contains(&length) {

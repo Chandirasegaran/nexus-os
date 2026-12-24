@@ -5,7 +5,14 @@ use iced::{
     Alignment, Background, Border, Color, ContentFit, Element, Length, Padding,
     widget::{Space, column, container, image, mouse_area, row, stack, text},
 };
-use nexus_ui::{Kind, Ui, glyph};
+use nexus_ui::{
+    Kind, Ui,
+    anim_icon::{self, Icon, Motion},
+    bold, glyph,
+};
+
+/// The id of the field that filters the shortcuts.
+pub const FILTER: &str = "settings-filter";
 
 /// What a person did to a row.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -24,6 +31,43 @@ pub enum Value {
     Point(i32, i32),
     /// The button was let go there.
     Drop,
+    /// What was typed into a row's field.
+    Typed(Words),
+}
+
+/// Typed words, kept small so that [`Value`] stays `Copy`.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Words {
+    bytes: [u8; 40],
+    len: u8,
+}
+
+impl Words {
+    pub fn new(text: &str) -> Self {
+        let mut w = Self {
+            bytes: [0; 40],
+            len: 0,
+        };
+        for c in text.chars() {
+            let at = usize::from(w.len);
+            if at + c.len_utf8() > w.bytes.len() {
+                break;
+            }
+            c.encode_utf8(&mut w.bytes[at..]);
+            w.len += c.len_utf8() as u8;
+        }
+        w
+    }
+
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..usize::from(self.len)]).unwrap_or_default()
+    }
+}
+
+impl std::fmt::Debug for Words {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.as_str().fmt(f)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -74,6 +118,15 @@ pub enum Control {
     },
     /// A level from 0 to 100.
     Meter(u32),
+    /// A field that filters the rows below it.
+    Field(String),
+    /// What a shortcut does, and its keys.
+    Keys(String),
+    /// A large card on the home page: what it says and a line about it.
+    Tile {
+        value: String,
+        words: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -85,6 +138,8 @@ pub struct Row {
     pub enabled: bool,
     /// A list that opens, however short it is.
     pub dropdown: bool,
+    /// Large rows and tiles have a moving picture.
+    pub icon: Option<Icon>,
 }
 
 impl Row {
@@ -96,7 +151,13 @@ impl Row {
             control,
             enabled: true,
             dropdown: false,
+            icon: None,
         }
+    }
+
+    pub fn icon(mut self, icon: Icon) -> Self {
+        self.icon = Some(icon);
+        self
     }
 
     pub fn help(mut self, help: impl Into<String>) -> Self {
@@ -187,6 +248,8 @@ impl Row {
                 44.0 + rows * (tile * 0.625 + 30.0)
             }
             Control::Layout { .. } => 236.0,
+            Control::Tile { .. } => TILE,
+            _ if self.icon.is_some() => 66.0,
             _ => 60.0,
         }
     }
@@ -228,7 +291,7 @@ impl Row {
                 (selected.map_or(0, |s| s + 1)) % options.len().max(1),
             )),
             Control::Buttons(labels) => Some(Value::Press(sub.min(labels.len().saturating_sub(1)))),
-            Control::Open(_) => Some(Value::Press(0)),
+            Control::Open(_) | Control::Tile { .. } | Control::Field(_) => Some(Value::Press(0)),
             _ => None,
         }
     }
@@ -267,6 +330,8 @@ impl Row {
                 .collect::<Vec<_>>()
                 .join(" "),
             Control::Meter(v) => v.to_string(),
+            Control::Field(w) | Control::Keys(w) => w.clone(),
+            Control::Tile { value, words } => format!("{value}|{words}"),
         }
     }
 }
@@ -291,12 +356,15 @@ pub fn wall_grid(width: f32) -> (usize, f32) {
 pub struct Group {
     pub title: String,
     pub rows: Vec<Row>,
+    /// Tiles beside each other in place of rows below each other.
+    pub tiles: bool,
 }
 
 pub fn group(title: impl Into<String>, rows: Vec<Row>) -> Group {
     Group {
         title: title.into(),
         rows,
+        tiles: false,
     }
 }
 
@@ -305,23 +373,99 @@ pub const HEADING: f32 = 48.0;
 pub const GROUP_TITLE: f32 = 32.0;
 pub const GROUP_GAP: f32 = 16.0;
 pub const ROW_GAP: f32 = 4.0;
+pub const TILE: f32 = 118.0;
+pub const TILE_GAP: f32 = 8.0;
 
-/// Where each row begins, from the top of the page, in the order drawn.
-pub fn offsets(groups: &[Group], width: f32) -> Vec<(f32, f32)> {
-    let mut y = PAGE_TOP + HEADING;
+/// Tiles beside each other in a page `width` wide.
+pub fn tile_columns(width: f32) -> usize {
+    if width >= 560.0 { 4 } else { 2 }
+}
+
+/// Where a row lies on the page, measured from the top left of the column.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Place {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+/// Where each row lies, in the order drawn; `head` is the height of what is
+/// above the first.
+pub fn offsets(groups: &[Group], width: f32, head: f32) -> Vec<Place> {
+    let mut y = PAGE_TOP + HEADING + head;
     let mut out = Vec::new();
     for g in groups.iter().filter(|g| !g.rows.is_empty()) {
         if !g.title.is_empty() {
             y += GROUP_TITLE;
         }
+        if g.tiles {
+            let columns = tile_columns(width);
+            let w = (width - TILE_GAP * (columns - 1) as f32) / columns as f32;
+            for i in 0..g.rows.len() {
+                out.push(Place {
+                    x: (i % columns) as f32 * (w + TILE_GAP),
+                    y: y + (i / columns) as f32 * (TILE + TILE_GAP),
+                    w,
+                    h: TILE,
+                });
+            }
+            let lines = g.rows.len().div_ceil(columns) as f32;
+            y += lines * (TILE + TILE_GAP) - TILE_GAP + GROUP_GAP;
+            continue;
+        }
         for r in &g.rows {
             let h = r.height(width);
-            out.push((y, h));
+            out.push(Place {
+                x: 0.0,
+                y,
+                w: width,
+                h,
+            });
             y += h + ROW_GAP;
         }
         y += GROUP_GAP - ROW_GAP;
     }
     out
+}
+
+/// A large card of the home page.
+pub fn tile<'a, M: Clone + 'a>(
+    ui: Ui,
+    r: &'a Row,
+    width: f32,
+    focused: bool,
+    motion: &Motion,
+    open: M,
+) -> Element<'a, M> {
+    let (value, words) = match &r.control {
+        Control::Tile { value, words } => (value.as_str(), words.as_str()),
+        _ => ("", ""),
+    };
+    let line = |t: &'a str| text(t).wrapping(text::Wrapping::None);
+    let mut content = column![].spacing(3);
+    if let Some(icon) = r.icon {
+        content = content.push(anim_icon::view(icon, 40.0, &ui, motion));
+    }
+    content = content
+        .push(line(value).size(14).font(bold()).color(ui.ink()))
+        .push(line(words).size(12).color(ui.mute()));
+    let (fill, ring) = (ui.panel_fill(), ui.accent());
+    let card = container(content)
+        .width(width)
+        .height(TILE)
+        .padding([12, 14])
+        .clip(true)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(fill)),
+            border: Border {
+                radius: 12.0.into(),
+                width: if focused { 2.0 } else { 0.0 },
+                color: ring,
+            },
+            ..container::Style::default()
+        });
+    mouse_area(card).on_press(open).into()
 }
 
 fn name_block<'a, M: 'a>(ui: Ui, r: &'a Row) -> Element<'a, M> {
@@ -384,6 +528,7 @@ pub fn draw<'a, M: Clone + 'a>(
     r: &'a Row,
     width: f32,
     focus: Option<usize>,
+    motion: &Motion,
     act: impl Fn(Value) -> M + Clone + 'a,
 ) -> Element<'a, M> {
     let height = r.height(width);
@@ -476,17 +621,54 @@ pub fn draw<'a, M: Clone + 'a>(
                 .max_width((width * 0.62).max(200.0))
                 .into(),
         ),
-        Control::Open(words) => mouse_area(beside(
-            row![
-                text(words).size(13).color(ui.mute()),
+        Control::Open(words) => {
+            let end = row![
+                container(
+                    text(words)
+                        .size(13)
+                        .color(ui.mute())
+                        .wrapping(text::Wrapping::None)
+                )
+                .max_width((width * 0.34).max(80.0))
+                .clip(true),
                 glyph::line(glyph::CHEVRON_RIGHT, 16.0, ui.mute())
             ]
             .spacing(8)
-            .align_y(Alignment::Center)
-            .into(),
-        ))
-        .on_press(act(Value::Press(0)))
-        .into(),
+            .align_y(Alignment::Center);
+            let content: Element<'a, M> = match r.icon {
+                Some(icon) => surface(
+                    ui,
+                    row![
+                        anim_icon::view(icon, 36.0, &ui, motion),
+                        name_block(ui, r),
+                        end
+                    ]
+                    .spacing(14)
+                    .align_y(Alignment::Center),
+                    height,
+                    focused,
+                ),
+                None => beside(end.into()),
+            };
+            mouse_area(content).on_press(act(Value::Press(0))).into()
+        }
+        Control::Field(value) => {
+            let typed = act.clone();
+            surface(
+                ui,
+                ui.text_field(&r.name, value)
+                    .id(FILTER)
+                    .on_input(move |v| typed(Value::Typed(Words::new(&v)))),
+                height,
+                focused,
+            )
+        }
+        Control::Keys(keys) => beside(
+            container(text(keys).size(13).color(ui.mute()))
+                .max_width((width * 0.55).max(180.0))
+                .into(),
+        ),
+        Control::Tile { .. } => tile(ui, r, width, focused, motion, act(Value::Press(0))),
         Control::Swatches { colours, selected } => {
             let mut dots = row![].spacing(14);
             for (i, (rgb, _)) in colours.iter().enumerate() {
@@ -667,7 +849,10 @@ mod tests {
             group("Empty", vec![]),
             group("", vec![Row::toggle("c", "c", true)]),
         ];
-        let o = offsets(&groups, 700.0);
+        let o: Vec<(f32, f32)> = offsets(&groups, 700.0, 0.0)
+            .iter()
+            .map(|p| (p.y, p.h))
+            .collect();
         assert_eq!(o.len(), 3);
         assert_eq!(o[1].0, o[0].0 + 64.0);
         assert_eq!(o[2].0, o[1].0 + 60.0 + GROUP_GAP);
