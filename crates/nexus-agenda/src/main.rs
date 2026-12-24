@@ -40,6 +40,8 @@ struct State {
     /// Everything up to here has been said.
     last: Option<DateTime<Utc>>,
     snoozed: Vec<Due>,
+    /// Could not be said, as no notification service answered.
+    unsaid: Vec<Due>,
     /// What the timer is set to, for the eye and the tests.
     next: Option<DateTime<Utc>>,
 }
@@ -79,6 +81,13 @@ fn systemctl(args: &[&str]) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
+}
+
+/// `at`, or the next whole second: timers count those, and one that is early
+/// finds nothing due and is not set again.
+fn whole(at: DateTime<Utc>) -> DateTime<Utc> {
+    let up = i64::from(at.timestamp_subsec_nanos() > 0);
+    DateTime::from_timestamp(at.timestamp() + up, 0).unwrap_or(at)
 }
 
 /// Set the timer to `at` by a drop-in that lasts until the computer restarts.
@@ -202,7 +211,7 @@ fn set_timer(fd: &OwnedFd, at: DateTime<Utc>) {
             tv_nsec: 0,
         },
         it_value: Timespec {
-            tv_sec: at.timestamp().max(1),
+            tv_sec: whole(at).timestamp().max(1),
             tv_nsec: 0,
         },
     };
@@ -270,7 +279,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut state = load_state();
     let mut open: HashMap<u32, Open> = HashMap::new();
-    let mut unreachable = 0;
     loop {
         let now = Utc::now();
         let local = nexus_agenda::local_tz();
@@ -287,6 +295,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             state.snoozed.drain(..).partition(|d| d.at <= now);
         state.snoozed = later;
         now_due.extend(ready);
+        now_due.extend(state.unsaid.drain(..).filter(|d| now - d.at < MEMORY));
         let (late, fresh): (Vec<Due>, Vec<Due>) =
             now_due.into_iter().partition(|d| now - d.at > LATE);
 
@@ -333,15 +342,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         open.retain(|_, o| now - o.since < WAIT);
 
         let mut wake = next(&data, &agenda, now, local);
-        if !failed.is_empty() && unreachable < 10 {
-            // No notification service yet (just signed in): try again soon.
-            unreachable += 1;
-            state.snoozed.extend(failed.into_iter().map(|mut d| {
-                d.at = now + Duration::seconds(20);
-                d
-            }));
-        }
         wake = state.snoozed.iter().map(|d| d.at).fold(wake, DateTime::min);
+        if let Some(newest) = failed.iter().map(|d| now - d.at).min() {
+            // No notification service yet (just signed in): try again soon,
+            // then now and then. They keep their time, so a late one is told
+            // as missed and does not ring.
+            let soon = newest < Duration::minutes(10);
+            let pause = Duration::seconds(if soon { 20 } else { 600 });
+            wake = wake.min(now + pause);
+            state.unsaid = failed;
+        }
+        wake = whole(wake);
         state.next = Some(wake);
         save_state(&state);
         arm(wake);
@@ -381,6 +392,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     }
+}
+
+#[test]
+fn a_timer_is_never_set_early() {
+    let at = |ms| DateTime::from_timestamp_millis(ms).unwrap();
+    assert_eq!(whole(at(5_000)), at(5_000));
+    assert_eq!(whole(at(5_001)), at(6_000));
+    assert_eq!(whole(at(5_999)), at(6_000));
 }
 
 fn main() -> std::process::ExitCode {
