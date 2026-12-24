@@ -218,6 +218,8 @@ pub struct Nexus {
     /// Windows hidden by "show desktop", to bring back.
     pub desktop_hidden: Vec<u64>,
     pub grab: Option<crate::pointer::Grab>,
+    /// The right button went down on the empty desktop.
+    pub desktop_press: bool,
     pub snap_hint: Option<crate::window::RectAnim>,
     pub icon_rects: HashMap<String, Rect>,
     pub cursor: Cursor,
@@ -416,6 +418,7 @@ impl Nexus {
             switcher: None,
             desktop_hidden: Vec::new(),
             grab: None,
+            desktop_press: false,
             snap_hint: None,
             icon_rects: HashMap::new(),
             gestures: Recognizer::default(),
