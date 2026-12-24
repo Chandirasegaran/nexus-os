@@ -44,6 +44,12 @@ if [ -x "$root/usr/bin/nexus-settings" ]; then
   install -D -m 644 "$data/org.nexusos.Settings.desktop" "$root/usr/share/applications/org.nexusos.Settings.desktop"
   install -D -m 644 "$data/org.nexusos.Settings.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Settings.svg"
 fi
+# Our installer. It is taken off the installed system again (see nexus-installer).
+if [ -x "$root/usr/bin/nexus-setup" ]; then
+  data="$src/apps/nexus-setup/data"
+  install -D -m 644 "$data/org.nexusos.Setup.desktop" "$root/usr/share/applications/org.nexusos.Setup.desktop"
+  install -D -m 644 "$data/org.nexusos.Setup.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Setup.svg"
+fi
 # Our file manager: menu entry, icon, folders open with it, and it answers
 # "show in folder".
 if [ -x "$root/usr/bin/nexus-files" ]; then

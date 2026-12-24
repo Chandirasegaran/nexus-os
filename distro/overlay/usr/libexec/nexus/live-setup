@@ -32,3 +32,25 @@ command = "/usr/libexec/nexus/start-session"
 user = "live"
 CONF
 chmod 644 /etc/greetd/config.toml
+# The live user has no password: a locked screen could not be opened again.
+# The installer sits on the task bar, and a notice says where it is.
+if command -v nexus-setup >/dev/null; then
+  mkdir -p /home/live/.config/nexus /etc/xdg/autostart
+  cat >/home/live/.config/nexus/settings.toml <<'TOML'
+[power]
+lock_after_s = 0
+
+[taskbar]
+pins = ["org.nexusos.Setup", "org.nexusos.Files", "org.nexusos.Terminal", "firefox", "org.nexusos.Settings"]
+TOML
+  chown -R live:live /home/live/.config
+  chmod 755 /etc/xdg/autostart
+  cat >/etc/xdg/autostart/org.nexusos.Welcome.desktop <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Welcome to NexusOS
+Exec=/usr/libexec/nexus/live-welcome
+NoDisplay=true
+DESKTOP
+  chmod 644 /etc/xdg/autostart/org.nexusos.Welcome.desktop
+fi
