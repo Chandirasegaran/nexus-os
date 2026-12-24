@@ -1,13 +1,14 @@
 # Search panel and the desktop's menu
 
 Asked for on 24 December 2026, after trying an image. The model is Windows 11's
-newest search: a calm list above a large field, growing out of the task bar.
+newest search: a calm list above the field, growing out of the task bar.
 
 ## Search from the task bar
 
 - The box in the task bar and Win+S open one panel, centred over the box, its
-  lower edge 8 px above the bar. The **field is at the bottom**, large, with an
-  "Open" button (accent, names what Enter does: Open, Copy, Run, Search the web).
+  lower edge 8 px above the bar. The **field is at the bottom**, one line high
+  (the user found two lines too much like a text area), with an "Open" button
+  at its right end (accent, names what Enter does: Open, Copy, Run, Search the web).
 - **Before typing**, what was used last, newest first, at most 7 rows: files
   (`recently-used.xbel` and what Files opened), programs, settings pages, and
   one or two offers that fit now ("Turn on do not disturb", marked "Action").
