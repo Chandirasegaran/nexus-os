@@ -1093,7 +1093,7 @@ def window():
     for look, res, config, install_it in [
             ("dark-1280", "1280x800", "", True),
             ("light-2880", "2880x1800",
-             "sed -i '1i [appearance]\\ndark = false\\n[display]\\nscale = 2.0' /home/live/.config/nexus/settings.toml; sleep 3", False)]:
+             "sed -i '1i [appearance]\\ndark = false\\n[display]\\nscale = 2.0' /home/live/.config/nexus/settings.toml; u=$(id -u live); w=$(ls /run/user/$u/wayland-? | head -1); runuser -u live -- env XDG_RUNTIME_DIR=/run/user/$u NEXUS_SOCKET=/run/user/$u/nexus-${w##*/}.sock nexus-msg reload-config; sleep 4", False)]:
         if look not in os.environ.get("NEXUS_LOOKS", look):
             continue
         os.environ["NEXUS_VM_RES"] = res
