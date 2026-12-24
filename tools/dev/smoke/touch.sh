@@ -116,8 +116,8 @@ wait_for "$log" 'edge swipe: quick settings' 1
 sleep 0.4
 shot after-qs
 (($(differ_in 380x450+880+45 before-qs after-qs) > 5000)) || fail "quick settings did not open"
-key Escape
-sleep 0.4
+msg action quick-settings >/dev/null
+sleep 0.6
 pass "edge swipe opens quick settings"
 
 # 4. Nothing reacts while locked.
@@ -152,6 +152,7 @@ kept "edge swipes off" false touch edge_swipes
 at touch-edge-swipes
 kept "edge swipes back on" true touch edge_swipes
 quit
+expect "settings closed" 0 nwin
 pass "settings shows touchscreen options"
 
 # 6. Monitor turned by 90: swapped size, click lands on the right button, grim matches.
@@ -159,30 +160,20 @@ msg '{"cmd":"configure-outputs","outputs":[{"name":"winit","enabled":true,"x":0,
 expect "monitor turned 90" "800 1280 90" out_geom
 sleep 0.4
 
-export NEXUS_CALCULATOR_DEBUG="$XDG_RUNTIME_DIR/calc.sock"
-env WAYLAND_DISPLAY="$sock" "$bin/nexus-calc" >>"$out/calc.log" 2>&1 &
-calc_pid=$!
-for _ in $(seq 60); do
-    python3 -c 'import socket,os; s=socket.socket(socket.AF_UNIX); s.connect(os.environ["NEXUS_CALCULATOR_DEBUG"])' 2>/dev/null \
-        && [[ $(nwin) -ge 1 ]] && break
-    sleep 0.1
-done
-sleep 0.5
-read -r cx cy _ _ <<<"$(rect "$(msg windows | python3 -c 'import json,sys; print(json.load(sys.stdin)["windows"][-1]["id"])')")"
-# Desktop (cx + 65, cy + 363) is button "7" in nexus-calc; under 90° in 1280x800 winit: wx = dy, wy = 800 - dx.
-click $((cy + 363)) $((800 - (cx + 65)))
-sleep 0.4
-calc_entry=$(python3 -c 'import json,os,socket
-s=socket.socket(socket.AF_UNIX); s.connect(os.environ["NEXUS_CALCULATOR_DEBUG"]); s.sendall(b"state\n")
-w=json.loads(s.makefile().read())["windows"][-1]; print(w["app"]["entry"])')
-[[ "$calc_entry" == "7" ]] || fail "click on turned screen hit '$calc_entry', wanted '7'"
+start --page system
+is "system page on turned screen" system 'a["page"]'
+read -r wx wy < <(origin)
+read -r rx ry < <(st "'%d %d' % (r['page:sound']['x'], r['page:sound']['y'])")
+# Desktop (wx + rx, wy + ry) maps to winit window (wy + ry, 800 - (wx + rx)) under 90°.
+click $((wy + ry)) $((800 - (wx + rx)))
+is "click on turned screen hit Sound button" sound 'a["page"]'
 shot touch-turned
+quit
 
 WAYLAND_DISPLAY="$sock" timeout 10 grim "$out/grim-turned.png" || fail "grim failed"
 [[ $(identify -format '%wx%h' "$out/grim-turned.png") == 800x1280 ]] || \
     fail "grim size $(identify -format '%wx%h' "$out/grim-turned.png"), wanted 800x1280"
-pass "turned 90: swapped size 800x1280, click hit button 7, grim captured 800x1280"
+pass "turned 90: swapped size 800x1280, click hit Sound button, grim captured 800x1280"
 
-kill "$calc_pid" 2>/dev/null || true
 kill "$shell_pid" 2>/dev/null || true
 stop_comp
