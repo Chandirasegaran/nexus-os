@@ -1,0 +1,8 @@
+# Files that are apps open in the app window.
+[Default Applications]
+application/vnd.debian.binary-package=org.nexusos.Apps.desktop
+application/vnd.appimage=org.nexusos.Apps.desktop
+application/x-iso9660-appimage=org.nexusos.Apps.desktop
+application/x-rpm=org.nexusos.Apps.desktop
+application/x-ms-dos-executable=org.nexusos.Apps.desktop
+application/x-msi=org.nexusos.Apps.desktop

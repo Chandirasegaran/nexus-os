@@ -1,0 +1,13 @@
+# The login screen came up: this kernel is kept.
+[Unit]
+Description=Keep the kernel that booted well
+After=greetd.service
+ConditionKernelCommandLine=!boot=live
+
+[Service]
+Type=oneshot
+ExecStartPre=/bin/sleep 60
+ExecStart=/usr/libexec/nexus-appd boot-good
+
+[Install]
+WantedBy=graphical.target

@@ -1,0 +1,7 @@
+# "Undo the last update" in the boot menu: a text screen and nothing else.
+[Unit]
+Description=Undo the last update
+Requires=basic.target
+Wants=nexus-undo.service
+After=basic.target
+AllowIsolate=yes

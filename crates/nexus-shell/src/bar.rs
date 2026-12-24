@@ -192,6 +192,13 @@ pub fn task_menu(data: &Data, task: &Task, x: f32) -> Kind {
             },
             pin(false, !start),
         ));
+        // The app manager offers the removal; nothing is removed from here.
+        if crate::apps::in_path("nexus-apps") {
+            items.push(MenuItem::new(
+                "Uninstall",
+                Effect::Exec(vec!["nexus-apps".into(), "--uninstall".into(), id.clone()]),
+            ));
+        }
     }
     if !task.windows.is_empty() {
         let close: Vec<Effect> = task

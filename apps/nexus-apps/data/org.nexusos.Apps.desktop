@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Apps
+Name[ta]=செயலிகள்
+GenericName=Software
+Comment=Install, update and remove apps
+Exec=nexus-apps %f
+TryExec=nexus-apps
+Icon=org.nexusos.Apps
+Terminal=false
+Categories=System;PackageManager;
+Keywords=install;uninstall;update;store;software;program;
+MimeType=application/vnd.debian.binary-package;application/vnd.appimage;application/x-iso9660-appimage;application/x-rpm;application/x-ms-dos-executable;application/x-msi;application/x-compressed-tar;application/x-xz-compressed-tar;application/zip;
+StartupNotify=true
+StartupWMClass=org.nexusos.Apps

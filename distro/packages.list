@@ -272,3 +272,8 @@ unicode-data
 fastfetch
 curl
 libnotify-bin
+
+# The app window: the store's list, keeping an undo, running AppImages.
+appstream
+dpkg-repack
+libfuse2t64

@@ -1,0 +1,517 @@
+//! Jobs: what may be asked for, what it would do, and doing it. Everything
+//! that changes the system here needs root; the window uses the reading half
+//! (`plan`) as a normal user. Programs are run
+//! by full path with an environment of our own, never through a shell; package
+//! names are checked before they become arguments.
+
+use crate::{
+    Error, Plan, Result, Status,
+    apt::{Package, apt, field, free, installed, needs_restart, read, said},
+    base_name, package_name, parse_simulation, protect, undo, write_atomic,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{HashMap, HashSet},
+    fs, io,
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+pub const STATE: &str = "/var/lib/nexus/apps";
+pub(crate) const RESTART: &str = "/run/nexus-apps-restart";
+/// Where GRUB looks before it shows the undo entry.
+const GRUB_FLAG: &str = "/boot/nexus-undo-available";
+/// Room that must stay free besides what is written.
+const SPARE: u64 = 200 << 20;
+/// What the refusal starts with when only the undo does not fit.
+pub const NO_ROOM: &str = "No room to keep an undo";
+
+/// A change somebody asked for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Job {
+    Install(Vec<String>),
+    /// The token `inspect` gave.
+    InstallDeb(String),
+    Remove {
+        names: Vec<String>,
+        purge: bool,
+    },
+    /// Everything when empty.
+    Update(Vec<String>),
+    CleanUp,
+}
+
+/// Percent (0 to 100) and what is being done.
+pub type Progress<'a> = &'a mut dyn FnMut(u32, &str);
+
+pub struct Work {
+    pub state: PathBuf,
+}
+
+impl Default for Work {
+    fn default() -> Self {
+        Self {
+            state: STATE.into(),
+        }
+    }
+}
+
+impl Work {
+    pub fn undo(&self) -> undo::Store {
+        undo::Store(self.state.join("undo"))
+    }
+
+    pub(crate) fn incoming(&self) -> PathBuf {
+        self.state.join("incoming")
+    }
+
+    pub(crate) fn deb(&self, token: &str) -> Result<PathBuf> {
+        let fine = !token.is_empty()
+            && token.len() <= 64
+            && token.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+        let path = self.incoming().join(format!("{token}.deb"));
+        (fine && path.is_file())
+            .then_some(path)
+            .ok_or(Error::ReopenFile)
+    }
+
+    pub(crate) fn protected(&self, installed: &HashMap<String, Package>) -> protect::Protected {
+        let listed = fs::read_to_string(protect::LIST).unwrap_or_default();
+        let good = fs::read_to_string(self.state.join("good-kernel")).unwrap_or_default();
+        let mut extra: Vec<String> = installed
+            .iter()
+            .filter(|p| p.1.essential)
+            .map(|p| p.0.clone())
+            .collect();
+        if !good.trim().is_empty() {
+            extra.push(format!("linux-image-{}", good.trim()));
+        }
+        protect::Protected::new(&listed, extra)
+    }
+
+    /// apt-get's words for a job, after the options.
+    fn words(&self, job: &Job) -> Result<Vec<String>> {
+        match job {
+            Job::Install(names) => {
+                in_package_list(names)?;
+                named_args(&["install"], names)
+            }
+            Job::InstallDeb(token) => Ok(vec![
+                "install".into(),
+                "--allow-downgrades".into(),
+                "--".into(),
+                self.deb(token)?.to_string_lossy().into_owned(),
+            ]),
+            Job::Remove { names, purge } => {
+                all_installed(names)?;
+                named_args(&[if *purge { "purge" } else { "remove" }], names)
+            }
+            Job::Update(names) if names.is_empty() => {
+                Ok(vec!["upgrade".into(), "--with-new-pkgs".into()])
+            }
+            Job::Update(names) => {
+                all_installed(names)?;
+                named_args(&["install", "--only-upgrade"], names)
+            }
+            Job::CleanUp => Ok(vec!["autoremove".into()]),
+        }
+    }
+
+    /// What a job would do, and whether it may.
+    pub fn plan(&self, job: &Job) -> Result<Plan> {
+        let words = self.words(job)?;
+        // Without the lock: a simulation changes nothing.
+        let mut args = vec!["-s", "-q", "-o", "Debug::NoLocking=1"];
+        args.extend(words.iter().map(String::as_str));
+        let mut plan = parse_simulation(&read("/usr/bin/apt-get", &args)?);
+        let have = installed()?;
+        self.fill_sizes(job, &mut plan, &have)?;
+        let asked: &[String] = match job {
+            Job::Remove { names, .. } => names,
+            _ => &[],
+        };
+        plan.refused = self.protected(&have).refusal(&plan, asked);
+        plan.undo_room = !keeps_undo(job, &plan) || self.room_for_undo(&plan, &have);
+        Ok(plan)
+    }
+
+    fn fill_sizes(
+        &self,
+        job: &Job,
+        plan: &mut Plan,
+        have: &HashMap<String, Package>,
+    ) -> Result<()> {
+        for c in &mut plan.remove {
+            c.kb = have.get(base_name(&c.name)).map_or(0, |p| p.kb);
+        }
+        let file = match job {
+            Job::InstallDeb(token) => Some(self.deb(token)?),
+            _ => None,
+        };
+        for c in &mut plan.install {
+            let new = c.new.as_deref().unwrap_or_default();
+            c.kb = package_kb(&c.name, new, file.as_deref());
+        }
+        Ok(())
+    }
+
+    fn room_for_undo(&self, plan: &Plan, have: &HashMap<String, Package>) -> bool {
+        let kb: u64 = plan
+            .install
+            .iter()
+            .chain(&plan.remove)
+            .filter(|c| c.old.is_some())
+            .filter_map(|c| Some(have.get(base_name(&c.name))?.kb))
+            .sum();
+        free(&self.state) > kb.saturating_mul(1024).saturating_add(SPARE)
+    }
+
+    pub(crate) fn mark_busy(&self, busy: bool) -> io::Result<()> {
+        let path = self.state.join("busy");
+        if busy {
+            let f = fs::File::create(&path)?;
+            f.sync_all()?;
+            fs::File::open(&self.state)?.sync_all()
+        } else {
+            remove_if_exists(&path)
+        }
+    }
+
+    pub fn prepare(&self) -> io::Result<()> {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o755)
+            .create(&self.state)?;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(self.incoming())
+    }
+
+    /// Only one program changes packages at a time: the service, the boot
+    /// units and root's command line all wait here.
+    pub(crate) fn lock(&self) -> Result<JobLock> {
+        self.prepare()?;
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(self.state.join("lock"))?;
+        rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive)
+            .map_err(io::Error::from)?;
+        Ok(JobLock {
+            _file: file,
+            _inhibit: inhibit(),
+        })
+    }
+
+    /// Do a job. `without_undo`: the person was told there is no room.
+    pub fn run(&self, job: &Job, without_undo: bool, progress: Progress) -> Result<()> {
+        let _lock = self.lock()?;
+        let plan = self.plan(job)?;
+        if let Some(why) = &plan.refused {
+            return Err(Error::Protected(why.clone()));
+        }
+        let keep = keeps_undo(job, &plan) && !without_undo;
+        if keep && !plan.undo_room {
+            return Err(Error::NoRoomForUndo);
+        }
+        if keep {
+            progress(0, "Keeping the old versions for an undo");
+            self.keep(&plan)
+                .map_err(|e| Error::UndoSaveFailed(e.to_string()))?;
+        }
+        let auto = auto_marked(job);
+        self.mark_busy(true)?;
+        let mut words = self.words(job)?;
+        // What showed no removal must not turn into one.
+        if plan.remove.is_empty() && !matches!(job, Job::Remove { .. } | Job::CleanUp) {
+            words.insert(0, "--no-remove".into());
+        }
+        let done = apt(&words, None, progress);
+        restore_auto_marks(&auto);
+        self.finish_run(job, &plan, &done);
+        done
+    }
+
+    fn finish_run(&self, job: &Job, plan: &Plan, done: &Result<()>) {
+        match done {
+            Ok(()) => {
+                // Best-effort flag cleanup; startup repair re-checks dpkg --audit anyway.
+                let _ = self.mark_busy(false);
+                if plan.install.iter().any(|c| needs_restart(&c.name)) {
+                    // Best-effort restart hint file.
+                    let _ = write_atomic(Path::new(RESTART), b"");
+                }
+                if let Job::InstallDeb(token) = job
+                    && let Ok(path) = self.deb(token)
+                {
+                    // Best-effort cleanup of the staged .deb copy.
+                    let _ = fs::remove_file(path);
+                }
+            }
+            // A failed package must not leave the others unfinished.
+            Err(_) => {
+                let _ = self.repair_locked(&mut |_, _| {});
+            }
+        }
+    }
+
+    /// Save what `plan` will change: the installed packages, packed again.
+    fn keep(&self, plan: &Plan) -> Result<()> {
+        let store = self.undo();
+        store.prune()?;
+        let (id, dir) = store.begin()?;
+        let result = self.repack_into(plan, &dir, |m| store.finish(id, m));
+        if result.is_err() {
+            // Best-effort cleanup of an incomplete undo directory.
+            let _ = store.remove(id);
+        }
+        self.tell_grub();
+        result
+    }
+
+    fn repack_into(
+        &self,
+        plan: &Plan,
+        dir: &Path,
+        finish: impl FnOnce(&undo::Manifest) -> io::Result<()>,
+    ) -> Result<()> {
+        let debs = dir.join("debs");
+        fs::DirBuilder::new().mode(0o700).create(&debs)?;
+        let mut manifest = undo::Manifest {
+            when: now(),
+            ..undo::Manifest::default()
+        };
+        for c in plan.install.iter().chain(&plan.remove) {
+            match (&c.old, &c.new) {
+                (None, Some(_)) => manifest.added.push(c.name.clone()),
+                (Some(old), new) => {
+                    repack_package(&c.name, &debs)?;
+                    match new {
+                        Some(new) => {
+                            manifest
+                                .changed
+                                .push((c.name.clone(), old.clone(), new.clone()));
+                        }
+                        None => manifest.removed.push((c.name.clone(), old.clone())),
+                    }
+                }
+                (None, None) => {}
+            }
+        }
+        finish(&manifest)?;
+        Ok(())
+    }
+
+    /// The boot menu shows "Undo the last update" while this file is there.
+    pub(crate) fn tell_grub(&self) {
+        let flag = Path::new(GRUB_FLAG);
+        if self.undo().list().is_empty() {
+            // Best-effort flag removal when /boot may be absent in tests.
+            let _ = remove_if_exists(flag);
+        } else {
+            // Best-effort flag creation when /boot is mounted read-write.
+            let _ = write_atomic(flag, b"");
+        }
+    }
+
+    /// Fetch the package lists.
+    pub fn refresh(&self, progress: Progress) -> Result<()> {
+        let _lock = self.lock()?;
+        apt(&["update".into()], None, progress)
+    }
+
+    pub fn status(&self) -> Status {
+        Status {
+            busy: false,
+            repaired: fs::read_to_string(self.state.join("repaired")).unwrap_or_default(),
+            restart_needed: Path::new(RESTART).exists()
+                || Path::new("/run/reboot-required").exists(),
+            undo: self.undo().info(),
+        }
+    }
+
+    pub fn repair_seen(&self) {
+        // Best-effort removal of seen repair banner file.
+        let _ = remove_if_exists(&self.state.join("repaired"));
+    }
+}
+
+/// Held while a job runs. Both let go when it is dropped.
+pub(crate) struct JobLock {
+    _file: fs::File,
+    _inhibit: Option<zbus::zvariant::OwnedFd>,
+}
+
+/// Asks logind not to switch off or sleep while packages change. Best effort:
+/// without logind, as in the boot menu's undo, the job goes on.
+fn inhibit() -> Option<zbus::zvariant::OwnedFd> {
+    let bus = zbus::blocking::Connection::system().ok()?;
+    let reply = bus
+        .call_method(
+            Some("org.freedesktop.login1"),
+            "/org/freedesktop/login1",
+            Some("org.freedesktop.login1.Manager"),
+            "Inhibit",
+            &(
+                "shutdown:sleep",
+                "NexusOS",
+                "Installing or updating apps",
+                "block",
+            ),
+        )
+        .ok()?;
+    reply.body().deserialize().ok()
+}
+
+fn check_names(names: &[String]) -> Result<()> {
+    if names.is_empty() || names.len() > 500 || !names.iter().all(|n| package_name(n)) {
+        return Err(Error::InvalidPackageName);
+    }
+    Ok(())
+}
+
+/// Each name is a real package, spelled exactly: apt reads a name it does not
+/// know as a pattern (`a.` would match half the archive).
+fn in_package_list(names: &[String]) -> Result<()> {
+    check_names(names)?;
+    let mut args = vec!["show", "--no-all-versions", "--"];
+    args.extend(names.iter().map(String::as_str));
+    let none = || Error::NoSuchPackage(names[0].clone());
+    let shown = read("/usr/bin/apt-cache", &args).map_err(|_| none())?;
+    let known: HashSet<&str> = shown
+        .lines()
+        .filter_map(|l| l.strip_prefix("Package: "))
+        .collect();
+    match names.iter().find(|n| !known.contains(n.as_str())) {
+        Some(n) => Err(Error::NoSuchPackage(n.clone())),
+        None => Ok(()),
+    }
+}
+
+fn all_installed(names: &[String]) -> Result<()> {
+    check_names(names)?;
+    let have = installed()?;
+    match names.iter().find(|n| !have.contains_key(*n)) {
+        Some(n) => Err(Error::NotInstalled(n.clone())),
+        None => Ok(()),
+    }
+}
+
+fn named_args(verb: &[&str], names: &[String]) -> Result<Vec<String>> {
+    check_names(names)?;
+    let mut words: Vec<String> = verb.iter().map(|s| (*s).to_owned()).collect();
+    words.push("--".into());
+    words.extend_from_slice(names);
+    Ok(words)
+}
+
+fn package_kb(name: &str, new: &str, deb: Option<&Path>) -> u64 {
+    let shown = read(
+        "/usr/bin/apt-cache",
+        &["show", "--no-all-versions", "--", &format!("{name}={new}")],
+    )
+    .ok()
+    .and_then(|s| field(&s, "Installed-Size")?.parse().ok());
+    shown
+        .or_else(|| {
+            let f = deb?.to_str()?;
+            let out = read("/usr/bin/dpkg-deb", &["-f", f, "Package", "Installed-Size"]).ok()?;
+            (field(&out, "Package")? == name)
+                .then(|| field(&out, "Installed-Size")?.parse().ok())?
+        })
+        .unwrap_or(0)
+}
+
+fn auto_marked(job: &Job) -> String {
+    match job {
+        Job::Update(names) if !names.is_empty() => {
+            let mut args = vec!["showauto", "--"];
+            args.extend(names.iter().map(String::as_str));
+            read("/usr/bin/apt-mark", &args).unwrap_or_default()
+        }
+        _ => String::new(),
+    }
+}
+
+fn restore_auto_marks(auto: &str) {
+    if !auto.trim().is_empty() {
+        let mut args = vec!["auto", "--"];
+        args.extend(auto.split_whitespace().filter(|n| package_name(n)));
+        // Best-effort preservation of apt-mark auto flags.
+        let _ = read("/usr/bin/apt-mark", &args);
+    }
+}
+
+fn repack_package(name: &str, debs: &Path) -> Result<()> {
+    if !package_name(base_name(name)) {
+        return Err(Error::InvalidPackageName);
+    }
+    let out = crate::apt::command("/usr/bin/dpkg-repack")
+        .arg(name)
+        .current_dir(debs)
+        .output()
+        .map_err(|e| Error::Command {
+            program: "dpkg-repack".into(),
+            detail: format!("dpkg-repack: {e}"),
+        })?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(Error::Command {
+            program: "dpkg-repack".into(),
+            detail: said(&String::from_utf8_lossy(&out.stderr)),
+        })
+    }
+}
+
+pub(crate) fn remove_if_exists(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// An undo is kept for what replaces installed versions.
+fn keeps_undo(job: &Job, plan: &Plan) -> bool {
+    matches!(job, Job::Update(_) | Job::InstallDeb(_))
+        && plan.install.iter().any(|c| c.old.is_some())
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jobs_become_fixed_words() {
+        let w = Work {
+            state: "/nonexistent".into(),
+        };
+        assert_eq!(
+            named_args(&["remove"], &["vlc".into()]).unwrap(),
+            ["remove", "--", "vlc"]
+        );
+        for bad in ["-o", "/tmp/a.deb", "a*", "x; reboot"] {
+            assert!(
+                w.words(&Job::Remove {
+                    names: vec![bad.into()],
+                    purge: true
+                })
+                .is_err(),
+                "{bad}"
+            );
+            assert!(w.words(&Job::Install(vec![bad.into()])).is_err(), "{bad}");
+        }
+        assert!(w.words(&Job::InstallDeb("../../etc/x".into())).is_err());
+        assert!(w.words(&Job::InstallDeb("0-abc".into())).is_err());
+    }
+}
