@@ -91,7 +91,9 @@ tap_key 2 12  # Enter
 tap_key 4 0   # Ctrl
 tap_key 3 4   # c -> Ctrl+C
 tap_key 4 0   # Ctrl
-tap_key 2 2   # d -> Ctrl+D (EOF)
+tap_key 2 2   # d -> flush buffered Ctrl+C
+tap_key 4 0   # Ctrl
+tap_key 2 2   # d -> Ctrl+D (EOF on empty line)
 sleep 0.5
 
 printf 'Ab\xe0\xae\x95\n\x03' >"$out/wanted"
@@ -126,8 +128,9 @@ else
 fi
 
 # Held key while locking: OSK closes, stops repeating, and types nothing after unlock.
-open_foot 2 --maximized sh -c "stty -echo; exec cat >'$out/locked-typed'"
-expect "window shrinks with OSK" "$h_shown" field 2 rect.h
+foot2_id=$(($(grep -c 'window opened id=' "$log") + 1))
+open_foot "$foot2_id" --maximized sh -c "stty -echo -icanon min 1 time 0; exec cat >'$out/locked-typed'"
+expect "window shrinks with OSK" "$h_shown" field "$foot2_id" rect.h
 read -r rx ry < <(key_xy 4 8)  # Right arrow (repeats while held)
 move "$rx" "$ry"
 xdotool mousedown 1
@@ -136,6 +139,7 @@ msg action lock >/dev/null
 expect "lock" true stat_of locked
 sleep 0.8
 n_locked=$(wc -c <"$out/locked-typed")
+((n_locked > 0)) || fail "held key did not type before lock"
 xdotool mouseup 1
 tap_key 2 0
 sleep 0.4
@@ -143,13 +147,14 @@ sleep 0.4
 kill -USR1 "$(cat "$out/lock.pid")"
 expect "unlock" false stat_of locked
 sleep 0.6
-expect "OSK gone after unlock" "$h_before" field 2 rect.h
+expect "OSK gone after unlock" "$h_before" field "$foot2_id" rect.h
 [[ $(wc -c <"$out/locked-typed") == "$n_locked" ]] || fail "held key kept typing after unlock"
 tap_key 2 0
 sleep 0.3
 [[ $(wc -c <"$out/locked-typed") == "$n_locked" ]] || fail "OSK still present after unlock"
 pass "held key stops on lock, keyboard is gone after unlock"
 
+kill "$shell_pid" 2>/dev/null || true
 stop_comp
 
 # Turned screen (800x1280).
@@ -183,4 +188,5 @@ done
 click 760 $((top + 8 + 4 * 50 + 23))
 expect "800x1280 work area restored" 1180 sh -c "'$bin/nexus-msg' outputs | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"outputs\"][0][\"work_area\"][\"h\"])'"
 pass "800x1280 turned layout captured and all rows fit inside 800"
+kill "$shell_pid" 2>/dev/null || true
 stop_comp
