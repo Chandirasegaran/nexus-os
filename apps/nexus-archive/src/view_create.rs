@@ -150,7 +150,7 @@ fn options_section<'a>(app: &'a Archives, ui: Ui, col_w: f32) -> Element<'a, Msg
     let format = app.current_format();
     let mut col = column![
         ui.heading("Options and profiles"),
-        profiles_row(app, ui, col_w),
+        profiles_row(app, ui),
         ui.rule(),
         row![
             ui.muted(format!("Compression level: {}", level_name(c.level)))
@@ -192,9 +192,9 @@ fn options_section<'a>(app: &'a Archives, ui: Ui, col_w: f32) -> Element<'a, Msg
     }
     col = col.push(split_and_par2(c, ui)).push(
         row![
-            ui.text_field("Include globs (e.g. *.rs)", &c.include)
+            ui.text_field("Only these names (*.jpg)", &c.include)
                 .on_input(Msg::CreateInclude),
-            ui.text_field("Exclude globs (e.g. *.tmp)", &c.exclude)
+            ui.text_field("Leave out (*.tmp)", &c.exclude)
                 .on_input(Msg::CreateExclude),
         ]
         .spacing(8),
@@ -208,10 +208,9 @@ fn options_section<'a>(app: &'a Archives, ui: Ui, col_w: f32) -> Element<'a, Msg
     col.into()
 }
 
-fn profiles_row<'a>(app: &'a Archives, ui: Ui, col_w: f32) -> Element<'a, Msg> {
+fn profiles_row<'a>(app: &'a Archives, ui: Ui) -> Element<'a, Msg> {
     let mut chips = row![].spacing(4).align_y(Alignment::Center);
-    let max_show = if col_w >= 400.0 { 4 } else { 2 };
-    for (i, p) in app.profiles.list.iter().enumerate().take(max_show) {
+    for (i, p) in app.profiles.list.iter().enumerate() {
         let on = i == app.create.profile_idx;
         let lbl = ellipsize(&p.name, 12.0, nexus_ui::ui_font(), 96.0);
         chips = chips.push(
@@ -246,7 +245,7 @@ fn profiles_row<'a>(app: &'a Archives, ui: Ui, col_w: f32) -> Element<'a, Msg> {
         .height(28),
     ]
     .spacing(8);
-    column![chips, actions].spacing(8).into()
+    column![chips.wrap().vertical_spacing(4), actions].spacing(8).into()
 }
 
 fn seven_options<'a>(c: &crate::app::CreateState, ui: Ui) -> Element<'a, Msg> {
