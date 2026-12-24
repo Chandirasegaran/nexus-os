@@ -1,0 +1,226 @@
+#!/usr/bin/env bash
+# FileChooser portal end-to-end checks through xdg-desktop-portal and D-Bus.
+# shellcheck shell=bash
+source "$(dirname "$0")/lib.sh"
+
+xdp=/usr/libexec/xdg-desktop-portal
+if [[ ! -x $xdp ]]; then
+    pass "skipped: no xdg-desktop-portal here"
+    exit 0
+fi
+
+export XDG_DATA_HOME="$HOME/data" XDG_CACHE_HOME="$HOME/cache"
+export NEXUS_PORTAL_FILES_DEBUG="$XDG_RUNTIME_DIR/picker-debug.sock"
+mkdir -p "$XDG_RUNTIME_DIR/portals" "$XDG_CONFIG_HOME/nexus" "$XDG_DATA_HOME/nexus"
+data="$root/crates/nexus-portal/data"
+cp "$data/nexus.portal" "$data/nexusos-portals.conf" "$XDG_RUNTIME_DIR/portals/"
+export XDG_CURRENT_DESKTOP=NexusOS XDG_DESKTOP_PORTAL_DIR="$XDG_RUNTIME_DIR/portals"
+
+printf '[appearance]\ndark = true\naccent = "#F4C430"\n' >"$XDG_CONFIG_HOME/nexus/settings.toml"
+
+t="$HOME/docs"
+mkdir -p "$t/Projects" "$HOME/Documents" "$HOME/Downloads"
+printf 'hello\n' >"$t/notes.txt"
+printf 'tamil\n' >"$t/தமிழ்.txt"
+printf 'secret\n' >"$t/.secret.txt"
+python3 -c 'import sys; open(sys.argv[1], "wb").write(b"raw")' "$t/$(printf 'bad\xffname.txt')"
+convert -size 128x128 gradient:red-blue "$t/photo.png"
+
+start_comp a
+env WAYLAND_DISPLAY="$sock" "$bin/nexus-portal" >"$out/portal.log" 2>&1 &
+portal_pid=$!
+env WAYLAND_DISPLAY="$sock" "$xdp" -v >"$out/xdp.log" 2>&1 &
+sleep 1.5
+
+dbg() {
+    python3 -c 'import socket,os,sys
+s=socket.socket(socket.AF_UNIX); s.connect(os.environ["NEXUS_PORTAL_FILES_DEBUG"]); s.sendall((sys.argv[1]+"\n").encode())
+sys.stdout.write(s.makefile().read())' "$1"
+}
+nwin() { msg windows | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["windows"]))'; }
+wait_picker() {
+    for _ in $(seq 100); do dbg state >/dev/null 2>&1 && [[ $(nwin) -ge 1 ]] && return 0; sleep 0.1; done
+    fail "picker window did not open"
+}
+wait_closed() {
+    for _ in $(seq 100); do [[ $(nwin) == 0 ]] && return 0; sleep 0.1; done
+    fail "picker window did not close"
+}
+st() {
+    dbg state | python3 -c 'import json,sys
+s=json.load(sys.stdin)
+a=s["windows"][-1]["app"]
+v=eval(sys.argv[1])
+print(str(v).lower() if isinstance(v,bool) else "" if v is None else v)' "$1"
+}
+is() { expect "$1" "$2" st "$3"; }
+ask() {
+    local name="$1" json="$2"
+    env WAYLAND_DISPLAY="$sock" python3 "$root/tools/dev/smoke/picker_client.py" "$json" >"$out/$name.json" 2>&1 &
+    client_pid=$!
+    wait_picker
+    sleep 0.6
+}
+result_ok() {
+    python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["code"]==0, d' "$out/$1.json" \
+        || fail "$1 failed: $(cat "$out/$1.json")"
+}
+
+# 1. Direct backend calls without xdg-desktop-portal are refused.
+gdbus call --session -d org.freedesktop.impl.portal.desktop.nexus \
+    -o /org/freedesktop/portal/desktop -m org.freedesktop.impl.portal.FileChooser.OpenFile \
+    /org/freedesktop/portal/desktop/request/1_1/f "" "" "Open" "{}" >"$out/direct.log" 2>&1 || true
+grep -q '^(uint32 2,' "$out/direct.log" || fail "direct call was not refused: $(cat "$out/direct.log")"
+pass "direct FileChooser calls are refused"
+
+# 2. Settings portal exposes icon-theme and accent-color for GTK / Firefox.
+gdbus call --session -d org.freedesktop.portal.Desktop -o /org/freedesktop/portal/desktop \
+    -m org.freedesktop.portal.Settings.ReadOne org.gnome.desktop.interface icon-theme >"$out/icon.log"
+grep -q "Adwaita" "$out/icon.log" || fail "missing icon-theme: $(cat "$out/icon.log")"
+pass "settings portal exposes icon-theme"
+
+# 3. OpenFile: dark mode, filters, choices, Ctrl+H, grid view, typing jump, non-UTF-8 URI.
+req1=$(python3 - <<PY
+import json
+print(json.dumps({
+    "method": "OpenFile",
+    "title": "Open document\u202e",
+    "accept_label": "Open",
+    "multiple": True,
+    "current_folder": "$t",
+    "filters": [
+        ["Text files", [[0, "*.txt"]]],
+        ["Pictures", [[1, "image/*"]]],
+    ],
+    "choices": [
+        ["ro", "Read only", [], "false"],
+        ["enc", "Encoding", [["utf8", "UTF-8"], ["latin1", "Latin-1"]], "utf8"],
+    ],
+}))
+PY
+)
+ask open1 "$req1"
+is "loaded folder" "$t" 'a["dir"]'
+is "hidden off by default" False "'.secret.txt' in a['names']"
+sleep 0.5
+shot open-dark
+
+key ctrl+h
+is "hidden shown" True "'.secret.txt' in a['names']"
+key ctrl+h
+
+# Switch to Grid view and verify thumbnails render cleanly.
+read -r wx wy ww _wh < <(msg windows | python3 -c 'import json,sys; r=json.load(sys.stdin)["windows"][-1]["rect"]; print(r["x"],r["y"],r["w"],r["h"])')
+move $((wx + ww - 216)) $((wy + 20))
+xdotool click 1
+sleep 0.8
+is "grid view" Grid 'a["view_mode"]'
+shot grid-dark
+move $((wx + ww - 216)) $((wy + 20))
+xdotool click 1
+sleep 0.4
+
+# Type to jump to non-UTF-8 file and confirm.
+xdotool type --delay 40 "bad"
+sleep 0.3
+key Return
+wait "$client_pid"
+wait_closed
+result_ok open1
+python3 - <<PY
+import json
+d = json.load(open("$out/open1.json"))
+assert d["results"]["uris"] == ["file://$t/bad%FFname.txt"], d
+assert dict(d["results"]["choices"]) == {"ro": "false", "enc": "utf8"}, d
+PY
+pass "OpenFile dark, grid, Ctrl+H, jump, choices and non-UTF-8 percent-encoded URI"
+
+# 4. Last folder kept per program (no current_folder passed).
+req2=$(python3 -c 'import json; print(json.dumps({"method":"OpenFile","title":"Again"}))')
+ask open2 "$req2"
+is "reopens last folder" "$t" 'a["dir"]'
+key Escape
+wait "$client_pid" || true
+wait_closed
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["code"]==1, d' "$out/open2.json"
+pass "last folder kept per program and Escape cancels"
+
+# 5. Directory mode + New folder (Ctrl+Shift+N).
+req3=$(python3 - <<PY
+import json
+print(json.dumps({"method": "OpenFile", "title": "Pick folder", "directory": True, "current_folder": "$t"}))
+PY
+)
+ask folder1 "$req3"
+key ctrl+shift+n
+sleep 0.3
+xdotool type --delay 30 "Exported"
+sleep 0.2
+key Return
+is "new folder created" True "'Exported' in a['names']"
+key Return
+is "entered new folder" "$t/Exported" 'a["dir"]'
+key Return
+wait "$client_pid"
+wait_closed
+result_ok folder1
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["results"]["uris"] == ["file://"+sys.argv[2]], d' \
+    "$out/folder1.json" "$t/Exported"
+pass "directory mode and new folder creation"
+
+# 6. SaveFile with overwrite confirmation + light mode screenshot.
+printf '[appearance]\ndark = false\naccent = "#2A6FDB"\n' >"$XDG_CONFIG_HOME/nexus/settings.toml"
+sleep 0.4
+req4=$(python3 - <<PY
+import json
+print(json.dumps({
+    "method": "SaveFile",
+    "title": "Save document",
+    "current_folder": "$t",
+    "current_name": "notes.txt",
+}))
+PY
+)
+ask save1 "$req4"
+sleep 0.4
+shot open-light
+key Return
+sleep 0.4
+shot save-overwrite
+key Return
+wait "$client_pid"
+wait_closed
+result_ok save1
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["results"]["uris"] == ["file://"+sys.argv[2]], d' \
+    "$out/save1.json" "$t/notes.txt"
+pass "SaveFile overwrite prompt and light mode"
+
+# 7. SaveFiles + 640x480 layout screenshot.
+printf '{"width":640,"height":480}' >"$XDG_DATA_HOME/nexus/portal-files-window.json"
+req5=$(python3 - <<PY
+import json
+print(json.dumps({
+    "method": "SaveFiles",
+    "title": "Save files",
+    "current_folder": "$t/Projects",
+    "files": ["alpha.txt", "beta.txt"],
+}))
+PY
+)
+ask save_many "$req5"
+read -r _ _ sw sh < <(msg windows | python3 -c 'import json,sys; r=json.load(sys.stdin)["windows"][-1]["rect"]; print(r["x"],r["y"],r["w"],r["h"])')
+[[ "$sw $sh" == "640 480" ]] || fail "expected 640x480, got ${sw}x${sh}"
+shot open-640x480
+key Return
+wait "$client_pid"
+wait_closed
+result_ok save_many
+python3 - <<PY
+import json
+d = json.load(open("$out/save_many.json"))
+assert d["results"]["uris"] == ["file://$t/Projects/alpha.txt", "file://$t/Projects/beta.txt"], d
+PY
+pass "SaveFiles and 640x480 layout"
+
+kill -0 "$portal_pid" || fail "nexus-portal died"
+stop_comp

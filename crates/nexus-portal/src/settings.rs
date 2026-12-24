@@ -40,6 +40,7 @@ fn values(namespace: &str) -> HashMap<&'static str, OwnedValue> {
                 "gtk-theme",
                 value(if a.dark { "Adwaita-dark" } else { "Adwaita" }),
             ),
+            ("icon-theme", value("Adwaita")),
             ("font-name", value("Hanken Grotesk 11")),
             ("text-scaling-factor", value(a.text_factor())),
             ("cursor-size", value(cursor)),
@@ -133,5 +134,18 @@ mod tests {
         assert!(wanted(&[], APPEARANCE));
         assert!(wanted(&["org.freedesktop.*".into()], APPEARANCE));
         assert!(!wanted(&["org.gnome.*".into()], APPEARANCE));
+    }
+
+    #[test]
+    fn appearance_and_gnome_keys_present() {
+        let app = values(APPEARANCE);
+        assert!(app.contains_key("color-scheme"));
+        assert!(app.contains_key("accent-color"));
+        assert!(app.contains_key("contrast"));
+        let gnome = values(GNOME);
+        assert!(gnome.contains_key("color-scheme"));
+        assert!(gnome.contains_key("gtk-theme"));
+        assert!(gnome.contains_key("icon-theme"));
+        assert!(gnome.contains_key("font-name"));
     }
 }

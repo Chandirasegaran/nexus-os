@@ -7,7 +7,9 @@ description = "NexusOS desktop portal: screen sharing, screenshots, settings and
 
 [dependencies]
 shell-core = { path = "../shell-core" }
+nexus-app = { path = "../nexus-app" }
 nexus-config = { path = "../nexus-config" }
+nexus-fs = { path = "../nexus-fs" }
 nexus-ui = { path = "../nexus-ui" }
 nexus-launcher = { path = "../nexus-launcher" }
 serde = { version = "1", features = ["derive"] }
@@ -16,9 +18,15 @@ blocking = "1.6"
 zbus = "5"
 pipewire = { version = "0.9", features = ["v0_3_34"] }
 wayland-client = "0.31"
-wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+raw-window-handle = "0.6"
 rustix = { version = "1", features = ["event", "fs", "mm", "pipe", "process"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
+percent-encoding = "2"
+md-5 = "0.10"
+png = "0.17"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+resvg = { version = "0.45", default-features = false, features = ["text", "system-fonts"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 iced = { version = "0.14", default-features = false, features = [
     "tiny-skia",
