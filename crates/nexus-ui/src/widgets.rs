@@ -285,7 +285,7 @@ impl Ui {
             })
     }
 
-    fn field_style(
+    pub fn field_style(
         &self,
         radius: f32,
         clear: bool,

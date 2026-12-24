@@ -146,6 +146,27 @@ impl Nexus {
             return Hit::Nothing;
         };
         let now = self.now();
+        if !self.locked
+            && let Some(prompt) = &self.guard.secure
+        {
+            let layers = smithay::desktop::layer_map_for_output(&screen.output);
+            let origin = screen.rect().loc;
+            return layers
+                .layers()
+                .find(|l| l.wl_surface() == prompt)
+                .and_then(|l| {
+                    let geo = layers.layer_geometry(l)?;
+                    let at = pos - (origin + geo.loc).to_f64();
+                    l.surface_under(at, WindowSurfaceType::ALL)
+                        .map(|(surface, p)| Hit::Surface {
+                            surface,
+                            at: (p + origin + geo.loc).to_f64(),
+                            window: None,
+                            focusable: true,
+                        })
+                })
+                .unwrap_or(Hit::Nothing);
+        }
         if self.locked {
             return screen
                 .lock_surface
@@ -659,12 +680,14 @@ impl Nexus {
             self.snap_hint = None;
             return;
         }
-        let target = self.screens.get(si).and_then(|s| {
+        let snapping = self.config.windows.snap;
+        let target = self.screens.get(si).filter(|_| snapping).and_then(|s| {
             layout::snap_at(pos, s.rect()).map(|snap| match snap {
                 Snap::Maximize => {
                     let mut r = s.work_area();
-                    r.loc += (layout::GAP / 2, layout::GAP / 2).into();
-                    r.size -= (layout::GAP, layout::GAP).into();
+                    let gap = layout::gap();
+                    r.loc += (gap / 2, gap / 2).into();
+                    r.size -= (gap, gap).into();
                     r
                 }
                 Snap::Zone(z) => {
@@ -701,6 +724,7 @@ impl Nexus {
                 let snap = self
                     .screens
                     .get(si)
+                    .filter(|_| self.config.windows.snap)
                     .and_then(|s| layout::snap_at(pos, s.rect()));
                 tracing::info!(id, "move finished");
                 match snap {
@@ -1231,7 +1255,7 @@ impl Nexus {
                 state.corner_timer = None;
                 let pos = state.pointer_location();
                 let busy = state.grab.is_some()
-                    || state.locked
+                    || state.guarded()
                     || state.has_fullscreen(state.screen_at(pos))
                     || state.seat.get_pointer().is_some_and(|p| p.is_grabbed());
                 if !busy && state.corner_of(pos) == Some(c) {

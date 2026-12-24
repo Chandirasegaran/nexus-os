@@ -7,7 +7,7 @@ cd "$(dirname "$0")/../.."
 [[ -f /.dockerenv ]] || { echo "run this inside the container (tools/dev/run.sh)"; exit 2; }
 
 echo "== build (release)"
-cargo build -q --release -p nexus-shell -p nexus-comp -p nexus-ipc -p nexus-portal -p nexus-calc
+cargo build -q --release -p nexus-shell -p nexus-comp -p nexus-ipc -p nexus-portal -p nexus-calc -p nexus-files -p nexus-settings -p nexus-lock -p nexus-greeter -p nexus-ask
 cargo build -q --release -p nexus-portal --example inuse
 # The location question is asked by the program watching: here the example.
 cp "${CARGO_TARGET_DIR:-target}/release/nexus-portal-chooser" "${CARGO_TARGET_DIR:-target}/release/examples/"
@@ -16,7 +16,7 @@ cargo build -q --release -p nexus-comp --example chaos --example probe
 scenarios=("$@")
 if ((${#scenarios[@]} == 0)); then
     for f in tools/dev/smoke/*.sh; do
-        [[ $f == */lib.sh ]] || scenarios+=("$(basename "$f" .sh)")
+        [[ $f == */lib.sh || $f == */settings-looks.sh ]] || scenarios+=("$(basename "$f" .sh)")
     done
 fi
 mkdir -p .scratch/smoke

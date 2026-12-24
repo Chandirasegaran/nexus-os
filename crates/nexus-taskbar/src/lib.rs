@@ -45,7 +45,7 @@ impl Default for TaskbarState {
             pinned: vec![
                 "nexus-files".into(),
                 "nexus-terminal".into(),
-                "nexus-settings".into(),
+                "org.nexusos.Settings".into(),
                 "nexus-notes".into(),
                 "nexus-taskman".into(),
                 "nexus-calc".into(),
@@ -93,7 +93,12 @@ impl TaskbarState {
         self.pinned.len() < before
     }
 
-    pub fn register_window(&mut self, id: u64, app_id: impl Into<String>, title: impl Into<String>) {
+    pub fn register_window(
+        &mut self,
+        id: u64,
+        app_id: impl Into<String>,
+        title: impl Into<String>,
+    ) {
         if self.windows.iter().any(|w| w.id == id) {
             return;
         }
@@ -112,7 +117,12 @@ impl TaskbarState {
         self.windows.retain(|w| w.id != id);
         self.restore_after_desktop.retain(|w| *w != id);
         if self.focused_window == Some(id) {
-            self.focused_window = self.windows.iter().rev().find(|w| !w.minimized).map(|w| w.id);
+            self.focused_window = self
+                .windows
+                .iter()
+                .rev()
+                .find(|w| !w.minimized)
+                .map(|w| w.id);
         }
         self.windows.len() < before
     }
@@ -131,7 +141,11 @@ impl TaskbarState {
         };
 
         let target_id = if let Some(fid) = self.focused_window {
-            if matching.contains(&fid) { fid } else { last_id }
+            if matching.contains(&fid) {
+                fid
+            } else {
+                last_id
+            }
         } else {
             last_id
         };
@@ -143,7 +157,12 @@ impl TaskbarState {
             AppClickAction::Restore(target_id)
         } else if self.focused_window == Some(target_id) {
             w.minimized = true;
-            self.focused_window = self.windows.iter().rev().find(|w| !w.minimized).map(|w| w.id);
+            self.focused_window = self
+                .windows
+                .iter()
+                .rev()
+                .find(|w| !w.minimized)
+                .map(|w| w.id);
             AppClickAction::Minimize(target_id)
         } else {
             self.focused_window = Some(target_id);
@@ -173,7 +192,12 @@ impl TaskbarState {
                     w.minimized = false;
                 }
             }
-            self.focused_window = self.windows.iter().rev().find(|w| !w.minimized).map(|w| w.id);
+            self.focused_window = self
+                .windows
+                .iter()
+                .rev()
+                .find(|w| !w.minimized)
+                .map(|w| w.id);
         }
     }
 }
@@ -196,7 +220,10 @@ mod tests {
     #[test]
     fn click_app_lifecycle_launch_minimize_restore_focus() {
         let mut tb = TaskbarState::default();
-        assert_eq!(tb.click_app("nexus-files"), AppClickAction::Launch("nexus-files".into()));
+        assert_eq!(
+            tb.click_app("nexus-files"),
+            AppClickAction::Launch("nexus-files".into())
+        );
 
         tb.register_window(1, "nexus-files", "Home");
         assert_eq!(tb.click_app("nexus-files"), AppClickAction::Minimize(1));

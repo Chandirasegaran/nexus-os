@@ -564,7 +564,7 @@ fn constraints(dmabuf: &Option<Formats>, session: &Session, size: Size<i32, Phys
 /// drawing.
 pub fn run(state: &mut Nexus, renderer: &mut GlesRenderer) {
     refresh(state);
-    if state.locked || state.captures.is_empty() {
+    if state.guarded() || state.captures.is_empty() {
         return;
     }
     let mut sessions = std::mem::take(&mut state.captures.sessions);

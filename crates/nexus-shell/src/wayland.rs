@@ -5,9 +5,9 @@
 use crate::{
     clipboard::{self, Content, Entry},
     ext::{self, Ext},
-    wall,
 };
 use nexus_config::Wallpaper;
+use nexus_ui::wall;
 use rustix::{
     event::{PollFd, PollFlags, poll},
     fs::{MemfdFlags, memfd_create},
@@ -76,7 +76,7 @@ struct Paper {
     viewport: wp_viewport::WpViewport,
     /// Logical size the compositor gave us.
     size: (u32, u32),
-    drawn: Option<(String, u32, u32)>,
+    drawn: Option<(String, u32, u32, nexus_config::Fit)>,
     buffer: Option<wl_buffer::WlBuffer>,
 }
 
@@ -257,13 +257,13 @@ impl State {
                 (lw, lh)
             };
             let choice = self.choice.for_output(&screen.name).to_owned();
-            let key = (choice, w, h);
+            let key = (choice, w, h, self.choice.fit);
             if paper.drawn.as_ref() == Some(&key) {
                 paper.viewport.set_destination(lw as i32, lh as i32);
                 paper.surface.commit();
                 continue;
             }
-            let (pixels, problem) = wall::render(&key.0, w, h);
+            let (pixels, problem) = wall::render(&key.0, w, h, key.3);
             if let Some(body) = problem {
                 ext::send(Ext::Say {
                     title: "Wallpaper".into(),

@@ -71,9 +71,9 @@ impl IconId {
     /// Our own drawing for a program we know by its app id or icon name.
     pub fn for_app(name: &str) -> Option<Self> {
         Some(match name {
-            "nexus-files" | "system-file-manager" => Self::Files,
+            "org.nexusos.Files" | "nexus-files" | "system-file-manager" => Self::Files,
             "nexus-notes" | "nexus-editor" => Self::Notes,
-            "nexus-settings" | "preferences-system" => Self::Settings,
+            "org.nexusos.Settings" | "nexus-settings" | "preferences-system" => Self::Settings,
             "foot"
             | "footclient"
             | "foot-server"

@@ -210,9 +210,11 @@ fn redraw(state: &mut Nexus) {
         }
     };
     // Nothing of any client is on screen any more.
-    if let Some(locker) = state.locker.take() {
-        locker.lock();
-    }
+    let shown = (0..state.screens.len())
+        .map(|si| state.lock_frame(si).cover)
+        .min()
+        .unwrap_or_default();
+    state.lock_shown(shown);
     if changed {
         state.frames += 1;
         present(state);

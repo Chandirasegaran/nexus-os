@@ -1,8 +1,14 @@
-# Installed systems: ask for the user name and password, then start the session.
+# Installed systems: the login screen, which starts the session once PAM agrees.
 # The live system replaces this file at boot (nexus-live-setup.service).
+# The user's own start-up files do not run before the desktop: they could put
+# another program in the place of the lock screen. nexus-session adds the usual
+# folders to PATH; terminals read the files as always.
+[general]
+source_profile = false
+
 [terminal]
 vt = 1
 
 [default_session]
-command = "/usr/sbin/agreety --cmd /usr/libexec/nexus/start-session"
+command = "/usr/libexec/nexus/greeter"
 user = "_greetd"

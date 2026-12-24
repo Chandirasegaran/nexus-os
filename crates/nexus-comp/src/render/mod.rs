@@ -722,6 +722,11 @@ pub fn elements(
         }
         return out;
     }
+    if state.guard.secure.is_some() {
+        for &si in &screens {
+            prompt_elements(state, renderer, &pass, si, &mut out);
+        }
+    }
     switcher_elements(state, renderer, &pass, &screens, &mut out);
     for &si in &screens {
         screen_elements(state, renderer, &pass, si, &mut out);
@@ -754,6 +759,10 @@ fn layer_elements(
     let map = layer_map_for_output(&screen.output);
     for layer in wanted {
         for surface in map.layers_on(*layer).rev() {
+            // Drawn above everything by `prompt_elements`.
+            if state.guard.secure.as_ref() == Some(surface.wl_surface()) {
+                continue;
+            }
             if state.capturing && surface.namespace().starts_with("nexus-mark") {
                 continue;
             }
@@ -1294,6 +1303,42 @@ fn switcher_elements(
     if let Some((_, buffer)) = &state.gfx.switcher {
         out.extend(memory(renderer, pass, buffer, at, 1.0));
     }
+}
+
+/// The password window, and every screen dimmed behind it.
+fn prompt_elements(
+    state: &mut Nexus,
+    renderer: &mut GlesRenderer,
+    pass: &Pass,
+    si: usize,
+    out: &mut Vec<Element>,
+) {
+    let screen = &state.screens[si];
+    let rect = screen.rect();
+    let name = screen.name();
+    {
+        let map = layer_map_for_output(&screen.output);
+        if let Some(layer) = map
+            .layers()
+            .find(|l| state.guard.secure.as_ref() == Some(l.wl_surface()))
+            && let Some(geo) = map.layer_geometry(layer)
+        {
+            let at = pass.phys(rect.loc + geo.loc);
+            for e in surface_tree(renderer, layer.wl_surface(), at, pass.s, 1.0) {
+                out.push(Element::Flat(Part::Surface(e)));
+            }
+        }
+    }
+    let phys = Rectangle::new(
+        pass.phys(rect.loc),
+        rect.size.to_f64().to_physical(pass.s).to_i32_round(),
+    );
+    let part = state.gfx.solid(
+        format!("dim-{name}-{}x{}", phys.size.w, phys.size.h),
+        phys,
+        [0.0, 0.0, 0.0, 0.6],
+    );
+    out.push(Element::Flat(part));
 }
 
 fn lock_elements(

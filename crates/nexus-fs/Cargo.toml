@@ -1,0 +1,21 @@
+[package]
+name = "nexus-fs"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "File work for NexusOS Files: listing, watching, jobs, trash, undo, archives"
+
+[dependencies]
+rustix = { version = "1.1", features = ["fs", "event", "process"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+percent-encoding = "2"
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
+zip = { version = "8", default-features = false, features = ["deflate", "aes-crypto"] }
+zstd = "0.13"
+bzip2 = "0.6"
+lzma-rust2 = "0.15"
+sevenz-rust2 = { version = "0.20", default-features = false, features = ["compress", "aes256", "util"] }
+
+[dev-dependencies]
+rustix = { version = "1.1", features = ["process"] }

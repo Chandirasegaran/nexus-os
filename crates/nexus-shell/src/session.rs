@@ -121,12 +121,6 @@ pub fn run(verb: Verb) {
         return;
     }
     std::thread::spawn(move || {
-        if verb == Verb::Lock {
-            // The locker draws; logind is told so others know.
-            if let Some(locker) = LOCKERS.iter().find(|l| crate::apps::in_path(l)) {
-                let _ = crate::apps::spawn(&[(*locker).to_owned()]);
-            }
-        }
         // The goodbye has to be heard before the session ends.
         if verb == Verb::SignOut
             && matches!(

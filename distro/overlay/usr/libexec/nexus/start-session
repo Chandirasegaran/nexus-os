@@ -1,11 +1,12 @@
 #!/bin/bash
 # Start the NexusOS session, or a plain console shell if it cannot run.
 note() { [ -n "${XDG_RUNTIME_DIR:-}" ] && echo "$1" >"$XDG_RUNTIME_DIR/nexus-session-reached"; }
-if command -v nexus-session >/dev/null; then
+unset LD_PRELOAD LD_AUDIT LD_LIBRARY_PATH
+if [ -x /usr/bin/nexus-session ]; then
   note nexus-session
   started=$SECONDS
   # Its messages and those of the desktop go to the journal, not over the screen.
-  systemd-cat -t nexus-session nexus-session
+  systemd-cat -t nexus-session /usr/bin/nexus-session
   status=$?
   # A session that ran a while is over: the user signed out, or the desktop
   # failed twice. Either way, back to the login screen.

@@ -11,6 +11,7 @@ use std::{
     io::{self, Write},
     path::{Path, PathBuf},
 };
+pub mod pages;
 pub use toml;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -20,6 +21,15 @@ pub struct Appearance {
     /// `#RRGGBB`.
     pub accent: String,
     pub reduce_motion: bool,
+    /// Stronger lines and text.
+    pub contrast: bool,
+    /// Size of text in programs, 1.0 to 2.0.
+    pub text_scale: f64,
+    /// Turn dark mode on and off by the clock.
+    pub auto: bool,
+    /// `HH:MM`, when `auto` turns to light and to dark.
+    pub light_at: String,
+    pub dark_at: String,
 }
 
 impl Default for Appearance {
@@ -28,11 +38,31 @@ impl Default for Appearance {
             dark: true,
             accent: "#F4C430".into(),
             reduce_motion: false,
+            contrast: false,
+            text_scale: 1.0,
+            auto: false,
+            light_at: "07:00".into(),
+            dark_at: "19:00".into(),
         }
     }
 }
 
 impl Appearance {
+    /// What `auto` wants at `now`, minutes after midnight; `None` when off.
+    pub fn dark_by_time(&self, now: u32) -> Option<bool> {
+        let (light, dark) = (minutes_of(&self.light_at)?, minutes_of(&self.dark_at)?);
+        (self.auto && light != dark).then(|| !between(light, dark, now))
+    }
+
+    /// `text_scale` kept within what the desktop can lay out.
+    pub fn text_factor(&self) -> f64 {
+        if self.text_scale.is_finite() {
+            self.text_scale.clamp(1.0, 2.0)
+        } else {
+            1.0
+        }
+    }
+
     /// The accent as `0xRRGGBB`, the default if it is not a colour.
     pub fn accent_rgb(&self) -> u32 {
         self.accent
@@ -97,14 +127,14 @@ impl Default for Taskbar {
             weather: true,
             all_monitors: true,
             pins: [
-                "nexus-files",
+                "org.nexusos.Files",
                 "nexus-notes",
                 "org.nexusos.Terminal",
                 "firefox",
                 "nexus-photos",
                 "nexus-music",
                 "nexus-calendar",
-                "nexus-settings",
+                "org.nexusos.Settings",
             ]
             .map(String::from)
             .to_vec(),
@@ -123,11 +153,11 @@ impl Default for Start {
     fn default() -> Self {
         Self {
             pins: [
-                "nexus-files",
+                "org.nexusos.Files",
                 "org.nexusos.Terminal",
                 "firefox",
                 "org.nexusos.Calculator",
-                "nexus-settings",
+                "org.nexusos.Settings",
                 "nexus-photos",
                 "nexus-music",
                 "nexus-calendar",
@@ -174,6 +204,21 @@ impl Default for TopBar {
     }
 }
 
+/// How a picture file that is not the screen's shape is laid on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Fit {
+    /// Cover the screen, cut what hangs over.
+    #[default]
+    Fill,
+    /// All of the picture, with a dark border.
+    Fit,
+    /// The screen's shape, whatever the picture's.
+    Stretch,
+    /// Its own size, in the middle.
+    Center,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Wallpaper {
@@ -182,6 +227,7 @@ pub struct Wallpaper {
     pub picture: String,
     /// Other choices per monitor, by output name.
     pub outputs: BTreeMap<String, String>,
+    pub fit: Fit,
 }
 
 impl Default for Wallpaper {
@@ -189,6 +235,7 @@ impl Default for Wallpaper {
         Self {
             picture: "confluence".into(),
             outputs: BTreeMap::new(),
+            fit: Fit::Fill,
         }
     }
 }
@@ -204,6 +251,14 @@ impl Wallpaper {
 pub struct Notifications {
     pub do_not_disturb: bool,
     pub toasts: bool,
+    /// Do not disturb by itself between `from` and `to`.
+    pub scheduled: bool,
+    pub from: String,
+    pub to: String,
+    /// How long a message stays when its program does not say.
+    pub seconds: u32,
+    /// Programs whose messages do not pop up.
+    pub muted: Vec<String>,
 }
 
 impl Default for Notifications {
@@ -211,7 +266,23 @@ impl Default for Notifications {
         Self {
             do_not_disturb: false,
             toasts: true,
+            scheduled: false,
+            from: "22:00".into(),
+            to: "07:00".into(),
+            seconds: 6,
+            muted: Vec::new(),
         }
+    }
+}
+
+impl Notifications {
+    /// Whether messages are held back at `now`, minutes after midnight.
+    pub fn quiet_at(&self, now: u32) -> bool {
+        self.do_not_disturb
+            || (self.scheduled
+                && minutes_of(&self.from)
+                    .zip(minutes_of(&self.to))
+                    .is_some_and(|(from, to)| between(from, to, now)))
     }
 }
 
@@ -277,6 +348,15 @@ impl Default for NightLight {
     }
 }
 
+/// Whether `now` is in `from..to`, which may cross midnight.
+fn between(from: u32, to: u32, now: u32) -> bool {
+    if from <= to {
+        (from..to).contains(&now)
+    } else {
+        now >= from || now < to
+    }
+}
+
 /// `HH:MM` as minutes after midnight.
 pub fn minutes_of(time: &str) -> Option<u32> {
     let (h, m) = time.split_once(':')?;
@@ -290,12 +370,7 @@ impl NightLight {
         let (Some(from), Some(to)) = (minutes_of(&self.from), minutes_of(&self.to)) else {
             return false;
         };
-        self.scheduled
-            && if from <= to {
-                (from..to).contains(&now)
-            } else {
-                now >= from || now < to
-            }
+        self.scheduled && between(from, to, now)
     }
 }
 
@@ -536,6 +611,23 @@ pub fn merge(old: &str, s: &Settings) -> io::Result<String> {
     toml::to_string_pretty(&t).map_err(io::Error::other)
 }
 
+/// Change sections this crate has no type for (the compositor's), keeping
+/// everything else.
+pub fn edit(change: impl FnOnce(&mut toml::Table)) -> io::Result<()> {
+    let path = path().ok_or(io::ErrorKind::NotFound)?;
+    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut table: toml::Table = match toml::from_str(&old) {
+        Ok(t) => t,
+        Err(_) => {
+            std::fs::rename(&path, path.with_extension("toml.bad"))?;
+            toml::Table::new()
+        }
+    };
+    change(&mut table);
+    let text = toml::to_string_pretty(&table).map_err(io::Error::other)?;
+    write_atomic(&path, text.as_bytes())
+}
+
 /// Save the settings, keeping other programs' sections. A file that could
 /// not be read as TOML is kept beside the new one.
 pub fn save(s: &Settings) -> io::Result<()> {
@@ -676,6 +768,20 @@ mod tests {
         assert!(n.in_schedule(9 * 60) && !n.in_schedule(8 * 60));
         n.from = "nonsense".into();
         assert!(!n.in_schedule(12 * 60));
+    }
+
+    #[test]
+    fn schedules_for_the_theme_and_do_not_disturb() {
+        let mut a = Appearance::default();
+        assert_eq!(a.dark_by_time(12 * 60), None);
+        a.auto = true;
+        assert_eq!(a.dark_by_time(12 * 60), Some(false));
+        assert_eq!(a.dark_by_time(23 * 60), Some(true));
+        assert_eq!(a.dark_by_time(6 * 60), Some(true));
+        let mut n = Notifications::default();
+        assert!(!n.quiet_at(23 * 60));
+        n.scheduled = true;
+        assert!(n.quiet_at(23 * 60) && !n.quiet_at(12 * 60));
     }
 
     #[test]

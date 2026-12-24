@@ -1,0 +1,21 @@
+[package]
+name = "nexus-lock"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "NexusOS lock screen; started and trusted by nexus-comp only"
+
+[dependencies]
+nexus-auth = { path = "../nexus-auth" }
+nexus-ui = { path = "../nexus-ui" }
+zbus = "5"
+iced = { version = "0.14", default-features = false, features = [
+    "tiny-skia",
+    "svg",
+    "image-without-codecs",
+    "smol",
+    "wayland",
+    "advanced",
+] }
+# The ext-session-lock client of the same family as iced_layershell.
+iced_sessionlock = { version = "=0.19.1", default-features = false }

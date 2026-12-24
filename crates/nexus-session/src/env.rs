@@ -14,6 +14,15 @@ pub fn session_environment(
     ]
     .map(|(k, v)| (k.to_owned(), v.to_owned()))
     .to_vec();
+    // greetd reads no profile files. The user's own programs come last, so that
+    // none of them takes the place of the system's.
+    let home = have("HOME").unwrap_or_default();
+    let path = have("PATH").filter(|p| !p.is_empty()).unwrap_or_else(|| {
+        "/usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games".into()
+    });
+    if !home.is_empty() && !path.split(':').any(|d| d == format!("{home}/.local/bin")) {
+        out.push(("PATH".into(), format!("{path}:{home}/.local/bin")));
+    }
     let mut default = |key: &str, value: String| {
         if have(key).is_none_or(|v| v.is_empty()) && !value.is_empty() {
             out.push((key.to_owned(), value));
@@ -22,6 +31,8 @@ pub fn session_environment(
     // Toolkits that still need asking to use Wayland.
     default("MOZ_ENABLE_WAYLAND", "1".into());
     default("QT_QPA_PLATFORM", "wayland;xcb".into());
+    // Qt follows dark mode and fonts through the settings portal.
+    default("QT_QPA_PLATFORMTHEME", "xdgdesktopportal".into());
     default("ELECTRON_OZONE_PLATFORM_HINT", "auto".into());
     default("_JAVA_AWT_WM_NONREPARENTING", "1".into());
     // The keyboard chosen for the console applies to the desktop too.
@@ -54,6 +65,16 @@ mod tests {
             |k| (k == "QT_QPA_PLATFORM").then(|| "xcb".into()),
             "# comment\nXKBLAYOUT=\"us,in\"\nXKBVARIANT=\"\"\n",
         );
+        assert!(!vars.iter().any(|v| v.0 == "PATH"), "no home, no change");
+        let own = session_environment(
+            |k| match k {
+                "HOME" => Some("/home/a".into()),
+                "PATH" => Some("/usr/bin".into()),
+                _ => None,
+            },
+            "",
+        );
+        assert!(own.contains(&("PATH".into(), "/usr/bin:/home/a/.local/bin".into())));
         let get = |k: &str| vars.iter().find(|v| v.0 == k).map(|v| v.1.as_str());
         assert_eq!(get("XDG_SESSION_TYPE"), Some("wayland"));
         assert_eq!(get("MOZ_ENABLE_WAYLAND"), Some("1"));

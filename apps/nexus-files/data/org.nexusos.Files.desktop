@@ -1,0 +1,30 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Files
+Name[ta]=கோப்புகள்
+GenericName=File Manager
+GenericName[ta]=கோப்பு மேலாளர்
+Comment=Folders, drives, phones and the trash
+Comment[ta]=கோப்புறைகள், இயக்ககங்கள், தொலைபேசிகள், குப்பைத்தொட்டி
+Exec=nexus-files %U
+TryExec=nexus-files
+Icon=org.nexusos.Files
+Terminal=false
+Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
+Keywords=folder;file;explorer;disk;usb;trash;
+Keywords[ta]=கோப்பு;கோப்புறை;வட்டு;குப்பை;
+StartupNotify=true
+StartupWMClass=org.nexusos.Files
+Actions=new-window;trash;
+
+[Desktop Action new-window]
+Name=New Window
+Name[ta]=புதிய சாளரம்
+Exec=nexus-files --new-window
+
+[Desktop Action trash]
+Name=Open Trash
+Name[ta]=குப்பைத்தொட்டியைத் திற
+Exec=nexus-files --new-window trash:///

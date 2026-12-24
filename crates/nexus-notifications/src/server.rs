@@ -153,7 +153,8 @@ impl Interface {
         // Critical ones stay until the user closes them.
         note.timeout_ms = match (note.urgency, expire_timeout) {
             (Urgency::Critical, _) | (_, 0) => None,
-            (_, t) if t < 0 => Some(5000),
+            // The user's own choice of how long.
+            (_, t) if t < 0 => Some(crate::USERS_TIMEOUT),
             (_, t) => Some((t as u32).clamp(1000, 30_000)),
         };
         (self.requests)(Request::Notify(Box::new(note)));

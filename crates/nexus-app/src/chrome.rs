@@ -36,6 +36,7 @@ pub fn title_line<'a, M: Clone + 'a>(
     ui: Ui,
     info: &Info,
     title: String,
+    own: Option<Element<'a, Act<M>>>,
     tab_list: Option<Tabs<M>>,
     buttons: Vec<BarButton<M>>,
     width: f32,
@@ -65,6 +66,7 @@ pub fn title_line<'a, M: Clone + 'a>(
         if on { ui.well(b, 8.0).into() } else { b.into() }
     };
     match tab_list {
+        _ if own.is_some() => bar = bar.push(own.unwrap_or_else(|| Space::new().into())),
         Some(t) if fits(&t, buttons.len(), width) => {
             for (i, (label, message)) in t.labels.into_iter().enumerate() {
                 bar = bar.push(pill(label, i == t.selected, Act::App(message)));
@@ -223,6 +225,28 @@ pub fn dialog<'a, O: Clone + 'a>(
             ..container::Style::default()
         });
     let card = ui.dialog(title.to_owned(), body.to_owned(), actions, focus);
+    stack![
+        opaque(mouse_area(veil).on_press(dismiss)),
+        container(opaque(card)).center(Length::Fill).padding(8),
+    ]
+    .into()
+}
+
+/// An app's own sheet, centred over a veil.
+pub fn sheet<'a, O: Clone + 'a>(card: Element<'a, O>, dismiss: O) -> Element<'a, O> {
+    let veil = container(Space::new())
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(|_| container::Style {
+            background: Some(
+                Color {
+                    a: 0.45,
+                    ..Color::BLACK
+                }
+                .into(),
+            ),
+            ..container::Style::default()
+        });
     stack![
         opaque(mouse_area(veil).on_press(dismiss)),
         container(opaque(card)).center(Length::Fill).padding(8),

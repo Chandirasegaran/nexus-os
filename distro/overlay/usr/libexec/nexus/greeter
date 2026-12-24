@@ -1,0 +1,19 @@
+#!/bin/bash
+# The login screen, run by greetd as _greetd. If it fails twice, the text login
+# takes its place: never a black screen, never a way in without a password.
+layout() { sed -n "s/^$1=\"\?\([^\"]*\)\"\?\$/\1/p" /etc/default/keyboard 2>/dev/null | tail -n 1; }
+XKB_DEFAULT_LAYOUT=$(layout XKBLAYOUT) XKB_DEFAULT_VARIANT=$(layout XKBVARIANT)
+XKB_DEFAULT_OPTIONS=$(layout XKBOPTIONS) XKB_DEFAULT_MODEL=$(layout XKBMODEL)
+export XKB_DEFAULT_LAYOUT XKB_DEFAULT_VARIANT XKB_DEFAULT_OPTIONS XKB_DEFAULT_MODEL
+for _ in 1 2; do
+  systemd-cat -t nexus-greeter nexus-comp --greeter && exit 0
+  echo "The login screen stopped." | systemd-cat -t nexus-greeter -p err
+done
+# Nothing will draw over the boot splash: let it go now.
+if [ -n "${XDG_RUNTIME_DIR:-}" ]; then
+  : >"$XDG_RUNTIME_DIR/nexus-display-wanted"
+  : >"$XDG_RUNTIME_DIR/nexus-display-ready"
+fi
+sleep 1
+printf '\033[2J\033[HThe login screen could not start. Sign in here.\n'
+exec /usr/sbin/agreety --cmd /usr/libexec/nexus/start-session

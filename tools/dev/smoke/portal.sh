@@ -23,7 +23,10 @@ wireplumber >"$out/wireplumber.log" 2>&1 &
 sleep 0.5
 
 # The real check of who may capture.
-start_comp "" NEXUS_TEST_CAPTURE=0 NEXUS_OUTPUTS=2
+# Only a lock program the compositor starts itself may lock.
+printf '#!/bin/sh\necho $$ >%q\nexec swaylock -c 223344\n' "$out/lock.pid" >"$out/locker.sh"
+chmod +x "$out/locker.sh"
+start_comp "" NEXUS_TEST_CAPTURE=0 NEXUS_OUTPUTS=2 NEXUS_LOCKER="$out/locker.sh"
 WAYLAND_DISPLAY=$sock wayland-info >"$out/info.log" 2>&1
 ! grep -Eq 'screencopy|image_copy_capture|image_capture_source' "$out/info.log" ||
     fail "an ordinary program is offered capture"
@@ -238,16 +241,14 @@ key Return
 wait_for "$out/d.log" '^node '
 tell d "stream $out/lock-%03d.png"
 sleep 1.5
-WAYLAND_DISPLAY=$sock swaylock -c 223344 >"$out/swaylock.log" 2>&1 &
-lock_pid=$!
+msg action lock >/dev/null
 wait_for "$log" ' locked'
 sleep 1
 files=$(stamps lock)
 sleep 2
 [[ $(stamps lock) == "$files" ]] || fail "pictures were sent while locked"
 pass "nothing is captured while the screen is locked"
-kill -USR1 $lock_pid
-wait $lock_pid || true
+kill -USR1 "$(cat "$out/lock.pid")"
 tell d close
 wait_for "$out/d.log" 'closed-by-us'
 expect "list after the program closed it" "" in_use

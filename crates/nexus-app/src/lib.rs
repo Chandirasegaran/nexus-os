@@ -29,6 +29,7 @@
 #![forbid(unsafe_code)]
 
 mod chrome;
+pub use chrome::BAR;
 mod debug;
 mod ipc;
 mod probe;
@@ -135,6 +136,8 @@ pub struct KeyPress {
 
 /// The window, as the app sees and steers it.
 pub struct Cx<M> {
+    /// The window this is, for tasks that need it.
+    pub window: iced::window::Id,
     pub ui: Ui,
     pub size: Size,
     pub focused: bool,
@@ -209,6 +212,47 @@ pub trait App: Sized + 'static {
     /// Keys nothing else took. Ctrl+N, Ctrl+W, Ctrl+Q and Escape in an open
     /// menu or dialog are the framework's.
     fn key(&self, _press: &KeyPress) -> Option<Self::Message> {
+        None
+    }
+    /// Once the window exists, for work that begins with it.
+    fn opened(&mut self, _cx: &mut Cx<Self::Message>) -> Task<Self::Message> {
+        Task::none()
+    }
+    /// The settings file was written; `cx.ui` already shows the new look.
+    fn settings_changed(&mut self, _cx: &mut Cx<Self::Message>) -> Task<Self::Message> {
+        Task::none()
+    }
+    /// The program was started again with `args`. An app with one window
+    /// takes them and returns `Some`; otherwise a new window opens.
+    fn reuse(
+        &mut self,
+        _args: &[String],
+        _cx: &mut Cx<Self::Message>,
+    ) -> Option<Task<Self::Message>> {
+        None
+    }
+    /// The app's own content for the title line, in place of title and tabs.
+    /// The window buttons and room to drag by stay.
+    fn title_content<'a>(
+        &'a self,
+        _cx: &'a Cx<Self::Message>,
+    ) -> Option<Element<'a, Self::Message>> {
+        None
+    }
+    /// A sheet of the app's own over the window, and what Escape or a click
+    /// beside it sends. While it is up, keys go to [`App::key`].
+    fn modal<'a>(
+        &'a self,
+        _cx: &'a Cx<Self::Message>,
+    ) -> Option<(Element<'a, Self::Message>, Self::Message)> {
+        None
+    }
+    /// Shortcuts of the framework that the app handles itself this time.
+    fn claims(&self, _press: &KeyPress) -> bool {
+        false
+    }
+    /// Asked before the window closes: `Some` is sent to the app instead.
+    fn may_close(&self) -> Option<Self::Message> {
         None
     }
     /// What the tests read through the debug socket.

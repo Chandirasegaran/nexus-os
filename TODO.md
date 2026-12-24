@@ -181,3 +181,11 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 ### Calculator, second part
 
 - [ ] Money (GST, EMI, tip, currency), graphs, keep on top, key and answer motion, screen reader, 100 to 200 % scale checked, labels in Tamil
+
+### Files, second part
+
+- [ ] File chooser for other apps, administrator mode, cloud drives, AppImage to the app manager
+- [ ] Clipboard and drag and drop with Firefox and GTK programs, both ways
+- [ ] Phones, network shares, real UDisks2 with LUKS and eject
+- [ ] 100,000 files: first rows in 0.3 s (now 1.2 s), scrolling measured
+- [ ] Sparse files stay sparse; names that are not UTF-8 in zip and 7z; undo after a restart

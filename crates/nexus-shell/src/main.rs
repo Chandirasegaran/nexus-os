@@ -19,8 +19,8 @@ mod session;
 mod status;
 mod surfaces;
 mod sys;
+mod toolkit;
 mod topbar;
-mod wall;
 mod wayland;
 
 fn main() -> Result<(), iced_layershell::Error> {

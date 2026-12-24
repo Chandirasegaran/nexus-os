@@ -26,11 +26,11 @@ pub struct Cursor {
 }
 
 impl Cursor {
-    pub fn load() -> Self {
+    /// `chosen` is the size from Settings.
+    pub fn load(chosen: Option<u32>) -> Self {
         let name = std::env::var("XCURSOR_THEME").unwrap_or_else(|_| "default".into());
-        let size = std::env::var("XCURSOR_SIZE")
-            .ok()
-            .and_then(|v| v.parse().ok())
+        let size = chosen
+            .or_else(|| std::env::var("XCURSOR_SIZE").ok()?.parse().ok())
             .unwrap_or(24u32)
             .clamp(8, 128);
         Self {

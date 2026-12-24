@@ -30,34 +30,6 @@ pub fn word_match(name: &str, query: &str) -> bool {
             .any(|(i, _)| name[..i].ends_with([' ', '-', '_', '.']))
 }
 
-/// The pages of Settings, as the prototype lists them.
-const SETTINGS: &[(&str, &str)] = &[
-    ("Display brightness", "system"),
-    ("Night light", "system"),
-    ("Sound output and volume", "system"),
-    ("Notifications", "system"),
-    ("Power and battery", "system"),
-    ("Wi-Fi networks", "net"),
-    ("Mobile hotspot", "net"),
-    ("VPN", "net"),
-    ("Aeroplane mode", "net"),
-    ("Bluetooth devices", "dev"),
-    ("Hot corners", "input"),
-    ("Trackpad gestures", "input"),
-    ("Wallpaper", "look"),
-    ("Accent colour", "look"),
-    ("Dark mode", "look"),
-    ("Task bar position and size", "bar"),
-    ("Start and pinned apps", "bar"),
-    ("Workspaces", "win"),
-    ("Window snapping and gaps", "win"),
-    ("Storage", "store"),
-    ("Clock and time format", "time"),
-    ("Contrast and animations", "acc"),
-    ("Camera, microphone and location", "priv"),
-    ("Updates", "upd"),
-];
-
 /// Encode for the query part of a URL.
 pub fn url_encode(s: &str) -> String {
     s.bytes()
@@ -154,16 +126,21 @@ pub fn results(query: &str, cx: &Context) -> Vec<Hit> {
     );
     if cx.settings_app {
         out.extend(
-            SETTINGS
-                .iter()
-                .filter(|(name, _)| word_match(name, &q))
+            nexus_config::pages::search(&q)
+                .into_iter()
                 .take(4)
-                .map(|(name, page)| Hit {
+                .map(|e| Hit {
                     group: "Settings",
-                    label: (*name).into(),
-                    detail: String::new(),
+                    label: e.name.into(),
+                    detail: nexus_config::pages::page_name(e.page)
+                        .unwrap_or_default()
+                        .into(),
                     picture: Picture::Symbol(glyph::SLIDERS),
-                    effect: Effect::Exec(vec!["nexus-settings".into(), (*page).into()]),
+                    effect: Effect::Exec(
+                        ["nexus-settings", "--page", e.page, "--row", e.row]
+                            .map(String::from)
+                            .to_vec(),
+                    ),
                 }),
         );
     }

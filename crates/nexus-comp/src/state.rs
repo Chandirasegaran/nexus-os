@@ -91,6 +91,8 @@ pub struct ClientState {
     pub compositor: CompositorClientState,
     /// Came through a security context: privileged globals are hidden.
     pub sandboxed: bool,
+    /// Set for programs the compositor started itself.
+    pub role: crate::lockdown::Role,
     /// Whether it may capture the screen.
     pub rights: crate::capture::Rights,
 }
@@ -101,6 +103,13 @@ impl ClientData for ClientState {
 }
 
 /// Filter for privileged globals.
+/// Whether `client` is the lock program the compositor started.
+pub fn is_locker(client: &Client) -> bool {
+    client
+        .get_data::<ClientState>()
+        .is_some_and(|c| c.role == crate::lockdown::Role::Locker)
+}
+
 pub fn trusted(client: &Client) -> bool {
     client
         .get_data::<ClientState>()
@@ -223,6 +232,12 @@ pub struct Nexus {
 
     pub locked: bool,
     pub locker: Option<SessionLocker>,
+    pub guard: crate::lockdown::Guard,
+    /// Running the login screen and nothing else.
+    pub greeter: bool,
+    pub greeter_failed: bool,
+    /// Drawn in a window of another desktop, as the tests do.
+    pub nested: bool,
 
     pub ipc: Ipc,
     pub gfx: crate::render::Graphics,
@@ -295,9 +310,10 @@ impl Nexus {
             options: config.keyboard.options.clone(),
             ..Default::default()
         };
-        if let Err(err) = seat.add_keyboard(xkb, 300, 30) {
+        let (delay, rate) = config.keyboard.repeat();
+        if let Err(err) = seat.add_keyboard(xkb, delay, rate) {
             tracing::warn!("bad keyboard settings, using defaults: {err}");
-            seat.add_keyboard(Default::default(), 300, 30)?;
+            seat.add_keyboard(Default::default(), delay, rate)?;
         }
         seat.add_pointer();
 
@@ -355,7 +371,7 @@ impl Nexus {
         let ipc = Ipc::new(&handle, &socket_name)?;
 
         Ok(Self {
-            cursor: Cursor::load(),
+            cursor: Cursor::load(config.pointer.size),
             loop_signal: event_loop.get_signal(),
             socket_name,
             started: Instant::now(),
@@ -374,7 +390,7 @@ impl Nexus {
             activation_state: XdgActivationState::new::<Self>(&dh),
             idle_notifier_state: IdleNotifierState::new(&dh, handle.clone()),
             idle_inhibitors: HashSet::new(),
-            session_lock_state: SessionLockManagerState::new::<Self, _>(&dh, trusted),
+            session_lock_state: SessionLockManagerState::new::<Self, _>(&dh, is_locker),
             foreign_list_state: ForeignToplevelListState::new_with_filter::<Self>(&dh, trusted),
             xdg_foreign_state: XdgForeignState::new::<Self>(&dh),
             shortcuts_inhibit_state: KeyboardShortcutsInhibitState::new::<Self>(&dh),
@@ -410,6 +426,10 @@ impl Nexus {
             dnd_icon: None,
             locked: false,
             locker: None,
+            guard: Default::default(),
+            greeter: false,
+            greeter_failed: false,
+            nested: false,
             ipc,
             gfx: Default::default(),
             last_areas: Vec::new(),
@@ -675,6 +695,7 @@ impl Nexus {
     /// The first picture is on screen.
     pub fn display_ready(&mut self) {
         tracing::info!("first frame on screen");
+        crate::lockdown::greeter::reached(crate::lockdown::greeter::ON_SCREEN);
         if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
             let marker = std::path::Path::new(&dir).join(DISPLAY_READY);
             if let Err(err) = std::fs::write(&marker, "") {
@@ -709,29 +730,34 @@ impl Nexus {
         let inserted =
             self.handle
                 .insert_source(Timer::from_duration(wait), |_, _, state: &mut Nexus| {
-                    let after = Duration::from_secs(state.config.power.screen_off_after_s);
-                    // Look again later when this is off.
+                    let off = Duration::from_secs(state.config.power.screen_off_after_s);
+                    let lock = Duration::from_secs(state.config.power.lock_after_s);
+                    let idle = state.now().saturating_sub(state.last_input);
+                    state.idle_inhibitors.retain(smithay::utils::IsAlive::alive);
+                    let inhibited = !state.idle_inhibitors.is_empty();
+                    // Look again later when both are off.
                     let mut next = Duration::from_secs(60);
-                    if !after.is_zero() {
-                        let idle = state.now().saturating_sub(state.last_input);
-                        state.idle_inhibitors.retain(smithay::utils::IsAlive::alive);
-                        if idle < after {
-                            next = after - idle;
-                        } else {
-                            if state.idle_inhibitors.is_empty() {
-                                crate::backend::drm::set_screens(state, false);
-                            }
-                            next = after;
+                    if !lock.is_zero() {
+                        if idle < lock {
+                            next = next.min(lock - idle);
+                        } else if !inhibited && !state.locked {
+                            state.lock_now();
                         }
                     }
-                    TimeoutAction::ToDuration(next)
+                    if !off.is_zero() {
+                        if idle < off {
+                            next = next.min(off - idle);
+                        } else if !inhibited {
+                            crate::backend::drm::set_screens(state, false);
+                        }
+                    }
+                    TimeoutAction::ToDuration(next.max(Duration::from_secs(1)))
                 });
         if let Err(err) = inserted {
             tracing::warn!("cannot watch for idle time: {err}");
         }
     }
 
-    /// The scale of the monitor called `name`.
     pub fn scale_of(&self, name: &str) -> f64 {
         match self.wanted.get(name) {
             Some(w) if w.scale.is_finite() && w.scale >= 1.0 => w.scale.min(3.0),
@@ -836,6 +862,12 @@ impl Nexus {
             if let Err(err) = keyboard.set_xkb_config(self, xkb) {
                 tracing::warn!("bad keyboard settings, keeping the old ones: {err}");
             }
+            let (delay, rate) = config.keyboard.repeat();
+            keyboard.change_repeat_info(rate, delay);
+        }
+        if config.pointer.size != self.config.pointer.size {
+            self.cursor = Cursor::load(config.pointer.size);
+            self.schedule_redraw();
         }
         // The environment switches and output layout are fixed at start.
         self.config.dark = config.dark;
@@ -846,6 +878,8 @@ impl Nexus {
         self.config.pointer = config.pointer;
         self.config.touchpad = config.touchpad;
         self.config.power = config.power;
+        self.config.windows = config.windows;
+        self.config.gestures = config.gestures;
         self.config.scale = config.scale;
         crate::backend::drm::reload(self);
         tracing::info!("configuration reloaded");

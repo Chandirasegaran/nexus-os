@@ -30,6 +30,19 @@ impl Color {
         [self.r, self.g, self.b, self.a].map(|c| f32::from(c) / 255.0)
     }
 
+    /// This colour moved `part` (0..1) of the way to `other`.
+    pub fn toward(self, other: Color, part: f32) -> Color {
+        let mix = |a: u8, b: u8| {
+            (f32::from(a) + (f32::from(b) - f32::from(a)) * part.clamp(0.0, 1.0)).round() as u8
+        };
+        Color {
+            r: mix(self.r, other.r),
+            g: mix(self.g, other.g),
+            b: mix(self.b, other.b),
+            a: self.a,
+        }
+    }
+
     /// `#rrggbb`, ignoring alpha.
     pub fn hex(self) -> String {
         format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)

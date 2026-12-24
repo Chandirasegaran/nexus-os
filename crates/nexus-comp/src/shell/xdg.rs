@@ -80,7 +80,7 @@ impl XdgShellHandler for Nexus {
                     .layer_for_surface(&root, desktop::WindowSurfaceType::TOPLEVEL)
                     .is_some()
             });
-        if !is_known || self.locked {
+        if !is_known || self.guarded() {
             return;
         }
         let Ok(mut grab) =

@@ -38,8 +38,36 @@ if [ -x "$root/usr/bin/nexus-calc" ]; then
   install -D -m 644 "$data/org.nexusos.Calculator.desktop" "$root/usr/share/applications/org.nexusos.Calculator.desktop"
   install -D -m 644 "$data/org.nexusos.Calculator.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Calculator.svg"
 fi
+# Our Settings: its menu entry and icon.
+if [ -x "$root/usr/bin/nexus-settings" ]; then
+  data="$src/apps/nexus-settings/data"
+  install -D -m 644 "$data/org.nexusos.Settings.desktop" "$root/usr/share/applications/org.nexusos.Settings.desktop"
+  install -D -m 644 "$data/org.nexusos.Settings.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Settings.svg"
+fi
+# Our file manager: menu entry, icon, folders open with it, and it answers
+# "show in folder".
+if [ -x "$root/usr/bin/nexus-files" ]; then
+  data="$src/apps/nexus-files/data"
+  install -D -m 644 "$data/org.nexusos.Files.desktop" "$root/usr/share/applications/org.nexusos.Files.desktop"
+  install -D -m 644 "$data/org.nexusos.Files.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Files.svg"
+  install -D -m 644 "$data/org.freedesktop.FileManager1.service" "$root/usr/share/dbus-1/services/org.freedesktop.FileManager1.service"
+  install -D -m 644 "$data/mimeapps.list" "$root/etc/xdg/mimeapps.list"
+fi
 
 chroot "$root" locale-gen
+
+# Screen sharing, and the questions before it.
+if [ -x "$root/usr/bin/nexus-portal" ]; then
+  data="$src/crates/nexus-portal/data"
+  install -D -m 644 "$data/nexus.portal" "$root/usr/share/xdg-desktop-portal/portals/nexus.portal"
+  install -D -m 644 "$data/nexusos-portals.conf" "$root/usr/share/xdg-desktop-portal/nexusos-portals.conf"
+  name=org.freedesktop.impl.portal.desktop.nexus.service
+  install -D -m 644 "$data/$name" "$root/usr/share/dbus-1/services/$name"
+  install -D -m 644 "$data/nexus-portal.service" "$root/usr/lib/systemd/user/nexus-portal.service"
+fi
+# System sounds.
+mkdir -p "$root/usr/share/sounds"
+cp -r --no-preserve=ownership "$src/assets/sounds/nexusos" "$root/usr/share/sounds/"
 
 # Our logo, under the name os-release gives it (LOGO=nexusos).
 install -D -m 644 "$src/assets/logo/app-icon.svg" "$root/usr/share/icons/hicolor/scalable/apps/nexusos.svg"

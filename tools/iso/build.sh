@@ -22,13 +22,16 @@ mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 docker build -q -t nexusos-iso-builder "$root/tools/iso" >/dev/null
 # SYS_ADMIN and unconfined profiles: mmdebstrap mounts /proc inside the new root.
-args=(--rm --init --memory 3g
+args=(--rm --init --memory 3g ${NEXUS_CPUS:+--cpus "$NEXUS_CPUS"}
   --cap-add SYS_ADMIN --security-opt apparmor=unconfined --security-opt seccomp=unconfined
   -v "$root/distro":/src/distro:ro
   -v "$root/config":/src/config:ro
   -v "$root/assets":/src/assets:ro
   -v "$root/apps/nexus-terminal/data":/src/apps/nexus-terminal/data:ro
   -v "$root/apps/nexus-calc/data":/src/apps/nexus-calc/data:ro
+  -v "$root/apps/nexus-settings/data":/src/apps/nexus-settings/data:ro
+  -v "$root/crates/nexus-portal/data":/src/crates/nexus-portal/data:ro
+  -v "$root/apps/nexus-files/data":/src/apps/nexus-files/data:ro
   -v "$root/tools/iso":/src/tools/iso:ro
   -v nexusos-iso:/build
   -e VERSION="$version")

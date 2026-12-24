@@ -204,6 +204,24 @@ impl Nexus {
         let unknown = |id: u64| Reply::Error {
             message: format!("no window {id}"),
         };
+        // While locked, only what a lock screen may need: looking, the screens'
+        // power, night light and the settings file.
+        if self.guarded()
+            && !matches!(
+                request,
+                Request::Windows
+                    | Request::Outputs
+                    | Request::Stats
+                    | Request::Subscribe
+                    | Request::Screens { .. }
+                    | Request::NightLight { .. }
+                    | Request::ReloadConfig
+            )
+        {
+            return Reply::Error {
+                message: "bad action, or the screen is locked".into(),
+            };
+        }
         match request {
             Request::Windows => Reply::Windows {
                 windows: self.window_list(),
@@ -227,6 +245,10 @@ impl Nexus {
                         .seat
                         .get_keyboard()
                         .is_some_and(|k| k.modifier_state().shift),
+                    caps: self
+                        .seat
+                        .get_keyboard()
+                        .is_some_and(|k| k.modifier_state().caps_lock),
                 };
                 Reply::Stats { stats }
             }

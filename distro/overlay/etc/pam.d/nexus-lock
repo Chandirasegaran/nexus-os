@@ -1,0 +1,3 @@
+# The lock screen: the same check as at login, nothing added.
+@include common-auth
+@include common-account

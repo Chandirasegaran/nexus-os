@@ -1,0 +1,33 @@
+[package]
+name = "nexus-auth"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "Signing in: the password buffer, PAM in a child process, the field and the views"
+
+[features]
+default = ["ui"]
+# The views; without it there is no GPU or drawing code.
+ui = ["dep:iced", "dep:nexus-ipc", "dep:nexus-ui", "dep:tiny-skia", "dep:image"]
+
+[dependencies]
+libc = "0.2"
+nexus-config = { path = "../nexus-config" }
+serde = { version = "1", features = ["derive"] }
+toml = "0.9"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+nexus-ipc = { path = "../nexus-ipc", optional = true }
+serde_json = "1"
+nexus-ui = { path = "../nexus-ui", optional = true }
+iced = { version = "0.14", default-features = false, features = [
+    "tiny-skia",
+    "svg",
+    "image-without-codecs",
+    "smol",
+    "wayland",
+    "advanced",
+    "canvas",
+], optional = true }
+tiny-skia = { version = "0.11", optional = true }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"], optional = true }
+

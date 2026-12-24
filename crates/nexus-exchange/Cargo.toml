@@ -1,0 +1,12 @@
+[package]
+name = "nexus-exchange"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "Clipboard and drag and drop with any MIME type, on the window's own Wayland connection"
+
+[dependencies]
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+rustix = { version = "1.1", features = ["fs", "pipe"] }
+raw-window-handle = "0.6"

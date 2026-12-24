@@ -1,24 +1,221 @@
-use nexus_greeter::{BioMethod, GreeterMode, GreeterState};
-use shell_core::{icons::IconId, theme::Theme, GREETER_NAME, OS_NAME};
+//! `nexus-greeter`: the login screen, the only program of `nexus-comp --greeter`.
+//! It exits with success only when greetd has a session to start.
 
-fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    let mode = if args.iter().any(|a| a == "--lock") {
-        GreeterMode::LockScreen
-    } else {
-        GreeterMode::Login
-    };
-    let mut g = GreeterState::new(mode, vec!["user".into()]);
-    let theme = Theme::DARK;
-    let face_ready = g.start_biometric_scan(BioMethod::IrFace);
+mod greetd;
 
-    println!(
-        "{GREETER_NAME} ({OS_NAME}) — mode={:?}, user={}, face_scan={}, icons={} ({} B), accent={}",
-        g.mode,
-        g.current_user(),
-        face_ready,
-        IconId::ALL.len(),
-        IconId::total_bundle_bytes(),
-        theme.accent.hex()
-    );
+use greetd::Step;
+use iced::{Element, Subscription, Task, window};
+use iced_layershell::{
+    reexport::{Anchor, KeyboardInteractivity, Layer},
+    settings::{LayerShellSettings, Settings, StartMode},
+    to_layer_message,
+};
+use nexus_auth::{
+    look::{Look, SHARED},
+    ui::{self, Act, Keyboard, Person, Screen},
+    user::{self, User},
+};
+use std::{os::unix::net::UnixStream, path::Path};
+
+/// What greetd runs once signed in.
+const SESSION: &str = "/usr/libexec/nexus/start-session";
+const BUTTONS: [(&str, &str); 2] = [("Restart", "reboot"), ("Shut down", "poweroff")];
+
+#[to_layer_message]
+#[derive(Debug, Clone)]
+enum Message {
+    Screen(ui::Message),
+    Keyboard(Keyboard),
+    Answered(Option<(Step, bool)>),
+    Tick,
+}
+
+struct Greeter {
+    screen: Screen,
+    users: Vec<User>,
+    /// greetd is waiting at a prompt of the current user.
+    asked: bool,
+}
+
+/// The shared copy of a user's look, or the default.
+fn look(uid: u32) -> Look {
+    Look::published(Path::new(SHARED), uid).unwrap_or_default()
+}
+
+fn face(screen: &mut Screen, uid: u32) {
+    let path = Look::face_of(Path::new(SHARED), uid);
+    screen.set_face(look(uid).face.then_some(path.as_path()));
+}
+
+/// Who signed in last, as written here by the greeter itself.
+fn last_user() -> Option<String> {
+    std::fs::read_to_string(Path::new(SHARED).join("last")).ok()
+}
+
+impl Greeter {
+    fn boot() -> (Self, Task<Message>) {
+        let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+        let users = user::people(&passwd);
+        if users.is_empty() {
+            eprintln!("nexus-greeter: nobody can sign in here");
+            std::process::exit(1);
+        }
+        let chosen = last_user()
+            .and_then(|name| users.iter().position(|u| u.name == name))
+            .unwrap_or(0);
+        let people = users
+            .iter()
+            .map(|u| Person {
+                name: u.name.clone(),
+                full_name: u.full_name.clone(),
+            })
+            .collect();
+        let mut screen = Screen::new(&look(users[chosen].uid), people);
+        screen.chosen = chosen;
+        screen.buttons = BUTTONS.iter().map(|b| b.0).collect();
+        face(&mut screen, users[chosen].uid);
+        (
+            Self {
+                screen,
+                users,
+                asked: false,
+            },
+            Task::none(),
+        )
+    }
+
+    fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Screen(m) => match self.screen.update(m) {
+                Some(Act::Submit) => return self.submit(),
+                Some(Act::ChooseUser(i)) => {
+                    let uid = self.users[i].uid;
+                    if std::mem::take(&mut self.asked) {
+                        cancel();
+                    }
+                    self.screen.prompt = "Password".into();
+                    self.screen.visible = false;
+                    self.screen.set_look(&look(uid));
+                    face(&mut self.screen, uid);
+                }
+                Some(Act::Button(i)) => {
+                    if let Some((_, verb)) = BUTTONS.get(i) {
+                        let _ = std::process::Command::new("systemctl").arg(verb).status();
+                    }
+                }
+                None => {}
+            },
+            Message::Keyboard(news) => self.screen.keyboard(news),
+            Message::Answered(answer) => {
+                let (step, waiting) = answer.unwrap_or((Step::Broken, false));
+                self.asked = waiting;
+                match step {
+                    Step::Started => {
+                        let name = &self.users[self.screen.chosen].name;
+                        let _ = std::fs::write(Path::new(SHARED).join("last"), name);
+                        return iced::exit();
+                    }
+                    Step::Ask { text, visible } => {
+                        self.screen.checking = false;
+                        self.screen.prompt = text.trim_end_matches([':', ' ']).to_owned();
+                        self.screen.visible = visible;
+                    }
+                    Step::Refused { note } => {
+                        self.screen.prompt = "Password".into();
+                        self.screen.visible = false;
+                        self.screen.wrong(&note.unwrap_or_else(|| "Sign-in failed. Check the password".into()));
+                    }
+                    Step::Broken => {
+                        // Leave: the start script then offers the text login.
+                        eprintln!("nexus-greeter: greetd does not answer");
+                        std::process::exit(1);
+                    }
+                }
+            }
+            _ => {}
+        }
+        Task::none()
+    }
+
+    fn submit(&mut self) -> Task<Message> {
+        let secret = std::mem::take(&mut self.screen.secret);
+        let user = self.users[self.screen.chosen].name.clone();
+        let waiting = self.asked;
+        Task::perform(
+            ui::blocking(move || {
+                let step = match socket() {
+                    Some(mut s) => greetd::converse(&mut *s, &user, Some(secret), waiting, SESSION),
+                    None => Step::Broken,
+                };
+                let waiting = matches!(step, Step::Ask { .. });
+                (step, waiting)
+            }),
+            Message::Answered,
+        )
+    }
+
+    fn view(&self, _: window::Id) -> Element<'_, Message> {
+        self.screen.view().map(Message::Screen)
+    }
+
+    fn subscription(&self) -> Subscription<Message> {
+        Subscription::batch([
+            iced::event::listen_with(|event, _, _: window::Id| {
+                ui::keys(event).map(Message::Screen)
+            }),
+            ui::keyboard().map(Message::Keyboard),
+            ui::ticks(!self.screen.open()).map(|()| Message::Tick),
+        ])
+    }
+}
+
+/// The one connection to greetd, kept for the whole conversation.
+fn socket() -> Option<std::sync::MutexGuard<'static, UnixStream>> {
+    static SOCKET: std::sync::OnceLock<Option<std::sync::Mutex<UnixStream>>> =
+        std::sync::OnceLock::new();
+    SOCKET
+        .get_or_init(|| {
+            let path = std::env::var_os("GREETD_SOCK")?;
+            let stream = UnixStream::connect(path).ok()?;
+            // PAM may wait after a mistake; longer than this is a fault.
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_secs(60)))
+                .ok()?;
+            Some(std::sync::Mutex::new(stream))
+        })
+        .as_ref()?
+        .lock()
+        .ok()
+}
+
+/// Drop a half-finished conversation when another user is picked.
+fn cancel() {
+    if let Some(mut s) = socket()
+        && greetd::send(&mut *s, br#"{"type":"cancel_session"}"#).is_ok()
+    {
+        let _ = greetd::read(&mut *s);
+    }
+}
+
+fn main() -> Result<(), iced_layershell::Error> {
+    nexus_auth::private_memory();
+    // A daemon, so that there is one surface on every monitor.
+    iced_layershell::daemon(Greeter::boot, || "nexus-greeter".into(), Greeter::update, Greeter::view)
+        .subscription(Greeter::subscription)
+        .settings(Settings {
+            layer_settings: LayerShellSettings {
+                anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+                layer: Layer::Overlay,
+                exclusive_zone: -1,
+                keyboard_interactivity: KeyboardInteractivity::Exclusive,
+                size: Some((0, 0)),
+                start_mode: StartMode::AllScreens,
+                ..LayerShellSettings::default()
+            },
+            fonts: vec![nexus_ui::FONT_UI.into()],
+            default_font: nexus_ui::ui_font(),
+            antialiasing: true,
+            ..Settings::default()
+        })
+        .run()
 }

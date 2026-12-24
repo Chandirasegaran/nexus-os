@@ -305,6 +305,17 @@ impl Session {
     }
 }
 
+/// Leave the colours and wallpaper where the login screen may read them.
+fn publish_look() {
+    use nexus_auth::look::{Look, SHARED};
+    let shared = Path::new(SHARED);
+    if shared.is_dir()
+        && let Err(err) = Look::own().publish(shared, rustix::process::getuid().as_raw())
+    {
+        log(format!("the login screen keeps its old look: {err}"));
+    }
+}
+
 fn run() -> Result<u8, Box<dyn std::error::Error>> {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").ok_or("XDG_RUNTIME_DIR is not set")?;
     let notify = Path::new(&runtime).join(format!("nexus-session-{}.notify", std::process::id()));
@@ -312,6 +323,7 @@ fn run() -> Result<u8, Box<dyn std::error::Error>> {
     let socket = UnixDatagram::bind(&notify)?;
     socket.set_nonblocking(true)?;
 
+    publish_look();
     let mut event_loop: EventLoop<'static, Session> = EventLoop::try_new()?;
     let handle = event_loop.handle();
     let (exits, exit_events) = calloop::channel::channel();
@@ -358,6 +370,8 @@ fn run() -> Result<u8, Box<dyn std::error::Error>> {
         event_loop.run(None, &mut session, |_| {})?;
     }
     let _ = std::fs::remove_file(&notify);
+    // Again, for anything changed while signed in.
+    publish_look();
     Ok(session.ending.unwrap_or(1))
 }
 

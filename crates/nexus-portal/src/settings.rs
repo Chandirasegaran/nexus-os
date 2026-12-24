@@ -9,18 +9,47 @@ const APPEARANCE: &str = "org.freedesktop.appearance";
 
 pub struct Settings;
 
-fn values() -> HashMap<&'static str, OwnedValue> {
-    let a = nexus_config::load().settings.appearance;
+/// The same choices under the names GTK 4 asks for on Wayland.
+const GNOME: &str = "org.gnome.desktop.interface";
+const NAMESPACES: [&str; 2] = [APPEARANCE, GNOME];
+
+fn values(namespace: &str) -> HashMap<&'static str, OwnedValue> {
+    let loaded = nexus_config::load();
+    let a = loaded.settings.appearance;
     let rgb = a.accent_rgb();
     let part = |shift: u32| f64::from((rgb >> shift) & 0xff) / 255.0;
-    [
-        ("color-scheme", value(if a.dark { 1u32 } else { 2u32 })),
-        ("accent-color", value((part(16), part(8), part(0)))),
-        ("contrast", value(0u32)),
-    ]
-    .into_iter()
-    .filter_map(|(k, v)| Some((k, v?)))
-    .collect()
+    let cursor = loaded
+        .table
+        .get("pointer")
+        .and_then(|p| p.get("size"))
+        .and_then(|s| s.as_integer())
+        .and_then(|s| i32::try_from(s).ok())
+        .unwrap_or(24);
+    let list = match namespace {
+        APPEARANCE => vec![
+            ("color-scheme", value(if a.dark { 1u32 } else { 2u32 })),
+            ("accent-color", value((part(16), part(8), part(0)))),
+            ("contrast", value(u32::from(a.contrast))),
+        ],
+        GNOME => vec![
+            (
+                "color-scheme",
+                value(if a.dark { "prefer-dark" } else { "default" }),
+            ),
+            (
+                "gtk-theme",
+                value(if a.dark { "Adwaita-dark" } else { "Adwaita" }),
+            ),
+            ("font-name", value("Hanken Grotesk 11")),
+            ("text-scaling-factor", value(a.text_factor())),
+            ("cursor-size", value(cursor)),
+            ("enable-animations", value(!a.reduce_motion)),
+        ],
+        _ => Vec::new(),
+    };
+    list.into_iter()
+        .filter_map(|(k, v)| Some((k, v?)))
+        .collect()
 }
 
 /// Whether `namespace` is one of those asked for; a trailing `*` is a prefix.
@@ -40,16 +69,16 @@ impl Settings {
         &self,
         namespaces: Vec<String>,
     ) -> HashMap<&'static str, HashMap<&'static str, OwnedValue>> {
-        wanted(&namespaces, APPEARANCE)
-            .then(|| (APPEARANCE, values()))
+        NAMESPACES
             .into_iter()
+            .filter(|n| wanted(&namespaces, n))
+            .map(|n| (n, values(n)))
             .collect()
     }
 
     async fn read(&self, namespace: &str, key: &str) -> zbus::fdo::Result<OwnedValue> {
-        (namespace == APPEARANCE)
-            .then(|| values().remove(key))
-            .flatten()
+        values(namespace)
+            .remove(key)
             .ok_or_else(|| zbus::fdo::Error::Failed("no such setting".into()))
     }
 
@@ -70,20 +99,22 @@ impl Settings {
 /// Tell listeners what changed whenever the settings file does.
 pub fn follow(conn: &zbus::blocking::Connection) {
     let conn = conn.clone();
-    let mut before = values();
+    let mut before = NAMESPACES.map(values);
     let watching = nexus_config::watch(move || {
-        let now = values();
+        let now = NAMESPACES.map(values);
         let Ok(iface) = conn.object_server().interface::<_, Settings>(PORTAL_PATH) else {
             return;
         };
-        for (key, v) in &now {
-            if before.get(key) != Some(v) {
-                let _ = zbus::block_on(Settings::setting_changed(
-                    iface.signal_emitter(),
-                    APPEARANCE,
-                    key,
-                    v,
-                ));
+        for ((namespace, now), before) in NAMESPACES.into_iter().zip(&now).zip(&before) {
+            for (key, v) in now {
+                if before.get(key) != Some(v) {
+                    let _ = zbus::block_on(Settings::setting_changed(
+                        iface.signal_emitter(),
+                        namespace,
+                        key,
+                        v,
+                    ));
+                }
             }
         }
         before = now;

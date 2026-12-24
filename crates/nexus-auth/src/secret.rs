@@ -1,0 +1,137 @@
+//! A password in one fixed place: never moved, never copied by growing, locked
+//! out of swap where the system allows it, and wiped.
+
+/// Longest password a field takes.
+pub const LIMIT: usize = 512;
+
+pub struct Secret {
+    bytes: Box<[u8; LIMIT]>,
+    len: usize,
+}
+
+impl Default for Secret {
+    fn default() -> Self {
+        let bytes = Box::new([0u8; LIMIT]);
+        // SAFETY: the pointer and length are those of the box, which does not
+        // move. Failing (a low limit) only means it may reach swap.
+        unsafe { libc::mlock(bytes.as_ptr().cast(), LIMIT) };
+        Self { bytes, len: 0 }
+    }
+}
+
+impl Secret {
+    /// Add typed text. All of it or, if it does not fit, none. Control
+    /// characters are not part of a password typed into a field.
+    pub fn push(&mut self, text: &str) -> bool {
+        let wanted: usize = typed(text).map(char::len_utf8).sum();
+        if self.len + wanted > LIMIT {
+            return false;
+        }
+        for c in typed(text) {
+            self.len += c.encode_utf8(&mut self.bytes[self.len..]).len();
+        }
+        true
+    }
+
+    /// Remove the last character.
+    pub fn pop(&mut self) {
+        let Some(mut at) = self.len.checked_sub(1) else {
+            return;
+        };
+        // Back to the first byte of the character.
+        while at > 0 && self.bytes[at] & 0xC0 == 0x80 {
+            at -= 1;
+        }
+        wipe(&mut self.bytes[at..self.len]);
+        self.len = at;
+    }
+
+    pub fn clear(&mut self) {
+        wipe(&mut self.bytes[..]);
+        self.len = 0;
+    }
+
+    /// Fill from a byte source such as a pipe. `false` if there was too much.
+    pub fn read_from(&mut self, mut read: impl FnMut(&mut [u8]) -> isize) -> bool {
+        self.clear();
+        loop {
+            if self.len == LIMIT {
+                let mut extra = [0u8; 1];
+                return read(&mut extra) == 0;
+            }
+            match read(&mut self.bytes[self.len..]) {
+                0 => return true,
+                n if n < 0 => return false,
+                n => self.len += n as usize,
+            }
+        }
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
+
+    pub fn as_str(&self) -> &str {
+        std::str::from_utf8(self.as_bytes()).unwrap_or_default()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// How many characters, for the dots.
+    pub fn chars(&self) -> usize {
+        self.as_str().chars().count()
+    }
+}
+
+fn typed(text: &str) -> impl Iterator<Item = char> {
+    text.chars().filter(|c| !c.is_control())
+}
+
+/// Zeroes that the compiler may not remove.
+fn wipe(bytes: &mut [u8]) {
+    for b in bytes {
+        // SAFETY: a valid, aligned byte of the slice.
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+}
+
+impl Drop for Secret {
+    fn drop(&mut self) {
+        self.clear();
+        // SAFETY: the same memory as was locked.
+        unsafe { libc::munlock(self.bytes.as_ptr().cast(), LIMIT) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whole_characters_come_and_go_and_are_wiped() {
+        let mut s = Secret::default();
+        assert!(s.push("aதமிழ்\r\n"));
+        assert_eq!(s.as_str(), "aதமிழ்");
+        s.pop();
+        assert_eq!(s.as_str(), "aதமிழ");
+        s.clear();
+        s.pop();
+        assert!(s.is_empty() && s.bytes.iter().all(|b| *b == 0));
+    }
+
+    #[test]
+    fn the_limit_is_512_bytes_and_nothing_is_cut() {
+        let mut s = Secret::default();
+        assert!(s.push(&"x".repeat(511)));
+        assert!(!s.push("é"));
+        assert_eq!(s.as_bytes().len(), 511);
+        assert!(s.push("y"));
+        assert!(!s.push("z"));
+        let mut source: &[u8] = &[b'a'; 513];
+        let mut t = Secret::default();
+        assert!(!t.read_from(|buf| std::io::Read::read(&mut source, buf).unwrap() as isize));
+    }
+}
