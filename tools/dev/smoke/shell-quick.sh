@@ -193,9 +193,12 @@ expect "volume up" 45% volume
 xdotool keydown XF86AudioRaiseVolume
 sleep 1
 xdotool keyup XF86AudioRaiseVolume
+# The last step may still be on its way when the key goes up: let it land, then
+# it must stand still. A repeat that never stopped would be at the top by now.
+sleep 0.3
 held=$(volume)
-((${held%\%} >= 65)) || fail "a held key stepped only to $held"
-sleep 0.5
+((${held%\%} >= 65 && ${held%\%} < 100)) || fail "a held key stepped to $held"
+sleep 1
 [[ $(volume) == "$held" ]] || fail "the volume kept going after the key was let go"
 shot osd-volume
 key XF86AudioMute
