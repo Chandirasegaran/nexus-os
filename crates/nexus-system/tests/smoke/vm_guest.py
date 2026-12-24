@@ -329,8 +329,10 @@ def test_privacy(d):
     sh("chvt 3 && sleep 2 && chvt 2 && sleep 2")
     assert not any(can_open(n) for n in capture), sh("getfacl -p /dev/snd/pcm*")
     print("   microphone off: holder closed, capture refused, playback untouched")
+    # Taking the driver off waits until nobody has the card open.
+    sh(f"pkill -f 'hold.py {playback[0]}'; sleep 0.5", check=False)
     driver = "/sys/bus/platform/drivers/snd_aloop/"
-    sh(f"echo snd_aloop.0 > {driver}unbind; sleep 1; echo snd_aloop.0 > {driver}bind; udevadm settle")
+    sh(f"timeout 20 sh -c 'echo snd_aloop.0 > {driver}unbind'; sleep 1; echo snd_aloop.0 > {driver}bind; udevadm settle")
     time.sleep(2)
     assert nodes("/dev/snd/pcmC*D*c") and not any(can_open(n) for n in nodes("/dev/snd/pcmC*D*c")), sh("ls -l /dev/snd")
     print("   card plugged in again: capture still refused")
