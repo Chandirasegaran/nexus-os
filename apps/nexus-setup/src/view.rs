@@ -105,7 +105,7 @@ fn steps(s: &Setup, ui: Ui) -> El<'_> {
         );
     }
     container(line)
-        .padding(Padding::from([2.0, SIDE]).bottom(0))
+        .padding(Padding::from([2.0, SIDE]).bottom(8))
         .into()
 }
 
@@ -200,6 +200,18 @@ fn block(fill: Color, radius: f32) -> impl Fn(&iced::Theme) -> container::Style 
         border: Border {
             radius: radius.into(),
             ..Border::default()
+        },
+        ..container::Style::default()
+    }
+}
+
+fn outline(ui: Ui) -> impl Fn(&iced::Theme) -> container::Style {
+    let color = ui.line();
+    move |_| container::Style {
+        border: Border {
+            color,
+            width: 1.0,
+            radius: 9.0.into(),
         },
         ..container::Style::default()
     }
@@ -378,7 +390,9 @@ fn welcome(s: &Setup, ui: Ui) -> El<'_> {
         });
     let back: El<'_> = match &s.wall {
         Some(handle) => image(handle.clone())
-            .content_fit(iced::ContentFit::Cover)
+            // Not Cover: the software renderer does not clip what reaches past
+            // the box, and the picture then hides the title line's buttons.
+            .content_fit(iced::ContentFit::Fill)
             .width(Length::Fill)
             .height(Length::Fill)
             .into(),
@@ -551,7 +565,7 @@ fn colours(ui: Ui, look: Look) -> (Color, Color) {
 }
 
 /// A part gets at least this much of the bar, so that it can be read.
-const LEAST_SHARE: f32 = 75.0;
+const LEAST_SHARE: f32 = 100.0;
 
 pub fn shares(segments: &[Segment]) -> Vec<f32> {
     let total: u64 = segments.iter().map(|x| x.bytes).sum::<u64>().max(1);
@@ -603,7 +617,7 @@ fn bar<'a>(s: &Setup, ui: Ui, label: &'a str, segments: &[Segment], shares: &[f3
         let (fill, ink) = colours(ui, x.look);
         parts = parts.push(
             container(words(part_name(s, x), model::size(x.bytes), ink))
-                .padding([7, 10])
+                .padding([7, 7])
                 .clip(true)
                 .width(Length::FillPortion(*share as u16))
                 .height(Length::Fill)
@@ -693,7 +707,7 @@ fn whereto(s: &Setup, ui: Ui) -> El<'_> {
             )
         })
         .collect();
-    let per = cards.len().clamp(3, 4);
+    let per = cards.len().clamp(3, 5);
     page = page.push(grid(cards, per));
     let now = model::before(disk);
     page = page.push(bar(s, ui, s.t("Now", "இப்போது"), &now, &shares(&now)));
@@ -1058,7 +1072,11 @@ fn editor<'a>(s: &'a Setup, ui: Ui, g: byhand::Ground<'a>, item: &hand::Item) ->
                 At::HandApply
             }));
         page = page.push(
-            row![ui.muted(label).size(13), container(input).width(110)]
+            row![
+                ui.muted(label).size(13),
+                // The field's fill is the panel's: without a line it is not seen.
+                container(input).width(112).padding(1).style(outline(ui))
+            ]
                 .spacing(10)
                 .align_y(Alignment::Center),
         );

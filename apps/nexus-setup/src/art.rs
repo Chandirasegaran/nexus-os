@@ -120,7 +120,8 @@ pub fn opening<'a>(ui: Ui, width: f32, height: f32, progress: f32) -> Svg<'a> {
 /// The wallpaper of the live desktop, drawn once.
 pub fn wallpaper() -> Option<image::Handle> {
     let choice = nexus_config::load().settings.wallpaper;
-    let (pixels, _) = nexus_ui::wall::render(&choice.picture, 1440, 900, choice.fit);
+    // The shape of the window below its title line (1100 x 622).
+    let (pixels, _) = nexus_ui::wall::render(&choice.picture, 1440, 814, choice.fit);
     let pixels = pixels?;
     // Opaque, so premultiplied and straight alpha are the same.
     Some(image::Handle::from_rgba(

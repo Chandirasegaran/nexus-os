@@ -204,8 +204,17 @@ done
 sleep 3""", 90)
         s.check("login on the screen opens the desktop", code == 0 and "nexus-comp" in out and "nexus-shell" in out,
                 out.replace("\n", " | "))
-        vm.type('echo "who=$USER zsh=$ZSH_VERSION" > /tmp/nx-who\n')
-        time.sleep(1.5)
+        # On a busy host the window takes keys a moment after zsh is there, and
+        # the first ones are lost: clear the line and type once more.
+        for attempt in range(3):
+            vm.type('echo "who=$USER zsh=$ZSH_VERSION" > /tmp/nx-who\n')
+            time.sleep(1.5)
+            if vm.sh("grep -q '^who=' /tmp/nx-who")[0] == 0:
+                break
+            s.note(f"the terminal lost keys, typing again ({attempt + 1})")
+            vm.shot(f"{name}-session-lost-keys")
+            vm.key("ctrl", "c")
+            time.sleep(1)
         vm.shot(f"{name}-session")
         _, out = vm.sh("cat /tmp/nx-who; loginctl --no-legend list-sessions")
         if encrypt:
@@ -1431,14 +1440,19 @@ class Window:
         time.sleep(0.5)
         self.vm.shot(f"{self.look}-{label}")
 
-    def click_next(self):
+    def click(self, x, y):
+        """A real click at a place in the window; negative counts from its far side."""
         _, out = self.vm.sh("""uid=$(id -u live); sock=$(ls /run/user/$uid/wayland-* | grep -v lock | head -1)
 runuser -u live -- env XDG_RUNTIME_DIR=/run/user/$uid NEXUS_SOCKET=/run/user/$uid/nexus-${sock##*/}.sock nexus-msg windows""")
         found = json.loads(out[out.index("{"):])["windows"]
         r = next(x["rect"] for x in found if x.get("app_id") == "org.nexusos.Setup")
         width, _, _ = self.vm.screen()
         scale = 2 if width > 2000 else 1
-        self.vm.click((r["x"] + r["w"] - 70) * scale, (r["y"] + r["h"] - 30) * scale)
+        self.vm.click((r["x"] + (x if x >= 0 else r["w"] + x)) * scale,
+                      (r["y"] + (y if y >= 0 else r["h"] + y)) * scale)
+
+    def click_next(self):
+        self.click(-70, -30)
 
 
 def walk(w, install_it):
@@ -1515,25 +1529,31 @@ def walk_hand(w, install_it):
     # Pop!_OS's system partition: asked by name, then left alone.
     items = hand["items"]
     pop = next(i for i, x in enumerate(items) if x["path"] == "/dev/vda5")
-    w.press(f"Part({pop})")
+    # Its block in the picture, by mouse: the page is not scrolled yet.
+    w.click(730, 192)
+    w.wait("a click in the picture chooses", lambda a: a["hand"]["sel"] == items[pop]["start"])
     w.press("HandDelete")
+    w.wait("the name is asked for", lambda a: a["focus"] == "HandTyped")
     w.shot("h5-delete-asks")
     w.press("HandDelete")
+    w.wait("still asking", lambda a: a["focus"] == "HandTyped")
     w.s.check("no deletion without the name", w.state()["hand"]["changes"] == 0)
-    w.to("HandTyped")
     w.vm.type("vda5")
     w.press("HandDelete")
-    w.s.check("deleted with the name", w.state()["hand"]["changes"] == 1)
+    # The keys are still on their way when the window is asked: wait for the state.
+    w.wait("deleted with the name", lambda a: a["hand"]["changes"] == 1)
+    w.s.check("deleted with the name", True)
     w.shot("h6-deleted")
     w.press("Undo")
-    w.s.check("undo takes it back", w.state()["hand"]["changes"] == 0)
+    w.wait("undo takes it back", lambda a: a["hand"]["changes"] == 0)
+    w.s.check("undo takes it back", True)
     free = max((x["sectors"], i) for i, x in enumerate(w.state()["hand"]["items"]) if x["free"])[1]
     w.press(f"Part({free})")
     w.press("HandCreate")
-    state = w.state()["hand"]
+    state = w.wait("a partition is made", lambda a: a["hand"]["changes"] == 1)["hand"]
     w.s.check("a system partition in the free space", state["changes"] == 1 and not state["missing"], str(state))
     w.shot("h7-created")
-    w.press("Next")
+    w.click_next()
     w.screen("You")
     w.vm.type("Test Person")
     w.to("Password")
