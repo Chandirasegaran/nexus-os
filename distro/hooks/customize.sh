@@ -38,6 +38,12 @@ if [ -x "$root/usr/bin/nexus-calc" ]; then
   install -D -m 644 "$data/org.nexusos.Calculator.desktop" "$root/usr/share/applications/org.nexusos.Calculator.desktop"
   install -D -m 644 "$data/org.nexusos.Calculator.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Calculator.svg"
 fi
+# Our Settings: its menu entry and icon.
+if [ -x "$root/usr/bin/nexus-settings" ]; then
+  data="$src/apps/nexus-settings/data"
+  install -D -m 644 "$data/org.nexusos.Settings.desktop" "$root/usr/share/applications/org.nexusos.Settings.desktop"
+  install -D -m 644 "$data/org.nexusos.Settings.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Settings.svg"
+fi
 # Our file manager: menu entry, icon, folders open with it, and it answers
 # "show in folder".
 if [ -x "$root/usr/bin/nexus-files" ]; then

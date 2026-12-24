@@ -680,12 +680,14 @@ impl Nexus {
             self.snap_hint = None;
             return;
         }
-        let target = self.screens.get(si).and_then(|s| {
+        let snapping = self.config.windows.snap;
+        let target = self.screens.get(si).filter(|_| snapping).and_then(|s| {
             layout::snap_at(pos, s.rect()).map(|snap| match snap {
                 Snap::Maximize => {
                     let mut r = s.work_area();
-                    r.loc += (layout::GAP / 2, layout::GAP / 2).into();
-                    r.size -= (layout::GAP, layout::GAP).into();
+                    let gap = layout::gap();
+                    r.loc += (gap / 2, gap / 2).into();
+                    r.size -= (gap, gap).into();
                     r
                 }
                 Snap::Zone(z) => {
@@ -722,6 +724,7 @@ impl Nexus {
                 let snap = self
                     .screens
                     .get(si)
+                    .filter(|_| self.config.windows.snap)
                     .and_then(|s| layout::snap_at(pos, s.rect()));
                 tracing::info!(id, "move finished");
                 match snap {

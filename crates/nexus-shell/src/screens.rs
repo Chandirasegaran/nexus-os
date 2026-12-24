@@ -56,6 +56,8 @@ fn request(layout: &Layout) -> Request {
 pub struct Screens {
     pub monitors: Vec<Monitor>,
     store: Store,
+    /// Where `store` is, when not the usual place.
+    path: Option<std::path::PathBuf>,
     undo: Undo,
     set: String,
 }
@@ -65,6 +67,7 @@ impl Default for Screens {
         Self {
             monitors: Vec::new(),
             store: Store::load(None),
+            path: None,
             undo: Undo::default(),
             set: String::new(),
         }
@@ -81,6 +84,8 @@ impl Screens {
             return None;
         }
         self.set = set;
+        // Settings remembers layouts too.
+        self.store = Store::load(self.path.clone());
         // A change waiting to be kept was about other monitors.
         self.undo = Undo::default();
         let layout = self.store.get(&self.monitors)?;
@@ -107,9 +112,11 @@ impl Screens {
     }
 
     pub fn keep(&mut self) {
-        if let Some(layout) = self.undo.confirm()
-            && let Err(err) = self.store.put(&self.monitors, layout)
-        {
+        let Some(layout) = self.undo.confirm() else {
+            return;
+        };
+        self.store = Store::load(self.path.clone());
+        if let Err(err) = self.store.put(&self.monitors, layout) {
             eprintln!("nexus-shell: screen layout not remembered: {err}");
         }
     }
@@ -155,12 +162,12 @@ mod tests {
 
     #[test]
     fn a_choice_waits_and_goes_back_in_time() {
+        let path =
+            std::env::temp_dir().join(format!("nexus-shell-screens-{}.json", std::process::id()));
         let mut s = Screens {
             monitors: Vec::new(),
-            store: Store::load(Some(
-                std::env::temp_dir()
-                    .join(format!("nexus-shell-screens-{}.json", std::process::id())),
-            )),
+            store: Store::load(Some(path.clone())),
+            path: Some(path),
             undo: Undo::default(),
             set: String::new(),
         };

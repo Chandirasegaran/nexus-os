@@ -20,6 +20,46 @@ struct File {
     pointer: Pointer,
     touchpad: Touchpad,
     power: Power,
+    windows: Windows,
+    gestures: Gestures,
+}
+
+/// Arranging windows.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Windows {
+    /// Dragging to an edge or corner snaps.
+    pub snap: bool,
+    /// Space around snapped windows.
+    pub gap: i32,
+}
+
+impl Default for Windows {
+    fn default() -> Self {
+        Self {
+            snap: true,
+            gap: crate::layout::GAP,
+        }
+    }
+}
+
+/// Which three and four finger swipes are ours.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Gestures {
+    pub workspaces: bool,
+    pub overview: bool,
+    pub desktop: bool,
+}
+
+impl Default for Gestures {
+    fn default() -> Self {
+        Self {
+            workspaces: true,
+            overview: true,
+            desktop: true,
+        }
+    }
 }
 
 /// One monitor. Anything left out is chosen by the system.
@@ -56,6 +96,8 @@ pub struct Pointer {
     pub flat: bool,
     pub natural_scroll: bool,
     pub left_handed: bool,
+    /// Height of the arrow in pixels.
+    pub size: Option<u32>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -130,6 +172,19 @@ pub struct Keyboard {
     pub layout: String,
     pub variant: String,
     pub options: Option<String>,
+    /// Repeats a second of a held key, and how long it is held first, in ms.
+    pub repeat_rate: Option<i32>,
+    pub repeat_delay: Option<i32>,
+}
+
+impl Keyboard {
+    /// Delay in ms and repeats a second.
+    pub fn repeat(&self) -> (i32, i32) {
+        (
+            self.repeat_delay.unwrap_or(300).clamp(100, 2000),
+            self.repeat_rate.unwrap_or(30).clamp(1, 100),
+        )
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -178,6 +233,8 @@ pub struct Config {
     pub pointer: Pointer,
     pub touchpad: Touchpad,
     pub power: Power,
+    pub windows: Windows,
+    pub gestures: Gestures,
 }
 
 impl Config {
@@ -270,12 +327,17 @@ impl Config {
             pointer: file.pointer,
             touchpad: file.touchpad,
             power: file.power,
+            windows: {
+                crate::layout::set_gap(file.windows.gap);
+                file.windows
+            },
+            gestures: file.gestures,
         }
     }
 }
 
 /// The sections of the shared file that are the compositor's.
-const SECTIONS: [&str; 8] = [
+const SECTIONS: [&str; 10] = [
     "bindings",
     "hot_corners",
     "keyboard",
@@ -284,6 +346,8 @@ const SECTIONS: [&str; 8] = [
     "pointer",
     "touchpad",
     "power",
+    "windows",
+    "gestures",
 ];
 
 fn own_sections(table: &nexus_config::toml::Table) -> nexus_config::toml::Table {

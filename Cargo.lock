@@ -3081,7 +3081,18 @@ dependencies = [
 name = "nexus-settings"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
+ "iced",
+ "nexus-app",
+ "nexus-config",
+ "nexus-ipc",
+ "nexus-system",
+ "nexus-ui",
+ "qrcode",
+ "rustix 1.1.7",
+ "serde_json",
  "shell-core",
+ "zbus",
 ]
 
 [[package]]
@@ -3187,6 +3198,7 @@ dependencies = [
  "nexus-launcher",
  "nexus-motion",
  "shell-core",
+ "tiny-skia",
  "unicode-script",
 ]
 

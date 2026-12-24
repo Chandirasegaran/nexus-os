@@ -25,6 +25,9 @@ pub struct Image {
     pub rgba: Arc<Vec<u8>>,
 }
 
+/// A `timeout_ms` that means: as long as the user chose in Settings.
+pub const USERS_TIMEOUT: u32 = u32::MAX;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Note {
     pub id: u32,

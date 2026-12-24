@@ -97,7 +97,17 @@ fn bar_menu(data: &Data, x: f32) -> Kind {
     if crate::apps::in_path("nexus-settings") {
         items.push(MenuItem::new(
             "Task bar settings",
-            Effect::Exec(vec!["nexus-settings".into(), "taskbar".into()]),
+            Effect::Exec(
+                [
+                    "nexus-settings",
+                    "--page",
+                    "personalize",
+                    "--row",
+                    "taskbar-align",
+                ]
+                .map(String::from)
+                .to_vec(),
+            ),
         ));
     }
     if crate::apps::in_path("nexus-taskman") {

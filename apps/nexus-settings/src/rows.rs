@@ -1,0 +1,675 @@
+//! A page is groups of rows; every row has a fixed height, so that the page can
+//! be drawn, walked with the keyboard and scrolled to a row by the same sums.
+
+use iced::{
+    Alignment, Background, Border, Color, ContentFit, Element, Length, Padding,
+    widget::{Space, column, container, image, mouse_area, row, stack, text},
+};
+use nexus_ui::{Kind, Ui, glyph};
+
+/// What a person did to a row.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Value {
+    /// The switch.
+    Flip,
+    /// The slider.
+    Number(u32),
+    /// A choice, a swatch, a picture or a screen, by place.
+    Pick(usize),
+    /// A button, by place.
+    Press(usize),
+    /// Open the list of a long choice.
+    List,
+    /// The pointer in the drawing of the screens, in desktop pixels.
+    Point(i32, i32),
+    /// The button was let go there.
+    Drop,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Wall {
+    pub name: String,
+    pub picture: Option<image::Handle>,
+}
+
+/// One screen in the drawing of the desktop, in desktop pixels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Screen {
+    pub name: String,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Control {
+    Toggle(bool),
+    Slider {
+        value: u32,
+        min: u32,
+        max: u32,
+        step: u32,
+        shown: String,
+    },
+    Choice {
+        options: Vec<String>,
+        selected: Option<usize>,
+    },
+    Buttons(Vec<String>),
+    Info(String),
+    /// A row that is only pressed, such as a network in a list.
+    Open(String),
+    Swatches {
+        colours: Vec<(u32, &'static str)>,
+        selected: Option<usize>,
+    },
+    Walls {
+        items: Vec<Wall>,
+        selected: Option<usize>,
+    },
+    Layout {
+        screens: Vec<Screen>,
+        selected: usize,
+    },
+    /// A level from 0 to 100.
+    Meter(u32),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub id: String,
+    pub name: String,
+    pub help: String,
+    pub control: Control,
+    pub enabled: bool,
+    /// A list that opens, however short it is.
+    pub dropdown: bool,
+}
+
+impl Row {
+    pub fn new(id: impl Into<String>, name: impl Into<String>, control: Control) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            help: String::new(),
+            control,
+            enabled: true,
+            dropdown: false,
+        }
+    }
+
+    pub fn help(mut self, help: impl Into<String>) -> Self {
+        self.help = help.into();
+        self
+    }
+
+    pub fn toggle(id: impl Into<String>, name: impl Into<String>, on: bool) -> Self {
+        Self::new(id, name, Control::Toggle(on))
+    }
+
+    pub fn slider(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        value: u32,
+        min: u32,
+        max: u32,
+        step: u32,
+        unit: &str,
+    ) -> Self {
+        Self::new(
+            id,
+            name,
+            Control::Slider {
+                value: value.clamp(min, max),
+                min,
+                max,
+                step,
+                shown: format!("{value}{unit}"),
+            },
+        )
+    }
+
+    pub fn choice(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        options: &[&str],
+        selected: usize,
+    ) -> Self {
+        Self::new(
+            id,
+            name,
+            Control::Choice {
+                options: options.iter().map(|o| (*o).to_owned()).collect(),
+                selected: Some(selected),
+            },
+        )
+    }
+
+    pub fn list(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        options: Vec<String>,
+        selected: Option<usize>,
+    ) -> Self {
+        let mut row = Self::new(id, name, Control::Choice { options, selected });
+        row.dropdown = true;
+        row
+    }
+
+    pub fn info(id: impl Into<String>, name: impl Into<String>, words: impl Into<String>) -> Self {
+        Self::new(id, name, Control::Info(words.into()))
+    }
+
+    pub fn button(id: impl Into<String>, name: impl Into<String>, label: &str) -> Self {
+        Self::new(id, name, Control::Buttons(vec![label.to_owned()]))
+    }
+
+    /// Short lists are shown side by side.
+    pub fn segmented(&self) -> bool {
+        !self.dropdown
+            && matches!(&self.control, Control::Choice { options, .. }
+            if options.len() <= 4 && options.iter().map(|o| o.chars().count()).sum::<usize>() <= 28)
+    }
+
+    /// Whether the keyboard can do something with it.
+    pub fn focusable(&self) -> bool {
+        self.enabled && !matches!(self.control, Control::Info(_) | Control::Meter(_))
+    }
+
+    /// Height when the row is `width` wide.
+    pub fn height(&self, width: f32) -> f32 {
+        match &self.control {
+            Control::Swatches { .. } => 100.0,
+            Control::Walls { items, .. } => {
+                let (columns, tile) = wall_grid(width);
+                let rows = items.len().div_ceil(columns) as f32;
+                44.0 + rows * (tile * 0.625 + 30.0)
+            }
+            Control::Layout { .. } => 236.0,
+            _ => 60.0,
+        }
+    }
+
+    /// What the keyboard's Left and Right do.
+    pub fn step(&self, by: i32) -> Option<Value> {
+        match &self.control {
+            Control::Slider {
+                value,
+                min,
+                max,
+                step,
+                ..
+            } => {
+                let next = (i64::from(*value) + i64::from(by) * i64::from(*step))
+                    .clamp(i64::from(*min), i64::from(*max)) as u32;
+                (next != *value).then_some(Value::Number(next))
+            }
+            Control::Choice { options, selected } => {
+                at(options.len(), *selected, by).map(Value::Pick)
+            }
+            Control::Swatches { colours, selected } => {
+                at(colours.len(), *selected, by).map(Value::Pick)
+            }
+            Control::Walls { items, selected } => at(items.len(), *selected, by).map(Value::Pick),
+            Control::Layout { screens, selected } => {
+                at(screens.len(), Some(*selected), by).map(Value::Pick)
+            }
+            _ => None,
+        }
+    }
+
+    /// What Enter and Space do; `sub` is the button with the keyboard.
+    pub fn activate(&self, sub: usize) -> Option<Value> {
+        match &self.control {
+            Control::Toggle(_) => Some(Value::Flip),
+            Control::Choice { .. } if !self.segmented() => Some(Value::List),
+            Control::Choice { options, selected } => Some(Value::Pick(
+                (selected.map_or(0, |s| s + 1)) % options.len().max(1),
+            )),
+            Control::Buttons(labels) => Some(Value::Press(sub.min(labels.len().saturating_sub(1)))),
+            Control::Open(_) => Some(Value::Press(0)),
+            _ => None,
+        }
+    }
+
+    /// What the tests read.
+    pub fn shown(&self) -> String {
+        match &self.control {
+            Control::Toggle(on) => if *on { "on" } else { "off" }.into(),
+            Control::Slider { value, .. } => value.to_string(),
+            Control::Choice { options, selected } => selected
+                .and_then(|s| options.get(s))
+                .cloned()
+                .unwrap_or_default(),
+            Control::Buttons(l) => l.join("|"),
+            Control::Info(w) | Control::Open(w) => w.clone(),
+            Control::Swatches { colours, selected } => selected
+                .and_then(|s| colours.get(s))
+                .map(|c| c.1.to_owned())
+                .unwrap_or_default(),
+            Control::Walls { items, selected } => selected
+                .and_then(|s| items.get(s))
+                .map(|w| w.name.clone())
+                .unwrap_or_default(),
+            Control::Layout { screens, selected } => screens
+                .iter()
+                .enumerate()
+                .map(|(i, s)| {
+                    format!(
+                        "{}{}@{},{}",
+                        if i == *selected { "*" } else { "" },
+                        s.name,
+                        s.x,
+                        s.y
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" "),
+            Control::Meter(v) => v.to_string(),
+        }
+    }
+}
+
+fn at(len: usize, selected: Option<usize>, by: i32) -> Option<usize> {
+    let now = selected.unwrap_or(0);
+    let next = (now as i64 + i64::from(by)).clamp(0, len.saturating_sub(1) as i64) as usize;
+    (len > 0 && Some(next) != selected).then_some(next)
+}
+
+/// Columns of wallpaper tiles and the width of one, inside a row `width` wide.
+pub fn wall_grid(width: f32) -> (usize, f32) {
+    let inner = width - 32.0;
+    let columns = (((inner + 12.0) / 150.0) as usize).max(2);
+    (
+        columns,
+        (inner - 12.0 * (columns - 1) as f32) / columns as f32,
+    )
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Group {
+    pub title: String,
+    pub rows: Vec<Row>,
+}
+
+pub fn group(title: impl Into<String>, rows: Vec<Row>) -> Group {
+    Group {
+        title: title.into(),
+        rows,
+    }
+}
+
+pub const PAGE_TOP: f32 = 16.0;
+pub const HEADING: f32 = 48.0;
+pub const GROUP_TITLE: f32 = 32.0;
+pub const GROUP_GAP: f32 = 16.0;
+pub const ROW_GAP: f32 = 4.0;
+
+/// Where each row begins, from the top of the page, in the order drawn.
+pub fn offsets(groups: &[Group], width: f32) -> Vec<(f32, f32)> {
+    let mut y = PAGE_TOP + HEADING;
+    let mut out = Vec::new();
+    for g in groups.iter().filter(|g| !g.rows.is_empty()) {
+        if !g.title.is_empty() {
+            y += GROUP_TITLE;
+        }
+        for r in &g.rows {
+            let h = r.height(width);
+            out.push((y, h));
+            y += h + ROW_GAP;
+        }
+        y += GROUP_GAP - ROW_GAP;
+    }
+    out
+}
+
+fn name_block<'a, M: 'a>(ui: Ui, r: &'a Row) -> Element<'a, M> {
+    let mut words = column![
+        text(&r.name)
+            .size(14)
+            .color(if r.enabled { ui.ink() } else { ui.mute() })
+            .wrapping(text::Wrapping::None)
+    ]
+    .spacing(2);
+    if !r.help.is_empty() {
+        words = words.push(
+            text(&r.help)
+                .size(12)
+                .color(ui.mute())
+                .wrapping(text::Wrapping::None),
+        );
+    }
+    container(words).width(Length::Fill).clip(true).into()
+}
+
+fn surface<'a, M: 'a>(
+    ui: Ui,
+    content: impl Into<Element<'a, M>>,
+    height: f32,
+    focused: bool,
+) -> Element<'a, M> {
+    let (fill, ring) = (ui.panel_fill(), ui.accent());
+    container(content)
+        .width(Length::Fill)
+        .height(height)
+        .padding([0, 16])
+        .align_y(Alignment::Center)
+        .clip(true)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(fill)),
+            border: Border {
+                radius: 10.0.into(),
+                width: if focused { 2.0 } else { 0.0 },
+                color: ring,
+            },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// A swatch or tile outline.
+fn outline(ui: Ui, on: bool) -> Border {
+    Border {
+        radius: 10.0.into(),
+        width: if on { 3.0 } else { 0.0 },
+        color: ui.ink(),
+    }
+}
+
+/// Draw one row. `focus` is the sub control with the keyboard, when this row
+/// has it.
+pub fn draw<'a, M: Clone + 'a>(
+    ui: Ui,
+    r: &'a Row,
+    width: f32,
+    focus: Option<usize>,
+    act: impl Fn(Value) -> M + Clone + 'a,
+) -> Element<'a, M> {
+    let height = r.height(width);
+    let on = r.enabled;
+    let focused = focus.is_some();
+    let message = |v: Value| on.then(|| act(v));
+    let beside = |control: Element<'a, M>| -> Element<'a, M> {
+        surface(
+            ui,
+            row![name_block(ui, r), control]
+                .spacing(12)
+                .align_y(Alignment::Center),
+            height,
+            focused,
+        )
+    };
+    match &r.control {
+        Control::Toggle(state) => beside(ui.toggle(*state, message(Value::Flip), false).into()),
+        Control::Slider {
+            value,
+            min,
+            max,
+            step,
+            shown,
+        } => {
+            let change = act.clone();
+            let slide: Element<'a, M> = if on {
+                ui.slider(*min..=*max, *value, move |v| change(Value::Number(v)))
+                    .step(*step)
+                    .width((width * 0.34).clamp(140.0, 260.0))
+                    .into()
+            } else {
+                Space::new().into()
+            };
+            beside(
+                row![
+                    slide,
+                    container(text(shown).size(13).color(ui.mute()))
+                        .width(58)
+                        .align_x(Alignment::End)
+                ]
+                .spacing(10)
+                .align_y(Alignment::Center)
+                .into(),
+            )
+        }
+        Control::Choice { options, selected } if r.segmented() => {
+            let labels: Vec<&str> = options.iter().map(String::as_str).collect();
+            let pick = act.clone();
+            beside(ui.segmented(
+                &labels,
+                selected.unwrap_or(usize::MAX),
+                move |i| pick(Value::Pick(i)),
+                None,
+            ))
+        }
+        Control::Choice { options, selected } => {
+            let shown = selected
+                .and_then(|s| options.get(s))
+                .map_or("Choose", String::as_str);
+            let label = if shown.chars().count() > 34 {
+                format!("{}\u{2026}", shown.chars().take(33).collect::<String>())
+            } else {
+                shown.to_owned()
+            };
+            beside(
+                ui.button(
+                    format!("{label}  \u{25be}"),
+                    Kind::Plain,
+                    message(Value::List),
+                    false,
+                )
+                .into(),
+            )
+        }
+        Control::Buttons(labels) => {
+            let mut buttons = row![].spacing(8);
+            for (i, label) in labels.iter().enumerate() {
+                buttons = buttons.push(ui.button(
+                    label.as_str(),
+                    Kind::Plain,
+                    message(Value::Press(i)),
+                    focus == Some(i) && labels.len() > 1,
+                ));
+            }
+            beside(buttons.into())
+        }
+        Control::Info(words) => beside(
+            container(text(words).size(13).color(ui.mute()))
+                .max_width((width * 0.62).max(200.0))
+                .into(),
+        ),
+        Control::Open(words) => mouse_area(beside(
+            row![
+                text(words).size(13).color(ui.mute()),
+                glyph::line(glyph::CHEVRON_RIGHT, 16.0, ui.mute())
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .into(),
+        ))
+        .on_press(act(Value::Press(0)))
+        .into(),
+        Control::Swatches { colours, selected } => {
+            let mut dots = row![].spacing(14);
+            for (i, (rgb, _)) in colours.iter().enumerate() {
+                let fill = Color::from_rgb8((rgb >> 16) as u8, (rgb >> 8) as u8, *rgb as u8);
+                let chosen = *selected == Some(i);
+                let ink = ui.ink();
+                let dot =
+                    container(Space::new().width(30).height(30)).style(move |_| container::Style {
+                        background: Some(fill.into()),
+                        border: Border {
+                            radius: 15.0.into(),
+                            width: if chosen { 3.0 } else { 0.0 },
+                            color: ink,
+                        },
+                        ..container::Style::default()
+                    });
+                dots = dots.push(mouse_area(dot).on_press(act(Value::Pick(i))));
+            }
+            surface(
+                ui,
+                column![text(&r.name).size(14).color(ui.ink()), dots].spacing(12),
+                height,
+                focused,
+            )
+        }
+        Control::Walls { items, selected } => {
+            let (columns, tile) = wall_grid(width);
+            let mut grid = column![].spacing(8);
+            for (line, chunk) in items.chunks(columns).enumerate() {
+                let mut across = row![].spacing(12);
+                for (i, wall) in chunk.iter().enumerate() {
+                    let i = line * columns + i;
+                    let picture: Element<'a, M> = match &wall.picture {
+                        Some(handle) => image(handle.clone())
+                            .content_fit(ContentFit::Cover)
+                            .width(tile)
+                            .height(tile * 0.625)
+                            .into(),
+                        None => Space::new().width(tile).height(tile * 0.625).into(),
+                    };
+                    let border = outline(ui, *selected == Some(i));
+                    let framed = stack![
+                        picture,
+                        container(Space::new().width(tile).height(tile * 0.625)).style(move |_| {
+                            container::Style {
+                                border,
+                                ..container::Style::default()
+                            }
+                        })
+                    ];
+                    let cell = column![
+                        framed,
+                        container(
+                            text(&wall.name)
+                                .size(12)
+                                .color(ui.mute())
+                                .wrapping(text::Wrapping::None)
+                        )
+                        .width(tile)
+                        .height(18)
+                        .clip(true)
+                    ]
+                    .spacing(4);
+                    across = across.push(mouse_area(cell).on_press(act(Value::Pick(i))));
+                }
+                grid = grid.push(across);
+            }
+            surface(
+                ui,
+                column![text(&r.name).size(14).color(ui.ink()), grid].spacing(10),
+                height,
+                focused,
+            )
+        }
+        Control::Layout { screens, selected } => {
+            let left = screens.iter().map(|s| s.x).min().unwrap_or(0);
+            let top = screens.iter().map(|s| s.y).min().unwrap_or(0);
+            let right = screens.iter().map(|s| s.x + s.w).max().unwrap_or(1);
+            let bottom = screens.iter().map(|s| s.y + s.h).max().unwrap_or(1);
+            let scale = ((width - 64.0) / (right - left).max(1) as f32)
+                .min(170.0 / (bottom - top).max(1) as f32);
+            let mut layers = stack![Space::new().width(Length::Fill).height(180)];
+            for (i, s) in screens.iter().enumerate() {
+                let chosen = i == *selected;
+                let (fill, ink) = if chosen {
+                    (ui.accent(), ui.on_accent())
+                } else {
+                    (ui.line(), ui.ink())
+                };
+                let edge = ui.panel_fill();
+                let tile = container(text(format!("{}  {}", i + 1, s.name)).size(12).color(ink))
+                    .center(Length::Fill)
+                    .width((s.w as f32 * scale).max(40.0))
+                    .height((s.h as f32 * scale).max(30.0))
+                    .style(move |_| container::Style {
+                        background: Some(fill.into()),
+                        border: Border {
+                            radius: 8.0.into(),
+                            width: 2.0,
+                            color: edge,
+                        },
+                        ..container::Style::default()
+                    });
+                layers = layers.push(
+                    container(mouse_area(tile).on_press(act(Value::Pick(i)))).padding(
+                        Padding::ZERO
+                            .left((s.x - left) as f32 * scale)
+                            .top((s.y - top) as f32 * scale),
+                    ),
+                );
+            }
+            let point = act.clone();
+            let area = mouse_area(layers)
+                .on_move(move |p| {
+                    point(Value::Point(
+                        (p.x / scale) as i32 + left,
+                        (p.y / scale) as i32 + top,
+                    ))
+                })
+                .on_release(act(Value::Drop));
+            surface(
+                ui,
+                column![text(&r.help).size(12).color(ui.mute()), area].spacing(10),
+                height,
+                focused,
+            )
+        }
+        Control::Meter(level) => {
+            let full = (width * 0.34).clamp(140.0, 260.0);
+            let (fill, rest) = (ui.accent(), ui.line());
+            let bar = |w: f32, colour: Color| {
+                container(Space::new().width(w).height(8)).style(move |_| container::Style {
+                    background: Some(colour.into()),
+                    border: Border {
+                        radius: 4.0.into(),
+                        ..Border::default()
+                    },
+                    ..container::Style::default()
+                })
+            };
+            let lit = full * (*level).min(100) as f32 / 100.0;
+            beside(
+                container(stack![bar(full, rest), bar(lit, fill)])
+                    .padding(Padding::ZERO.right(68))
+                    .into(),
+            )
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_step_and_activate_each_control() {
+        let s = Row::slider("v", "Volume", 98, 0, 100, 5, "%");
+        assert_eq!(s.step(1), Some(Value::Number(100)));
+        assert_eq!(s.step(-1), Some(Value::Number(93)));
+        let c = Row::choice("m", "Mode", &["A", "B"], 1);
+        assert_eq!(c.step(1), None);
+        assert_eq!(c.step(-1), Some(Value::Pick(0)));
+        assert_eq!(c.activate(0), Some(Value::Pick(0)));
+        assert_eq!(Row::toggle("t", "T", true).activate(0), Some(Value::Flip));
+        assert!(!Row::info("i", "I", "x").focusable());
+        let mut off = Row::toggle("t", "T", true);
+        off.enabled = false;
+        assert!(!off.focusable());
+    }
+
+    #[test]
+    fn rows_are_placed_below_each_other() {
+        let groups = vec![
+            group(
+                "A",
+                vec![Row::toggle("a", "a", true), Row::toggle("b", "b", true)],
+            ),
+            group("Empty", vec![]),
+            group("", vec![Row::toggle("c", "c", true)]),
+        ];
+        let o = offsets(&groups, 700.0);
+        assert_eq!(o.len(), 3);
+        assert_eq!(o[1].0, o[0].0 + 64.0);
+        assert_eq!(o[2].0, o[1].0 + 60.0 + GROUP_GAP);
+    }
+}

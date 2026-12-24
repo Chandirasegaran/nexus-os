@@ -59,7 +59,7 @@ impl Look {
         nexus_config::Appearance {
             dark: self.dark,
             accent: self.accent.clone(),
-            reduce_motion: false,
+            ..Default::default()
         }
     }
 

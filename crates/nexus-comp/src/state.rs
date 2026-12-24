@@ -310,9 +310,10 @@ impl Nexus {
             options: config.keyboard.options.clone(),
             ..Default::default()
         };
-        if let Err(err) = seat.add_keyboard(xkb, 300, 30) {
+        let (delay, rate) = config.keyboard.repeat();
+        if let Err(err) = seat.add_keyboard(xkb, delay, rate) {
             tracing::warn!("bad keyboard settings, using defaults: {err}");
-            seat.add_keyboard(Default::default(), 300, 30)?;
+            seat.add_keyboard(Default::default(), delay, rate)?;
         }
         seat.add_pointer();
 
@@ -370,7 +371,7 @@ impl Nexus {
         let ipc = Ipc::new(&handle, &socket_name)?;
 
         Ok(Self {
-            cursor: Cursor::load(),
+            cursor: Cursor::load(config.pointer.size),
             loop_signal: event_loop.get_signal(),
             socket_name,
             started: Instant::now(),
@@ -861,6 +862,12 @@ impl Nexus {
             if let Err(err) = keyboard.set_xkb_config(self, xkb) {
                 tracing::warn!("bad keyboard settings, keeping the old ones: {err}");
             }
+            let (delay, rate) = config.keyboard.repeat();
+            keyboard.change_repeat_info(rate, delay);
+        }
+        if config.pointer.size != self.config.pointer.size {
+            self.cursor = Cursor::load(config.pointer.size);
+            self.schedule_redraw();
         }
         // The environment switches and output layout are fixed at start.
         self.config.dark = config.dark;
@@ -871,6 +878,8 @@ impl Nexus {
         self.config.pointer = config.pointer;
         self.config.touchpad = config.touchpad;
         self.config.power = config.power;
+        self.config.windows = config.windows;
+        self.config.gestures = config.gestures;
         self.config.scale = config.scale;
         crate::backend::drm::reload(self);
         tracing::info!("configuration reloaded");

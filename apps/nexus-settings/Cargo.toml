@@ -1,8 +1,27 @@
 [package]
 name = "nexus-settings"
 version.workspace = true
-edition.workspace = true
+edition = "2024"
 license.workspace = true
+description = "NexusOS Settings"
 
 [dependencies]
 shell-core = { path = "../../crates/shell-core" }
+nexus-app = { path = "../../crates/nexus-app" }
+nexus-config = { path = "../../crates/nexus-config" }
+nexus-ui = { path = "../../crates/nexus-ui" }
+nexus-ipc = { path = "../../crates/nexus-ipc" }
+nexus-system = { path = "../../crates/nexus-system" }
+iced = { version = "0.14", default-features = false, features = [
+    "tiny-skia",
+    "smol",
+    "wayland",
+    "advanced",
+    "svg",
+    "image-without-codecs",
+] }
+serde_json = "1"
+zbus = "5"
+async-channel = "2"
+qrcode = { version = "0.14", default-features = false }
+rustix = { version = "1", features = ["fs"] }

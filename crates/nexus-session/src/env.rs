@@ -31,6 +31,8 @@ pub fn session_environment(
     // Toolkits that still need asking to use Wayland.
     default("MOZ_ENABLE_WAYLAND", "1".into());
     default("QT_QPA_PLATFORM", "wayland;xcb".into());
+    // Qt follows dark mode and fonts through the settings portal.
+    default("QT_QPA_PLATFORMTHEME", "xdgdesktopportal".into());
     default("ELECTRON_OZONE_PLATFORM_HINT", "auto".into());
     default("_JAVA_AWT_WM_NONREPARENTING", "1".into());
     // The keyboard chosen for the console applies to the desktop too.

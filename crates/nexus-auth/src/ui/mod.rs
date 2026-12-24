@@ -1,10 +1,6 @@
 //! The clock, the user, one field. The lock screen and the login screen draw
 //! the same view and differ only in what they do with its [`Act`]s.
 
-#[path = "../../../nexus-shell/src/wall.rs"]
-#[allow(dead_code)]
-mod wall;
-
 use crate::{look::Look, secret::Secret, wait::Wait};
 use iced::{
     Alignment, Background, Border, Color, ContentFit, Element, Length,
@@ -12,7 +8,8 @@ use iced::{
     keyboard::{Key, Modifiers, key::Named},
     widget::{button, column, container, image, row, space, stack, text},
 };
-use nexus_ui::{Ui, glyph, weight};
+use nexus_config::Fit;
+use nexus_ui::{Ui, glyph, wall, weight};
 use std::time::Instant;
 
 const EYE: &str = "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12ZM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z";
@@ -619,7 +616,7 @@ pub fn keys(event: iced::Event) -> Option<Message> {
 fn wallpaper(choice: &str) -> image::Handle {
     // Large enough for a 2880 pixel wide panel.
     let (w, h) = (2880, 1800);
-    match wall::render(choice, w, h).0 {
+    match wall::render(choice, w, h, Fit::Fill).0 {
         Some(p) => image::Handle::from_rgba(w, h, p.take()),
         None => image::Handle::from_rgba(1, 1, vec![0x15, 0x3A, 0x30, 0xFF]),
     }
@@ -628,7 +625,7 @@ fn wallpaper(choice: &str) -> image::Handle {
 /// The picture at `path`, cut to a circle.
 fn face(path: &std::path::Path) -> Option<image::Handle> {
     const SIZE: u32 = 192;
-    let mut pixels = wall::picture(path, SIZE, SIZE).ok()?.take();
+    let mut pixels = wall::picture(path, SIZE, SIZE, Fit::Fill).ok()?.take();
     let r = SIZE as f32 / 2.0;
     for (i, p) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let (x, y) = ((i as u32 % SIZE) as f32 + 0.5, (i as u32 / SIZE) as f32 + 0.5);

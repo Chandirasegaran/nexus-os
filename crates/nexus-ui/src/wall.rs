@@ -1,6 +1,10 @@
 //! The prototype's drawn wallpapers, and picture files, as pixels.
 
-use tiny_skia::{Color, LineCap, Paint, Path, PathBuilder, Pixmap, Stroke, Transform};
+use nexus_config::Fit;
+pub use tiny_skia::Pixmap;
+use tiny_skia::{Color, LineCap, Paint, Path, PathBuilder, Stroke, Transform};
+
+const FILTER: image::imageops::FilterType = image::imageops::FilterType::Triangle;
 
 const CONFLUENCE: &str = "M-200 140C420 120 620 640 1700 560M-200 900C300 940 760 700 1700 560";
 const DELTA: &str = "M760 -160C760 260 220 420 -160 1000M760 -160C740 300 640 600 800 1100M760 -160C780 240 1180 420 1660 880";
@@ -128,8 +132,8 @@ pub fn draw(name: &str, w: u32, h: u32) -> Option<Pixmap> {
     Some(pixmap)
 }
 
-/// A picture file scaled to cover `w` by `h`.
-pub fn picture(path: &std::path::Path, w: u32, h: u32) -> Result<Pixmap, String> {
+/// A picture file on `w` by `h`, laid as `fit` says.
+pub fn picture(path: &std::path::Path, w: u32, h: u32, fit: Fit) -> Result<Pixmap, String> {
     let mut reader = image::ImageReader::open(path)
         .and_then(image::ImageReader::with_guessed_format)
         .map_err(|e| e.to_string())?;
@@ -137,28 +141,38 @@ pub fn picture(path: &std::path::Path, w: u32, h: u32) -> Result<Pixmap, String>
     limits.max_alloc = Some(256 << 20);
     reader.limits(limits);
     let image = reader.decode().map_err(|e| e.to_string())?;
-    let filled = image
-        .resize_to_fill(w, h, image::imageops::FilterType::Triangle)
-        .into_rgb8();
+    let laid = match fit {
+        Fit::Fill => image.resize_to_fill(w, h, FILTER),
+        Fit::Fit => image.resize(w, h, FILTER),
+        Fit::Stretch => image.resize_exact(w, h, FILTER),
+        // Its own size; what hangs over is cut evenly.
+        Fit::Center => {
+            let (cw, ch) = (image.width().min(w), image.height().min(h));
+            image.crop_imm((image.width() - cw) / 2, (image.height() - ch) / 2, cw, ch)
+        }
+    }
+    .into_rgb8();
     let mut pixmap = Pixmap::new(w, h).ok_or("too large")?;
-    for (to, from) in pixmap
-        .data_mut()
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .zip(filled.pixels())
-    {
-        to.copy_from_slice(&[from[0], from[1], from[2], 255]);
+    pixmap.fill(color(0x0F1412));
+    let left = w.saturating_sub(laid.width()) / 2;
+    let top = h.saturating_sub(laid.height()) / 2;
+    let data = pixmap.data_mut();
+    for (x, y, p) in laid.enumerate_pixels() {
+        let (x, y) = (x + left, y + top);
+        if x < w && y < h {
+            let at = (y as usize * w as usize + x as usize) * 4;
+            data[at..at + 4].copy_from_slice(&[p[0], p[1], p[2], 255]);
+        }
     }
     Ok(pixmap)
 }
 
 /// The wallpaper `choice` names; the default, and why, if it cannot be had.
-pub fn render(choice: &str, w: u32, h: u32) -> (Option<Pixmap>, Option<String>) {
+pub fn render(choice: &str, w: u32, h: u32, fit: Fit) -> (Option<Pixmap>, Option<String>) {
     if let Some(p) = draw(choice, w, h) {
         return (Some(p), None);
     }
-    match picture(std::path::Path::new(choice), w, h) {
+    match picture(std::path::Path::new(choice), w, h, fit) {
         Ok(p) => (Some(p), None),
         Err(err) => (
             draw(WALLS[0].0, w, h),
@@ -187,7 +201,7 @@ mod tests {
                 c.blue()
             );
         }
-        let (pixels, why) = render("/no/such.png", 10, 10);
+        let (pixels, why) = render("/no/such.png", 10, 10, Fit::Fill);
         assert!(pixels.is_some() && why.is_some());
     }
 }

@@ -27,7 +27,7 @@ pass() { echo "PASS [$name]: $*"; }
 
 # A display of our own.
 exec 9>"$XDG_RUNTIME_DIR/displayfd"
-Xvfb -noreset -displayfd 9 -screen 0 1280x800x24 >"$out/xvfb.log" 2>&1 &
+Xvfb -noreset -displayfd 9 -screen 0 "${NEXUS_SMOKE_SCREEN:-1280x800x24}" >"$out/xvfb.log" 2>&1 &
 xvfb_pid=$!
 for _ in $(seq 100); do [[ -s "$XDG_RUNTIME_DIR/displayfd" ]] && break; sleep 0.1; done
 export DISPLAY=":$(head -n 1 "$XDG_RUNTIME_DIR/displayfd")"

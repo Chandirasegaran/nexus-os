@@ -73,7 +73,7 @@ impl IconId {
         Some(match name {
             "org.nexusos.Files" | "nexus-files" | "system-file-manager" => Self::Files,
             "nexus-notes" | "nexus-editor" => Self::Notes,
-            "nexus-settings" | "preferences-system" => Self::Settings,
+            "org.nexusos.Settings" | "nexus-settings" | "preferences-system" => Self::Settings,
             "foot"
             | "footclient"
             | "foot-server"
