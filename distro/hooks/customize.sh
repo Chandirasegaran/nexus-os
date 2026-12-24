@@ -94,6 +94,13 @@ if [ -x "$root/usr/bin/nexus-weather" ]; then
   install -D -m 644 "$data/nexus-weather.timer" "$root/usr/lib/systemd/user/nexus-weather.timer"
   chroot "$root" systemctl --global enable nexus-weather.timer
 fi
+
+# Our music player: menu entry and icon.
+if [ -x "$root/usr/bin/nexus-music" ]; then
+  data="$src/apps/nexus-music/data"
+  install -D -m 644 "$data/org.nexusos.Music.desktop" "$root/usr/share/applications/org.nexusos.Music.desktop"
+  install -D -m 644 "$data/org.nexusos.Music.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Music.svg"
+fi
 if [ -x "$root/usr/bin/nexus-tasks" ]; then
   data="$src/apps/nexus-tasks/data"
   install -D -m 644 "$data/org.nexusos.TaskManager.desktop" "$root/usr/share/applications/org.nexusos.TaskManager.desktop"

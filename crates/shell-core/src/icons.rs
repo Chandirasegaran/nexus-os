@@ -94,7 +94,7 @@ impl IconId {
             | "nexus-calc"
             | "accessories-calculator" => Self::Calculator,
             "org.nexusos.Photos" | "nexus-photos" => Self::Photos,
-            "nexus-music" => Self::Music,
+            "org.nexusos.Music" | "nexus-music" => Self::Music,
             "nexus-calendar" => Self::Calendar,
             "nexus-weather" => Self::Weather,
             "org.nexusos.TaskManager" | "nexus-tasks" | "nexus-monitor" => Self::Sysmon,

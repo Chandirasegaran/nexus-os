@@ -134,7 +134,7 @@ impl Default for Taskbar {
                 "org.nexusos.Terminal",
                 "firefox",
                 "org.nexusos.Photos",
-                "nexus-music",
+                "org.nexusos.Music",
                 "nexus-calendar",
                 "org.nexusos.Settings",
             ]
@@ -174,7 +174,7 @@ impl Default for Start {
                 "org.nexusos.Calculator",
                 "org.nexusos.Settings",
                 "org.nexusos.Photos",
-                "nexus-music",
+                "org.nexusos.Music",
                 "nexus-calendar",
                 "nexus-notes",
             ]
