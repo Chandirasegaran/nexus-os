@@ -19,6 +19,8 @@ polkit.addRule(function(action, subject) {
 RULES
 chmod 755 /run/polkit-1 /run/polkit-1/rules.d
 chmod 644 /run/polkit-1/rules.d/49-nexus-live.rules
+# Should polkit have started before this, it has to look again.
+systemctl --no-block try-restart polkit.service 2>/dev/null || true
 cat >/etc/greetd/config.toml <<'CONF'
 [terminal]
 vt = 1
