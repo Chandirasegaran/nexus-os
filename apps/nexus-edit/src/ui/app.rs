@@ -800,9 +800,9 @@ impl Editor {
             title: format!("{name} was changed by another program"),
             body: "You have text here that is not saved.".into(),
             actions: vec![
-                ("Load the file", Some(Msg::TakeTheirs(id))),
+                ("Reload", Some(Msg::TakeTheirs(id))),
                 ("Difference", Some(Msg::ShowDiff(id))),
-                ("Keep mine", Some(Msg::KeepMine(id))),
+                ("Keep", Some(Msg::KeepMine(id))),
             ],
         });
         Task::none()
@@ -954,7 +954,10 @@ impl Editor {
                 if close {
                     self.close_now(i, cx)
                 } else {
-                    self.keep_soon()
+                    // A change that arrived while the save was still being
+                    // finished was not looked at: look now.
+                    let changed = self.changed(&w.path, cx);
+                    Task::batch([self.keep_soon(), changed])
                 }
             }
         }

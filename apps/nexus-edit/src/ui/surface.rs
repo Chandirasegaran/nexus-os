@@ -61,6 +61,9 @@ struct State {
     dragging: bool,
     seeking: bool,
     last: Option<(Instant, Point, u8)>,
+    /// What an input method is composing, shown at the cursor until it is
+    /// committed.
+    preedit: Option<input_method::Preedit>,
 }
 
 impl<M> Surface<'_, M> {
@@ -169,11 +172,25 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Surface<'_, M> {
                     shell.request_input_method(&InputMethod::<String>::Enabled {
                         cursor: at,
                         purpose: input_method::Purpose::Normal,
-                        preedit: None,
+                        preedit: state.preedit.clone(),
                     });
                 }
             }
+            Event::InputMethod(input_method::Event::Preedit(content, selection)) if self.typing => {
+                state.preedit = (!content.is_empty()).then(|| input_method::Preedit {
+                    content: content.clone(),
+                    selection: selection.clone(),
+                    text_size: None,
+                });
+                shell.request_redraw();
+                shell.capture_event();
+            }
+            Event::InputMethod(input_method::Event::Closed) => {
+                state.preedit = None;
+                shell.request_redraw();
+            }
             Event::InputMethod(input_method::Event::Commit(text)) if self.typing => {
+                state.preedit = None;
                 shell.publish((self.on)(Event2::Commit(text.clone())));
                 shell.capture_event();
             }

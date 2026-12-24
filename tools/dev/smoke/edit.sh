@@ -38,6 +38,7 @@ start() {
     for _ in $(seq 100); do dbg state >/dev/null 2>&1 && [[ $(nwin) -ge 1 ]] && break; sleep 0.05; done
     sleep 0.8
 }
+export NEXUS_EDITOR_PRINT_TO=$t/print.pdf
 start "$t/main.rs"
 expect "app id" org.nexusos.TextEditor field 1 app_id
 echo "   first frame after $(dbg stats | python3 -c 'import json,sys;s=json.load(sys.stdin);print(s["first_draw_ms"],"ms, PSS",s["pss_kb"]//1024,"MB")')"
@@ -67,6 +68,8 @@ key ctrl+Home; key ctrl+d; key ctrl+d; is "two cursors" true 'a["selected"] >= 2
 key Escape; key ctrl+End; is "end" 7 'a["line"]'
 
 key ctrl+s; is "saved" false 'a["unsaved"]'
+key ctrl+p; for _ in $(seq 50); do [[ -s $t/print.pdf ]] && break; sleep 0.1; done
+expect "printed to pages" "%PDF" head -c 4 "$t/print.pdf"
 key ctrl+o; sleep 0.3; run "$t/dos.txt"; key Return; sleep 0.5
 is "second tab" "['main.rs', 'dos.txt']" 'a["tabs"]'
 is "line ends" CRLF 'a["eol"]'
