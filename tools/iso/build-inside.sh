@@ -62,8 +62,8 @@ mksquashfs "$rootfs" "$iso/live/filesystem.squashfs" -noappend -no-progress \
 # The BIOS GRUB has no font inside; Secure Boot's signed GRUB has its own.
 cp /usr/share/grub/unicode.pf2 "$iso/boot/grub/unicode.pf2"
 
-# The menu is hidden: one still picture and a short wait, in which Esc opens it
-# (or Shift held down).
+# The menu shows for five seconds; any arrow key, or Shift held down, stops the
+# count.
 cat >"$iso/boot/grub/grub.cfg" <<CFG
 set default=0
 search --no-floppy --set=root --file /live/filesystem.squashfs
@@ -77,8 +77,8 @@ if loadfont unicode; then
 elif loadfont (\$root)/boot/grub/unicode.pf2; then
   set graphics=1
 fi
-set timeout_style=hidden
-set timeout=1
+set timeout_style=menu
+set timeout=5
 if [ "\$graphics" = 1 -a -s \$nexus/colours.cfg ]; then
   insmod gfxterm
   insmod gfxterm_background
@@ -92,7 +92,6 @@ if [ "\$graphics" = 1 -a -s \$nexus/colours.cfg ]; then
   clear
   set theme=\$nexus/menu.txt
   if keystatus --shift; then
-    set timeout_style=menu
     set timeout=-1
   fi
 fi

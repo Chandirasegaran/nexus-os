@@ -1,0 +1,81 @@
+# The system helper (`org.nexusos.System1`)
+
+The only part of nexus-system that runs as root: `/usr/libexec/nexus-system-helper`,
+started by D-Bus as `nexus-system.service`. It leaves 30 s after its last request,
+unless a hotspot's firewall rules are loaded.
+
+## Who may call
+
+Every method asks polkit about the program that sent it. "At the screen" means a
+logged-in, active, local session. Over SSH, from a cron job or from a session
+that was switched away from, every action is refused; there is no password that
+opens it (use `sudo` there).
+
+| Method | Does | polkit action `org.nexusos.system.` | At the screen |
+|---|---|---|---|
+| `ApAdd(parent index)` | second interface `nxap0` on that Wi-Fi station's chip | `hotspot` | yes |
+| `ApDel()` | removes `nxap0` | `hotspot` | yes |
+| `FirewallUp(index, local, upstream index)` | firewall rules for the running hotspot | `hotspot`, and `hotspot.local-access` when `local` | yes; `local` needs your password |
+| `FirewallDown()` | removes those rules | `hotspot` | yes |
+| `Block(mac)`, `Unblock(mac)` | cuts a joined device off | `hotspot` | yes |
+| `SetChargeLimit(percent)` | 20 to 100 | `charge-limit` | yes |
+| `SetCameraOff`, `SetMicrophoneOff`, `SetLocationOff` with `true` | switches off | `privacy.off` | yes |
+| the same with `false` | switches on again | `privacy.on` | your password |
+
+## Checks
+
+- Arguments are numbers: interface indices, six bytes, a percentage, a switch.
+  Interface names come from the kernel and are refused if they could mean
+  anything inside an nft rule. Commands are run by full path with an empty
+  environment.
+- `FirewallUp` acts only if nl80211 says the interface is an access point on a
+  channel, and NetworkManager says the connection active on it is our profile
+  "NexusOS Hotspot", in `ap` mode with a shared address.
+- While another user's hotspot is on, `ApAdd` and `FirewallUp` are refused.
+- The rules that let traffic through name the interface by index and name, so an
+  interface that appears later under the same name is not let in.
+
+## No rule stays behind
+
+- The service watches the kernel and NetworkManager. When the hotspot stops
+  being ours, the rules go.
+- When the program that asked disappears from the bus and nobody takes the
+  hotspot up again within 30 s (a restarted desktop does), the hotspot is ended
+  and the rules go.
+- `ExecStopPost=… clean` removes them however the service ends, killed included,
+  and it cleans again when it starts.
+- nftables rules do not survive a reboot.
+
+## The privacy switches
+
+What is off is a file in `/var/lib/nexus/privacy` (root writes, all read), so it
+holds after a restart. `72-nexus-privacy.rules` refuses devices plugged in later.
+
+- **Camera.** USB webcams: the video interfaces are de-authorized, so programs
+  that already have the camera open lose it at once. Other cameras: the driver
+  is taken off the device and the device nodes get mode 000. A program that
+  still holds a node is closed.
+- **Microphone.** Capture devices (`/dev/snd/pcm*c`) get mode 000 and lose the
+  user's access; playback goes on. The kernel cannot take an open device away, so
+  a program still holding one after 1.5 s is closed. This can be the sound
+  server, which systemd starts again.
+- **Location.** GeoClue is stopped and its unit does not start.
+
+## Limits
+
+- A program that runs as root ignores all of this.
+- The microphone of a Bluetooth headset is not an ALSA device. The desktop mutes
+  its PipeWire sources; a program talking to the headset by its own Bluetooth
+  socket is not stopped.
+- A network camera, or a phone used as a camera over the network, is not a
+  camera of this computer.
+- Without GeoClue a program can still guess the place from the internet address
+  or from the names of nearby Wi-Fi networks.
+- Cameras on Intel's IPU (some new laptops) are handled by taking the driver off;
+  this has not been tried on such hardware.
+- Any program of the person at the screen can start a hotspot, block a device or
+  switch something off: these are things that person may do without a password.
+  It cannot open this computer to the hotspot or switch a device on again
+  without the password.
+- On the card itself (no second interface), there are a few milliseconds between
+  the hotspot ending and the rules going. The rules name that interface.

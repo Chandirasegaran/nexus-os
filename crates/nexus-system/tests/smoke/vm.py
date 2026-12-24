@@ -12,9 +12,23 @@ import sys
 import time
 
 REPO = pathlib.Path(__file__).resolve().parents[4]
-WORK = REPO.parent / "build" / "vm" / "system"
-ISO = REPO.parent / "build" / "iso-next2" / "nexusos-0.1.0-amd64.iso"
+# The checkout's build folder, also from a worktree that lives inside it.
+BUILD = next((p for p in REPO.parents if p.name == "build"), REPO / "build")
+WORK = BUILD / "vm" / "system"
+ISO = pathlib.Path(os.environ.get("NEXUS_ISO", BUILD / "iso-next2" / "nexusos-0.1.0-amd64.iso"))
 VOLUME = os.environ.get("NEXUS_TARGET_VOLUME", "nexusos-target-system")
+OVERLAY = [
+    "etc/systemd/system/nexus-system.service",
+    "etc/systemd/system/nexus-privacy.service",
+    "etc/systemd/system/geoclue.service.d/nexus.conf",
+    "usr/lib/udev/rules.d/72-nexus-privacy.rules",
+    "usr/lib/udev/rules.d/74-nexus-privacy.rules",
+    "usr/share/dbus-1/system-services/org.nexusos.System1.service",
+    "usr/share/dbus-1/system.d/org.nexusos.System1.conf",
+    "usr/share/polkit-1/actions/org.nexusos.system.policy",
+]
+# Test names given after "vm" run only those.
+WANTED = " ".join(a for a in sys.argv[1:] if a.isidentifier())
 
 
 def docker(*args):
@@ -25,11 +39,9 @@ def prepare():
     payload = WORK / "payload"
     (payload / "bin").mkdir(parents=True, exist_ok=True)
     (payload / "debs").mkdir(exist_ok=True)
-    env = dict(os.environ, NEXUS_TARGET_VOLUME=VOLUME)
-    subprocess.run(
-        [REPO / "tools/dev/run.sh", "cargo", "build", "-q", "-j4", "--release", "-p", "nexus-system"],
-        check=True, env=env,
-    )
+    docker("--init", "--cpus", "8", "--memory", "5g", "-v", f"{REPO}:/src", "-v", f"{VOLUME}:/target",
+           "-v", "nexusos-registry:/opt/cargo/registry", "-e", "CARGO_TARGET_DIR=/target", "-w", "/src",
+           "nexusos-shell-test", "cargo", "build", "-q", "--release", "-p", "nexus-system")
     docker("-v", f"{VOLUME}:/target:ro", "-v", f"{payload}/bin:/o", "nexusos-dev", "sh", "-c",
            "cp /target/release/nexus-system-demo /target/release/nexus-system-helper /o/")
     if not list((payload / "debs").glob("hostapd_*.deb")):
@@ -38,7 +50,12 @@ def prepare():
                "hostapd dnsmasq-base iw >/dev/null && cp /var/cache/apt/archives/*.deb /o/")
     for name in ("common.py", "vm_guest.py", "vm_session.py", "vm_demo.py"):
         shutil.copy(pathlib.Path(__file__).parent / name, payload / name)
-    shutil.copy(REPO / "crates/nexus-system/data/org.nexus.system.policy", payload)
+    # The files the image gets for the helper.
+    shutil.rmtree(payload / "overlay", ignore_errors=True)
+    overlay = REPO / "distro/overlay"
+    for name in OVERLAY:
+        (payload / "overlay" / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(overlay / name, payload / "overlay" / name)
     subprocess.run(["tar", "cf", WORK / "payload.tar", "-C", payload, "."], check=True)
     if not (WORK / "vmlinuz").exists():
         docker("-v", f"{ISO.parent}:/iso:ro", "-v", f"{WORK}:/o", "nexusos-iso-builder", "sh", "-c",
@@ -59,7 +76,7 @@ class Serial:
         self.socket.settimeout(1)
         self.count = 0
 
-    def run(self, command, timeout=60):
+    def run(self, command, timeout=60, live=None):
         self.count += 1
         # The marker is computed by the shell, so its echo never matches.
         self.socket.sendall(f"{command}; echo END$((1000+{self.count}))\n".encode())
@@ -67,7 +84,11 @@ class Serial:
         data, end = b"", time.time() + timeout
         while time.time() < end and marker not in data:
             try:
-                data += self.socket.recv(65536)
+                new = self.socket.recv(65536)
+                data += new
+                if live:
+                    live.write(new)
+                    live.flush()
             except TimeoutError:
                 pass
         text = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", data.decode(errors="replace")).replace("\r", "")
@@ -95,7 +116,16 @@ def main():
             sys.exit("the VM gave no shell")
         shell.run("stty -echo; bind 'set enable-bracketed-paste off'; export PAGER=cat SYSTEMD_PAGER=cat")
         shell.run("systemctl is-system-running --wait; mkdir -p /t && tar xf /dev/vda -C /t", 180)
-        out, done = shell.run("python3 -B -u /t/vm_guest.py 2>&1", 900)
+        limit = int(os.environ.get("NEXUS_VM_LIMIT", 900))
+        # Written as it comes, so that a hang shows where it is.
+        with open(WORK / "guest-live.log", "wb") as live:
+            out, done = shell.run(f"python3 -B -u /t/vm_guest.py {WANTED} 2>&1", limit, live)
+        if not done:
+            state = "ps -eo pid,etimes,stat,wchan:24,args --sort=-etimes | grep -v '\\[' | tail -n 45; journalctl -b --no-pager -n 40"
+            shell.socket.sendall(b"\x03")
+            stuck, _ = shell.run(state, 20)
+            (WORK / "guest-stuck.log").write_text(stuck)
+            print(f"no end after {limit} s; see guest-live.log and guest-stuck.log")
         (WORK / "guest.log").write_text(out)
         print(out)
         kept, _ = shell.run("tail -n 40 /t/demo.jsonl | cut -c1-600; tail -n 15 /t/hostapd.log /t/dnsmasq.log")

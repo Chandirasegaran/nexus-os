@@ -256,9 +256,7 @@ pub fn battery_words(device: &bluetooth::Device) -> Option<String> {
 
 /// Whether the helper that sets the charge limit is on this computer.
 fn helper_installed() -> bool {
-    let path = std::env::var("NEXUS_SYSTEM_HELPER")
-        .unwrap_or_else(|_| nexus_system::helper::HELPER.to_string());
-    std::path::Path::new(&path).exists()
+    std::path::Path::new(nexus_system::helper::HELPER).exists()
 }
 
 pub fn duration(seconds: u64) -> String {
@@ -512,6 +510,24 @@ impl Quick {
                 press: toggle(send(Cmd::Audio(audio::Command::ToggleMute { input: true }))),
                 page: None,
             });
+        }
+        let privacy = &sys.privacy;
+        if privacy.available {
+            use nexus_system::privacy::{Command, Device};
+            // On means programs may use it.
+            for (id, device, off) in [
+                ("camera", Device::Camera, privacy.camera_off),
+                ("micaccess", Device::Microphone, privacy.microphone_off),
+                ("location", Device::Location, privacy.location_off),
+            ] {
+                tiles.push(Tile {
+                    id,
+                    state: if off { "Off for all" } else { "On" }.into(),
+                    on: !off,
+                    press: toggle(send(Cmd::Privacy(Command::Set { device, off: !off }))),
+                    page: None,
+                });
+            }
         }
         if let Some((level, max)) = p.keyboard_light.filter(|k| k.1 > 0) {
             let next = if level >= max { 0 } else { level + 1 };
@@ -1595,6 +1611,9 @@ impl Quick {
         if let Some(note) = &data.sys.hotspot_note {
             page = page.push(ui.well(container(ui.text(brief(note)).size(13)).padding(10), 10.0));
         }
+        if h.on && !h.online {
+            page = page.push(self.note(ui, "No internet to share right now."));
+        }
         let about = match h.capability {
             _ if h.on && h.shares_radio => {
                 Some("One radio does both jobs, so speed is about half.")
@@ -1693,7 +1712,15 @@ impl Quick {
                 next.limit_mb = mb;
                 limit = limit.push(choose(label, saved.limit_mb == mb, next));
             }
+            let mut name = row![].spacing(6);
+            for (label, hidden) in [("Shown", false), ("Hidden", true)] {
+                let mut next = saved.clone();
+                next.hidden = hidden;
+                name = name.push(choose(label, saved.hidden == hidden, next));
+            }
             page = page
+                .push(ui.text("Network name").size(13))
+                .push(name)
                 .push(ui.text("Turn off when nobody is joined").size(13))
                 .push(off)
                 .push(ui.text("Data limit").size(13))

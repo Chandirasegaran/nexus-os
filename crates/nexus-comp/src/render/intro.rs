@@ -44,7 +44,7 @@ fn draw_mark(height: i32) -> Option<Pixmap> {
     let scale = mark::scale_for(height as u32);
     let size = (mark::SIZE as f32 * scale as f32).round() as u32;
     let mut pixmap = Pixmap::new(size, size)?;
-    mark::draw(&mut pixmap, (0.0, 0.0), scale as f32, 1.0, &Colours::system(), 1.0);
+    mark::draw(&mut pixmap, (0.0, 0.0), size as f32, 1.0, &Colours::system(), 1.0);
     Some(pixmap)
 }
 
@@ -437,4 +437,23 @@ pub(super) fn elements(
     );
     out.push(Element::Flat(part));
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_mark_fills_its_picture() {
+        for (height, size) in [(800, 192), (2160, 384)] {
+            let mark = draw_mark(height).unwrap();
+            assert_eq!(mark.width(), size);
+            let columns: Vec<u32> = (0..size)
+                .filter(|&x| (0..size).any(|y| mark.pixel(x, y).unwrap().alpha() > 128))
+                .collect();
+            let drawn = f64::from(columns.last().unwrap() - columns[0] + 1);
+            let want = f64::from(size) * DRAWN_WIDTH;
+            assert!((drawn - want).abs() < 4.0, "{drawn} of {want} pixels wide");
+        }
+    }
 }

@@ -3188,6 +3188,7 @@ dependencies = [
  "async-channel",
  "async-executor",
  "async-io",
+ "async-lock",
  "futures-lite",
  "libc",
  "nexus-ipc",

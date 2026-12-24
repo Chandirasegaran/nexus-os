@@ -1,0 +1,7 @@
+# Camera and microphone switches, after 73-seat-late. udev still runs "uaccess"
+# for a device that had the tag before the switch went off; mode 000 afterwards
+# empties that access list's mask.
+ACTION=="remove", GOTO="nexus_privacy_late_end"
+SUBSYSTEM=="video4linux|media", TEST=="/var/lib/nexus/privacy/camera-off", ENV{DEVNAME}!="", RUN+="/usr/bin/chmod 000 $env{DEVNAME}"
+SUBSYSTEM=="sound", KERNEL=="pcmC*D*c", TEST=="/var/lib/nexus/privacy/microphone-off", RUN+="/usr/bin/chmod 000 $env{DEVNAME}"
+LABEL="nexus_privacy_late_end"

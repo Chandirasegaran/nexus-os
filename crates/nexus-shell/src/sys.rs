@@ -9,7 +9,7 @@ use iced::{
 use nexus_system::{
     Handle, Secret, Update, audio, bluetooth, hotspot, media, network,
     power::{self, Charge},
-    sounds,
+    privacy, sounds,
 };
 use nexus_ui::status::Cell;
 use std::{
@@ -23,6 +23,7 @@ pub struct Services {
     pub audio: Handle<audio::State, audio::Command, audio::Event>,
     pub media: Handle<media::State, media::Command, media::Event>,
     pub power: Handle<power::State, power::Command, power::Event>,
+    pub privacy: Handle<privacy::State, privacy::Command, privacy::Event>,
 }
 
 /// Started at the first use.
@@ -35,6 +36,7 @@ pub fn services() -> &'static Services {
         audio: audio::start(),
         media: media::start(),
         power: power::start(),
+        privacy: privacy::start(),
     })
 }
 
@@ -70,6 +72,7 @@ pub enum Msg {
     Audio(Update<audio::State, audio::Event>),
     Media(Update<media::State, media::Event>),
     Power(Update<power::State, power::Event>),
+    Privacy(Update<privacy::State, privacy::Event>),
 }
 
 pub fn stream() -> impl Stream<Item = Msg> {
@@ -81,6 +84,7 @@ pub fn stream() -> impl Stream<Item = Msg> {
         s.audio.updates().map(Msg::Audio).boxed(),
         s.media.updates().map(Msg::Media).boxed(),
         s.power.updates().map(Msg::Power).boxed(),
+        s.privacy.updates().map(Msg::Privacy).boxed(),
     ])
 }
 
@@ -93,6 +97,7 @@ pub enum Cmd {
     Audio(audio::Command),
     Media(media::Command),
     Power(power::Command),
+    Privacy(privacy::Command),
 }
 
 pub fn send(command: Cmd) {
@@ -104,6 +109,7 @@ pub fn send(command: Cmd) {
         Cmd::Audio(c) => s.audio.send(c),
         Cmd::Media(c) => s.media.send(c),
         Cmd::Power(c) => s.power.send(c),
+        Cmd::Privacy(c) => s.privacy.send(c),
     }
 }
 
@@ -124,6 +130,7 @@ pub struct Sys {
     pub audio: Arc<audio::State>,
     pub media: Arc<media::State>,
     pub power: Arc<power::State>,
+    pub privacy: Arc<privacy::State>,
     /// (network name, why it did not connect).
     pub wifi_failure: Option<(String, network::Failure)>,
     pub hotspot_note: Option<String>,
@@ -228,7 +235,10 @@ impl Sys {
                 bluetooth::Event::Failed { message, .. } => self.bluetooth_note = Some(message),
                 bluetooth::Event::Connected { .. } => self.bluetooth_note = None,
             },
-            Msg::Audio(Update::State(s)) => self.audio = s,
+            Msg::Audio(Update::State(s)) => {
+                self.audio = s;
+                self.mute_switched_off();
+            }
             Msg::Audio(Update::Event(_)) => {}
             Msg::Media(Update::State(s)) => {
                 self.media = s;
@@ -247,8 +257,34 @@ impl Sys {
                 self.power = s;
             }
             Msg::Power(Update::Event(e)) => return Some(Msg::Power(Update::Event(e))),
+            Msg::Privacy(Update::State(s)) => {
+                let back = self.privacy.microphone_off && !s.microphone_off;
+                self.privacy = s;
+                self.mute_switched_off();
+                if back && let Some(mic) = self.microphone() {
+                    send(Cmd::Audio(audio::Command::SetMute {
+                        target: audio::Target::Input(mic.name.clone()),
+                        muted: false,
+                    }));
+                }
+            }
+            Msg::Privacy(Update::Event(e)) => return Some(Msg::Privacy(Update::Event(e))),
         }
         None
+    }
+
+    /// With microphone access off, every input of the sound server is muted
+    /// too: a Bluetooth headset's is no device the helper can take away.
+    fn mute_switched_off(&self) {
+        if !self.privacy.microphone_off {
+            return;
+        }
+        for input in self.audio.inputs.iter().filter(|d| !d.muted) {
+            send(Cmd::Audio(audio::Command::SetMute {
+                target: audio::Target::Input(input.name.clone()),
+                muted: true,
+            }));
+        }
     }
 
     fn decode_cover(&mut self) {
@@ -428,6 +464,7 @@ fn load_hotspot() -> hotspot::Settings {
             protection: Default::default(),
             upstream: None,
             allow_local: false,
+            hidden: false,
             limit_mb: None,
             auto_off_minutes: None,
         };

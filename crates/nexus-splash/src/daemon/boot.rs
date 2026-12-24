@@ -171,6 +171,12 @@ impl Daemon {
                     if self.asking.is_none() {
                         self.scene.prompt = None;
                     }
+                    // The login service comes next. It sets the console to text,
+                    // and the kernel then shows the console's own picture for
+                    // one refresh, whoever holds the screen: it must be ours.
+                    if rest == "basic" {
+                        self.screens.paint_console(&self.scene, &self.fonts);
+                    }
                 }
                 let _ = stream.write_all(b"ok\n");
             }

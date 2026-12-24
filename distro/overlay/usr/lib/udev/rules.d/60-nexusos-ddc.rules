@@ -1,0 +1,4 @@
+# Outside monitors' brightness (ddcutil): the person at the computer may use the
+# I2C buses of display adapters (PCI class 03), and no other I2C bus, so not
+# the ones of the touchpad, sensors or memory.
+SUBSYSTEM=="i2c-dev", KERNEL=="i2c-[0-9]*", ATTRS{class}=="0x03[0-9a-f]*", TAG+="uaccess"

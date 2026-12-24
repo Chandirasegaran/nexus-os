@@ -1,0 +1,14 @@
+# Camera and microphone switches. After 70-uaccess, before 73-seat-late, which
+# gives the person at the computer access to what still has the tag.
+ACTION=="remove", GOTO="nexus_privacy_end"
+
+# Webcams: the kernel keeps the driver off.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_interface", ATTR{bInterfaceClass}=="0e", TEST=="/var/lib/nexus/privacy/camera-off", ATTR{authorized}="0"
+
+SUBSYSTEM=="video4linux|media", TEST=="/var/lib/nexus/privacy/camera-off", TAG-="uaccess", MODE="0000"
+# Cameras not on USB need their driver taken off.
+ACTION=="add", SUBSYSTEM=="video4linux", TEST=="/var/lib/nexus/privacy/camera-off", TAG+="systemd", ENV{SYSTEMD_WANTS}+="nexus-privacy.service"
+
+SUBSYSTEM=="sound", KERNEL=="pcmC*D*c", TEST=="/var/lib/nexus/privacy/microphone-off", TAG-="uaccess", MODE="0000"
+
+LABEL="nexus_privacy_end"

@@ -123,18 +123,18 @@ pass "tiles: two pages; dots, keys, wheel and swipe turn them; the panel keeps i
 click 1240 645 # the pencil
 sleep 0.6
 shot tiles-edit
-start="wifi bluetooth hotspot airplane dnd dark night power vpn screens"
+start="wifi bluetooth hotspot airplane dnd dark night camera micaccess location power vpn screens"
 # The first place of "Your tiles" and the steps between.
 x1=999 x2=1173 y=157
 drag $x2 $((y + 114)) $x1 $y tiles-drag # "dark" to the front
-expect "move" "dark wifi bluetooth hotspot airplane dnd night power vpn screens" tiles
+expect "move" "dark wifi bluetooth hotspot airplane dnd night camera micaccess location power vpn screens" tiles
 pass "drag to rearrange"
 click 1075 $((y - 16)) # the corner of the first tile: remove
-expect "remove" "wifi bluetooth hotspot airplane dnd night power vpn screens" tiles
+expect "remove" "wifi bluetooth hotspot airplane dnd night camera micaccess location power vpn screens" tiles
 pass "the corner removes"
 shot tiles-removed
 click 1075 $((y + 12)) # the edge of "wifi": small
-expect "resize" "wifi/small bluetooth hotspot airplane dnd night power vpn screens" tiles
+expect "resize" "wifi/small bluetooth hotspot airplane dnd night camera micaccess location power vpn screens" tiles
 shot tiles-small
 pass "the edge changes the size"
 # "Add" the first of the others with the keyboard: Right to it, then +.
@@ -143,7 +143,7 @@ for _ in $(seq 20); do key Left; done
 for _ in $(seq 9); do key Right; done
 key plus
 sleep 0.5
-[[ $(tiles | wc -w) == 10 ]] || fail "add: $(tiles)"
+[[ $(tiles | wc -w) == 13 ]] || fail "add: $(tiles)"
 pass "add from More tiles"
 kept=$(tiles)
 key Escape
