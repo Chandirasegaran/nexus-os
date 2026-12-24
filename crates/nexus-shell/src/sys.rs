@@ -288,6 +288,7 @@ impl Sys {
     }
 
     fn decode_cover(&mut self) {
+        lock_picture(self.media.active_player());
         let Some(cover) = self.media.active_player().and_then(|p| p.cover.as_ref()) else {
             self.cover = None;
             return;
@@ -492,5 +493,51 @@ pub fn save_hotspot(settings: &hotspot::Settings) {
     };
     if let Err(err) = write() {
         eprintln!("nexus-shell: cannot remember the hotspot: {err}");
+    }
+}
+
+/// Leave the music's picture for the lock screen, as plain pixels, so that it
+/// never has to open a picture of another program's choosing: 8 bytes naming
+/// the track, then 256 by 256 RGBA, readable by this user only.
+fn lock_picture(player: Option<&media::Player>) {
+    static LAST: std::sync::Mutex<Option<(usize, u64)>> = std::sync::Mutex::new(None);
+    let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") else {
+        return;
+    };
+    let path = std::path::Path::new(&dir).join("nexus-cover");
+    let now = player.and_then(|p| {
+        let cover = p.cover.as_ref()?;
+        // FNV-1a over title, a zero and artist; the lock screen reckons the same.
+        let track = p
+            .title
+            .bytes()
+            .chain([0])
+            .chain(p.artist.bytes())
+            .fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+                (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)
+            });
+        Some((cover, (Arc::as_ptr(&cover.0) as usize, track)))
+    });
+    let Ok(mut last) = LAST.lock() else {
+        return;
+    };
+    if *last == now.as_ref().map(|n| n.1) && last.is_some() {
+        return;
+    }
+    *last = now.as_ref().map(|n| n.1);
+    let pixels = now.and_then(|(cover, (_, track))| {
+        let picture = ::image::load_from_memory(&cover.0).ok()?;
+        let square = picture.resize_to_fill(256, 256, ::image::imageops::FilterType::Triangle);
+        let mut bytes = track.to_le_bytes().to_vec();
+        bytes.extend_from_slice(&square.into_rgba8());
+        Some(bytes)
+    });
+    match pixels {
+        Some(bytes) => {
+            let _ = nexus_config::write_atomic(&path, &bytes);
+        }
+        None => {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
