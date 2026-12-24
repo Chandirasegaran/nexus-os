@@ -7,13 +7,15 @@ use crate::{
     work::{Job, Work},
 };
 use async_io::Timer;
+use async_signal::{Signal, Signals};
+use futures_lite::{FutureExt as _, StreamExt as _};
 use serde::de::DeserializeOwned;
 use std::{
     collections::HashMap,
     os::fd::OwnedFd,
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -93,6 +95,8 @@ struct Shared {
     /// One job at a time.
     job: async_lock::Mutex<()>,
     calls: AtomicUsize,
+    /// Told to stop: what runs is finished, nothing new begins.
+    stopping: AtomicBool,
     last: std::sync::Mutex<Instant>,
 }
 
@@ -122,6 +126,9 @@ impl Apps {
         header: &Header<'_>,
         work: impl FnOnce(&Work, &mut dyn FnMut(u32, &str)) -> crate::Result<T> + Send + 'static,
     ) -> Result<T, Error> {
+        if self.0.stopping.load(Ordering::SeqCst) {
+            return Err(failed("The computer is shutting down."));
+        }
         let Some(_one) = self.0.job.try_lock() else {
             return Err(failed("Another install is running."));
         };
@@ -265,11 +272,60 @@ impl Apps {
     async fn progress(emitter: &SignalEmitter<'_>, percent: u32, words: &str) -> zbus::Result<()>;
 }
 
+/// Catches the request to stop, so that it cannot cut dpkg off half way. The
+/// signal stays caught for as long as this is held.
+pub fn hold_stop() -> Result<Signals, String> {
+    Signals::new([Signal::Term, Signal::Hup]).map_err(|e| e.to_string())
+}
+
+/// Until asked to stop, or a minute with nothing to do.
+async fn until_stopped_or_idle(shared: &Shared, signals: &mut Signals) {
+    loop {
+        let last = shared.last.lock().map_or_else(|e| *e.into_inner(), |l| *l);
+        let idle = shared.calls.load(Ordering::SeqCst) == 0;
+        if idle && last.elapsed() >= IDLE {
+            return;
+        }
+        let at = if idle {
+            last + IDLE
+        } else {
+            Instant::now() + IDLE
+        };
+        let stop = async {
+            signals.next().await;
+            true
+        };
+        let tick = async {
+            Timer::at(at).await;
+            false
+        };
+        if stop.or(tick).await {
+            shared.stopping.store(true, Ordering::SeqCst);
+            return;
+        }
+    }
+}
+
+/// Finish what an earlier run left, on a thread of its own.
+async fn repair_at_start() {
+    let (done, wait) = async_channel::bounded(1);
+    std::thread::spawn(move || {
+        // The receiver waits below; it cannot have gone.
+        let _ = done.try_send(Work::default().repair(&mut |_, _| {}));
+    });
+    if let Ok(Err(e)) = wait.recv().await {
+        eprintln!("nexus-appd: repair: {e}");
+    }
+}
+
 pub fn serve() -> Result<(), String> {
     async_io::block_on(async {
+        // First, so that a stop during the repair waits for it too.
+        let mut signals = hold_stop()?;
         let shared = Arc::new(Shared {
             job: async_lock::Mutex::new(()),
             calls: AtomicUsize::new(0),
+            stopping: AtomicBool::new(false),
             last: std::sync::Mutex::new(Instant::now()),
         });
         let work = Work::default();
@@ -288,28 +344,17 @@ pub fn serve() -> Result<(), String> {
             .await
             .map_err(|e| e.to_string())?;
         if work.unfinished() {
-            let (done, wait) = async_channel::bounded(1);
-            std::thread::spawn(move || {
-                let _ = done.try_send(Work::default().repair(&mut |_, _| {}));
-            });
-            if let Ok(Err(e)) = wait.recv().await {
-                eprintln!("nexus-appd: repair: {e}");
-            }
+            repair_at_start().await;
         }
         drop(repairing);
-        loop {
-            let last = shared.last.lock().map_or_else(|e| *e.into_inner(), |l| *l);
-            let idle = shared.calls.load(Ordering::SeqCst) == 0;
-            if idle && last.elapsed() >= IDLE {
-                return Ok(());
-            }
-            Timer::at(if idle {
-                last + IDLE
-            } else {
-                Instant::now() + IDLE
-            })
-            .await;
+        until_stopped_or_idle(&shared, &mut signals).await;
+        // The running job ends before we do, and its caller gets the answer.
+        let _last = shared.job.lock().await;
+        while shared.calls.load(Ordering::SeqCst) > 0 {
+            Timer::after(Duration::from_millis(50)).await;
         }
+        Timer::after(Duration::from_millis(200)).await;
+        Ok(())
     })
 }
 
@@ -317,7 +362,6 @@ pub fn serve() -> Result<(), String> {
 /// question do.
 pub mod client {
     use super::*;
-    use futures_lite::StreamExt;
 
     async fn proxy() -> Result<zbus::Proxy<'static>, String> {
         let conn = Connection::system().await.map_err(words)?;

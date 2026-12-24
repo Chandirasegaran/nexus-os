@@ -7,6 +7,9 @@ After=local-fs.target
 
 [Service]
 Type=oneshot
+# Stopping must not cut dpkg off.
+KillMode=mixed
+TimeoutStopSec=15min
 ExecStart=/usr/libexec/nexus-appd repair
 TimeoutStartSec=infinity
 

@@ -2888,6 +2888,7 @@ dependencies = [
  "async-channel",
  "async-io",
  "async-lock",
+ "async-signal",
  "futures-lite",
  "rustix 1.1.7",
  "serde",

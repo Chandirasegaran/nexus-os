@@ -191,7 +191,7 @@ impl Work {
 
     /// Only one program changes packages at a time: the service, the boot
     /// units and root's command line all wait here.
-    pub(crate) fn lock(&self) -> Result<fs::File> {
+    pub(crate) fn lock(&self) -> Result<JobLock> {
         self.prepare()?;
         let file = fs::OpenOptions::new()
             .write(true)
@@ -201,7 +201,10 @@ impl Work {
             .open(self.state.join("lock"))?;
         rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive)
             .map_err(io::Error::from)?;
-        Ok(file)
+        Ok(JobLock {
+            _file: file,
+            _inhibit: inhibit(),
+        })
     }
 
     /// Do a job. `without_undo`: the person was told there is no room.
@@ -335,6 +338,33 @@ impl Work {
         // Best-effort removal of seen repair banner file.
         let _ = remove_if_exists(&self.state.join("repaired"));
     }
+}
+
+/// Held while a job runs. Both let go when it is dropped.
+pub(crate) struct JobLock {
+    _file: fs::File,
+    _inhibit: Option<zbus::zvariant::OwnedFd>,
+}
+
+/// Asks logind not to switch off or sleep while packages change. Best effort:
+/// without logind, as in the boot menu's undo, the job goes on.
+fn inhibit() -> Option<zbus::zvariant::OwnedFd> {
+    let bus = zbus::blocking::Connection::system().ok()?;
+    let reply = bus
+        .call_method(
+            Some("org.freedesktop.login1"),
+            "/org/freedesktop/login1",
+            Some("org.freedesktop.login1.Manager"),
+            "Inhibit",
+            &(
+                "shutdown:sleep",
+                "NexusOS",
+                "Installing or updating apps",
+                "block",
+            ),
+        )
+        .ok()?;
+    reply.body().deserialize().ok()
 }
 
 fn check_names(names: &[String]) -> Result<()> {

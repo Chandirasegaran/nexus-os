@@ -5,7 +5,7 @@
 
 DISK and VARS are an installed UEFI machine made by test-install.sh (copied,
 never written), BINS a folder with release builds of nexus-appd and nexus-apps.
-Steps, in order: setup packages window-files full-disk power-cut undo-boot
+Steps, in order: setup packages window-files full-disk power-cut stop undo-boot
 undo-window. Everything lands in $NEXUS_VM_DIR (default build/vm/apps).
 """
 import os
@@ -173,6 +173,34 @@ for i in $(seq 120); do [ -e /var/tmp/nx/slept ] && break; sleep 0.5; done; sync
         off(vm)
 
 
+def stop():
+    """The service and the repair are stopped in the middle of a package."""
+    with boot("stop") as vm:
+        _, out = run(vm, r"""
+deb nx-nap 1.0 '' 'sleep 20'; deb nx-doze 1.0 '' 'sleep 20'; index
+call() { busctl --system --timeout=200 call org.nexusos.Apps1 /org/nexusos/Apps1 org.nexusos.Apps1 Run sb "$1" false; }
+(call '{"Install":["nx-nap"]}' >$R/first 2>&1 &)
+sleep 5
+systemd-inhibit --list | grep -c 'Installing or updating apps' | sed 's/^/inhibitors=/'
+began=$(date +%s); systemctl stop --no-block nexus-appd; sleep 1
+call '{"Install":["nx-doze"]}' 2>&1 | sed 's/^/second: /'
+systemctl stop nexus-appd; echo waited=$(($(date +%s) - began))
+echo "pkg $(v nx-nap) audit=$(dpkg --audit | wc -l) active=$(systemctl is-active nexus-appd)"
+ls /var/lib/nexus/apps/busy 2>&1
+""")
+        check("stop: the running install finishes first",
+              "pkg installed 1.0 audit=0 active=inactive" in out and "No such file" in out, out)
+        check("stop: no new job, and shutdown is held off",
+              "shutting down" in out and "inhibitors=0" not in out, out)
+        _, out = run(vm, r"""
+dpkg --unpack $R/repo/nx-doze_1.0_all.deb >/dev/null; touch /var/lib/nexus/apps/busy
+systemctl start --no-block nexus-appd-repair; sleep 5; systemctl stop nexus-appd-repair
+echo "pkg $(v nx-doze) audit=$(dpkg --audit | wc -l)"
+""")
+        check("stop: the repair finishes first", "pkg installed 1.0 audit=0" in out, out)
+        off(vm)
+
+
 def upgraded(vm):
     return run(vm, r"""
 a run '{"Remove":{"names":["nx-app","nx-lib"],"purge":true}}' >/dev/null 2>&1
@@ -265,15 +293,25 @@ def undo_window():
         vm.key("ret")
         shots(vm, "window-undo-password", 4)
         vm.type(PASSWORD + "\n")
-        _, out = run(vm, """for i in $(seq 60); do [ "$(v nx-app)" = "installed 1.0" ] && break; sleep 1; done
-v nx-app; v nx-lib""", 120)
+        # One short question at a time, so that a late answer shows where.
+        out, said = "", []
+        for _ in range(30):
+            time.sleep(4)
+            try:
+                _, out = vm.sh("dpkg-query -W -f='${Version} ' nx-app nx-lib; pgrep -c 'apt-get|dpkg'", 40, each=said.append)
+            except TimeoutError:
+                vm.shot("window-undo-stuck")
+                print("guest said:", said[-5:], flush=True)
+                raise
+            if out.startswith("1.0 1.0"):
+                break
         shots(vm, "window-undone", 3)
-        check("undo from the window", out.count("installed 1.0") == 2, out)
+        check("undo from the window", out.startswith("1.0 1.0"), out)
         off(vm)
 
 
 STEPS = {"setup": setup, "packages": packages, "window-files": window_files, "full-disk": full_disk,
-         "power-cut": power_cut, "undo-boot": undo_boot, "undo-window": undo_window}
+         "power-cut": power_cut, "stop": stop, "undo-boot": undo_boot, "undo-window": undo_window}
 
 
 def main():

@@ -27,6 +27,11 @@ fn run(args: &[&str]) -> Result<(), String> {
     if !rustix::process::geteuid().is_root() {
         return Err("only for root".into());
     }
+    // A job must not be cut off by a stop: caught, and left alone, until done.
+    let _stop = match args {
+        [] | ["status"] => None,
+        _ => Some(service::hold_stop()?),
+    };
     match args {
         [] => service::serve(),
         ["repair"] => w

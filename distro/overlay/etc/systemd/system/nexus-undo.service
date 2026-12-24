@@ -4,6 +4,9 @@ ConditionKernelCommandLine=nexus.undo=1
 
 [Service]
 Type=oneshot
+# Stopping must not cut dpkg off.
+KillMode=mixed
+TimeoutStopSec=15min
 ExecStart=/usr/libexec/nexus-appd undo --boot
 StandardOutput=tty
 StandardError=tty
