@@ -576,6 +576,8 @@ Each phase ends with something you can run. A phase is done only when its check 
 
 ### Phase 4: apps
 
+**After the first test release** (decided 24 December 2026): casting, network boost, face unlock, the theme editor and RDP. The first release does not show switches for them.
+
 Order: Terminal, Settings, Files, Text editor, Task manager, Calculator, Photos, Music, Calendar, Weather, then casting, Network boost and the accessories: snip and screen recorder, clock and timers, disks, archive opener and printers. The app manager and store come right after Files.
 
 - Tabs and window buttons share one line, as in the prototype.

@@ -48,3 +48,15 @@ go() {
     is "--row $2" "$2" 'a["focus"]'
     sleep 0.2
 }
+# Where the window is now, and a click at a place inside it.
+origin() {
+    msg windows | python3 -c 'import json,sys
+r=json.load(sys.stdin)["windows"][-1]["rect"]; print(r["x"], r["y"])'
+}
+click_in() { local wx wy; read -r wx wy < <(origin); click $((wx + $1)) $((wy + $2)); }
+# at ROW: click it.
+at() {
+    local x y
+    read -r x y < <(st "'%d %d' % (r['$1']['x'], r['$1']['y'])")
+    click_in "$x" "$y"
+}

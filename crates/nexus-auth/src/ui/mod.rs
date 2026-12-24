@@ -683,14 +683,16 @@ impl Screen {
     pub fn colours(&self) -> Colours {
         let ui = self.ui;
         let strong = self.access.contrast;
+        // The ground follows the accent, as everywhere.
+        let ground = |rgb| ui.in_hue(rgb);
         let ink = match (ui.dark, strong) {
             (true, false) => Color::from_rgb8(0xF3, 0xF7, 0xF5),
             (true, true) => Color::WHITE,
-            (false, false) => Color::from_rgb8(0x10, 0x1C, 0x18),
+            (false, false) => ground(0x101C18),
             (false, true) => Color::BLACK,
         };
         let card = match (ui.dark, strong) {
-            (true, false) => Color::from_rgb8(0x14, 0x1F, 0x1B),
+            (true, false) => ground(0x141F1B),
             (true, true) => Color::BLACK,
             (false, false) => Color::from_rgb8(0xFB, 0xFC, 0xFA),
             (false, true) => Color::WHITE,
@@ -701,7 +703,7 @@ impl Screen {
                 (false, true) => 0.78,
                 (false, false) => 0.85,
             },
-            ..if ui.dark { Color::from_rgb8(0x0D, 0x14, 0x12) } else { Color::WHITE }
+            ..if ui.dark { ground(0x0D1412) } else { Color::WHITE }
         };
         Colours {
             ink,

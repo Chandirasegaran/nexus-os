@@ -12,6 +12,8 @@ nexus-config = { path = "../../crates/nexus-config" }
 nexus-ui = { path = "../../crates/nexus-ui" }
 nexus-ipc = { path = "../../crates/nexus-ipc" }
 nexus-system = { path = "../../crates/nexus-system" }
+nexus-auth = { path = "../../crates/nexus-auth", default-features = false }
+nexus-motion = { path = "../../crates/nexus-motion" }
 iced = { version = "0.14", default-features = false, features = [
     "tiny-skia",
     "smol",
@@ -23,5 +25,7 @@ iced = { version = "0.14", default-features = false, features = [
 serde_json = "1"
 zbus = "5"
 async-channel = "2"
+async-io = "2"
+futures-lite = "2"
 qrcode = { version = "0.14", default-features = false }
 rustix = { version = "1", features = ["fs"] }

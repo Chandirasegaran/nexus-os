@@ -6,6 +6,7 @@
 use crate::shortcuts::{Action, Table};
 use nexus_motion::{Policy, Spec};
 use serde::Deserialize;
+use shell_core::theme::{Appearance, Color, Theme};
 use std::{collections::BTreeMap, time::Duration};
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -253,7 +254,7 @@ pub struct Config {
     /// `NEXUS_MOTION` = full | fades | off.
     pub motion: Policy,
     /// The theme chosen in the shared settings.
-    pub dark: bool,
+    pub theme: Theme,
     /// `NEXUS_DEBUG_FRAMES=1` logs rendered frames once a second.
     pub debug_frames: bool,
     /// `NEXUS_MOTION_SLOW=10` makes window motion ten times longer, to look at it.
@@ -310,7 +311,15 @@ impl Config {
         if shared.settings.appearance.reduce_motion && std::env::var_os("NEXUS_MOTION").is_none() {
             config.motion = Policy::FadesOnly;
         }
-        config.dark = shared.settings.appearance.dark;
+        let look = &shared.settings.appearance;
+        config.theme = Theme::with_accent(
+            if look.dark {
+                Appearance::Dark
+            } else {
+                Appearance::Light
+            },
+            Color::rgb(look.accent_rgb()),
+        );
         config
     }
 
@@ -342,7 +351,7 @@ impl Config {
             motion: env("NEXUS_MOTION")
                 .and_then(|v| Policy::parse(&v))
                 .unwrap_or_default(),
-            dark: false,
+            theme: Theme::LIGHT,
             debug_frames: env("NEXUS_DEBUG_FRAMES").is_some_and(|v| v == "1"),
             slow: env("NEXUS_MOTION_SLOW")
                 .and_then(|v| v.parse().ok())

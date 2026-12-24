@@ -146,6 +146,29 @@ fn walls(s: &super::State) -> Vec<(String, Wall)> {
     out
 }
 
+/// The wallpaper in use, small, for the preview.
+pub fn preview(s: &super::State) -> Option<image::Handle> {
+    let chosen = &s.settings().wallpaper.picture;
+    match NAMES.iter().position(|n| n.0 == chosen) {
+        Some(i) => s.personalize.builtin.get(i).cloned(),
+        None => s.personalize.thumbs.get(Path::new(chosen)).cloned(),
+    }
+}
+
+/// Its name as people read it.
+pub fn wall_name(s: &super::State) -> String {
+    let chosen = &s.settings().wallpaper.picture;
+    NAMES.iter().find(|n| n.0 == chosen).map_or_else(
+        || {
+            Path::new(chosen)
+                .file_stem()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        },
+        |n| n.1.to_owned(),
+    )
+}
+
 pub fn groups(s: &super::State) -> Vec<Group> {
     let set = s.settings();
     let a = &set.appearance;

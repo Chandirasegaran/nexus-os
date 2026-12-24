@@ -37,6 +37,8 @@ pub struct Used {
     pub since: i64,
     /// Newest first.
     pub items: Vec<Item>,
+    /// How often each settings page was opened; emptied with the list.
+    pub counts: BTreeMap<String, u32>,
     /// Taken off the list: by key, when. Used again later, it comes back.
     pub removed: BTreeMap<String, i64>,
 }
@@ -69,6 +71,17 @@ impl Used {
             },
         );
         self.items.truncate(MOST);
+        if kind == Kind::Page {
+            let n = self.counts.entry(id.to_owned()).or_default();
+            *n = n.saturating_add(1);
+        }
+    }
+
+    /// The settings pages opened most, the most first.
+    pub fn most_opened(&self) -> Vec<&str> {
+        let mut all: Vec<(&str, u32)> = self.counts.iter().map(|(k, n)| (k.as_str(), *n)).collect();
+        all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        all.into_iter().map(|a| a.0).collect()
     }
 
     pub fn remove(&mut self, kind: Kind, id: &str, when: i64) {
@@ -152,6 +165,10 @@ mod tests {
         u.add(Kind::App, "a", 3);
         let ids: Vec<&str> = u.items.iter().map(|i| i.id.as_str()).collect();
         assert_eq!(ids, ["a", "b"]);
+        u.add(Kind::Page, "sound", 4);
+        u.add(Kind::Page, "sound", 5);
+        u.add(Kind::Page, "about", 6);
+        assert_eq!(u.most_opened(), ["sound", "about"]);
         u.remove(Kind::File, "/f", 10);
         assert!(!u.shows(Kind::File, "/f", 9));
         assert!(u.shows(Kind::File, "/f", 11));

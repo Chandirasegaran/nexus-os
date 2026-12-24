@@ -183,7 +183,7 @@ pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {
                 change(fx, move |c| localed(c)?.call("SetLocale", &(all, true)));
             }
         }
-        "keyboards" => fx.go = Some(("devices", "layouts")),
+        "keyboards" => fx.go = Some(("keyboard", "layouts")),
         _ => {}
     }
 }
