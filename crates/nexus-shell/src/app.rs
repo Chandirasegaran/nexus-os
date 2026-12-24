@@ -8,7 +8,7 @@ use crate::{
     clock, desktop,
     effect::Effect,
     ext::{self, Ext},
-    flyouts::{self, Input, Kind, Panel, Press, Room, quick, widgets},
+    flyouts::{self, Input, Kind, Panel, Press, Room, quick},
     index, link, marks,
     notice::{self, Notice, Pill},
     screens, search,
@@ -809,12 +809,13 @@ impl Shell {
         let old = |f: &nexus_forecast::Forecast| {
             nexus_forecast::now().saturating_sub(f.at) > nexus_forecast::OLD
         };
-        self.data.forecast = self.data.settings.weather.city.as_ref().and_then(|c| {
-            nexus_forecast::cache()
-                .of(c)
-                .filter(|f| !old(f))
-                .cloned()
-        });
+        self.data.forecast = self
+            .data
+            .settings
+            .weather
+            .city
+            .as_ref()
+            .and_then(|c| nexus_forecast::cache().of(c).filter(|f| !old(f)).cloned());
     }
 
     /// Where the bars are now and what they should be.

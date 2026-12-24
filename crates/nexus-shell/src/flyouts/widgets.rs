@@ -19,7 +19,10 @@ use nexus_ui::{Kind, Ui, nav::Ring};
 pub const FIELD: &str = "city-search";
 
 fn search(name: String) {
-    std::thread::spawn(move || ext::send(Ext::Cities(nexus_forecast::search(&name))));
+    std::thread::spawn(move || {
+        let found = nexus_forecast::search(&name).map_err(|e| e.to_string());
+        ext::send(Ext::Cities(found));
+    });
 }
 
 #[derive(Default)]
@@ -67,10 +70,8 @@ impl Panel for Widgets {
                             ]);
                         }
                         let age = nexus_forecast::now().saturating_sub(w.at) / 60;
-                        content = content.push(
-                            ui.muted(format!("{CREDIT}, {age} min ago"))
-                                .size(12),
-                        );
+                        content =
+                            content.push(ui.muted(format!("{CREDIT}, {age} min ago")).size(12));
                     }
                     None => {
                         content = content.push(ui.muted(if self.message.is_empty() {
@@ -196,4 +197,3 @@ impl Panel for Widgets {
         Some(FIELD)
     }
 }
-
