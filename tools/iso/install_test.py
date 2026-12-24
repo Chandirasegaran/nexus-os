@@ -5,7 +5,7 @@ run at the same time. Only files are ever given to QEMU, never host disks.
 """
 import contextlib, fcntl, glob, json, os, re, shutil, subprocess, sys, time
 
-from vmlib import VM, qcow2, untouched, passphrase_prompt, login_screen, OVMF
+from vmlib import VM, qcow2, untouched, same_bytes, passphrase_prompt, login_screen, OVMF
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = os.path.realpath(os.environ.get("NEXUS_VM_DIR", os.path.join(HERE, "../../../build/vm")) + "/install")
@@ -1025,6 +1025,17 @@ def others_start(s, disk, vars_file, sums, out, pop=True):
                 str(differ)[:600] if differ else "")
 
 
+def unpicked_same(s, label, disk, base, facts, changes):
+    """Every partition no wish names (the EFI one gets our files) is compared
+    with the disk as it was: all its bytes, not only its files."""
+    picked = {c["part"]["path"] for c in changes if c["do"] in ("set", "delete")}
+    left = [p for p in facts["partitions"] if p["path"] not in picked and p["esp"] is None]
+    differ = [p["path"] for p in left
+              if not same_bytes(disk, base, p["start"] * facts["sector"], p["sectors"] * facts["sector"])]
+    s.check(f"{label}: partitions not picked are the same byte for byte", left and not differ,
+            " ".join(differ or [p["path"] for p in left]))
+
+
 def hand_install(s, name, make, prepare=None, pop=True, after=None, encrypt=False, packages="", **boot):
     """`make(disk facts)` gives the wishes; installs, starts everything."""
     disk, vars_file, sums = hand_disk(s)
@@ -1033,12 +1044,15 @@ def hand_install(s, name, make, prepare=None, pop=True, after=None, encrypt=Fals
             vm.sh(f"apt-get update -qq && apt-get install -y -qq {packages}", 600, check=True)
         if prepare:
             prepare(vm, facts_of(vm))
-        a = by_hand(make(facts_of(vm)), encrypt=encrypt)
+        facts = facts_of(vm)
+        a = by_hand(make(facts), encrypt=encrypt)
         plan = install(s, vm, a)
         for line in plan["losing"]:
             s.note("losing: " + line)
         _, table = vm.sh("sfdisk --verify /dev/vda 2>&1; sfdisk -l /dev/vda", check=True)
         s.note(table.replace("\n", "\n    "))
+    unpicked_same(s, "installed", disk, os.path.join(os.path.dirname(disk), "..", "three.qcow2"),
+                  facts, a["manual"]["changes"])
     out = boot_installed(s, "uefi", disk, vars_file, encrypt=encrypt, hook=after, **boot)
     others_start(s, disk, vars_file, sums, out, pop)
     return plan
@@ -1191,7 +1205,7 @@ def hand_refusals():
                  ("no system", [create(at, 10, "home")], "no-root"),
                  ("Windows too small", [root, change(d, 3, shrink_mib=1024)], "size"),
                  ("Pop!_OS kept as home", [root, change(d, 5, mount="home")], "holds-system"),
-                 ("NTFS kept", [root, change(d, 4, mount="data")], "cannot-keep")]
+                 ("recovery partition as /data", [root, change(d, 4, mount="data")], "too-small")]
         for label, changes, code in cases:
             status, reply = installer(vm, by_hand(changes))
             error = reply.get("error", {})
@@ -1217,7 +1231,8 @@ mkdir -p /run/w
 mount -t ntfs-3g /dev/vda1 /run/w
 for i in 1 2 3 4; do head -c 30000000 /dev/urandom > /run/w/file$i.bin; done
 umount /run/w
-mount /dev/vda2 /run/w; mkdir -p /run/w/etc; echo 'PRETTY_NAME="Other Linux"' >/run/w/etc/os-release
+mount /dev/vda2 /run/w; mkdir -p /run/w/etc /run/w/boot /run/w/lib64; echo 'PRETTY_NAME="Other Linux"' >/run/w/etc/os-release
+: >/run/w/lib64/ld-linux-x86-64.so.2; head -c 100000 /dev/urandom >/run/w/boot/vmlinuz-6.1.0; head -c 100000 /dev/urandom >/run/w/boot/initrd.img-6.1.0
 head -c 20000000 /dev/urandom > /run/w/data.bin; umount /run/w
 head -c 440 /dev/urandom | dd of=/dev/vda conv=notrunc,fsync status=none
 sync
@@ -1226,7 +1241,7 @@ sync
 MBR_SUMS = """set -e
 mkdir -p /run/w
 mount -t ntfs-3g -o ro /dev/vda1 /run/w; (cd /run/w && sha256sum file*.bin); umount /run/w
-mount -o ro,noload /dev/vda2 /run/w; (cd /run/w && sha256sum data.bin etc/os-release); umount /run/w
+mount -o ro,noload /dev/vda2 /run/w; (cd /run/w && sha256sum data.bin etc/os-release boot/*); umount /run/w
 """
 
 
@@ -1258,14 +1273,20 @@ def hand_mbr():
 
     disk = qcow2(s.path("disk.qcow2"), backing=base)
     with live(s, "live", "bios", [disk]) as vm:
+        status, reply = installer(vm, by_hand([change(facts_of(vm), 1, mount="data")] + wishes(facts_of(vm))[1:]))
+        s.check("an NTFS partition cannot be kept as /data", status == 2
+                and reply.get("error", {}).get("code") == "cannot-keep", json.dumps(reply)[:300])
         plan = install(s, vm, by_hand(wishes(facts_of(vm))))
         _, table = vm.sh("sfdisk --dump /dev/vda", check=True)
         s.note(table.replace("\n", "\n    "))
         s.check("same disk signature, still active, four primaries",
                 "label-id: 0x5ab1e5ed" in table and re.search(r"vda1 .*bootable", table)
                 and len(re.findall(r"^/dev/vda[1-4] ", table, re.M)) == 4, table[-300:])
+    with live(s, "facts", "bios", [qcow2(s.path("facts.qcow2"), backing=base)]) as vm:
+        unpicked_same(s, "installed", disk, base, facts_of(vm), wishes(facts_of(vm)))
     out = boot_installed(s, "bios", disk, None, swap="part")
-    s.check("our menu lists the other Linux", "Other Linux" in out)
+    s.check("our menu lists the other Linux", any(l.startswith("grub=") and "Other Linux" in l
+                                                  for l in out.splitlines()))
     with live(s, "verify", "bios", [disk]) as vm:
         status, now = vm.sh(MBR_SUMS, 100)
         s.check("every file of the others is unchanged", status == 0 and now == sums, "" if now == sums else now)
@@ -1387,9 +1408,13 @@ class Window:
 
     def to(self, focus):
         for _ in range(50):
-            if self.state()["focus"] == focus:
+            at = self.state()["focus"]
+            if at == focus:
                 return
             self.vm.key("tab")
+            end = time.monotonic() + 10
+            while self.state()["focus"] == at and time.monotonic() < end:
+                time.sleep(0.2)
         raise RuntimeError(f"cannot reach {focus} by keyboard")
 
     def press(self, focus):
@@ -1558,6 +1583,9 @@ def window(hand=False):
             vm.sh(LIVE_RUN.format(config=config), 120, check=True)
             open_setup(vm, 1 if look.endswith("1280") else 2)
             (walk_hand if hand else walk)(Window(s, vm, look), install_it)
+        if not install_it:
+            written, same = untouched(disk)
+            s.check(f"{look}: nothing written before the last question", written == 0 and same, f"{written} bytes")
     os.environ.pop("NEXUS_VM_RES")
     return s.finish()
 

@@ -569,10 +569,27 @@ fn words<'a>(name: String, size: String, ink: Color) -> El<'a> {
     column![line(name, true), line(size, false)].into()
 }
 
+/// A virtual or unnamed disk has no model to show.
+fn disk_name<'a>(s: &Setup, model: &'a str) -> &'a str {
+    if model.is_empty() {
+        s.t("Disk", "வட்டு")
+    } else {
+        model
+    }
+}
+
 fn part_name(s: &Setup, x: &Segment) -> String {
     match x.name.as_str() {
         "Free" => s.t("Free", "காலி").into(),
         _ => x.name.clone(),
+    }
+}
+
+/// A tiny part's block has no room for "no file system"; the list says it.
+fn block_name(s: &Setup, name: &str) -> String {
+    match name {
+        "no file system" => s.t("Other", "மற்றவை").into(),
+        _ => name.into(),
     }
 }
 
@@ -612,19 +629,19 @@ fn whereto(s: &Setup, ui: Ui) -> El<'_> {
     };
     let systems: Vec<String> = disk.systems.iter().map(|x| x.name.clone()).collect();
     let on_it = if systems.is_empty() {
-        format!("{}, {}.", disk.model, model::size(disk.bytes))
+        format!("{}, {}.", disk_name(s, &disk.model), model::size(disk.bytes))
     } else {
         match s.lang {
             Lang::English => format!(
                 "{}, {}. {} {} on it.",
-                disk.model,
+                disk_name(s, &disk.model),
                 model::size(disk.bytes),
                 model::and_list(&systems),
                 if systems.len() == 1 { "is" } else { "are" }
             ),
             Lang::Tamil => format!(
                 "{}, {}. இதில் உள்ளவை: {}.",
-                disk.model,
+                disk_name(s, &disk.model),
                 model::size(disk.bytes),
                 systems.join(", ")
             ),
@@ -641,7 +658,7 @@ fn whereto(s: &Setup, ui: Ui) -> El<'_> {
         for (i, d) in disks.iter().enumerate() {
             let name = format!(
                 "{} {} ({})",
-                d.model,
+                disk_name(s, &d.model),
                 model::size(d.bytes),
                 model::short_name(d)
             );
@@ -870,7 +887,7 @@ fn by_hand(s: &Setup, ui: Ui) -> El<'_> {
         };
         picture = picture.push(
             press(
-                container(words(x.name.clone(), model::size(x.bytes), ink))
+                container(words(block_name(s, &x.name), model::size(x.bytes), ink))
                     .padding([8, 9])
                     .clip(true)
                     .width(Length::Fill)
@@ -946,13 +963,13 @@ fn by_hand(s: &Setup, ui: Ui) -> El<'_> {
     let under = match s.lang {
         Lang::English => format!(
             "{}, {} ({}). Choose a part of the disk to change it. Nothing is written until the last question.",
-            g.disk.model,
+            disk_name(s, &g.disk.model),
             model::size(g.disk.bytes),
             model::short_name(g.disk)
         ),
         Lang::Tamil => format!(
             "{}, {} ({}). மாற்ற, வட்டின் ஒரு பகுதியைத் தேர்ந்தெடுக்கவும். கடைசிக் கேள்வி வரை எதுவும் எழுதப்படாது.",
-            g.disk.model,
+            disk_name(s, &g.disk.model),
             model::size(g.disk.bytes),
             model::short_name(g.disk)
         ),

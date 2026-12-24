@@ -53,6 +53,13 @@ def untouched(overlay):
     return written, same
 
 
+def same_bytes(overlay, base, offset, size):
+    """Whether this range of the two qcow2 images is the same, byte for byte."""
+    spec = "driver=raw,offset={},size={},file.driver=qcow2,file.file.filename={}"
+    return subprocess.run(["qemu-img", "compare", "-q", "--image-opts",
+                           spec.format(offset, size, overlay), spec.format(offset, size, base)]).returncode == 0
+
+
 class VM:
     def __init__(self, out, name, firmware, disks, iso=None, vars_file=None, usb_iso=None,
                  payload=None, throttle=None, agent=True,
@@ -233,9 +240,15 @@ class VM:
 
 
 def passphrase_prompt(w, h, rgb):
-    """The splash with the password field (prompt.png, under the mark)."""
+    """The splash with the password field (prompt.png, under the mark). The
+    boot menu has the same green and text there, but key help at the bottom,
+    where the splash has nothing."""
     if not close(rgb[0:3], GREEN):
         return False
+    for y in range(h - 50, h - 14, 2):
+        for x in range(w // 2 - 200, w // 2 + 200, 2):
+            if not close(rgb[(y * w + x) * 3:(y * w + x) * 3 + 3], GREEN):
+                return False
     drawn = 0
     for y in range(h // 2 + 132, h // 2 + 200, 2):
         for x in range(w // 2 - 160, w // 2 + 160, 2):
