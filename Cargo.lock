@@ -3077,6 +3077,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-forecast"
+version = "0.1.0"
+dependencies = [
+ "nexus-config",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nexus-fs"
 version = "0.1.0"
 dependencies = [
@@ -3139,6 +3148,7 @@ dependencies = [
  "libc",
  "nexus-auth",
  "nexus-config",
+ "nexus-forecast",
  "nexus-ui",
  "serde_json",
  "toml 0.9.12+spec-1.1.0",
@@ -3268,6 +3278,7 @@ dependencies = [
  "md-5",
  "nexus-auth",
  "nexus-config",
+ "nexus-forecast",
  "nexus-ipc",
  "nexus-launcher",
  "nexus-motion",
@@ -3399,6 +3410,20 @@ dependencies = [
  "shell-core",
  "tiny-skia",
  "unicode-script",
+]
+
+[[package]]
+name = "nexus-weather"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "iced",
+ "nexus-app",
+ "nexus-config",
+ "nexus-forecast",
+ "nexus-ui",
+ "serde_json",
+ "shell-core",
 ]
 
 [[package]]
