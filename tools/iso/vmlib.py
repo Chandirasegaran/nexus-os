@@ -54,10 +54,34 @@ def untouched(overlay):
 
 
 def same_bytes(overlay, base, offset, size):
-    """Whether this range of the two qcow2 images is the same, byte for byte."""
+    """Whether this range of the disk `overlay` (made on `base`) is as it was:
+    what was never written reads from `base` by construction, and every piece
+    that was written is read from both and compared by SHA-256."""
+    def output(*cmd):
+        return json.loads(subprocess.run(["qemu-img", *cmd, "--output=json", overlay],
+                                         check=True, capture_output=True, text=True).stdout)
+
+    assert os.path.realpath(output("info")["full-backing-filename"]) == os.path.realpath(base), base
     spec = "driver=raw,offset={},size={},file.driver=qcow2,file.file.filename={}"
-    return subprocess.run(["qemu-img", "compare", "-q", "--image-opts",
-                           spec.format(offset, size, overlay), spec.format(offset, size, base)]).returncode == 0
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(overlay)) as d:
+        piece = os.path.join(d, "piece")
+
+        def checksum(image, at, n):
+            subprocess.run(["qemu-img", "convert", "-O", "raw", "--image-opts", spec.format(at, n, image), piece],
+                           check=True)
+            return sha256(piece)
+
+        for extent in output("map"):
+            at = max(extent["start"], offset)
+            end = min(extent["start"] + extent["length"], offset + size)
+            if extent["depth"] != 0:
+                continue
+            while at < end:
+                n = min(end - at, 64 << 20)
+                if checksum(overlay, at, n) != checksum(base, at, n):
+                    return False
+                at += n
+    return True
 
 
 class VM:

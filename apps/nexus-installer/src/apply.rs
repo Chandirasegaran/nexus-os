@@ -55,6 +55,10 @@ pub struct Failure {
     pub disk_state: String,
 }
 
+/// Opens what `/etc/crypttab` lists after the system partition (package
+/// `systemd-cryptsetup`).
+const CRYPT_AT_BOOT: &str = "/usr/lib/systemd/system-generators/systemd-cryptsetup-generator";
+
 /// Checks that need the live system's files. Run before anything is written.
 pub fn preflight(a: &Answers) -> Result<(), String> {
     let root = if Path::new(SOURCE).is_dir() {
@@ -1230,6 +1234,13 @@ pub fn apply(
     }
     secrets.check(plan.answers.encrypt).map_err(early)?;
     preflight(&plan.answers).map_err(early)?;
+    // Without it the other encrypted partitions are never opened and the
+    // installed system stops in emergency mode.
+    let locked = plan.answers.encrypt
+        && plan.layout.hand.as_ref().is_some_and(|h| h.extras.iter().any(|e| e.format));
+    if locked && !Path::new(&format!("{SOURCE}{CRYPT_AT_BOOT}")).is_file() && !Path::new(CRYPT_AT_BOOT).is_file() {
+        return Err(early("This system cannot open a second encrypted partition at start. Encrypt the system partition only, or do not encrypt.".into()));
+    }
     let mut ctx = Ctx {
         plan,
         secrets,
