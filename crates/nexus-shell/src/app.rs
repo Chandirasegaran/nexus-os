@@ -584,6 +584,11 @@ impl Shell {
             Some(sys::Msg::Power(Update::Event(power::Event::Failed { message }))) => {
                 eprintln!("nexus-shell: power: {message}");
             }
+            Some(sys::Msg::Privacy(Update::Event(nexus_system::privacy::Event::Failed {
+                message,
+            }))) => {
+                tasks.push(self.say("Privacy switch", &message));
+            }
             _ => {}
         }
         self.refresh_flyout();
