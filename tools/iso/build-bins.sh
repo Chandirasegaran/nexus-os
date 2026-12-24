@@ -13,7 +13,7 @@ mkdir -p "$out.new"
 docker run --rm --init --cpus "${NEXUS_CPUS:-8}" --memory 6g \
   -v "$root:/src:ro" -v nexusos-registry:/opt/cargo/registry \
   -v "${NEXUS_TARGET_VOLUME:-nexusos-target}:/target" -v "$out.new:/out" \
-  -e CARGO_TARGET_DIR=/target -w /src "${NEXUS_BUILD_IMAGE:-nexusos-marks-test}" \
+  -e CARGO_TARGET_DIR=/target -w /src "${NEXUS_BUILD_IMAGE:-nexusos-unlock-test}" \
   bash -ec 'cargo build -q --locked --release --workspace --bins --lib
     for p; do install -s -m 755 "/target/release/nexus-$p" /out/; done
     install -s -m 644 /target/release/libpam_nexus_pin.so /out/' _ "${programs[@]}"
