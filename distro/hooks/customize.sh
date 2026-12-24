@@ -94,6 +94,13 @@ if [ -x "$root/usr/bin/nexus-weather" ]; then
   install -D -m 644 "$data/nexus-weather.timer" "$root/usr/lib/systemd/user/nexus-weather.timer"
   chroot "$root" systemctl --global enable nexus-weather.timer
 fi
+
+# Our music player: menu entry and icon.
+if [ -x "$root/usr/bin/nexus-music" ]; then
+  data="$src/apps/nexus-music/data"
+  install -D -m 644 "$data/org.nexusos.Music.desktop" "$root/usr/share/applications/org.nexusos.Music.desktop"
+  install -D -m 644 "$data/org.nexusos.Music.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Music.svg"
+fi
 if [ -x "$root/usr/bin/nexus-tasks" ]; then
   data="$src/apps/nexus-tasks/data"
   install -D -m 644 "$data/org.nexusos.TaskManager.desktop" "$root/usr/share/applications/org.nexusos.TaskManager.desktop"
@@ -218,4 +225,12 @@ if awk -F: '$2 !~ /^[!*]/ {print $1; bad=1} END{exit !bad}' "$root/etc/shadow"; 
 fi
 if grep -rsn NOPASSWD "$root/etc/sudoers" "$root/etc/sudoers.d"; then
   echo "ERROR: password-free sudo rule in the image"; exit 1
+fi
+
+# GParted starts through our helper, or root could not open its window. The
+# copy in /usr/local goes before the package's own and survives its updates.
+if [ -f "$root/usr/share/applications/gparted.desktop" ]; then
+  mkdir -p "$root/usr/local/share/applications"
+  sed 's|^Exec=.*|Exec=/usr/libexec/nexus/gparted %f|' "$root/usr/share/applications/gparted.desktop" \
+    >"$root/usr/local/share/applications/gparted.desktop"
 fi

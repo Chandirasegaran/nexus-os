@@ -130,6 +130,8 @@ gstreamer1.0-tools
 gstreamer1.0-plugins-base
 gstreamer1.0-plugins-good
 gstreamer1.0-plugins-bad
+# videos
+vlc
 
 # --- power, disks, devices
 upower
@@ -149,6 +151,12 @@ cryptsetup-initramfs
 systemd-cryptsetup
 parted
 gdisk
+# the Disks program: partitions; xhost lets it draw as root (libexec/nexus/gparted)
+gparted
+x11-xserver-utils
+mtools
+# what fills the disk, as a chart
+baobab
 
 # --- installer (nexus-installer): partition tables and file systems
 fdisk
@@ -205,6 +213,8 @@ ddcutil
 dnsmasq-base
 xdg-user-dirs
 xdg-utils
+# xdg-open asks it what a file is; without it everything opens in Firefox
+file
 libglib2.0-bin
 gsettings-desktop-schemas
 # dark mode, icons and fonts for GTK and Qt programs

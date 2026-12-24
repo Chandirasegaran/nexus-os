@@ -110,6 +110,9 @@ impl Greeter {
             Message::Keyboard(news) => self.screen.keyboard(news),
             Message::Powered(Some(Err(why))) => self.screen.note = Some(why),
             Message::Tick => {
+                if self.screen.send_ahead() {
+                    return self.submit();
+                }
                 self.screen.signs = ui::Signs::read();
                 self.screen.someone = corner::someone_signed_in(Path::new("/run/systemd/sessions"));
             }
@@ -123,7 +126,7 @@ impl Greeter {
                         return iced::exit();
                     }
                     Step::Ask { text, visible } => {
-                        self.screen.checking = false;
+                        self.screen.asked();
                         self.screen.prompt = text.trim_end_matches([':', ' ']).to_owned();
                         self.screen.visible = visible;
                     }
@@ -131,6 +134,9 @@ impl Greeter {
                         self.screen.prompt = "Password".into();
                         self.screen.visible = false;
                         self.screen.wrong(&note.unwrap_or_else(|| "Sign-in failed. Check the password".into()));
+                        if self.screen.send_ahead() {
+                            return self.submit();
+                        }
                     }
                     Step::Broken => {
                         // Leave: the start script then offers the text login.

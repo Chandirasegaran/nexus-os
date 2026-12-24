@@ -1,0 +1,19 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Music
+Name[ta]=இசை
+GenericName=Music Player
+GenericName[ta]=இசை இயக்கி
+Comment=Play the music on this computer
+Comment[ta]=இந்தக் கணினியில் உள்ள இசையைக் கேளுங்கள்
+Exec=nexus-music %U
+TryExec=nexus-music
+Icon=org.nexusos.Music
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+MimeType=audio/mpeg;audio/flac;audio/ogg;audio/opus;audio/mp4;audio/aac;audio/wav;audio/x-wav;audio/x-mpegurl;audio/mpegurl;application/vnd.apple.mpegurl;
+Keywords=song;album;playlist;audio;player;
+Keywords[ta]=பாடல்;இசை;
+StartupNotify=true
+StartupWMClass=org.nexusos.Music

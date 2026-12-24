@@ -40,7 +40,7 @@ mod widgets;
 use iced::{Element, Size, Task, keyboard};
 pub use nexus_ui::{Kind, Ui};
 pub use probe::draws;
-pub use run::run;
+pub use run::{open, quit, run};
 use shell_core::icons::IconId;
 pub use widgets::{search, sidebar};
 
@@ -277,6 +277,15 @@ pub trait App: Sized + 'static {
     /// A frame's time, while [`App::animating`].
     fn frame(&self, _now: std::time::Instant) -> Option<Self::Message> {
         None
+    }
+    /// The size a window made with these arguments opens at, in place of the
+    /// kept one; such a window's size is not kept.
+    fn window_size(_args: &[String]) -> Option<Size> {
+        None
+    }
+    /// Stay alive after the last window closes, for background playback.
+    fn keep_alive(&self) -> bool {
+        false
     }
     /// What the tests read through the debug socket.
     fn debug(&self) -> serde_json::Value {

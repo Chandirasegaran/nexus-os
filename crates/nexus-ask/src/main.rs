@@ -437,6 +437,9 @@ impl Asker {
                                 } else {
                                     &why
                                 });
+                                if screen.send_ahead() {
+                                    return self.check();
+                                }
                             }
                         }
                     }
@@ -456,6 +459,11 @@ impl Asker {
                 }
             }
             Message::Checked(None) => return self.cancel(false),
+            Message::Tick => {
+                if self.screen.as_mut().is_some_and(ui::Screen::send_ahead) {
+                    return self.check();
+                }
+            }
             // A new request may have come in the meantime: then later.
             Message::Leave if self.queue.is_empty() => {
                 nexus_auth::keep(&pack(&self.refused, Instant::now()));
