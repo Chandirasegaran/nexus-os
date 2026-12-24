@@ -33,6 +33,10 @@ impl Key {
         matches!(self, Self::Shift | Self::Ctrl | Self::Alt | Self::Super)
     }
 
+    pub fn is_control(self) -> bool {
+        !matches!(self, Self::Char(..) | Self::Space)
+    }
+
     pub fn is_repeatable(self) -> bool {
         matches!(
             self,
@@ -85,6 +89,8 @@ pub struct CompiledMap {
     pub layout_names: Vec<String>,
     pub masks: ModMasks,
     pub row_evdev: Vec<Vec<u32>>,
+    /// First-layout level-0 keysyms for each key in `ROWS`.
+    pub row_syms: Vec<Vec<u32>>,
     /// `(group, level, evdev, char)` for every printable key in `ROWS`.
     pub lookup: Vec<(u32, u32, u32, char)>,
 }
@@ -99,6 +105,10 @@ impl CompiledMap {
 
     pub fn evdev_for(&self, row: usize, col: usize) -> Option<u32> {
         self.row_evdev.get(row)?.get(col).copied()
+    }
+
+    pub fn sym_for(&self, row: usize, col: usize) -> Option<u32> {
+        self.row_syms.get(row)?.get(col).copied()
     }
 
     /// Find `(evdev, needs_shift, group)` to type `ch`, preferring `preferred_group`.
@@ -183,15 +193,18 @@ fn compile_map_data(map: &xkb::Keymap) -> CompiledMap {
         super_key: mod_mask(map.mod_get_index(&xkb::MOD_NAME_LOGO)),
     };
     let mut row_evdev = Vec::with_capacity(ROWS.len());
+    let mut row_syms = Vec::with_capacity(ROWS.len());
     let mut lookup = Vec::new();
     for row in ROWS {
         let mut codes = Vec::with_capacity(row.len());
+        let mut syms = Vec::with_capacity(row.len());
         for code_name in row {
             let Some(key) = map.key_by_name(*code_name) else {
                 continue;
             };
             let evdev = key.raw().saturating_sub(8);
             codes.push(evdev);
+            syms.push(map.key_get_syms_by_level(key, 0, 0).first().map_or(0, |s| s.raw()));
             for g in 0..num_layouts {
                 for level in [0u32, 1] {
                     if let Some(ch) = map
@@ -206,12 +219,14 @@ fn compile_map_data(map: &xkb::Keymap) -> CompiledMap {
             }
         }
         row_evdev.push(codes);
+        row_syms.push(syms);
     }
     CompiledMap {
         keymap_text: map.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1),
         layout_names,
         masks,
         row_evdev,
+        row_syms,
         lookup,
     }
 }
@@ -545,11 +560,13 @@ mod tests {
                 super_key: 64,
             },
             row_evdev: vec![
-                vec![2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
-                vec![16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27],
+                (2..=13).collect(),
+                (16..=27).collect(),
                 vec![30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 43],
                 vec![41, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53],
             ],
+            row_syms: ["1234567890-=", "qwertyuiop[]", "asdfghjkl;'\\", "`zxcvbnm,./"]
+                .iter().map(|r| r.chars().map(u32::from).collect()).collect(),
             lookup,
         }
     }
@@ -617,23 +634,9 @@ mod tests {
             group: 0,
         };
         assert!(
-            RepeatState::new(
-                Key::Char(0, 0),
-                resolved.clone(),
-                Duration::from_millis(400),
-                Duration::from_millis(50),
-                start,
-            )
-            .is_none()
+            RepeatState::new(Key::Char(0, 0), resolved.clone(), Duration::from_millis(400), Duration::from_millis(50), start).is_none()
         );
-        let mut rep = RepeatState::new(
-            Key::Back,
-            resolved.clone(),
-            Duration::from_millis(400),
-            Duration::from_millis(50),
-            start,
-        )
-        .unwrap();
+        let mut rep = RepeatState::new(Key::Back, resolved.clone(), Duration::from_millis(400), Duration::from_millis(50), start).unwrap();
         assert_eq!(rep.key(), Key::Back);
         assert_eq!(rep.poll(start + Duration::from_millis(399)), None);
         assert_eq!(

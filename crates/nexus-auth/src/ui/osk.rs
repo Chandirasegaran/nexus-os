@@ -22,6 +22,7 @@ impl Screen {
             ink,
             on_ink: on_accent,
             face,
+            control: card,
             hover: Color { a: 0.22, ..ink },
             pressed: Color { a: 0.45, ..accent },
             on: accent,

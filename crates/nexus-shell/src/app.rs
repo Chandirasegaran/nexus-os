@@ -69,6 +69,7 @@ pub struct Data {
     pub forecast: Option<nexus_forecast::Forecast>,
     pub layout: String,
     pub osk_open: bool,
+    pub guarded: bool,
     index: index::Shared,
 }
 
@@ -408,6 +409,7 @@ impl Shell {
             searching: None,
             layout: String::new(),
             osk_open: false,
+            guarded: false,
             home,
             settings,
         };
@@ -945,20 +947,20 @@ impl Shell {
             self.refresh_flyout();
             return close_surface(osk.surface);
         }
-        if self.osk.is_some() {
+        if self.data.guarded || self.osk.is_some() {
             return Do::none();
         }
         let output = self.here();
-        let out_h = self
+        let out_size = self
             .data
             .output(&output)
-            .map_or(800, |o| o.rect.h.max(1) as u32);
-        let (_, height) = osk::surface_height(self.data.settings.appearance.text_scale, out_h);
+            .map_or((1280, 800), |o| (o.rect.w.max(1) as u32, o.rect.h.max(1) as u32));
+        let (_, height) = osk::surface_height(self.data.settings.appearance.text_scale, out_size.1);
         let (surface, opened) = open_surface(surfaces::keyboard(&output, height));
         self.osk = Some(osk::DesktopOsk::open(
             surface,
             output,
-            out_h,
+            out_size,
             &self.data.layout,
             &self.data,
             self.wayland.as_ref(),
@@ -968,32 +970,51 @@ impl Shell {
         opened
     }
 
-    fn sync_osk(&mut self) -> Do<Message> {
-        let Some(osk) = &mut self.osk else {
-            return Do::none();
-        };
-        let out_h = self
-            .data
-            .output(&osk.output)
-            .map_or(800, |o| o.rect.h.max(1) as u32);
-        let Some(height) = osk.sync_settings(
-            &self.data.layout,
-            out_h,
-            self.data.settings.appearance.text_scale,
-            self.wayland.as_ref(),
-        ) else {
+    fn osk_size_task(&self, surface: window::Id, height: Option<u32>) -> Do<Message> {
+        let Some(height) = height else {
             return Do::none();
         };
         Do::batch([
             Do::done(Message::ExclusiveZoneChange {
-                id: osk.surface,
+                id: surface,
                 zone_size: height as i32,
             }),
             Do::done(Message::SizeChange {
-                id: osk.surface,
+                id: surface,
                 size: (0, height),
             }),
         ])
+    }
+
+    fn resize_osk(&mut self) -> Do<Message> {
+        let Some(osk) = &mut self.osk else {
+            return Do::none();
+        };
+        let out_size = self
+            .data
+            .output(&osk.output)
+            .map_or((1280, 800), |o| (o.rect.w.max(1) as u32, o.rect.h.max(1) as u32));
+        let height = osk.resize(out_size, self.data.settings.appearance.text_scale);
+        let surface = osk.surface;
+        self.osk_size_task(surface, height)
+    }
+
+    fn sync_osk(&mut self) -> Do<Message> {
+        let Some(osk) = &mut self.osk else {
+            return Do::none();
+        };
+        let out_size = self
+            .data
+            .output(&osk.output)
+            .map_or((1280, 800), |o| (o.rect.w.max(1) as u32, o.rect.h.max(1) as u32));
+        let height = osk.sync_settings(
+            &self.data.layout,
+            out_size,
+            self.data.settings.appearance.text_scale,
+            self.wayland.as_ref(),
+        );
+        let surface = osk.surface;
+        self.osk_size_task(surface, height)
     }
 
     fn osk_msg(&mut self, msg: osk::Msg) -> Do<Message> {
@@ -1001,12 +1022,16 @@ impl Shell {
             return Do::none();
         };
         match msg {
-            osk::Msg::Down(id, key) => osk.down(id, key, self.wayland.as_ref()),
-            osk::Msg::Up(id, key) => {
-                if osk.up(id, key, self.wayland.as_ref()) {
-                    return self.set_osk(false);
+            osk::Msg::Down(id, key) => {
+                if let Some(name) = osk.down(id, key, self.wayland.as_ref()) {
+                    link::send(&Request::Action { name });
                 }
             }
+            osk::Msg::Up(id, key) => match osk.up(id, key, self.wayland.as_ref()) {
+                osk::UpOutcome::None => {}
+                osk::UpOutcome::Hide => return self.set_osk(false),
+                osk::UpOutcome::Action(name) => link::send(&Request::Action { name }),
+            },
             osk::Msg::RepeatTick => osk.tick(self.wayland.as_ref()),
         }
         Do::none()
@@ -2114,17 +2139,17 @@ impl Shell {
                     ext::after(1200, Ext::MapsTimeout(self.hover_serial));
                 }
                 self.refresh_flyout();
-                let gone_osk = if self
+                let osk = if self
                     .osk
                     .as_ref()
                     .is_some_and(|o| self.data.output(&o.output).is_none())
                 {
                     self.set_osk(false)
                 } else {
-                    Do::none()
+                    self.resize_osk()
                 };
                 let ask = self.ask_to_keep();
-                Do::batch([surfaces, gone_osk, ask])
+                Do::batch([surfaces, osk, ask])
             }
             Compositor::Drag { on } => {
                 if on {
@@ -2137,6 +2162,13 @@ impl Shell {
             Compositor::Lock { caps, num } => {
                 let notice = caps.map(Notice::Caps).or(num.map(Notice::Num));
                 notice.map_or_else(Do::none, |n| self.show_notice(n))
+            }
+            Compositor::Guarded { on } => {
+                self.data.guarded = on;
+                if on {
+                    return self.set_osk(false);
+                }
+                Do::none()
             }
         }
     }

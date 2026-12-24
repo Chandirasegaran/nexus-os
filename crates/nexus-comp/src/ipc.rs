@@ -34,6 +34,8 @@ pub struct Ipc {
     published: (Vec<WindowInfo>, Vec<OutputInfo>),
     /// What subscribers were last told about a drag.
     dragging: bool,
+    /// What subscribers were last told about the screen being locked or guarded.
+    guarded: bool,
     /// Caps Lock and Num Lock as last seen.
     locks: (bool, bool),
 }
@@ -65,6 +67,7 @@ impl Ipc {
             next: 0,
             published: Default::default(),
             dragging: false,
+            guarded: false,
             locks: (false, false),
         })
     }
@@ -530,6 +533,11 @@ impl Nexus {
         if dragging != self.ipc.dragging {
             self.ipc.dragging = dragging;
             self.ipc.broadcast(&Event::Drag { on: dragging });
+        }
+        let guarded = self.guarded();
+        if guarded != self.ipc.guarded {
+            self.ipc.guarded = guarded;
+            self.ipc.broadcast(&Event::Guarded { on: guarded });
         }
         let now = (self.window_list(), self.output_list());
         if now.0 != self.ipc.published.0 {

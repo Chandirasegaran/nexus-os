@@ -147,14 +147,28 @@ fn shown(combo: &str) -> String {
         .join(" + ")
 }
 
-/// Each shortcut in use: what it does and its keys. `table` is the settings
-/// file, whose `[bindings]` go over the defaults.
-pub fn list(table: &Table) -> Vec<(String, String)> {
+fn canonical(combo: &str) -> (bool, bool, bool, bool, String) {
+    let (mut logo, mut ctrl, mut alt, mut shift) = (false, false, false, false);
+    let mut key = String::new();
+    for part in combo.split('+').map(str::trim) {
+        match part.to_ascii_lowercase().as_str() {
+            "super" | "logo" | "win" => logo = true,
+            "ctrl" | "control" => ctrl = true,
+            "alt" => alt = true,
+            "shift" => shift = true,
+            other => key = other.to_owned(),
+        }
+    }
+    (logo, ctrl, alt, shift, key)
+}
+
+/// Active `(combo, action)` bindings: defaults with `[bindings]` overrides applied.
+pub fn active(table: &Table) -> Vec<(String, String)> {
     let mut bound: Vec<(String, String)> = DEFAULTS
         .iter()
         .map(|(k, a)| ((*k).to_owned(), (*a).to_owned()))
         .collect();
-    let same = |a: &str, b: &str| shown(a) == shown(b);
+    let same = |a: &str, b: &str| canonical(a) == canonical(b);
     if let Some(own) = table.get("bindings").and_then(|b| b.as_table()) {
         for (combo, action) in own {
             let Some(action) = action.as_str() else {
@@ -166,6 +180,13 @@ pub fn list(table: &Table) -> Vec<(String, String)> {
             }
         }
     }
+    bound
+}
+
+/// Each shortcut in use: what it does and its keys. `table` is the settings
+/// file, whose `[bindings]` go over the defaults.
+pub fn list(table: &Table) -> Vec<(String, String)> {
+    let bound = active(table);
     let mut out = vec![("Open Start".to_owned(), "Win".to_owned())];
     for (action, words) in WORDS {
         let keys: Vec<String> = bound
@@ -190,9 +211,10 @@ mod tests {
         let keys = |t: &[(String, String)], w: &str| t.iter().find(|r| r.0 == w).map(|r| r.1.clone());
         assert_eq!(keys(&all, "Snipping tool").as_deref().map(|k| k.starts_with("Win + Shift + S")), Some(true));
         assert_eq!(keys(&all, "Search").as_deref(), Some("Win + S, Win + Q"));
-        let own: Table = "[bindings]\n\"super+l\" = \"none\"\n\"super+g\" = \"lock\"\n"
+        let own: Table = "[bindings]\n\"super+l\" = \"none\"\n\"super+g\" = \"lock\"\n\"ctrl+super+o\" = \"none\"\n"
             .parse()
             .unwrap_or_default();
         assert_eq!(keys(&list(&own), "Lock the screen").as_deref(), Some("Win + G"));
+        assert_eq!(keys(&list(&own), "On-screen keyboard"), None);
     }
 }

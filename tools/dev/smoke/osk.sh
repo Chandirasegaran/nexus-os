@@ -42,9 +42,10 @@ tap_key() {
 }
 
 start_comp "" NEXUS_LOCKER="$out/locker.sh" NEXUS_XWAYLAND=0
+[[ ! -x $bin/nexus-files ]] || export PATH="$bin:$PATH"
 start_shell
 
-open_foot 1 --maximized sh -c "stty -echo; exec cat >'$out/typed'"
+open_foot 1 --maximized sh -c "stty -echo -isig; exec cat >'$out/typed'"
 h_before=$(field 1 rect.h)
 
 # Show via Super+Ctrl+O and verify the window above shrinks.
@@ -77,7 +78,7 @@ msg action on-screen-keyboard >/dev/null
 expect "window shrinks again" "$h_shown" field 1 rect.h
 sleep 0.3
 
-# Type: Shift (once) + a + b -> "Ab", Tamil k -> "க", Enter, Ctrl + d -> EOF.
+# Type: Shift (once) + a + b -> "Ab", Tamil k -> "க", Enter, Ctrl+C, Ctrl+D -> EOF.
 tap_key 3 0   # Shift
 tap_key 2 0   # a -> A
 tap_key 3 6   # b -> b
@@ -88,22 +89,66 @@ key super+space
 sleep 0.4
 tap_key 2 12  # Enter
 tap_key 4 0   # Ctrl
+tap_key 3 4   # c -> Ctrl+C
+tap_key 4 0   # Ctrl
 tap_key 2 2   # d -> Ctrl+D (EOF)
 sleep 0.5
 
-printf 'Ab\xe0\xae\x95\n' >"$out/wanted"
+printf 'Ab\xe0\xae\x95\n\x03' >"$out/wanted"
 cmp "$out/typed" "$out/wanted" || fail "typed: $(od -tx1 "$out/typed" 2>/dev/null || cat "$out/typed")"
-pass "Shift once, Tamil layout, Enter and Ctrl+D typed into foot"
+pass "Shift once, Tamil layout, Enter, Ctrl+C and Ctrl+D typed into foot"
 
-# Locked screen: a click where a key was must type nothing.
+# Super tapped twice opens Start; Super+e opens Files (or Super+Tab toggles overview).
+shot before-start
+tap_key 4 1
+tap_key 4 1
+sleep 0.4
+shot after-start
+(($(differ before-start after-start) > 1000)) || fail "double-tapping Super did not open Start"
+key Escape
+sleep 0.3
+if [[ -x $bin/nexus-files ]]; then
+    tap_key 4 1  # Super
+    tap_key 1 3  # e
+    expect "Super+e opens Files" 1 sh -c "'$bin/nexus-msg' windows | python3 -c 'import json,sys; print(sum(1 for w in json.load(sys.stdin)[\"windows\"] if w[\"app_id\"]==\"org.nexusos.Files\"))'"
+    fid=$(msg windows | python3 -c 'import json,sys; print(next(w["id"] for w in json.load(sys.stdin)["windows"] if w["app_id"]=="org.nexusos.Files"))')
+    msg close "$fid" >/dev/null
+    expect "Files closed" 0 sh -c "'$bin/nexus-msg' windows | python3 -c 'import json,sys; print(len(json.load(sys.stdin)[\"windows\"]))'"
+    pass "Super double-tap opens Start and Super+e opens Files"
+else
+    tap_key 4 1  # Super
+    tap_key 1 0  # Tab
+    expect "Super+Tab opens overview" true stat_of overview
+    tap_key 4 1  # Super
+    tap_key 1 0  # Tab
+    expect "Super+Tab closes overview" false stat_of overview
+    pass "Super double-tap opens Start and Super+Tab toggles overview"
+fi
+
+# Held key while locking: OSK closes, stops repeating, and types nothing after unlock.
 open_foot 2 --maximized sh -c "stty -echo; exec cat >'$out/locked-typed'"
+expect "window shrinks with OSK" "$h_shown" field 2 rect.h
+read -r rx ry < <(key_xy 4 8)  # Right arrow (repeats while held)
+move "$rx" "$ry"
+xdotool mousedown 1
+sleep 0.5
 msg action lock >/dev/null
 expect "lock" true stat_of locked
-sleep 1
+sleep 0.8
+n_locked=$(wc -c <"$out/locked-typed")
+xdotool mouseup 1
 tap_key 2 0
-sleep 0.5
-[[ ! -s $out/locked-typed ]] || fail "keys reached window while locked: $(cat "$out/locked-typed")"
-pass "locked screen ignores clicks where the keyboard was"
+sleep 0.4
+[[ $(wc -c <"$out/locked-typed") == "$n_locked" ]] || fail "keys reached window while locked"
+kill -USR1 "$(cat "$out/lock.pid")"
+expect "unlock" false stat_of locked
+sleep 0.6
+expect "OSK gone after unlock" "$h_before" field 2 rect.h
+[[ $(wc -c <"$out/locked-typed") == "$n_locked" ]] || fail "held key kept typing after unlock"
+tap_key 2 0
+sleep 0.3
+[[ $(wc -c <"$out/locked-typed") == "$n_locked" ]] || fail "OSK still present after unlock"
+pass "held key stops on lock, keyboard is gone after unlock"
 
 stop_comp
 
@@ -118,9 +163,24 @@ export DISPLAY=":$(head -n 1 "$XDG_RUNTIME_DIR/displayfd-turned")"
 for _ in $(seq 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
 
 start_comp turned NEXUS_XWAYLAND=0
+xdotool windowsize --sync "$(xdotool search --name '^NexusOS$' | head -n 1)" 800 1280
+xdotool mousemove 400 640
+expect "800x1280 output" "800 1280" sh -c "'$bin/nexus-msg' outputs | python3 -c 'import json,sys; r=json.load(sys.stdin)[\"outputs\"][0][\"rect\"]; print(r[\"w\"], r[\"h\"])'"
 start_shell
 msg action on-screen-keyboard >/dev/null
-sleep 1
+expect "800x1280 work area shrinks for OSK" yes sh -c "
+h=\$('$bin/nexus-msg' outputs | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"outputs\"][0][\"work_area\"][\"h\"])')
+[ \"\$h\" -lt 1180 ] && echo yes"
+sleep 0.5
 shot osk-turned
-pass "800x1280 turned layout captured"
+[[ $(identify -format '%wx%h' "$out/osk-turned.png") == 800x1280 ]] || fail "shot size $(identify -format '%wx%h' "$out/osk-turned.png")"
+top=$(msg outputs | python3 -c 'import json,sys; w=json.load(sys.stdin)["outputs"][0]["work_area"]; print(w["y"] + w["h"])')
+for r in 0 1 2 3 4; do
+    y=$((top + 8 + r * 50 + 23))
+    [[ $(colour osk-turned 796 "$y") == 14211C ]] || fail "row $r overflows right edge at y=$y: $(colour osk-turned 796 "$y")"
+done
+[[ $(colour osk-turned 750 $((top + 8 + 50 + 23))) == 1B2C26 ]] || fail "last key of row 1 missing inside 800"
+click 760 $((top + 8 + 4 * 50 + 23))
+expect "800x1280 work area restored" 1180 sh -c "'$bin/nexus-msg' outputs | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"outputs\"][0][\"work_area\"][\"h\"])'"
+pass "800x1280 turned layout captured and all rows fit inside 800"
 stop_comp

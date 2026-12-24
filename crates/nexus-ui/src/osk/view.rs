@@ -31,6 +31,7 @@ pub struct KeyStyle {
     pub ink: Color,
     pub on_ink: Color,
     pub face: Color,
+    pub control: Color,
     pub hover: Color,
     pub pressed: Color,
     pub on: Color,
@@ -57,15 +58,17 @@ fn blend(over: Color, under: Color) -> Color {
 impl KeyStyle {
     pub fn from_ui(ui: Ui) -> Self {
         let face = ui.panel_fill();
+        let surface = ui.surface();
         Self {
             ink: ui.ink(),
             on_ink: ui.on_accent(),
             face,
+            control: surface,
             hover: blend(ui.hover(), face),
             pressed: blend(ui.accent().scale_alpha(0.35), face),
             on: ui.accent(),
             border: ui.line(),
-            surface: ui.surface(),
+            surface,
             quiet: false,
             radius: 8.0,
         }
@@ -84,6 +87,7 @@ struct KeyCap<'a, M> {
     width: Length,
     height: f32,
     style: KeyStyle,
+    control: bool,
     active: bool,
     locked: bool,
     on_down: Box<dyn Fn(InputId) -> M + 'a>,
@@ -308,6 +312,11 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for KeyCap<'_, M> {
         let state = tree.state.downcast_ref::<CapState>();
         let down = !self.style.quiet && (state.mouse_down || !state.fingers.is_empty());
         let hover = !self.style.quiet && state.hovered;
+        let base = if self.control {
+            self.style.control
+        } else {
+            self.style.face
+        };
         let fill = if down {
             self.style.pressed
         } else if self.active {
@@ -315,7 +324,7 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for KeyCap<'_, M> {
         } else if hover {
             self.style.hover
         } else {
-            self.style.face
+            base
         };
         let border = Border {
             color: if self.locked {
@@ -373,6 +382,7 @@ fn text_cap<'a, M: 'a>(
     width: Length,
     height: f32,
     style: KeyStyle,
+    control: bool,
     active: bool,
     locked: bool,
     on_down: impl Fn(InputId) -> M + 'a,
@@ -389,6 +399,7 @@ fn text_cap<'a, M: 'a>(
         width,
         height,
         style,
+        control,
         active,
         locked,
         on_down: Box::new(on_down),
@@ -411,6 +422,7 @@ fn glyph_cap<'a, M: 'a>(
         width,
         height,
         style,
+        control: true,
         active: false,
         locked: false,
         on_down: Box::new(on_down),
@@ -428,7 +440,7 @@ pub fn lock_view<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let cap = |label: String, key: Key, w: Length, on: bool| {
         let size = if label.chars().count() > 1 { 14.0 } else { 18.0 };
-        text_cap(label, size, w, high, style, on, false, move |_| on_key(key), None)
+        text_cap(label, size, w, high, style, key.is_control(), on, false, move |_| on_key(key), None)
     };
     let mut all = column![].spacing(GAP);
     for (r, caps) in osk.rows().iter().enumerate() {
@@ -463,12 +475,48 @@ pub fn lock_view<'a, M: Clone + 'a>(
         .into()
 }
 
+/// Narrowest key width (in logical pixels) for the full desktop layout.
+pub fn min_key_width(screen_width: f32) -> f32 {
+    let row_min = |keys: f32, portions: f32, small: f32| {
+        let avail = (screen_width - 2.0 * PAD - (keys - 1.0) * GAP).max(0.0);
+        avail * small / portions
+    };
+    [
+        row_min(14.0, 29.0, 2.0),
+        row_min(13.0, 27.0, 2.0),
+        row_min(13.0, 28.0, 2.0),
+        row_min(13.0, 29.0, 2.0),
+        row_min(10.0, 58.0, 4.0),
+    ]
+    .into_iter()
+    .fold(f32::INFINITY, f32::min)
+}
+
+pub fn is_narrow(screen_width: f32) -> bool {
+    min_key_width(screen_width) < super::layout::MIN_KEY_HEIGHT
+}
+
+fn row_range(row: usize, len: usize, symbols: bool, narrow: bool) -> std::ops::Range<usize> {
+    if !narrow {
+        return 0..len;
+    }
+    match row {
+        0 | 1 => 0..10.min(len),
+        2 => 0..9.min(len),
+        3 if symbols => 0..9.min(len),
+        3 => 1.min(len)..8.min(len),
+        _ => 0..len,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn desktop_char_rows<'a, M: 'a>(
     osk: &Osk,
     style: KeyStyle,
     key_height: f32,
     char_size: f32,
     word_size: f32,
+    narrow: bool,
     on_down: impl Fn(InputId, Key) -> M + Copy + 'a,
     on_up: impl Fn(InputId, Key) -> M + Copy + 'a,
 ) -> iced::widget::Column<'a, M> {
@@ -480,6 +528,7 @@ fn desktop_char_rows<'a, M: 'a>(
             Length::FillPortion(portion),
             key_height,
             style,
+            key.is_control(),
             active,
             locked,
             move |id| on_down(id, key),
@@ -492,10 +541,12 @@ fn desktop_char_rows<'a, M: 'a>(
         match r {
             0 => line = line.push(word("Esc", Key::Esc, 2, false, false)),
             1 => line = line.push(word("Tab", Key::Tab, 3, false, false)),
-            3 => line = line.push(word(shift_label, Key::Shift, 4, osk.shifted(), osk.shift_locked())),
+            3 => line = line.push(word(shift_label, Key::Shift, if narrow { 3 } else { 4 }, osk.shifted(), osk.shift_locked())),
             _ => {}
         }
-        for (i, (low, up)) in caps.iter().enumerate() {
+        let range = row_range(r, caps.len(), osk.symbols, narrow);
+        for i in range {
+            let (low, up) = &caps[i];
             let label = if osk.shifted() { up } else { low };
             let key = Key::Char(r, i);
             line = line.push(text_cap(
@@ -504,6 +555,7 @@ fn desktop_char_rows<'a, M: 'a>(
                 Length::FillPortion(2),
                 key_height,
                 style,
+                false,
                 false,
                 false,
                 move |id| on_down(id, key),
@@ -526,6 +578,7 @@ fn desktop_bottom_row<'a, M: 'a>(
     style: KeyStyle,
     key_height: f32,
     word_size: f32,
+    narrow: bool,
     on_down: impl Fn(InputId, Key) -> M + Copy + 'a,
     on_up: impl Fn(InputId, Key) -> M + Copy + 'a,
 ) -> iced::widget::Row<'a, M> {
@@ -536,6 +589,7 @@ fn desktop_bottom_row<'a, M: 'a>(
             Length::FillPortion(portion),
             key_height,
             style,
+            key.is_control(),
             active,
             false,
             move |id| on_down(id, key),
@@ -554,12 +608,17 @@ fn desktop_bottom_row<'a, M: 'a>(
         )
     };
     let symbols = if osk.symbols { "Letters" } else { "?123" };
+    let (ctrl, sup, alt, sym, space) = if narrow {
+        (5, 5, 4, 5, 10)
+    } else {
+        (6, 6, 5, 6, 14)
+    };
     row![
-        word("Ctrl", Key::Ctrl, 6, osk.ctrl),
-        word("Super", Key::Super, 6, osk.super_key),
-        word("Alt", Key::Alt, 5, osk.alt),
-        word(symbols, Key::Symbols, 6, osk.symbols),
-        word("Space", Key::Space, 14, false),
+        word("Ctrl", Key::Ctrl, ctrl, osk.ctrl),
+        word("Super", Key::Super, sup, osk.super_key),
+        word("Alt", Key::Alt, alt, osk.alt),
+        word(symbols, Key::Symbols, sym, osk.symbols),
+        word("Space", Key::Space, space, false),
         arrow(ARROW_LEFT, Key::Left),
         arrow(ARROW_UP, Key::Up),
         arrow(ARROW_DOWN, Key::Down),
@@ -575,6 +634,7 @@ pub fn desktop_view<'a, M: 'a>(
     osk: &Osk,
     style: KeyStyle,
     key_height: f32,
+    screen_width: f32,
     text_scale: f64,
     on_down: impl Fn(InputId, Key) -> M + Copy + 'a,
     on_up: impl Fn(InputId, Key) -> M + Copy + 'a,
@@ -582,8 +642,9 @@ pub fn desktop_view<'a, M: 'a>(
     let scale = (text_scale as f32).clamp(1.0, 1.35);
     let char_size = (18.0 * scale).min(24.0);
     let word_size = (13.0 * scale).min(17.0);
-    let all = desktop_char_rows(osk, style, key_height, char_size, word_size, on_down, on_up)
-        .push(desktop_bottom_row(osk, style, key_height, word_size, on_down, on_up));
+    let narrow = is_narrow(screen_width);
+    let all = desktop_char_rows(osk, style, key_height, char_size, word_size, narrow, on_down, on_up)
+        .push(desktop_bottom_row(osk, style, key_height, word_size, narrow, on_down, on_up));
     let bg = style.surface;
     let line_color = style.border;
     container(all)
@@ -598,4 +659,27 @@ pub fn desktop_view<'a, M: 'a>(
             })
         })
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turned_screen_keeps_44_px_keys_and_narrow_triggers_below() {
+        assert!(min_key_width(800.0) >= super::super::layout::MIN_KEY_HEIGHT);
+        assert!(!is_narrow(800.0));
+        assert!(is_narrow(640.0));
+    }
+
+    #[test]
+    fn control_keys_have_quieter_face_in_dark_and_light() {
+        for dark in [false, true] {
+            let mut app = nexus_config::Appearance::default();
+            app.dark = dark;
+            let style = KeyStyle::from_ui(Ui::new(&app));
+            assert_ne!(style.control, style.face);
+            assert_eq!(style.control, style.surface);
+        }
+    }
 }
