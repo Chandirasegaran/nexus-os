@@ -67,6 +67,8 @@ pub struct Part {
     pub fs_uuid: String,
     /// Sizes of an ext file system.
     pub ext: Option<Ext>,
+    /// Top folders of a Linux file system and the numbers of their owners.
+    pub folders: Vec<(String, u32)>,
 }
 
 /// An operating system, in the words people know it by.
@@ -122,6 +124,8 @@ pub struct Probe {
     pub battery_percent: Option<u8>,
     pub disks: Vec<Disk>,
     pub blockers: Vec<String>,
+    /// File systems that can be made here besides ext4.
+    pub filesystems: Vec<String>,
 }
 
 pub fn free_regions(first: u64, last: u64, sector: u64, used: &[(u64, u64)]) -> Vec<(u64, u64)> {
@@ -337,6 +341,22 @@ pub fn name_systems(disks: &mut [Disk]) {
     }
 }
 
+fn folders(root: &str) -> Vec<(String, u32)> {
+    use std::os::unix::fs::MetadataExt;
+    let mut found: Vec<(String, u32)> = fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let meta = e.metadata().ok().filter(|m| m.is_dir())?;
+            Some((e.file_name().to_string_lossy().into_owned(), meta.uid()))
+        })
+        .take(256)
+        .collect();
+    found.sort();
+    found
+}
+
 fn inspect(part: &mut Part) {
     part.bitlocker = &first_sector(&part.path)[3..11] == b"-FVE-FS-";
     if part.bitlocker {
@@ -388,14 +408,16 @@ fn inspect(part: &mut Part) {
                 "xfs" => "ro,norecovery",
                 _ => "ro,noload",
             };
-            part.linux = peek(&path, &["-o", opts], |d| {
-                let text = fs::read_to_string(format!("{d}/etc/os-release"))
-                    .or_else(|_| fs::read_to_string(format!("{d}/usr/lib/os-release")))
-                    .ok()?;
-                let name = text.lines().find_map(|l| l.strip_prefix("PRETTY_NAME="))?;
-                Some(name.trim_matches('"').to_string())
-            })
-            .flatten();
+            let found = peek(&path, &["-o", opts], |d| {
+                (folders(d), {
+                    let text = fs::read_to_string(format!("{d}/etc/os-release"))
+                        .or_else(|_| fs::read_to_string(format!("{d}/usr/lib/os-release")))
+                        .unwrap_or_default();
+                    let name = text.lines().find_map(|l| l.strip_prefix("PRETTY_NAME="));
+                    name.map(|n| n.trim_matches('"').to_string())
+                })
+            });
+            (part.folders, part.linux) = found.unwrap_or_default();
             if part.fstype.starts_with("ext") {
                 part.ext = ext_facts(&path);
             }
@@ -450,8 +472,10 @@ impl Block {
 
 pub fn probe() -> Result<Probe, String> {
     // A mapping left by an installer that was killed.
-    if fs::metadata("/dev/mapper/nexus-root").is_ok() {
-        let _ = sys::run(&["cryptsetup", "close", "nexus-root"]);
+    for name in ["nexus-root", "nexus-home", "nexus-data", "nexus-swap"] {
+        if fs::metadata(format!("/dev/mapper/{name}")).is_ok() {
+            let _ = sys::run(&["cryptsetup", "close", name]);
+        }
     }
     let out = sys::run(&[
         "lsblk",
@@ -565,6 +589,11 @@ pub fn probe() -> Result<Probe, String> {
         battery_percent: battery_percent(Path::new("/sys/class/power_supply")),
         disks,
         blockers,
+        filesystems: ["btrfs", "xfs"]
+            .into_iter()
+            .filter(|fs| Path::new(&format!("/usr/sbin/mkfs.{fs}")).exists())
+            .map(String::from)
+            .collect(),
     })
 }
 

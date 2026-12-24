@@ -3454,6 +3454,7 @@ dependencies = [
  "nexus-app",
  "nexus-config",
  "nexus-installer",
+ "nexus-motion",
  "nexus-system",
  "nexus-ui",
  "serde",
