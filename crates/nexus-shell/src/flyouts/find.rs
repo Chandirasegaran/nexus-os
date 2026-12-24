@@ -22,7 +22,7 @@ pub const FIELD: &str = "find-search";
 
 const WIDTH: f32 = 520.0;
 const ROW: f32 = 52.0;
-const FIELD_H: f32 = 100.0;
+const FIELD_H: f32 = 60.0;
 const PAD: f32 = 8.0;
 /// Between the panel and the task bar.
 const GAP: f32 = 8.0;
@@ -460,21 +460,22 @@ impl Panel for Find {
         let surface = ui.surface();
         let line = ui.line();
         let entry = container(
-            column![
-                field,
-                Space::new().height(Length::Fill),
-                row![Space::new().width(Length::Fill), open]
+            row![
+                glyph::line(glyph::SEARCH, 18.0, ui.mute()),
+                container(field).width(Length::Fill),
+                open
             ]
-            .height(Length::Fill),
+            .spacing(10)
+            .align_y(Alignment::Center),
         )
         .padding(Padding {
-            top: 14.0,
             left: 14.0,
-            right: 8.0,
-            bottom: 8.0,
+            right: 6.0,
+            ..Padding::ZERO
         })
         .width(Length::Fill)
         .height(Length::Fill)
+        .align_y(Alignment::Center)
         .style(move |_| container::Style {
             background: Some(surface.into()),
             border: Border {
