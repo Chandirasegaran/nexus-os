@@ -135,7 +135,7 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 ### Phase 6: ready for others
 
 - [ ] HDR, 10-bit colour, monitor profiles
-- [ ] Touch, pen, rotation, on-screen keyboard
+- [ ] Touch, pen, rotation, on-screen keyboard for the whole desktop (the one on the lock screen comes first, see docs/login-lock.md)
 - [ ] Screen reader, magnifier, Tamil translation of our apps
 - [ ] Security review of lock, login, face unlock and installer
 
