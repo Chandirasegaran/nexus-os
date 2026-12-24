@@ -12,14 +12,16 @@ from vmlib import AGENT, WANT, VM, credential
 # the middle of its right and upper left edges.
 WALLPAPER, LIGHT = (0x41, 0x7A, 0x68), (0xD5, 0xE4, 0xDF)
 BAR, TOP = 60, 40
-PANEL, TOAST = (0xFB, 0xFC, 0xFA), (0xED, 0xF2, 0xEC)
+# Dark, as a new system starts: the bars and the surface of panels.
+DARK_BAR, PANEL, TOAST = (0x0B, 0x19, 0x15), (0x14, 0x21, 0x1C), (0x1B, 0x2C, 0x26)
 # The task bar's layout (crates/nexus-shell/src/bar.rs). Only installed pins
-# have a button: the terminal (foot until ours is shipped) and Firefox.
+# have a button: Files, the terminal and Firefox.
 BUTTON, SEARCH, GAP = 46, 150, 4
 # Mozilla's package: the window's app_id.
 FIREFOX = "firefox"
 # The terminal pin: ours when the image has it, else foot. Set once booted.
 TERMINAL = "foot"
+FILES, CALC = "org.nexusos.Files", "org.nexusos.Calculator"
 PINNED = [TERMINAL, FIREFOX]
 
 
@@ -127,7 +129,7 @@ def classify(picture):
     wall = [(pixel(picture, w - 1, TOP + 5), LIGHT), (pixel(picture, w - 1, h // 2), WALLPAPER),
             (pixel(picture, 2, TOP + 5), WALLPAPER)]
     # The bars have the splash's colour; the wallpaper between them tells them apart.
-    if all(close(c, want) for c, want in wall) and close(bar, GREEN):
+    if all(close(c, want) for c, want in wall) and close(bar, DARK_BAR):
         return "desktop"
     # The top bar has the splash's colour too, so also look at a place the
     # opening wallpaper reaches early (outside the mark).
@@ -301,7 +303,7 @@ def shell_surfaces(vm, report, w, h):
 
     # Start, from its button; typing finds an app and Enter opens it.
     count = len(terminals())
-    start_x = bar_button(TERMINAL, w, h)[0] - (SEARCH + BUTTON + 2 * GAP)
+    start_x = bar_button(PINNED[0], w, h)[0] - (SEARCH + BUTTON + 2 * GAP)
     vm.click(start_x, h - BAR // 2, w, h)
     time.sleep(2)
     panel("the Start button opens Start", w // 2 + 60, h - BAR - 200)
@@ -353,15 +355,16 @@ def shell_surfaces(vm, report, w, h):
         vm.key("esc")
         time.sleep(1)
 
-    start_shot("18-light-start")
+    start_shot("18-dark-start")
     vm.key("meta_l", "s")
     time.sleep(1.5)
     vm.type("dark mode")
     time.sleep(1)
     vm.key("ret")
     time.sleep(3)
-    start_shot("19-dark-start")
-    vm.shot("20-dark-bar")
+    panel("light mode from search, and search closes", 3, h - BAR // 2, GREEN)
+    start_shot("19-light-start")
+    vm.shot("20-light-bar")
     vm.key("meta_l", "s")
     time.sleep(1.5)
     vm.type("dark mode")
@@ -477,6 +480,8 @@ def run(vm, report, payload, boot_only):
     global TERMINAL
     if vm.sh("test -x /usr/bin/nexus-terminal")[0] == 0:
         TERMINAL = PINNED[0] = "org.nexusos.Terminal"
+    if vm.sh("test -x /usr/bin/nexus-files")[0] == 0:
+        PINNED.insert(0, FILES)
     time.sleep(3)
     vm.shot("01-desktop")
     _, state = vm.sh("timeout 90 systemctl is-system-running --wait")
@@ -551,6 +556,29 @@ def run(vm, report, payload, boot_only):
     memory("with a terminal and Firefox")
     window_buttons(vm, report, w, h)
     shell_surfaces(vm, report, w, h)
+
+    # Files from the task bar, the calculator from search.
+    def opens(app, name, shot):
+        report.check(name, until(lambda: [x for x in vm.windows() if x["app_id"] == app], 20))
+        time.sleep(2)
+        vm.shot(shot)
+        r = next((x["rect"] for x in vm.windows() if x["app_id"] == app), None)
+        report.check(f"{app} is whole on the screen",
+                     r and r["x"] >= 0 and r["y"] >= TOP and r["x"] + r["w"] <= w and r["y"] + r["h"] <= h - BAR, r)
+        for x in vm.windows():
+            if x["app_id"] == app:
+                vm.nexus(f"close {x['id']}")
+        report.check(f"{app} closes", until(lambda: not [x for x in vm.windows() if x["app_id"] == app], 10))
+
+    if FILES in PINNED:
+        vm.click(*bar_button(FILES, w, h), w, h)
+        opens(FILES, "Files opens from the task bar", "23-files")
+        vm.key("meta_l", "s")
+        time.sleep(1.5)
+        vm.type("calculator")
+        time.sleep(1.5)
+        vm.key("ret")
+        opens(CALC, "the calculator opens from search", "24-calculator")
 
     # A second monitor comes and goes.
     connector = vm.sh("basename $(ls -d /sys/class/drm/card*-Virtual-2 | head -1)")[1].strip()

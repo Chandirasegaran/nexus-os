@@ -29,6 +29,14 @@ impl Switcher {
     }
 }
 
+/// Where the `nth` window goes along one axis with `room` to spare: the middle,
+/// then a step further each, starting over before it would leave the screen.
+fn cascaded(room: i32, nth: i32) -> i32 {
+    const STEP: i32 = 32;
+    let middle = room.max(0) / 2;
+    middle + nth % (middle / STEP + 1).min(8) * STEP
+}
+
 impl Nexus {
     pub fn add_window(&mut self, inner: desktop::Window) -> u64 {
         let id = self.next_id;
@@ -53,9 +61,7 @@ impl Nexus {
             .windows
             .iter()
             .filter(|w| w.mapped && w.screen == name && w.workspace == ws)
-            .count()
-            % 8) as i32
-            * 32;
+            .count()) as i32;
         let w = &mut self.windows[i];
         w.mapped = true;
         w.screen = name;
@@ -63,8 +69,8 @@ impl Nexus {
         w.refresh_names();
         let size = w.inner.geometry().size;
         let top = w.top();
-        let x = work.loc.x + ((work.size.w - size.w) / 2 + cascade).max(0);
-        let y = work.loc.y + ((work.size.h - size.h - top) / 2 + cascade).max(0) + top;
+        let x = work.loc.x + cascaded(work.size.w - size.w, cascade);
+        let y = work.loc.y + cascaded(work.size.h - size.h - top, cascade) + top;
         w.loc = (x, y).into();
         w.floating = Rectangle::new(w.loc, size);
         w.anim = Some(Anim::open(open, now));
@@ -741,5 +747,20 @@ impl Nexus {
     /// The smallest a resize may make a window.
     pub fn minimum_size(&self) -> Size<i32, Logical> {
         (120, TITLEBAR).into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn new_windows_stay_on_the_screen() {
+        assert_eq!(super::cascaded(400, 0), 200);
+        assert_eq!(super::cascaded(400, 1), 232);
+        for room in [-50, 0, 31, 60, 95, 700, 3000] {
+            for nth in 0..40 {
+                let at = super::cascaded(room, nth);
+                assert!((0..=room.max(0)).contains(&at), "{room} {nth}: {at}");
+            }
+        }
     }
 }

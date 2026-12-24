@@ -984,7 +984,12 @@ impl Shell {
     }
 
     fn effect(&mut self, effect: Effect) -> Do<Message> {
-        let closing = if effect.closes_panel() {
+        // A choice in the search window ends the search, switches too.
+        let searching = self
+            .flyout
+            .as_ref()
+            .is_some_and(|f| matches!(f.kind, Kind::Search));
+        let closing = if searching || effect.closes_panel() {
             self.close_flyout()
         } else {
             Do::none()
