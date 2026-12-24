@@ -43,6 +43,7 @@ def setup():
     sh("dpkg -i /t/debs/*.deb")
     sh("systemctl stop hostapd dnsmasq", check=False)
     sh("install -D -m755 /t/bin/nexus-system-helper /usr/libexec/nexus-system-helper")
+    sh("cp -r /t/overlay/. / && systemctl daemon-reload && systemctl reload dbus && udevadm control --reload")
     sh("modprobe mac80211_hwsim radios=3")
     time.sleep(2)
     for space, phy, device in (("upstream", "phy1", "wlan1"), ("phone", "phy2", "wlan2")):
@@ -80,7 +81,6 @@ def setup():
     sh("systemctl restart NetworkManager")
     time.sleep(2)
     # A normal user, logged in on a console: an active session.
-    sh("install -D -m644 /t/org.nexus.system.policy /usr/share/polkit-1/actions/org.nexus.system.policy")
     # In netdev, as the person who installed the system is allowed to manage it.
     sh("useradd -m -s /bin/bash -G netdev tester", check=False)
     pathlib.Path("/home/tester/.bash_profile").write_text("exec python3 -B /t/vm_session.py\n")
@@ -118,9 +118,6 @@ def in_session(*argv):
     while part := c.recv(65536):
         data += part
     return json.loads(data)
-
-
-HELPER = "/usr/libexec/nexus-system-helper"
 
 
 def rules():
@@ -175,21 +172,206 @@ def test_connect(d):
     assert entry["link"] == "connected" and entry["saved"], entry
 
 
-def test_polkit(d):
+BUS = ["org.nexusos.System1", "/org/nexusos/System1", "org.nexusos.System1"]
+
+
+def call(method, *args, session=True):
+    """Ask the helper as the test user: in the active session, or outside any."""
+    argv = ["busctl", "--system", "--allow-interactive-authorization=no", "call", *BUS, method, *args]
+    if session:
+        return in_session(*argv)
+    done = subprocess.run(["runuser", "-u", "tester", "--", *argv], capture_output=True, text=True, timeout=60)
+    return {"rc": done.returncode, "out": done.stdout + done.stderr}
+
+
+def refused(result, text):
+    assert result["rc"] != 0 and text in result["out"], (text, result)
+
+
+def index(name, space=""):
+    return int(sh(f"{space}cat /sys/class/net/{name}/ifindex"))
+
+
+def test_helper(d):
     session = sh("loginctl list-sessions --no-legend")
     assert "tester" in session and "tty2" in session, session
-    for mode in ("open", "closed"):
-        for card in ("wlan0", "nxap0", "lo"):
-            done = in_session("pkexec", HELPER, "firewall-up", mode, card)
-            assert done["rc"] == 1 and "is not a running hotspot" in done["out"], (mode, card, done)
+    wlan, lo = index("wlan0"), 1
+    for local in ("false", "true"):
+        for card in (wlan, lo):
+            done = call("FirewallUp", "ubu", str(card), local, "0")
+            # Opening this computer asks for a password before it looks.
+            refused(done, "not a running hotspot" if local == "false" else "Access denied")
+    refused(call("FirewallUp", "ubu", "4000", "false", "0"), "there is no interface")
+    refused(call("ApAdd", "u", "1"), "not a Wi-Fi interface")
+    refused(call("Block", "ay", "2", "1", "2"), "six bytes")
+    refused(call("SetChargeLimit", "y", "0"), "20 to 100")
+    refused(call("SetChargeLimit", "y", "80"), "no charge limit")
     assert not rules(), rules()
-    done = in_session("pkexec", HELPER, "firewall-down")
+    assert call("FirewallDown")["rc"] == 0
+    # Without a session on the screen, as over SSH: nothing at all.
+    for method, *args in (("FirewallDown",), ("ApAdd", "u", str(wlan)), ("SetCameraOff", "b", "true"),
+                          ("SetMicrophoneOff", "b", "false"), ("SetChargeLimit", "y", "80")):
+        refused(call(method, *args, session=False), "Access denied")
+    print("   no session: refused; station card, lo, unknown index: refused; bad arguments: refused")
+
+    # An access point the user made under another name is not our hotspot.
+    done = call("ApAdd", "u", str(wlan))
     assert done["rc"] == 0, done
-    outside = subprocess.run(["runuser", "-u", "tester", "--", "pkexec", "--disable-internal-agent", HELPER, "firewall-down"],
-                             capture_output=True, text=True, timeout=30)
-    assert outside.returncode in (126, 127), outside
-    print("   active session: allowed without a password; not a running hotspot: refused; "
-          f"no session: pkexec exit {outside.returncode}")
+    time.sleep(2)
+    done = in_session("nmcli", "device", "wifi", "hotspot", "ifname", "nxap0", "con-name", "Other",
+                      "ssid", "Other", "password", "other-pass-1")
+    assert done["rc"] == 0, done
+    refused(call("FirewallUp", "ubu", str(index("nxap0")), "false", "0"), "not a running hotspot")
+    assert not rules(), rules()
+    assert in_session("nmcli", "connection", "down", "Other")["rc"] == 0
+    in_session("nmcli", "connection", "delete", "Other")
+    assert call("ApDel")["rc"] == 0 and "nxap0" not in sh("iw dev")
+    print("   somebody else's access point: refused")
+
+    time.sleep(34)
+    assert sh("systemctl is-active nexus-system", check=False).strip() == "inactive"
+    assert not sh("pgrep -f '^/usr/libexec/nexus-system-helper' || true").strip()
+    score = sh("systemd-analyze security nexus-system.service --no-pager | tail -1").strip()
+    print(f"   leaves after 30 s idle; {score}")
+    for method in ("SetCameraOff", "SetMicrophoneOff", "SetLocationOff"):
+        refused(call(method, "b", "false"), "Access denied")
+    print("   switching on again without the password: refused")
+    knows_password()
+
+
+def knows_password():
+    """From here the person "knows the password" for the two actions that ask."""
+    pathlib.Path("/etc/polkit-1/rules.d/10-test.rules").write_text(
+        'polkit.addRule(function(a, s) { if (s.user == "tester" && s.active && s.local && '
+        '(a.id == "org.nexusos.system.privacy.on" || a.id == "org.nexusos.system.hotspot.local-access")) '
+        "return polkit.Result.YES; });\n"
+    )
+    time.sleep(2)
+
+
+def test_helper_dies(d):
+    """The helper is killed; then the desktop goes and does not come back."""
+    knows_password()
+    start_hotspot(d, allow_local=True)
+    assert rules()
+    sh("systemctl kill -s KILL nexus-system")
+    for _ in range(20):
+        if not rules():
+            break
+        time.sleep(0.5)
+    assert not rules(), rules()
+    print("   helper killed with the hotspot on: rules gone")
+    d.send("hotspot", "stop")
+    d.wait("off", lambda d: not d.state["hotspot"]["on"], 20)
+
+    start_hotspot(d, allow_local=True)
+    assert rules()
+    time.sleep(40)
+    assert rules() and "nxap0" in sh("iw dev"), "ended although the desktop is there"
+    kill_demo()
+    time.sleep(15)
+    assert rules() and "nxap0" in sh("iw dev"), "ended too early"
+    time.sleep(22)
+    assert not rules() and "nxap0" not in sh("iw dev"), (rules(), sh("iw dev"))
+    print("   desktop gone for 30 s: hotspot ended, rules gone")
+    d = demo()
+    d.wait("fresh", lambda d: d.state["hotspot"]["available"] and not d.state["hotspot"]["on"], 30)
+    return d
+
+
+def holder(path, tag):
+    """A program of the user that opens `path` and keeps it."""
+    (T / "hold.py").write_text("import os, sys, time\nf = os.open(sys.argv[1], os.O_RDONLY | os.O_NONBLOCK)\ntime.sleep(600)\n")
+    os.chmod(T / "hold.py", 0o644)
+    in_session("sh", "-c", f"python3 /t/hold.py {path} >/tmp/{tag}.log 2>&1 &")
+    time.sleep(1)
+    assert holding(path), (path, sh(f"cat /tmp/{tag}.log; ls -l {path}", check=False))
+
+
+def holding(path):
+    return sh(f"pgrep -f 'hold.py {path}$' || true").strip()
+
+
+def can_open(path):
+    code = f"import os; os.open('{path}', os.O_RDONLY | os.O_NONBLOCK)"
+    return in_session("python3", "-c", code)["rc"] == 0
+
+
+def switch(method, off):
+    done = call(method, "b", "true" if off else "false")
+    assert done["rc"] == 0, (method, off, done)
+    time.sleep(1)
+
+
+def nodes(pattern):
+    return sh(f"ls {pattern} 2>/dev/null || true").split()
+
+
+def test_privacy(d):
+    knows_password()
+    sh("modprobe snd-aloop; modprobe vivid; udevadm settle")
+    time.sleep(2)
+    capture, playback = nodes("/dev/snd/pcmC*D*c"), nodes("/dev/snd/pcmC*D*p")
+    cameras = nodes("/dev/video*")
+    assert capture and playback and cameras, (capture, playback, cameras)
+    mic, camera = capture[0], cameras[0]
+    assert can_open(mic) and can_open(camera), "the user has no access to begin with"
+
+    holder(mic, "mic")
+    holder(playback[0], "play")
+    switch("SetMicrophoneOff", True)
+    assert not holding(mic), "the program recording is still there"
+    assert holding(playback[0]), "a program that only plays was closed"
+    state = sh("ls -l /dev/snd; getfacl -p /dev/snd/pcm*; journalctl -u nexus-system -n 20 --no-pager", check=False)
+    assert not any(can_open(n) for n in capture), state
+    assert can_open(playback[0]), state
+    # logind hands out access again when the screen comes back to the user.
+    sh("chvt 3 && sleep 2 && chvt 2 && sleep 2")
+    assert not any(can_open(n) for n in capture), sh("getfacl -p /dev/snd/pcm*")
+    print("   microphone off: holder closed, capture refused, playback untouched")
+    driver = "/sys/bus/platform/drivers/snd_aloop/"
+    sh(f"echo snd_aloop.0 > {driver}unbind; sleep 1; echo snd_aloop.0 > {driver}bind; udevadm settle")
+    time.sleep(2)
+    assert nodes("/dev/snd/pcmC*D*c") and not any(can_open(n) for n in nodes("/dev/snd/pcmC*D*c")), sh("ls -l /dev/snd")
+    print("   card plugged in again: capture still refused")
+
+    holder(camera, "camera")
+    switch("SetCameraOff", True)
+    assert not nodes("/dev/video*") or not any(can_open(n) for n in nodes("/dev/video*"))
+    print(f"   camera off: {len(nodes('/dev/video*'))} video nodes left, holder "
+          f"{'alive with a dead device' if holding(camera) else 'closed'}")
+    sh("pkill -f hold.py", check=False)
+    sh("fuser -k /dev/video* ; modprobe -r vivid && modprobe vivid && udevadm settle")
+    time.sleep(4)
+    left = nodes("/dev/video*")
+    assert not any(can_open(n) for n in left), (left, sh("ls -l /dev/video*; journalctl -u nexus-privacy -n 20", check=False))
+    print("   camera plugged in again: taken away again")
+    # What a start does.
+    sh("chmod 660 /dev/snd/pcmC*D*c && systemctl restart nexus-privacy")
+    assert not any(can_open(n) for n in nodes("/dev/snd/pcmC*D*c"))
+
+    switch("SetCameraOff", False)
+    switch("SetMicrophoneOff", False)
+    sh("udevadm settle")
+    if not nodes("/dev/video*"):
+        sh("fuser -k /dev/video* ; modprobe -r vivid && modprobe vivid && udevadm settle")
+        time.sleep(2)
+    assert all(can_open(n) for n in nodes("/dev/snd/pcmC*D*c")), sh("ls -l /dev/snd; getfacl /dev/snd/pcm* 2>&1", check=False)
+    assert any(can_open(n) for n in nodes("/dev/video*")), sh("ls -l /dev/video*", check=False)
+    print("   both on again: the user can open them")
+
+    switch("SetLocationOff", True)
+    assert os.path.exists("/var/lib/nexus/privacy/location-off")
+    if sh("systemctl cat geoclue.service >/dev/null 2>&1 && echo yes || true").strip():
+        sh("systemctl start geoclue", check=False)
+        assert sh("systemctl is-active geoclue", check=False).strip() != "active"
+        switch("SetLocationOff", False)
+        sh("systemctl start geoclue")
+        print("   location off: GeoClue does not start; on: it does")
+    else:
+        switch("SetLocationOff", False)
+        print("   location: GeoClue is not on this image, only the switch was tried")
+    assert not nodes("/var/lib/nexus/privacy/*")
 
 
 def saved_names(d):
@@ -331,11 +513,12 @@ def start_hotspot(d, **extra):
     return d.state["hotspot"]
 
 
-def join_phone():
+def join_phone(password="share-pass-123", hidden=False):
     ph = "ip netns exec phone "
     sh("pkill -f phone.conf", check=False)
     time.sleep(1)
-    (T / "phone.conf").write_text('network={\n ssid="NexusShare"\n psk="share-pass-123"\n}\n')
+    scan = " scan_ssid=1\n" if hidden else ""
+    (T / "phone.conf").write_text(f'network={{\n ssid="NexusShare"\n psk="{password}"\n{scan}}}\n')
     (T / "dhcp.sh").write_text(
         "#!/bin/sh\n[ \"$1\" = bound ] && ip addr flush dev $interface && "
         "ip addr add $ip/$mask dev $interface && ip route add default via $router\ntrue\n"
@@ -410,6 +593,98 @@ def test_hotspot(d):
     sh("pkill -f phone.conf", check=False)
 
 
+def phone_sees():
+    """The names the phone finds by listening."""
+    for _ in range(5):
+        done = subprocess.run("ip netns exec phone ip link set wlan2 up; ip netns exec phone iw dev wlan2 scan",
+                              shell=True, capture_output=True, text=True)
+        if done.returncode == 0 and "SSID:" in done.stdout:
+            return done.stdout
+        time.sleep(2)
+    return done.stdout
+
+
+def off(d):
+    d.send("hotspot", "stop")
+    d.wait("off", lambda d: not d.state["hotspot"]["on"], 20)
+    time.sleep(2)
+    assert not rules(), rules()
+    sh("pkill -f phone.conf", check=False)
+
+
+def test_extras(d):
+    """Hidden name, wrong password, lost upstream, aeroplane mode."""
+    d.wait("online", lambda d: network(d)["internet"] == "online", 60)
+    state = start_hotspot(d, hidden=True)
+    assert "H:true;" in state["qr"], state["qr"]
+    assert "NexusShare" not in phone_sees(), "a hidden name was announced"
+    join_phone(hidden=True)
+    assert reaches("phone", INTERNET, 80)
+    print("   hidden: not announced, joined by name, internet")
+    off(d)
+
+    start_hotspot(d)
+    try:
+        join_phone(password="not-the-password")
+    except (AssertionError, RuntimeError):
+        pass
+    else:
+        raise AssertionError("joined with a wrong password")
+    time.sleep(2)
+    assert d.state["hotspot"]["on"] and not any(c["joined"] for c in d.state["hotspot"]["clients"])
+    join_phone()
+    assert reaches("phone", INTERNET, 80)
+    print("   wrong password: not let in, hotspot stays; right one: in")
+
+    d.wait("says online", lambda d: d.state["hotspot"]["online"], 20)
+    sh("pkill -f hostapd.conf", check=False)
+    d.wait("says no internet", lambda d: not d.state["hotspot"]["online"], 60)
+    assert d.state["hotspot"]["on"] and rules(), "the hotspot went with the upstream"
+    start_access_point()
+    d.wait("says online again", lambda d: d.state["hotspot"]["online"], 90)
+    print("   lost upstream: stays on and says so; back: says online")
+
+    d.events.clear()
+    d.send("airplane", "set", on=True)
+    d.wait("hotspot off", lambda d: not d.state["hotspot"]["on"], 20)
+    time.sleep(2)
+    assert not rules() and "nxap0" not in sh("iw dev"), (rules(), sh("iw dev"))
+    message = d.event("hotspot", "failed", timeout=10)["message"]
+    d.events.clear()
+    d.send("hotspot", "start", ssid="NexusShare", password="share-pass-123")
+    refusal = d.event("hotspot", "failed", timeout=20)["message"]
+    assert "Wi-Fi is off" in refusal and not rules(), refusal
+    print(f"   aeroplane: off, \"{message}\"; start: \"{refusal}\"")
+    d.send("airplane", "set", on=False)
+    d.wait("radios on", lambda d: network(d)["wifi_enabled"], 20)
+    start_access_point()
+    d.wait("reconnected", lambda d: network(d)["wifi_link"] == "connected", 60)
+
+
+def test_sleep(d):
+    """Sleep turns the hotspot off and waking turns it on again."""
+    start_hotspot(d)
+    sh("echo 0 > /sys/class/rtc/rtc0/wakealarm; echo +8 > /sys/class/rtc/rtc0/wakealarm")
+    seen = []
+    begin = time.time()
+    sh("systemctl suspend")
+    d.wait("off before sleeping", lambda d: not d.state["hotspot"]["on"], 20)
+    time.sleep(12)
+    slept = sh("journalctl -k --no-pager | grep -c 'PM: suspend exit' || true").strip()
+    assert slept != "0", sh("journalctl -u systemd-suspend --no-pager | tail", check=False)
+    start_access_point()
+    state = d.wait("on again", lambda d: d.state["hotspot"]["on"] and d.state["hotspot"], 90)
+    for _ in range(20):
+        if rules():
+            break
+        time.sleep(0.5)
+    assert state["ssid"] == "NexusShare" and rules(), (state, rules())
+    join_phone()
+    assert reaches("phone", INTERNET, 80)
+    print(f"   sleep: off; wake: on again after {time.time() - begin:.0f} s with rules, phone has internet")
+    off(d)
+
+
 def test_restart(d):
     sh("systemctl stop NetworkManager")
     d.wait("gone", lambda d: not network(d)["available"], 15)
@@ -445,7 +720,10 @@ def main():
     setup()
     d = demo()
     failed = 0
-    wanted = ["polkit", "connect", "hidden_forget_airplane", "hotspot", "limits", "follow", "survive", "restart", "idle"]
+    every = ["helper", "connect", "hidden_forget_airplane", "hotspot", "limits", "follow", "survive",
+             "helper_dies", "privacy", "extras", "sleep", "restart", "idle"]
+    # "connect" is where the others start from.
+    wanted = [n for n in every if not sys.argv[1:] or n in sys.argv[1:] or n in ("helper", "connect")]
     for name in wanted:
         try:
             d = globals()[f"test_{name}"](d) or d

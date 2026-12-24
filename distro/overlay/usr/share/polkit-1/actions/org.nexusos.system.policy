@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
+<!-- Nothing for SSH or a session that is not on the screen. -->
+<policyconfig>
+  <vendor>NexusOS</vendor>
+  <action id="org.nexusos.system.hotspot">
+    <description>Share the internet connection over Wi-Fi</description>
+    <message>Authentication is required to change the hotspot</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+  <action id="org.nexusos.system.hotspot.local-access">
+    <description>Let devices on the hotspot reach this computer</description>
+    <message>Authentication is required to open this computer to the hotspot</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+  <action id="org.nexusos.system.charge-limit">
+    <description>Set where the battery stops charging</description>
+    <message>Authentication is required to change the charge limit</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+  <action id="org.nexusos.system.privacy.off">
+    <description>Switch camera, microphone or location off</description>
+    <message>Authentication is required to switch this off</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+  <action id="org.nexusos.system.privacy.on">
+    <description>Switch camera, microphone or location back on</description>
+    <message>Enter your password to switch this on again</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self_keep</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

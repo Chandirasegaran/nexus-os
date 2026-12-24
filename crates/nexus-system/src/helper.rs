@@ -1,12 +1,21 @@
-//! The few steps that need root, done by `nexus-system-helper` through polkit.
-//! Every argument is checked here, on both sides.
+//! The few steps that need root. They are done by `nexus-system-helper`, a
+//! system service D-Bus starts when asked (see `daemon` and
+//! `docs/system-helper.md`). Nothing of the caller's is put into a command:
+//! it names interfaces by their index, and the service checks each of them.
 
 use crate::netlink;
-use std::process::{Command, Output, Stdio};
+use std::{
+    io,
+    process::{Command, Output, Stdio},
+};
 
 /// The only interface the helper creates, fills rules for or removes.
 pub const AP_IFACE: &str = "nxap0";
 pub const HELPER: &str = "/usr/libexec/nexus-system-helper";
+pub const BUS_NAME: &str = "org.nexusos.System1";
+pub const BUS_PATH: &str = "/org/nexusos/System1";
+/// NetworkManager's name for the profile of our hotspot.
+pub const PROFILE: &str = "NexusOS Hotspot";
 pub const TABLE: &str = "nexus_hotspot";
 /// The table of the distribution's default firewall.
 pub const SYSTEM_TABLE: &str = "nexus_filter";
@@ -61,66 +70,6 @@ pub fn interface_name(name: &str) -> bool {
         && !name.starts_with(['-', '.'])
 }
 
-impl Action {
-    pub fn parse(args: &[String]) -> Option<Self> {
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let name = |s: &str| interface_name(s).then(|| s.to_string());
-        Some(match *args.as_slice() {
-            ["ap-add", parent] if parent != AP_IFACE => Self::ApAdd {
-                parent: name(parent)?,
-            },
-            ["ap-del"] => Self::ApDel,
-            ["firewall-up", local @ ("closed" | "open"), iface] => Self::FirewallUp {
-                iface: name(iface)?,
-                allow_local: local == "open",
-                upstream: None,
-            },
-            ["firewall-up", local @ ("closed" | "open"), iface, upstream] if upstream != iface => {
-                Self::FirewallUp {
-                    iface: name(iface)?,
-                    allow_local: local == "open",
-                    upstream: Some(name(upstream)?),
-                }
-            }
-            ["firewall-down"] => Self::FirewallDown,
-            ["block", mac] => Self::Block {
-                mac: parse_mac(mac)?,
-            },
-            ["unblock", mac] => Self::Unblock {
-                mac: parse_mac(mac)?,
-            },
-            ["charge-limit", percent] => Self::ChargeLimit {
-                percent: percent.parse().ok().filter(|p| (20..=100).contains(p))?,
-            },
-            _ => return None,
-        })
-    }
-
-    pub fn args(&self) -> Vec<String> {
-        match self {
-            Self::ApAdd { parent } => vec!["ap-add".into(), parent.clone()],
-            Self::ApDel => vec!["ap-del".into()],
-            Self::FirewallUp {
-                iface,
-                allow_local,
-                upstream,
-            } => {
-                let mut args = vec![
-                    "firewall-up".to_string(),
-                    if *allow_local { "open" } else { "closed" }.to_string(),
-                    iface.clone(),
-                ];
-                args.extend(upstream.clone());
-                args
-            }
-            Self::FirewallDown => vec!["firewall-down".into()],
-            Self::Block { mac } => vec!["block".into(), format_mac(*mac)],
-            Self::Unblock { mac } => vec!["unblock".into(), format_mac(*mac)],
-            Self::ChargeLimit { percent } => vec!["charge-limit".into(), percent.to_string()],
-        }
-    }
-}
-
 /// The rules for joined devices: they get an address, names and the internet,
 /// and nothing else of this computer unless `allow_local`.
 pub fn ruleset(iface: &str, allow_local: bool, upstream: Option<&str>) -> String {
@@ -164,12 +113,17 @@ table inet {TABLE} {{
 /// everything coming in and all forwarding. A drop there is final, so the
 /// hotspot's interface has to be let through it; [`ruleset`] still decides
 /// what joined devices may do.
-pub fn allow_in_system_firewall(iface: &str) -> String {
+///
+/// The rules name the interface by index too: an index is never used again, so
+/// an interface that later gets the same name is not let in by them.
+pub fn allow_in_system_firewall(iface: &str, index: u32) -> String {
     let tag = format!("comment \"{TABLE}\"");
+    let from = format!("meta iif {index} iifname \"{iface}\"");
+    let to = format!("meta oif {index} oifname \"{iface}\"");
     format!(
-        "insert rule inet {SYSTEM_TABLE} input iifname \"{iface}\" accept {tag}
-insert rule inet {SYSTEM_TABLE} forward iifname \"{iface}\" accept {tag}
-insert rule inet {SYSTEM_TABLE} forward oifname \"{iface}\" ct state established,related accept {tag}
+        "insert rule inet {SYSTEM_TABLE} input {from} accept {tag}
+insert rule inet {SYSTEM_TABLE} forward {from} accept {tag}
+insert rule inet {SYSTEM_TABLE} forward {to} ct state established,related accept {tag}
 "
     )
 }
@@ -231,69 +185,116 @@ pub async fn run(mut command: Command, input: Option<Vec<u8>>) -> std::io::Resul
     rx.recv().await.map_err(std::io::Error::other)?
 }
 
-/// Ask the helper to do `action`, through pkexec unless we are already root.
-pub async fn ask(action: &Action) -> Result<(), String> {
-    let helper = std::env::var("NEXUS_SYSTEM_HELPER").unwrap_or_else(|_| HELPER.to_string());
-    // SAFETY: always succeeds.
-    let mut command = if unsafe { libc::geteuid() } == 0 {
-        Command::new(&helper)
-    } else {
-        let mut c = Command::new("pkexec");
-        c.arg(HELPER);
-        c
-    };
-    command.args(action.args());
-    match run(command, None).await {
-        Ok(out) if out.status.success() => Ok(()),
-        Ok(out) => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
-        Err(e) => Err(format!("cannot start the helper: {e}")),
+fn index_of(name: &str) -> Result<u32, String> {
+    let c = std::ffi::CString::new(name).map_err(|e| e.to_string())?;
+    // SAFETY: a valid C string.
+    match unsafe { libc::if_nametoindex(c.as_ptr()) } {
+        0 => Err(format!(
+            "{name} is not there: {}",
+            io::Error::last_os_error()
+        )),
+        index => Ok(index),
     }
+}
+
+/// The connection this program asks over, kept for as long as it runs: the
+/// service ends the hotspot of a program that has left the bus.
+async fn bus() -> zbus::Result<zbus::Connection> {
+    static BUS: std::sync::OnceLock<zbus::Connection> = std::sync::OnceLock::new();
+    if let Some(conn) = BUS.get() {
+        return Ok(conn.clone());
+    }
+    let conn = zbus::Connection::system().await?;
+    Ok(BUS.get_or_init(|| conn).clone())
+}
+
+/// Ask the helper service to do `action`. It may ask for a password first.
+pub async fn ask(action: &Action) -> Result<(), String> {
+    let text = |e: zbus::Error| crate::dbus::reason(&e);
+    let conn = bus().await.map_err(text)?;
+    let call = |method: &'static str| {
+        let conn = &conn;
+        move |body: Body| async move {
+            let to = (Some(BUS_NAME), BUS_PATH, Some(BUS_NAME), method);
+            match body {
+                Body::Nothing => conn.call_method(to.0, to.1, to.2, to.3, &()).await,
+                Body::Index(i) => conn.call_method(to.0, to.1, to.2, to.3, &(i,)).await,
+                Body::Up(i, open, up) => {
+                    conn.call_method(to.0, to.1, to.2, to.3, &(i, open, up))
+                        .await
+                }
+                Body::Mac(mac) => {
+                    conn.call_method(to.0, to.1, to.2, to.3, &(mac.to_vec(),))
+                        .await
+                }
+                Body::Byte(b) => conn.call_method(to.0, to.1, to.2, to.3, &(b,)).await,
+            }
+            .map(|_| ())
+        }
+    };
+    let result = match action {
+        Action::ApAdd { parent } => call("ApAdd")(Body::Index(index_of(parent)?)).await,
+        Action::ApDel => call("ApDel")(Body::Nothing).await,
+        Action::FirewallUp {
+            iface,
+            allow_local,
+            upstream,
+        } => {
+            // An upstream that is gone must not turn into "share anything".
+            let upstream = upstream.as_deref().map(index_of).transpose()?.unwrap_or(0);
+            call("FirewallUp")(Body::Up(index_of(iface)?, *allow_local, upstream)).await
+        }
+        Action::FirewallDown => call("FirewallDown")(Body::Nothing).await,
+        Action::Block { mac } => call("Block")(Body::Mac(*mac)).await,
+        Action::Unblock { mac } => call("Unblock")(Body::Mac(*mac)).await,
+        Action::ChargeLimit { percent } => call("SetChargeLimit")(Body::Byte(*percent)).await,
+    };
+    result.map_err(text)
+}
+
+enum Body {
+    Nothing,
+    Index(u32),
+    Up(u32, bool, u32),
+    Mac([u8; 6]),
+    Byte(u8),
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn parse(line: &str) -> Option<Action> {
-        Action::parse(&line.split(' ').map(String::from).collect::<Vec<_>>())
-    }
-
     #[test]
-    fn only_well_formed_arguments_pass() {
-        for good in [
-            "ap-add wlan0",
-            "ap-del",
-            "firewall-up closed nxap0",
-            "firewall-up open wlan0 eth0",
-            "block aa:bb:cc:00:11:22",
-            "charge-limit 80",
+    fn hardware_addresses_and_names_are_checked() {
+        assert_eq!(
+            parse_mac("aa:bb:cc:00:11:22"),
+            Some([0xaa, 0xbb, 0xcc, 0, 0x11, 0x22])
+        );
+        for bad in [
+            "aa:bb:cc:00:11",
+            "aa:bb:cc:00:11:22:33",
+            "+a:bb:cc:00:11:22",
         ] {
-            let action = parse(good).unwrap();
-            assert_eq!(Action::parse(&action.args()), Some(action), "{good}");
+            assert_eq!(parse_mac(bad), None, "{bad}");
         }
         for bad in [
-            "ap-add nxap0",
-            "ap-add wlan0;reboot",
-            "ap-add ../x",
-            "ap-add -h",
-            "firewall-up closed",
-            "firewall-up closed \"x",
-            "firewall-up closed wlan0 wlan0",
-            "firewall-up maybe",
-            "block aa:bb:cc:00:11",
-            "block aa:bb:cc:00:11:22:33",
-            "block +a:bb:cc:00:11:22",
-            "charge-limit 0",
-            "charge-limit 101",
-            "shell",
+            "",
+            "a b",
+            "a;b",
+            "../x",
+            "-h",
+            "x\"y",
+            "a{b}",
+            "0123456789abcdef",
         ] {
-            assert_eq!(parse(bad), None, "{bad}");
+            assert!(!interface_name(bad), "{bad}");
         }
+        assert!(interface_name("wlan0") && interface_name("enx0a1b2c.5"));
     }
 
     #[test]
     fn our_rules_in_the_system_firewall_are_found_again() {
-        let added = allow_in_system_firewall("nxap0");
+        let added = allow_in_system_firewall("nxap0", 7);
         assert_eq!(added.lines().count(), 3);
         let listing = "table inet nexus_filter { # handle 1
     chain input { # handle 1

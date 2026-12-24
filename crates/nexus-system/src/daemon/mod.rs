@@ -1,0 +1,595 @@
+//! The root service `org.nexusos.System1` (docs/system-helper.md).
+//!
+//! Every method is checked by polkit for the caller, takes numbers only, and
+//! asks the kernel and NetworkManager whether the hotspot really is ours. It
+//! runs while rules of ours are loaded, and leaves 30 s after the last thing
+//! it was asked otherwise.
+
+pub mod firewall;
+pub mod privacy;
+
+use std::{
+    collections::HashMap,
+    os::fd::OwnedFd,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use async_io::{Async, Timer};
+use async_lock::Mutex;
+use futures_lite::{FutureExt, StreamExt};
+use zbus::{
+    Connection, MatchRule, fdo::Error, message::Header, message::Type,
+    object_server::SignalEmitter, zvariant::OwnedObjectPath, zvariant::Value,
+};
+
+use crate::{
+    dbus::{self, get},
+    helper::{AP_IFACE, BUS_NAME, BUS_PATH, PROFILE, TABLE, format_mac, running_access_point},
+    netlink::{self, Nl80211},
+    network::{NM, NM_PATH},
+    privacy::Device,
+};
+
+const HOTSPOT: &str = "org.nexusos.system.hotspot";
+const LOCAL: &str = "org.nexusos.system.hotspot.local-access";
+const CHARGE: &str = "org.nexusos.system.charge-limit";
+const OFF: &str = "org.nexusos.system.privacy.off";
+const ON: &str = "org.nexusos.system.privacy.on";
+
+/// How long a hotspot whose program has gone waits for it to come back.
+const ORPHAN: Duration = Duration::from_secs(30);
+const IDLE: Duration = Duration::from_secs(30);
+
+/// The hotspot whose rules are loaded.
+#[derive(Debug, Clone, PartialEq)]
+struct Up {
+    index: u32,
+    local: bool,
+    upstream: u32,
+    uid: u32,
+    /// The bus name of the program that asked last.
+    owner: String,
+    orphaned: Option<Instant>,
+}
+
+struct Shared {
+    up: Mutex<Option<Up>>,
+    busy: AtomicUsize,
+    last: std::sync::Mutex<Instant>,
+    /// Tells the main loop to look again.
+    poke: async_channel::Sender<()>,
+}
+
+struct System(Arc<Shared>);
+
+/// Counts a request while it runs, so that the service does not leave.
+struct Busy(Arc<Shared>);
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        *self
+            .0
+            .last
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Instant::now();
+        self.0.busy.fetch_sub(1, Ordering::SeqCst);
+        let _ = self.0.poke.try_send(());
+    }
+}
+
+fn failed(e: impl Into<String>) -> Error {
+    Error::Failed(e.into())
+}
+
+/// Ask polkit whether the program that sent `header` may do `action`.
+async fn allowed(conn: &Connection, header: &Header<'_>, action: &str) -> Result<(), Error> {
+    let denied = |e: String| Error::AccessDenied(format!("polkit: {e}"));
+    let sender = header
+        .sender()
+        .ok_or_else(|| Error::AccessDenied("no sender".into()))?;
+    let subject = (
+        "system-bus-name",
+        HashMap::from([("name", Value::from(sender.as_str()))]),
+    );
+    // Flag 1: a password may be asked for.
+    let reply = conn
+        .call_method(
+            Some("org.freedesktop.PolicyKit1"),
+            "/org/freedesktop/PolicyKit1/Authority",
+            Some("org.freedesktop.PolicyKit1.Authority"),
+            "CheckAuthorization",
+            &(subject, action, HashMap::<&str, &str>::new(), 1u32, ""),
+        )
+        .await
+        .map_err(|e| denied(e.to_string()))?;
+    let (yes, _, _): (bool, bool, HashMap<String, String>) = reply
+        .body()
+        .deserialize()
+        .map_err(|e| denied(e.to_string()))?;
+    yes.then_some(())
+        .ok_or_else(|| Error::AccessDenied("only for the person at this computer".into()))
+}
+
+async fn uid_of(conn: &Connection, header: &Header<'_>) -> Result<(u32, String), Error> {
+    let sender = header
+        .sender()
+        .ok_or_else(|| Error::AccessDenied("no sender".into()))?;
+    let uid = zbus::fdo::DBusProxy::new(conn)
+        .await
+        .map_err(|e| failed(e.to_string()))?
+        .get_connection_unix_user(sender.clone().into())
+        .await?;
+    Ok((uid, sender.to_string()))
+}
+
+async fn props(conn: &Connection, path: &str, interface: &str) -> Option<dbus::Props> {
+    dbus::get_all(conn, NM, path, interface).await
+}
+
+/// Whether NetworkManager runs our hotspot profile, as an access point that
+/// shares a connection, on the interface called `name`.
+async fn ours(conn: &Connection, name: &str) -> Option<bool> {
+    let device: OwnedObjectPath = conn
+        .call_method(Some(NM), NM_PATH, Some(NM), "GetDeviceByIpIface", &(name,))
+        .await
+        .ok()?
+        .body()
+        .deserialize()
+        .ok()?;
+    let device = props(
+        conn,
+        device.as_str(),
+        "org.freedesktop.NetworkManager.Device",
+    )
+    .await?;
+    let active: OwnedObjectPath = get(&device, "ActiveConnection")?;
+    let active = props(
+        conn,
+        active.as_str(),
+        "org.freedesktop.NetworkManager.Connection.Active",
+    )
+    .await?;
+    // 1 activating, 2 activated.
+    if !matches!(get::<u32>(&active, "State")?, 1 | 2) {
+        return Some(false);
+    }
+    let settings: OwnedObjectPath = get(&active, "Connection")?;
+    let all: HashMap<String, dbus::Props> = conn
+        .call_method(
+            Some(NM),
+            settings.as_str(),
+            Some("org.freedesktop.NetworkManager.Settings.Connection"),
+            "GetSettings",
+            &(),
+        )
+        .await
+        .ok()?
+        .body()
+        .deserialize()
+        .ok()?;
+    let text = |group: &str, key: &str| all.get(group).and_then(|g| get::<String>(g, key));
+    Some(
+        text("connection", "id").as_deref() == Some(PROFILE)
+            && text("802-11-wireless", "mode").as_deref() == Some("ap")
+            && text("ipv4", "method").as_deref() == Some("shared"),
+    )
+}
+
+/// The name of interface `index`, if it is our hotspot right now: an access
+/// point on a channel for the kernel, and our profile for NetworkManager.
+async fn hotspot_at(conn: &Connection, index: u32) -> Result<String, String> {
+    let name = firewall::name_of(index)?;
+    let refused = || format!("{name} is not a running hotspot");
+    if running_access_point(&firewall::interfaces()?, &name) != Some(index) {
+        return Err(refused());
+    }
+    if ours(conn, &name).await != Some(true) {
+        return Err(refused());
+    }
+    Ok(name)
+}
+
+impl System {
+    fn busy(&self) -> Busy {
+        self.0.busy.fetch_add(1, Ordering::SeqCst);
+        Busy(self.0.clone())
+    }
+
+    async fn switch(
+        &self,
+        device: Device,
+        off: bool,
+        header: &Header<'_>,
+        conn: &Connection,
+        emitter: &SignalEmitter<'_>,
+    ) -> Result<(), Error> {
+        let _busy = self.busy();
+        allowed(conn, header, if off { OFF } else { ON }).await?;
+        let done = privacy::in_thread(move || privacy::set(device, off))
+            .await
+            .map_err(failed);
+        if device == Device::Location && off {
+            privacy::stop_location(conn).await;
+        }
+        let _ = Self::privacy_changed(emitter).await;
+        done
+    }
+}
+
+#[zbus::interface(name = "org.nexusos.System1")]
+impl System {
+    /// A second interface for the hotspot beside station `parent`.
+    async fn ap_add(
+        &self,
+        parent: u32,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> Result<(), Error> {
+        let _busy = self.busy();
+        allowed(conn, &header, HOTSPOT).await?;
+        let (uid, _) = uid_of(conn, &header).await?;
+        let up = self.0.up.lock().await;
+        if up.as_ref().is_some_and(|u| u.uid != uid) {
+            return Err(failed("another user's hotspot is on"));
+        }
+        firewall::add_ap(parent).map_err(failed)
+    }
+
+    async fn ap_del(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> Result<(), Error> {
+        let _busy = self.busy();
+        allowed(conn, &header, HOTSPOT).await?;
+        let _up = self.0.up.lock().await;
+        firewall::remove_ap().map_err(failed)
+    }
+
+    /// Let joined devices through the firewall on the hotspot at `index`.
+    /// `local` opens this computer to them; `upstream` is the only interface
+    /// they may leave through, or 0 for any.
+    async fn firewall_up(
+        &self,
+        index: u32,
+        local: bool,
+        upstream: u32,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> Result<(), Error> {
+        let _busy = self.busy();
+        allowed(conn, &header, HOTSPOT).await?;
+        let (uid, owner) = uid_of(conn, &header).await?;
+        let mut new = Up {
+            index,
+            local,
+            upstream,
+            uid,
+            owner,
+            orphaned: None,
+        };
+        // Taking up again what is loaded already needs no second password.
+        let same = self.0.up.lock().await.as_ref().is_some_and(|u| {
+            (u.index, u.local, u.upstream, u.uid) == (index, local, upstream, uid)
+        });
+        if local && !same {
+            allowed(conn, &header, LOCAL).await?;
+        }
+        let mut up = self.0.up.lock().await;
+        if up.as_ref().is_some_and(|u| u.uid != uid) {
+            return Err(failed("another user's hotspot is on"));
+        }
+        let name = hotspot_at(conn, index).await.map_err(failed)?;
+        let upstream = match upstream {
+            0 => None,
+            n if n == index => return Err(failed("the hotspot cannot be its own upstream")),
+            n => Some(firewall::name_of(n).map_err(failed)?),
+        };
+        firewall::load(&name, index, local, upstream.as_deref()).map_err(failed)?;
+        new.orphaned = None;
+        *up = Some(new);
+        Ok(())
+    }
+
+    async fn firewall_down(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> Result<(), Error> {
+        let _busy = self.busy();
+        allowed(conn, &header, HOTSPOT).await?;
+        let mut up = self.0.up.lock().await;
+        firewall::remove().map_err(failed)?;
+        *up = None;
+        Ok(())
+    }
+
+    /// Cut a joined device off.
+    async fn block(
+        &self,
+        mac: Vec<u8>,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> Result<(), Error> {
+        let _busy = self.busy();
+        allowed(conn, &header, HOTSPOT).await?;
+        let mac: [u8; 6] = mac
+            .try_into()
+            .map_err(|_| Error::InvalidArgs("six bytes".into()))?;
+        let up = self.0.up.lock().await;
+        let up = up.as_ref().ok_or_else(|| failed("the hotspot is off"))?;
+        firewall::nft(&format!(
+            "add element inet {TABLE} blocked {{ {} }}\n",
+            format_mac(mac)
+        ))
+        .map_err(failed)?;
+        firewall::kick(up.index, mac).map_err(failed)
+    }
+
+    async fn unblock(
+        &self,
+        mac: Vec<u8>,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> Result<(), Error> {
+        let _busy = self.busy();
+        allowed(conn, &header, HOTSPOT).await?;
+        let mac: [u8; 6] = mac
+            .try_into()
+            .map_err(|_| Error::InvalidArgs("six bytes".into()))?;
+        let _up = self.0.up.lock().await;
+        firewall::nft(&format!(
+            "delete element inet {TABLE} blocked {{ {} }}\n",
+            format_mac(mac)
+        ))
+        .map_err(failed)
+    }
+
+    async fn set_charge_limit(
+        &self,
+        percent: u8,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> Result<(), Error> {
+        let _busy = self.busy();
+        allowed(conn, &header, CHARGE).await?;
+        if !(20..=100).contains(&percent) {
+            return Err(Error::InvalidArgs("20 to 100".into()));
+        }
+        charge_limit(percent).map_err(failed)
+    }
+
+    async fn set_camera_off(
+        &self,
+        off: bool,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<(), Error> {
+        self.switch(Device::Camera, off, &header, conn, &emitter)
+            .await
+    }
+
+    async fn set_microphone_off(
+        &self,
+        off: bool,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<(), Error> {
+        self.switch(Device::Microphone, off, &header, conn, &emitter)
+            .await
+    }
+
+    async fn set_location_off(
+        &self,
+        off: bool,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<(), Error> {
+        self.switch(Device::Location, off, &header, conn, &emitter)
+            .await
+    }
+
+    #[zbus(signal)]
+    async fn privacy_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+}
+
+fn charge_limit(percent: u8) -> Result<(), String> {
+    let mut done = false;
+    for entry in std::fs::read_dir("/sys/class/power_supply").map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let file = entry.path().join("charge_control_end_threshold");
+        if entry.file_name().to_string_lossy().starts_with("BAT") && file.exists() {
+            std::fs::write(file, percent.to_string()).map_err(|e| e.to_string())?;
+            done = true;
+        }
+    }
+    done.then_some(())
+        .ok_or_else(|| "this battery has no charge limit".into())
+}
+
+enum Wake {
+    Poke,
+    Network,
+    Gone(String),
+    Time,
+}
+
+/// Whether the rules may stay; `false` once the hotspot behind them is gone or
+/// its program has stayed away, which also ends the hotspot.
+async fn still_wanted(conn: &Connection, shared: &Shared) {
+    let mut up = shared.up.lock().await;
+    let Some(state) = up.as_ref() else { return };
+    let orphaned = state.orphaned.is_some_and(|t| t.elapsed() >= ORPHAN);
+    let alive = hotspot_at(conn, state.index).await.is_ok();
+    if alive && !orphaned {
+        return;
+    }
+    if orphaned && alive {
+        stop_hotspot(conn, state.index).await;
+    }
+    if let Err(e) = firewall::remove() {
+        eprintln!("nexus-system-helper: {e}");
+        return;
+    }
+    *up = None;
+}
+
+/// End a hotspot nobody looks after any more.
+async fn stop_hotspot(conn: &Connection, index: u32) {
+    let Ok(name) = firewall::name_of(index) else {
+        return;
+    };
+    let device: Option<OwnedObjectPath> = conn
+        .call_method(Some(NM), NM_PATH, Some(NM), "GetDeviceByIpIface", &(&name,))
+        .await
+        .ok()
+        .and_then(|r| r.body().deserialize().ok());
+    if let Some(device) = device {
+        let _ = conn
+            .call_method(
+                Some(NM),
+                device.as_str(),
+                Some("org.freedesktop.NetworkManager.Device"),
+                "Disconnect",
+                &(),
+            )
+            .await;
+    }
+    if name == AP_IFACE {
+        let _ = firewall::remove_ap();
+    }
+}
+
+async fn readable(socket: &Option<Async<OwnedFd>>, buffer: &mut [u8]) -> Wake {
+    match socket {
+        Some(socket) => {
+            let _ = socket.read_with(|fd| netlink::receive(fd, buffer)).await;
+            // Only that something happened matters.
+            while netlink::receive(socket.get_ref(), buffer).is_ok() {}
+            Wake::Network
+        }
+        None => std::future::pending().await,
+    }
+}
+
+async fn run() -> zbus::Result<()> {
+    let (poke, pokes) = async_channel::bounded(1);
+    let shared = Arc::new(Shared {
+        up: Mutex::new(None),
+        busy: AtomicUsize::new(0),
+        last: std::sync::Mutex::new(Instant::now()),
+        poke,
+    });
+    let conn = Connection::system().await?;
+    conn.object_server()
+        .at(BUS_PATH, System(shared.clone()))
+        .await?;
+    // Watched before anything is served, so that nothing falls between.
+    let nm = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .sender(NM)?
+        .build();
+    let mut nm = dbus::signals(&conn, nm).await?;
+    let names = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .sender("org.freedesktop.DBus")?
+        .member("NameOwnerChanged")?
+        .build();
+    let mut names = dbus::signals(&conn, names).await?;
+    let radio = Nl80211::open()
+        .and_then(|n| n.events())
+        .ok()
+        .and_then(|fd| Async::new(fd).ok());
+    // RTMGRP_LINK on NETLINK_ROUTE.
+    let links = netlink::socket(0, 1, true)
+        .ok()
+        .and_then(|fd| Async::new(fd).ok());
+    conn.request_name(BUS_NAME).await?;
+    let mut one = vec![0; 8192];
+    let mut two = vec![0; 8192];
+    loop {
+        let deadline = {
+            let up = shared.up.lock().await;
+            match up.as_ref() {
+                Some(up) => up.orphaned.map(|t| t + ORPHAN),
+                None => (shared.busy.load(Ordering::SeqCst) == 0).then(|| {
+                    *shared
+                        .last
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        + IDLE
+                }),
+            }
+        };
+        let time = async {
+            match deadline {
+                Some(at) => {
+                    Timer::at(at).await;
+                    Wake::Time
+                }
+                None => std::future::pending().await,
+            }
+        };
+        let poked = async {
+            let _ = pokes.recv().await;
+            Wake::Poke
+        };
+        let manager = async {
+            let _ = nm.next().await;
+            Wake::Network
+        };
+        let gone = async {
+            loop {
+                let Some(Ok(message)) = names.next().await else {
+                    return std::future::pending().await;
+                };
+                if let Ok((name, _, new)) = message.body().deserialize::<(String, String, String)>()
+                    && new.is_empty()
+                    && name.starts_with(':')
+                {
+                    return Wake::Gone(name);
+                }
+            }
+        };
+        let wake = time
+            .or(poked)
+            .or(manager)
+            .or(gone)
+            .or(readable(&radio, &mut one))
+            .or(readable(&links, &mut two))
+            .await;
+        match wake {
+            Wake::Poke => {}
+            Wake::Network => still_wanted(&conn, &shared).await,
+            Wake::Gone(name) => {
+                let mut up = shared.up.lock().await;
+                if let Some(up) = up.as_mut().filter(|u| u.owner == name) {
+                    up.orphaned = Some(Instant::now());
+                }
+            }
+            Wake::Time => {
+                if shared.up.lock().await.is_some() {
+                    still_wanted(&conn, &shared).await;
+                } else if shared.busy.load(Ordering::SeqCst) == 0 {
+                    let _ = conn.release_name(BUS_NAME).await;
+                    return Ok(());
+                }
+            }
+        }
+    }
+}
+
+pub fn serve() -> Result<(), String> {
+    // Whatever a service that died before this one left is stale.
+    if let Err(e) = firewall::remove() {
+        eprintln!("nexus-system-helper: {e}");
+    }
+    async_io::block_on(run()).map_err(|e| e.to_string())
+}

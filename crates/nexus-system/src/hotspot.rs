@@ -12,22 +12,23 @@ use async_io::{Async, Timer};
 use futures_lite::{FutureExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use zbus::{
-    Connection, MessageStream,
+    Connection, MatchRule, MessageStream,
+    message::Type,
     zvariant::{OwnedObjectPath, Value},
 };
 
 use crate::{
     Handle, Secret,
     dbus::{self, get},
-    helper::{self, Action, format_mac, parse_mac},
+    helper::{self, Action, PROFILE, format_mac, parse_mac},
     netlink::{self, Nl80211, station_and_ap},
     network::{NM, NM_PATH},
 };
 
 pub use crate::helper::AP_IFACE;
 
-const PROFILE: &str = "NexusOS Hotspot";
 const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
+const LOGIN: &str = "org.freedesktop.login1";
 /// How often the data counters are read while somebody is joined.
 const TICK: Duration = Duration::from_secs(5);
 
@@ -52,6 +53,9 @@ pub struct Settings {
     /// Let joined devices reach this computer's own services.
     #[serde(default)]
     pub allow_local: bool,
+    /// Do not announce the name; devices have to be told it.
+    #[serde(default)]
+    pub hidden: bool,
     #[serde(default)]
     pub limit_mb: Option<u64>,
     /// Turn off after this long with nobody joined.
@@ -77,6 +81,7 @@ impl Settings {
     }
 
     /// The text a phone's camera understands in a QR code.
+    /// What a phone's camera reads to join.
     pub fn qr_text(&self) -> String {
         let escape = |s: &str| {
             let mut out = String::new();
@@ -93,9 +98,10 @@ impl Settings {
             Protection::Wpa3 => "SAE",
         };
         format!(
-            "WIFI:T:{kind};S:{};P:{};;",
+            "WIFI:T:{kind};S:{};P:{};{};",
             escape(&self.ssid),
-            escape(&self.password.0)
+            escape(&self.password.0),
+            if self.hidden { "H:true;" } else { "" }
         )
     }
 }
@@ -144,6 +150,8 @@ pub struct State {
     pub frequency: Option<u32>,
     /// One radio does both jobs, so speed is about half.
     pub shares_radio: bool,
+    /// There is an internet connection to share.
+    pub online: bool,
     pub clients: Vec<ClientInfo>,
     pub used_bytes: u64,
     pub limit_bytes: Option<u64>,
@@ -191,6 +199,9 @@ fn saved_file() -> Option<std::path::PathBuf> {
 struct Saved {
     settings: Settings,
     blocked: Vec<[u8; 6]>,
+    /// Bytes counted so far, so that a restart does not reset the data limit.
+    #[serde(default)]
+    used: u64,
 }
 
 /// Channel number and NetworkManager's band name for a frequency.
@@ -354,6 +365,33 @@ struct Running {
     counters: BTreeMap<[u8; 6], Counter>,
     joined: Vec<[u8; 6]>,
     empty_since: Instant,
+    /// Bytes counted before this program took the hotspot over.
+    used_before: u64,
+    /// The last internet connection seen.
+    online: bool,
+    /// Holds back sleep until the hotspot is off.
+    _awake: Option<zbus::zvariant::OwnedFd>,
+}
+
+impl Running {
+    fn used(&self) -> u64 {
+        self.used_before
+            + self
+                .counters
+                .values()
+                .map(|c| c.total.0 + c.total.1)
+                .sum::<u64>()
+    }
+}
+
+/// The hotspot to turn on again after sleep.
+struct Resume {
+    settings: Settings,
+    /// Wait for Wi-Fi to be connected again first.
+    was_connected: bool,
+    /// Try at this time at the latest; `None` while still asleep.
+    at: Option<Instant>,
+    tries: u8,
 }
 
 struct Service {
@@ -364,6 +402,7 @@ struct Service {
     nl: Option<Nl80211>,
     running: Option<Running>,
     blocked: Vec<[u8; 6]>,
+    resume: Option<Resume>,
 }
 
 enum Input {
@@ -372,6 +411,8 @@ enum Input {
     Radio,
     Network,
     Tick,
+    /// The computer is about to sleep (`true`) or has woken.
+    Sleep(bool),
     Closed,
 }
 
@@ -394,6 +435,17 @@ pub fn start() -> Handle<State, Command, Event> {
         // NetworkManager appearing and going matters with the hotspot off too.
         let (owner, owners) = dbus::Dirty::new();
         dbus::mark_on(&conn, executor, vec![dbus::owner_of(NM)], &owner).await;
+        // logind tells before sleeping and after waking.
+        let mut sleep = match MatchRule::builder()
+            .msg_type(Type::Signal)
+            .sender(LOGIN)
+            .and_then(|r| r.interface("org.freedesktop.login1.Manager"))
+            .and_then(|r| r.member("PrepareForSleep"))
+            .map(|r| r.build())
+        {
+            Ok(rule) => dbus::signals(&conn, rule).await.ok(),
+            Err(_) => None,
+        };
         let manager = running_on(&conn).await;
         let mut service = Service {
             manager,
@@ -402,6 +454,7 @@ pub fn start() -> Handle<State, Command, Event> {
             nl,
             running: None,
             blocked: Vec::new(),
+            resume: None,
         };
         if service.manager {
             service.adopt().await;
@@ -421,7 +474,7 @@ pub fn start() -> Handle<State, Command, Event> {
             };
             // Only listened to while the hotspot is on.
             let network = async {
-                if service.running.is_some() {
+                if service.running.is_some() || service.resume.is_some() {
                     let _ = changes.recv().await;
                     Input::Network
                 } else {
@@ -441,7 +494,23 @@ pub fn start() -> Handle<State, Command, Event> {
                 let _ = owners.recv().await;
                 Input::Manager
             };
-            match command.or(radio).or(manager).or(network).or(tick).await {
+            let slept = async {
+                let Some(stream) = &mut sleep else {
+                    return std::future::pending().await;
+                };
+                match stream.next().await {
+                    Some(Ok(m)) => m.body().deserialize().map_or(Input::Radio, Input::Sleep),
+                    _ => std::future::pending().await,
+                }
+            };
+            match slept
+                .or(command)
+                .or(radio)
+                .or(manager)
+                .or(network)
+                .or(tick)
+                .await
+            {
                 Input::Command(c) => service.command(c).await,
                 Input::Radio => {
                     service.follow().await;
@@ -456,8 +525,11 @@ pub fn start() -> Handle<State, Command, Event> {
                     service.publish(false);
                 }
                 Input::Tick => service.count().await,
+                Input::Sleep(true) => service.suspend().await,
+                Input::Sleep(false) => service.wake(),
                 Input::Closed => break,
             }
+            service.resume_if_ready().await;
         }
     })
 }
@@ -504,6 +576,9 @@ async fn within<T>(limit: Duration, work: impl Future<Output = Option<T>>) -> Op
 
 impl Service {
     fn next_tick(&self) -> Option<Instant> {
+        if let Some(at) = self.resume.as_ref().and_then(|r| r.at) {
+            return Some(at);
+        }
         let running = self.running.as_ref()?;
         if !running.joined.is_empty() {
             return Some(Instant::now() + TICK);
@@ -529,6 +604,8 @@ impl Service {
             state.frequency = r.frequency;
             state.channel = r.frequency.and_then(channel_of).map(|c| c.0);
             state.shares_radio = r.parent.is_some();
+            state.online = r.online;
+            state.used_bytes = r.used_before;
             state.limit_bytes = r.settings.limit_mb.map(|m| m * 1_000_000);
             let arp = std::fs::read_to_string("/proc/net/arp").unwrap_or_default();
             let leases = std::fs::read_to_string(format!(
@@ -564,6 +641,7 @@ impl Service {
     async fn command(&mut self, command: Command) {
         match command {
             Command::Start(settings) => {
+                self.resume = None;
                 if let Some(problem) = settings.problem() {
                     self.failed(problem);
                     return;
@@ -577,7 +655,10 @@ impl Service {
                     self.cleanup().await;
                 }
             }
-            Command::Stop => self.stop().await,
+            Command::Stop => {
+                self.resume = None;
+                self.stop().await;
+            }
             Command::Block { mac } => self.block(&mac, true).await,
             Command::Unblock { mac } => self.block(&mac, false).await,
             Command::Refresh => {}
@@ -613,6 +694,9 @@ impl Service {
     }
 
     async fn begin(&mut self, settings: Settings) -> Result<(), String> {
+        if self.wifi_off().await {
+            return Err("Wi-Fi is off (aeroplane mode?). Switch it on first.".into());
+        }
         let nl = self.nl.as_ref().ok_or("no Wi-Fi support in this kernel")?;
         let radios = radios(nl);
         let other = settings
@@ -656,7 +740,11 @@ impl Service {
             counters: BTreeMap::new(),
             joined: Vec::new(),
             empty_since: Instant::now(),
+            used_before: 0,
+            online: false,
+            _awake: None,
         });
+        self.settle().await;
         if let Some(r) = &mut self.running
             && r.frequency.is_none()
         {
@@ -688,6 +776,7 @@ impl Service {
         let saved = Saved {
             settings: settings.clone(),
             blocked: self.blocked.clone(),
+            used: self.running.as_ref().map_or(0, Running::used),
         };
         let written = serde_json::to_string(&saved)
             .map_err(std::io::Error::other)
@@ -741,7 +830,11 @@ impl Service {
             counters: BTreeMap::new(),
             joined: Vec::new(),
             empty_since: Instant::now(),
+            used_before: saved.used,
+            online: false,
+            _awake: None,
         });
+        self.settle().await;
         self.count().await;
     }
 
@@ -829,6 +922,7 @@ impl Service {
             ("mode", Value::from("ap")),
             // The D-Bus name of this property; "cloned-mac-address" wants bytes there.
             ("assigned-mac-address", Value::from("preserve")),
+            ("hidden", Value::from(settings.hidden)),
         ]);
         if let Some((channel, band)) = frequency.and_then(channel_of) {
             wireless.insert("band", Value::from(band));
@@ -961,6 +1055,17 @@ impl Service {
 
     /// NetworkManager changed: did our connection survive?
     async fn check(&mut self) {
+        if self.running.is_none() {
+            return;
+        }
+        let online = self.online().await;
+        let Some(running) = &mut self.running else {
+            return;
+        };
+        if running.online != online {
+            running.online = online;
+            self.publish(false);
+        }
         let Some(running) = &self.running else { return };
         let alive = dbus::get_all(
             &self.conn,
@@ -973,9 +1078,100 @@ impl Service {
         if !alive {
             self.running = None;
             self.cleanup().await;
-            self.failed("the hotspot stopped");
+            self.failed(if self.wifi_off().await {
+                "Wi-Fi was switched off, so the hotspot is off"
+            } else {
+                "the hotspot stopped"
+            });
             self.publish(false);
         }
+    }
+
+    async fn wifi_off(&self) -> bool {
+        let manager = dbus::get_all(&self.conn, NM, NM_PATH, NM).await;
+        manager.is_some_and(|p| get::<bool>(&p, "WirelessEnabled") == Some(false))
+    }
+
+    /// Whether there is an internet connection to hand on.
+    async fn online(&self) -> bool {
+        let Some(manager) = dbus::get_all(&self.conn, NM, NM_PATH, NM).await else {
+            return false;
+        };
+        let primary = get::<OwnedObjectPath>(&manager, "PrimaryConnection");
+        // Connectivity 1 is "none"; unknown counts as there.
+        primary.is_some_and(|p| p.as_str() != "/")
+            && get::<u32>(&manager, "Connectivity") != Some(1)
+    }
+
+    /// What a hotspot that has just come up needs: the state of the
+    /// internet, and logind's word to wait for us before sleeping.
+    async fn settle(&mut self) {
+        let online = self.online().await;
+        let awake = self
+            .conn
+            .call_method(
+                Some(LOGIN),
+                "/org/freedesktop/login1",
+                Some("org.freedesktop.login1.Manager"),
+                "Inhibit",
+                &("sleep", "NexusOS", "Turning the hotspot off", "delay"),
+            )
+            .await
+            .ok()
+            .and_then(|r| r.body().deserialize::<zbus::zvariant::OwnedFd>().ok());
+        if let Some(r) = &mut self.running {
+            r.online = online;
+            r._awake = awake;
+        }
+    }
+
+    async fn suspend(&mut self) {
+        let Some(running) = &self.running else { return };
+        self.resume = Some(Resume {
+            settings: running.settings.clone(),
+            was_connected: running.parent.is_some(),
+            at: None,
+            tries: 0,
+        });
+        // Dropping the inhibitor lets the computer sleep.
+        self.stop().await;
+        self.publish(false);
+    }
+
+    fn wake(&mut self) {
+        if let Some(resume) = &mut self.resume {
+            resume.at = Some(Instant::now() + Duration::from_secs(30));
+        }
+    }
+
+    /// After sleep: once Wi-Fi is connected again, or after half a minute.
+    async fn resume_if_ready(&mut self) {
+        let Some(resume) = &self.resume else { return };
+        let Some(at) = resume.at else { return };
+        let connected = self
+            .nl
+            .as_ref()
+            .is_some_and(|nl| radios(nl).iter().any(|r| r.connected.is_some()));
+        let due = Instant::now() >= at;
+        // The first try waits for the connection; later ones for the time.
+        if !(due || resume.was_connected && resume.tries == 0 && connected) {
+            return;
+        }
+        let Some(mut resume) = self.resume.take() else {
+            return;
+        };
+        self.publish(true);
+        if let Err(e) = self.begin(resume.settings.clone()).await {
+            self.cleanup().await;
+            resume.tries += 1;
+            if resume.tries < 3 {
+                resume.at = Some(Instant::now() + Duration::from_secs(10));
+                self.resume = Some(resume);
+            } else {
+                self.failed(format!("The hotspot could not be turned on again: {e}"));
+            }
+        }
+        self.publish(false);
     }
 
     /// Move to the channel the connected network is on now.
@@ -1046,11 +1242,7 @@ impl Service {
                 .or_default()
                 .add(station.rx, station.tx);
         }
-        let used: u64 = running
-            .counters
-            .values()
-            .map(|c| c.total.0 + c.total.1)
-            .sum();
+        let used = running.used();
         let over = running
             .settings
             .limit_mb
@@ -1059,6 +1251,12 @@ impl Service {
             && running.settings.auto_off_minutes.is_some_and(|m| {
                 m > 0 && running.empty_since.elapsed() >= Duration::from_secs(u64::from(m) * 60)
             });
+        let keep = running.settings.limit_mb.map(|_| running.settings.clone());
+        if !(over || idle)
+            && let Some(settings) = keep
+        {
+            self.remember(&settings);
+        }
         if over || idle {
             self.stop().await;
             self.hub.event(if over {
