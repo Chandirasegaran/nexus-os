@@ -76,7 +76,7 @@ class Serial:
         self.socket.settimeout(1)
         self.count = 0
 
-    def run(self, command, timeout=60):
+    def run(self, command, timeout=60, live=None):
         self.count += 1
         # The marker is computed by the shell, so its echo never matches.
         self.socket.sendall(f"{command}; echo END$((1000+{self.count}))\n".encode())
@@ -84,7 +84,11 @@ class Serial:
         data, end = b"", time.time() + timeout
         while time.time() < end and marker not in data:
             try:
-                data += self.socket.recv(65536)
+                new = self.socket.recv(65536)
+                data += new
+                if live:
+                    live.write(new)
+                    live.flush()
             except TimeoutError:
                 pass
         text = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", data.decode(errors="replace")).replace("\r", "")
@@ -112,7 +116,16 @@ def main():
             sys.exit("the VM gave no shell")
         shell.run("stty -echo; bind 'set enable-bracketed-paste off'; export PAGER=cat SYSTEMD_PAGER=cat")
         shell.run("systemctl is-system-running --wait; mkdir -p /t && tar xf /dev/vda -C /t", 180)
-        out, done = shell.run(f"python3 -B -u /t/vm_guest.py {WANTED} 2>&1", 900)
+        limit = int(os.environ.get("NEXUS_VM_LIMIT", 900))
+        # Written as it comes, so that a hang shows where it is.
+        with open(WORK / "guest-live.log", "wb") as live:
+            out, done = shell.run(f"python3 -B -u /t/vm_guest.py {WANTED} 2>&1", limit, live)
+        if not done:
+            state = "ps -eo pid,etimes,stat,wchan:24,args --sort=-etimes | grep -v '\\[' | tail -n 45; journalctl -b --no-pager -n 40"
+            shell.socket.sendall(b"\x03")
+            stuck, _ = shell.run(state, 20)
+            (WORK / "guest-stuck.log").write_text(stuck)
+            print(f"no end after {limit} s; see guest-live.log and guest-stuck.log")
         (WORK / "guest.log").write_text(out)
         print(out)
         kept, _ = shell.run("tail -n 40 /t/demo.jsonl | cut -c1-600; tail -n 15 /t/hostapd.log /t/dnsmasq.log")
