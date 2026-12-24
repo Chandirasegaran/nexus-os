@@ -26,6 +26,9 @@ privileged Debian package operations as `root`.
     `Simulate`, `Refresh`, `Inspect(fd)`
   - `org.nexusos.apps.change` (admin authentication): `Run(job, without_undo)`
   - `org.nexusos.apps.undo` (admin authentication): `Undo`
+- **Stopping:** asked to stop, the service takes no new job, finishes the
+  running one and leaves; `repair` and `undo` catch the signal too. While a job
+  runs a logind inhibitor holds off shutdown and sleep.
 - **Exact names:** apt reads a name it does not know as a pattern, so a name to
   install must be a real package in its list and a name to remove or update an
   installed one, spelled exactly. A plan without removals runs with
