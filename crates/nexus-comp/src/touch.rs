@@ -45,16 +45,6 @@ pub enum Turn {
 }
 
 impl Turn {
-    pub fn parse(name: &str) -> Option<Self> {
-        match name {
-            "normal" => Some(Self::Normal),
-            "90" => Some(Self::R90),
-            "180" => Some(Self::R180),
-            "270" => Some(Self::R270),
-            _ => None,
-        }
-    }
-
     pub fn map_unit(self, u: f64, v: f64) -> (f64, f64) {
         match self {
             Self::Normal => (u, v),

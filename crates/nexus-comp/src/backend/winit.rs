@@ -95,10 +95,8 @@ const FLIP: Transform = Transform::Flipped180;
 
 fn damage_tracker(state: &Nexus, size: Size<i32, Physical>) -> OutputDamageTracker {
     if state.screens.len() == 1 {
-        let name = state.screens[0].name();
-        let scale = state.scale_of(&name);
         let transform = state.screens[0].output.current_transform();
-        OutputDamageTracker::new(size, scale, transform.invert() + FLIP)
+        OutputDamageTracker::new(size, state.config.scale, transform.invert() + FLIP)
     } else {
         OutputDamageTracker::new(size, state.config.scale, FLIP)
     }
@@ -209,7 +207,6 @@ fn layout_outputs(state: &mut Nexus, size: Size<i32, Physical>) {
     let mut x = 0;
     for screen in &state.screens {
         let name = screen.name();
-        let scale = state.scale_of(&name);
         let transform = state.transform_of(&name);
         let mode = Mode {
             size: (each, size.h).into(),
@@ -218,7 +215,7 @@ fn layout_outputs(state: &mut Nexus, size: Size<i32, Physical>) {
         screen.output.change_current_state(
             Some(mode),
             Some(transform),
-            Some(Scale::Fractional(scale)),
+            Some(Scale::Fractional(state.config.scale)),
             Some((x, 0).into()),
         );
         screen.output.set_preferred(mode);
