@@ -2,7 +2,7 @@
 
 use crate::view;
 use crate::worker::RateWorker;
-use iced::{Size, Task, clipboard, futures::channel::oneshot};
+use iced::{Task, clipboard, futures::channel::oneshot};
 use nexus_app::{App, BarButton, Cx, Dialog, Item, KeyPress};
 use nexus_calc::currency::{self, CurrencyError, FetchStatus, RateTable};
 use nexus_calc::dates::DateTask;

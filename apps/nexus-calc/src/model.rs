@@ -112,11 +112,13 @@ impl Calc {
             ..CurrencyState::default()
         };
         currency.pick_codes(&c.currency_from, &c.currency_to);
-        let mut graph = GraphState::default();
-        graph.angle = if c.graph_radians {
-            Angle::Radians
-        } else {
-            Angle::Degrees
+        let graph = GraphState {
+            angle: if c.graph_radians {
+                Angle::Radians
+            } else {
+                Angle::Degrees
+            },
+            ..GraphState::default()
         };
         Self {
             mode: *Mode::ALL.get(c.mode).unwrap_or(&Mode::Standard),

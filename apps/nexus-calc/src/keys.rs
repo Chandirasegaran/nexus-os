@@ -6,7 +6,7 @@ use iced::{
     keyboard::{Key, key::Named},
     widget::operation,
 };
-use nexus_app::{Cx, KeyPress};
+use nexus_app::{App, Cx, KeyPress};
 use nexus_calc::dates::DateTask;
 use nexus_calc::model::{Mode, Press};
 use nexus_calc::money::MoneyTask;
