@@ -32,7 +32,7 @@ pub const ALL: [(&str, &str); 20] = [
     ("screens", "Screens"),
     ("microphone", "Microphone"),
     ("camera", "Camera access"),
-    ("micaccess", "Microphone access"),
+    ("micaccess", "Mic access"),
     ("location", "Location"),
     ("keyboard", "Keyboard light"),
     ("limit", "80% limit"),
