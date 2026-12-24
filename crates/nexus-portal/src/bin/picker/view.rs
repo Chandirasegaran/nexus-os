@@ -6,7 +6,7 @@ use crate::app::{
 };
 use crate::draw;
 use crate::fileview::FileView;
-use crate::model::{Location, PickerModel};
+use crate::model::Location;
 use crate::store::{PlaceIcon, PlaceItem, PlaceTarget, ViewMode};
 use iced::widget::{Space, column, container, mouse_area, row, text};
 use iced::{Alignment, Border, Element, Length};

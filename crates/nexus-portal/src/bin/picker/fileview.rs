@@ -8,7 +8,7 @@ use crate::model::{Location, PickerModel};
 use crate::store::{SortBy, ViewMode};
 use crate::thumbs::Thumbs;
 use iced::advanced::widget::{Tree, tree};
-use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, renderer, text};
+use iced::advanced::{Clipboard, Layout, Renderer as _, Shell, Widget, layout, renderer, text};
 use iced::keyboard::Modifiers;
 use iced::{Element, Event, Length, Point, Rectangle, Size, mouse, window};
 use nexus_ui::Ui;
@@ -542,7 +542,6 @@ impl<M> Widget<M, iced::Theme, Renderer> for FileView<'_, M> {
         _: mouse::Cursor,
         _: &Rectangle,
     ) {
-        use iced::advanced::Renderer as _;
         let state = tree.state.downcast_ref::<State>();
         let b = layout.bounds();
         let body = self.body(b);

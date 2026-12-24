@@ -5,7 +5,7 @@ use crate::fileview::{self, ViewEvent};
 use iced::Task;
 use iced::keyboard::{Key, key::Named};
 use iced::widget::operation;
-use nexus_app::{Cx, KeyPress};
+use nexus_app::{App, Cx, KeyPress};
 
 impl PickerApp {
     pub fn handle_key(&mut self, press: KeyPress, cx: &mut Cx<Msg>) -> Task<Msg> {

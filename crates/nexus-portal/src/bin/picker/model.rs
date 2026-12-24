@@ -2,7 +2,7 @@
 //! Contains no `iced` types so every rule can be unit tested directly.
 
 use crate::error::PickerError;
-use crate::filter::{self, matches_filter};
+use crate::filter::matches_filter;
 use crate::store::SortBy;
 use nexus_fs::Entry;
 use nexus_fs::name::natural;
@@ -240,20 +240,21 @@ impl PickerModel {
         if i >= self.len() {
             return;
         }
-        let selectable = |idx: usize| self.item(idx).is_some_and(|x| !dir_mode || x.entry.is_dir());
+        let fits = |m: &Self, idx: usize| {
+            m.item(idx)
+                .is_some_and(|x| x.selectable && (!dir_mode || x.entry.is_dir()))
+        };
         if shift && multiple {
             let (a, b) = (self.anchor.min(i), self.anchor.max(i));
+            let range: Vec<usize> = (a..=b).filter(|&idx| fits(self, idx)).collect();
             if !ctrl {
                 self.selected.clear();
             }
-            for idx in a..=b {
-                if selectable(idx) {
-                    self.selected.insert(idx);
-                }
-            }
+            self.selected.extend(range);
             self.focus = Some(i);
         } else if ctrl && multiple {
-            if !self.selected.remove(&i) && selectable(i) {
+            let can = fits(self, i);
+            if !self.selected.remove(&i) && can {
                 self.selected.insert(i);
             }
             self.focus = Some(i);

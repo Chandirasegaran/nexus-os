@@ -1,7 +1,7 @@
 //! Attaches the picker window to its Wayland parent window via `xdg_foreign` v2
 //! when the compositor supports it.
 
-use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
+use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use std::sync::Mutex;
 use wayland_backend::client::{Backend, ObjectId};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};

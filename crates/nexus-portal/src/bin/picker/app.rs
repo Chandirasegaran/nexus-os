@@ -135,6 +135,13 @@ impl PickerApp {
         }
     }
 
+    /// Filter and sort again after the list or a setting changed.
+    pub fn rearrange(&mut self) {
+        let dir_mode = self.is_dir_mode();
+        let filter = self.active_filter.and_then(|i| self.request.filters.get(i));
+        self.model.arrange(filter, dir_mode);
+    }
+
     fn go_place(&mut self, i: usize) {
         if let Some(p) = self.places.get(i).cloned() {
             let loc = match p.target {
@@ -164,16 +171,16 @@ impl PickerApp {
         self.prefs.save();
     }
 
-    fn toggle_hidden(&mut self, dir_mode: bool) {
+    fn toggle_hidden(&mut self) {
         self.model.hidden = !self.model.hidden;
         self.prefs.hidden = self.model.hidden;
         self.prefs.save();
-        self.model.arrange(self.active_filter_ref(), dir_mode);
+        self.rearrange();
     }
 
-    fn select_filter(&mut self, idx: Option<usize>, dir_mode: bool) {
+    fn select_filter(&mut self, idx: Option<usize>) {
         self.active_filter = idx;
-        self.model.arrange(self.active_filter_ref(), dir_mode);
+        self.rearrange();
     }
 
     fn toggle_choice(&mut self, i: usize) {
@@ -256,7 +263,6 @@ impl App for PickerApp {
     }
 
     fn update(&mut self, message: Msg, cx: &mut Cx<Msg>) -> Task<Msg> {
-        let dir_mode = self.is_dir_mode();
         match message {
             Msg::Work(res) => self.handle_work(res),
             Msg::Thumb(made) => self.thumbs.put(made),
@@ -285,7 +291,7 @@ impl App for PickerApp {
                 self.save_name = s;
             }
             Msg::ToggleView => self.toggle_view(),
-            Msg::ToggleHidden => self.toggle_hidden(dir_mode),
+            Msg::ToggleHidden => self.toggle_hidden(),
             Msg::OpenNewFolder => {
                 self.new_folder = Some((String::new(), None));
                 return operation::focus(NEW_FOLDER_ID);
@@ -294,7 +300,7 @@ impl App for PickerApp {
             Msg::CreateFolder => self.submit_new_folder(cx),
             Msg::CancelModal => self.new_folder = None,
             Msg::PickFilterMenu => self.pick_filter_menu(cx),
-            Msg::SelectFilter(idx) => self.select_filter(idx, dir_mode),
+            Msg::SelectFilter(idx) => self.select_filter(idx),
             Msg::ToggleChoice(i) => self.toggle_choice(i),
             Msg::PickChoiceMenu(i) => self.pick_choice_menu(i, cx),
             Msg::SelectChoice(i, val) => {
@@ -309,7 +315,7 @@ impl App for PickerApp {
                 }
             }
             Msg::Cancel => cx.close(),
-            Msg::ShowAllFiles => self.select_filter(None, dir_mode),
+            Msg::ShowAllFiles => self.select_filter(None),
             Msg::GoHome => self.navigate(Location::Folder(self.home.clone())),
             Msg::Key(press) => return self.handle_key(press, cx),
             Msg::ParentAttached => {}

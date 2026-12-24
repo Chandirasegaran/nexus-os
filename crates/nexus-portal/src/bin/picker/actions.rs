@@ -208,23 +208,22 @@ impl PickerApp {
                 self.prefs.sort = self.model.sort;
                 self.prefs.descending = self.model.descending;
                 self.prefs.save();
-                self.model.arrange(self.active_filter_ref(), dir_mode);
+                self.rearrange();
             }
         }
         Task::none()
     }
 
     pub fn handle_work(&mut self, result: WorkResult) {
-        let dir_mode = self.is_dir_mode();
         match result {
             WorkResult::Batch { seq, items } if seq == self.model.generation => {
                 self.model.all.extend(items);
-                self.model.arrange(self.active_filter_ref(), dir_mode);
+                self.rearrange();
                 self.want_thumbs();
             }
             WorkResult::Done { seq } if seq == self.model.generation => {
                 self.model.loading = false;
-                self.model.arrange(self.active_filter_ref(), dir_mode);
+                self.rearrange();
                 self.want_thumbs();
             }
             WorkResult::Failed { seq, error } if seq == self.model.generation => {
