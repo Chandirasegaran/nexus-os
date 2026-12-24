@@ -88,6 +88,7 @@ at 646 576; is "history on" false 'a["history_off"]'
 # Scientific: by tab click, keys of the pad.
 at 153 19; is "scientific" Scientific 'a["mode"]'
 key Escape; at 234 191; run '30)'; is "sin 30" 0.5 'a["preview"]'
+shot scientific
 at 144 191; is "radians" true 'a["radians"]'
 at 144 191
 key Escape; run '9^9^9^9'; key Return; is "huge power" "Too large" 'a["error"]'
@@ -99,20 +100,44 @@ at 39 140; is "8 bit" 8 'a["bits"]'
 at 225 192; is "signed" '−2' 'a["entry"]'
 shot programmer
 key ctrl+1; is "answer goes along" '−2' 'a["entry"]'
-# Convert.
+shot standard
+# Convert & Currency.
 at 320 19; is "convert" Convert 'a["mode"]'
 at 57 131; is "temperature" Temperature 'a["category"]'
 key Escape; run '100'; is "100 °C" 212 'a["converted"]'
+shot convert
 at 605 55; is "unit picker" menu 'w["overlay"]'
 run 'kel'; is "search narrows" "['Kelvin']" 'w["rows"]'
 shot picker
 key Return; is "kelvin" K 'a["from"]'
 at 606 552; is "swap" '°F' 'a["from"]'
+at 60 438; is "currency" Currency 'a["category"]'
+is "currency consent" false 'a["currency_enabled"]'
+shot currency-empty
+mkdir -p "$HOME/.cache/nexus"
+printf '{"date":"2026-12-23","rates":[{"code":"EUR","rate":"1"},{"code":"USD","rate":"1.05"},{"code":"INR","rate":"90.30"}]}\n' >"$HOME/.cache/nexus/calculator-rates.json"
+at 57 131; at 60 438
+key Escape; run '100'; is "100 EUR in USD" 105 'a["converted"]'
+is "currency date" "2026-12-23" 'a["currency_date"]'
+shot currency
 # Date.
 at 379 19; is "date" Date 'a["mode"]'
 at 267 65; at 142 136; run '15-06-1990'
 is "age" true 'a["date"][0].startswith("36 years")'
 shot date
+# Money (via More menu and shortcuts).
+at 430 19; is "more menu" menu 'w["overlay"]'
+key Return; is "money" Money 'a["mode"]'
+key Tab; run '1000'; is "GST 18%" "1,180" 'a["money_answer"]'
+shot money-gst
+key PageDown PageDown; is "loan" Loan 'a["money_task"]'
+key Tab; run '100000'; is "loan answer" true 'a["money_answer"] is not None'
+shot money
+# Graph.
+key ctrl+7; is "graph" Graph 'a["mode"]'
+shot graph-empty
+key Tab; run 'sin(x)'; is "graph plotted" 1 'a["graph_ok"]'
+shot graph
 key ctrl+1
 
 # One process for every window.
@@ -145,12 +170,23 @@ for _ in $(seq 50); do kill -0 $app 2>/dev/null || break; sleep 0.1; done
 start
 read -r _ _ w2 h2 < <(winrect)
 [[ "$w2 $h2" == "$w $h" ]] || fail "size not kept: $w $h, then $w2 $h2"
-# Live theme.
+# Live theme and light-mode shots of every page, plus 640x480.
 shot before-light
 printf '[appearance]\ndark = false\n' >"$XDG_CONFIG_HOME/nexus/settings.toml"
 expect "light" false st 's["dark"]'
 sleep 0.5; shot after-light
 [[ $(differ before-light after-light) -gt 10000 ]] || fail "theme did not change on screen"
+read -r x y w h < <(winrect)
+drag $((x + w - 3)) $((y + h - 3)) $((x + 637)) $((y + 477))
+expect "640x480" true st '630 <= w["width"] <= 650 and 470 <= w["height"] <= 490'
+shot size-640x480
+key ctrl+1; sleep 0.2; shot standard-light
+key ctrl+2; sleep 0.2; shot scientific-light
+key ctrl+3; sleep 0.2; shot programmer-light
+key ctrl+4; sleep 0.2; shot convert-light
+key ctrl+5; sleep 0.2; shot date-light
+key ctrl+6; sleep 0.2; shot money-light
+key ctrl+7; sleep 0.2; shot graph-light
 # Idle means no frames.
 sleep 2.5
 draws() { dbg stats | python3 -c 'import json,sys; print(json.load(sys.stdin)["draws"])'; }
