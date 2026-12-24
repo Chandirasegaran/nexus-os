@@ -69,21 +69,34 @@ impl Notice {
 
 /// How wide `words` are on one line, in the font they are drawn in.
 fn measure(words: &str, size: f32, font: iced::Font) -> f32 {
+    laid_out(words, size, font, iced::Size::INFINITE).width
+}
+
+/// How tall `words` are in the panels' usual size when they may be `room` wide.
+pub fn height(words: &str, font: iced::Font, room: f32) -> f32 {
+    let bounds = iced::Size::new(room, f32::INFINITY);
+    laid_out(words, crate::app::TEXT, font, bounds).height
+}
+
+fn laid_out(words: &str, size: f32, font: iced::Font, bounds: iced::Size) -> iced::Size {
     use iced::advanced::text::{self, Paragraph};
     type Shaped = <iced::Renderer as text::Renderer>::Paragraph;
     Shaped::with_text(text::Text {
         content: words,
-        bounds: iced::Size::INFINITE,
+        bounds,
         size: size.into(),
         line_height: text::LineHeight::default(),
         font,
         align_x: text::Alignment::Default,
         align_y: iced::alignment::Vertical::Top,
         shaping: text::Shaping::Advanced,
-        wrapping: text::Wrapping::None,
+        wrapping: if bounds.width.is_finite() {
+            text::Wrapping::default()
+        } else {
+            text::Wrapping::None
+        },
     })
     .min_bounds()
-    .width
 }
 
 /// A line as it fits `room`: cut off with an ellipsis if it must be.

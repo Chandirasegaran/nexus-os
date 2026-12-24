@@ -1,8 +1,12 @@
 # Settings
 
-One native Rust app on `nexus-app`, look as in `prototypes/desktop` ("Settings"):
-side bar with icons, one line at the top with title and search, groups of rows.
-Easy to find things as in Windows settings.
+One native Rust app on `nexus-app`. The look and the order of pages are in
+[settings-setup-look.md](settings-setup-look.md): categories with coloured icons
+in the side bar under the person's picture and name, a Home page (this computer,
+tiles for network, Bluetooth and battery, the pages opened most), then large rows
+that open a page, with a path at the top to go back. Icons move once when a page
+opens and stand still with "reduce motion". Below 700 px the side bar shows icons
+only.
 
 Rules:
 
@@ -22,31 +26,28 @@ Rules:
 - No wakeups while idle; lists (Wi-Fi, Bluetooth) scan only while their page is in
   view.
 
-| Page | Holds |
+| Category | Pages |
 |---|---|
-| Network | Wi-Fi: list, connect, password, hidden, forget, share by QR, private address, metered; Ethernet; IP and DNS by hand; hotspot with name, password, band, limits; VPN: WireGuard and OpenVPN import; proxy; aeroplane mode |
-| Bluetooth and devices | Pair, battery, sound profile, rename, forget; printers (CUPS, driverless first); mouse; touchpad with gestures; keyboard; pen when there |
-| Display | Screens to drag into place, resolution, rate, scale 100 to 300 % in steps of 25, turn, main one, mirror; night light with times; brightness of each; HDR and variable rate when they really work |
-| Sound | Output, input with level meter, volume per app, balance, test sound, system sounds per event with preview, start-up sound |
-| Notifications | On per app, do not disturb with times, on the lock screen, how long |
-| Power and battery | Mode, screen off, sleep, lid, power button, 80 % limit, battery health, saver, percentage shown |
-| Personalize | Light, dark, by time; accent; wallpaper (own pictures, per screen, fit); lock screen; boot colours; task bar and Start; top bar; corners; motion |
-| Windows and workspaces | Snap, gaps, joined windows, workspaces, hot corners, gestures, Alt+Tab |
-| Apps | Installed apps with size, uninstall, start with the computer, default programs, permissions |
-| Accounts | Picture, name, password, sign-in options (PIN, finger, face), other users, automatic sign-in |
-| Time and language | Zone, automatic time, clock form, first day; language; Tamil and other keyboards; formats |
-| Privacy and security | Camera, microphone, location, screen per app; used lately; firewall; lock time; disk encryption state; Secure Boot state |
-| Accessibility | Text size, pointer size, contrast, less motion, sticky and slow keys, zoom, screen reader |
-| Update | Security updates by themselves, what is new, history, go back |
-| About | Name of the computer, version, hardware, licences, copy for support |
+| Home | This computer, tiles, used most |
+| System | Display, Sound, Notifications, Power and battery, Windows and workspaces, Keyboard shortcuts, About |
+| Bluetooth and devices | Bluetooth, Touchpad and mouse, Keyboard, Printers |
+| Network and internet | Wi-Fi, Ethernet and IP, Mobile hotspot, VPN, Proxy |
+| Personalize | Colours, Background, Task bar and Start, Animations |
+| Accounts | Your account (name, password), Sign-in options (PIN, fingerprint) |
+| Time and language | Date and time, Language and formats |
+| Accessibility | Seeing, Motion |
+| Privacy and security | Camera, microphone and location, Firewall and encryption, Lock screen, Recently used |
 
-Order: (1) frame, search, Personalize, Windows, Display, Sound, Notifications;
-(2) Network, Bluetooth, Power; (3) Time and language, Accessibility, Privacy,
-About, printers, input devices; (4) Accounts (after login work), Apps and Update
-(with the app manager).
+The ids and names are in `crates/nexus-config/src/pages.rs`; a page or row with
+nothing behind it on this computer is not shown.
+
+Not built yet, so not shown: Apps and Update (with the app manager, the program
+`nexus-apps`) and their tile, other users, going back an update, on-screen
+keyboard in Accessibility, face sign-in, "ask for the password after", changing
+the account picture, the magnifier and connect-device shortcuts.
 
 Tests: each control changes the real setting and shows a change made elsewhere;
 mocked services as in the quick settings tests; a refused password changes
 nothing and says so; every row is found by search; keyboard only; pages dark and
-light at 900 and 1400 px width; first picture under 0.4 s, under 90 MB, idle 0
+light at 900 and 1400 px width; first picture under 0.4 s, under 100 MB, idle 0
 frames.

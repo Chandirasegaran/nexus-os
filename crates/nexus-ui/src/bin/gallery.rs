@@ -1,11 +1,18 @@
-//! Every control of nexus-ui, to look at. `--dark` for the dark theme.
+//! Every control of nexus-ui, to look at. `--dark` for the dark theme,
+//! `--icons` for the moving icons (at rest, and 0.15 s after their start).
 
 use iced::{
     Element, Length, Task,
     widget::{Space, column, container, row},
 };
 use nexus_config::Appearance;
-use nexus_ui::{Kind, MenuItem, Ui, glyph, icons::Picture, tabs};
+use nexus_ui::{
+    Kind, MenuItem, Ui,
+    anim_icon::{self, Icon, Motion},
+    glyph,
+    icons::Picture,
+    tabs,
+};
 use shell_core::icons::IconId;
 
 #[derive(Debug, Clone)]
@@ -25,6 +32,7 @@ struct Gallery {
     text: String,
     pick: usize,
     tab: usize,
+    icons: bool,
 }
 
 fn update(g: &mut Gallery, m: Message) -> Task<Message> {
@@ -43,6 +51,9 @@ fn update(g: &mut Gallery, m: Message) -> Task<Message> {
 }
 
 fn view(g: &Gallery) -> Element<'_, Message> {
+    if g.icons {
+        return icon_sheet(g);
+    }
     let ui = g.ui;
     let some = Some(Message::Nothing);
     let buttons = row![
@@ -182,8 +193,44 @@ fn view(g: &Gallery) -> Element<'_, Message> {
     tabs::resize_edges(page, Message::Window)
 }
 
+/// Every icon at rest, then the same 0.15 s after `play`.
+fn icon_sheet(g: &Gallery) -> Element<'_, Message> {
+    let ui = g.ui;
+    let now = std::time::Instant::now();
+    let mut moving = Motion::default();
+    moving.play(now);
+    moving.tick(now + std::time::Duration::from_millis(150));
+    let sheet = |motion: Motion| {
+        column(Icon::ALL.chunks(10).map(|line| {
+            row(line.iter().map(|&i| {
+                column![
+                    anim_icon::view(i, 64.0, &ui, &motion),
+                    ui.text(format!("{i:?}"))
+                ]
+                .align_x(iced::Center)
+                .width(84)
+                .into()
+            }))
+            .spacing(6)
+            .into()
+        }))
+        .spacing(10)
+    };
+    container(column![sheet(Motion::default()), sheet(moving)].spacing(28))
+        .padding(20)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(ui.surface().into()),
+            text_color: Some(ui.ink()),
+            ..container::Style::default()
+        })
+        .into()
+}
+
 fn main() -> iced::Result {
     let dark = std::env::args().any(|a| a == "--dark");
+    let icons = std::env::args().any(|a| a == "--icons");
     iced::application(
         move || Gallery {
             ui: Ui::new(&Appearance {
@@ -195,6 +242,7 @@ fn main() -> iced::Result {
             text: String::new(),
             pick: 1,
             tab: 0,
+            icons,
         },
         update,
         view,

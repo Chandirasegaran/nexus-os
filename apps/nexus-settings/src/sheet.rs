@@ -12,20 +12,52 @@ use nexus_ui::{Kind, Ui, bold};
 /// The id of the first field, to put the keyboard in it.
 pub const FIRST: &str = "settings-sheet-field";
 
+/// What was typed, never printed: it may be a password.
+#[derive(Clone)]
+pub struct Hidden(pub String);
+
+impl std::fmt::Debug for Hidden {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("\u{2026}")
+    }
+}
+
+/// Write over a secret before its memory is let go.
+pub fn wipe(secret: &mut String) {
+    let mut bytes = std::mem::take(secret).into_bytes();
+    bytes.fill(0);
+    std::hint::black_box(&bytes);
+}
+
 #[derive(Debug, Clone)]
 pub enum Act {
-    Typed(usize, String),
+    Typed(usize, Hidden),
     Ok,
     Cancel,
     /// Keep the new screen layout, or go back.
     Keep(bool),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Field {
     pub label: &'static str,
     pub value: String,
     pub secret: bool,
+}
+
+impl Drop for Field {
+    fn drop(&mut self) {
+        if self.secret {
+            wipe(&mut self.value);
+        }
+    }
+}
+
+impl std::fmt::Debug for Field {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let value = if self.secret { "\u{2026}" } else { &self.value };
+        write!(f, "{}: {value}", self.label)
+    }
 }
 
 impl Field {
@@ -91,6 +123,8 @@ pub enum Sheet {
         body: String,
         picture: iced::widget::image::Handle,
     },
+    /// A finger being saved: what the reader asks now.
+    Finger(String),
 }
 
 impl Sheet {
@@ -100,7 +134,7 @@ impl Sheet {
                 // Blind Enter on a dark screen must not keep it.
                 Self::Keep(_) => Act::Keep(false),
                 Self::Form(_) => Act::Ok,
-                Self::Picture { .. } => Act::Cancel,
+                Self::Picture { .. } | Self::Finger(_) => Act::Cancel,
             })),
             Key::Named(Named::Tab) => Some(Msg::Task(press.modifiers.shift())),
             Key::Character(ref c) if matches!(self, Self::Keep(_)) && c.as_str() == "k" => {
@@ -122,13 +156,22 @@ impl Sheet {
             }
             (Self::Form(mut form), Act::Typed(i, value)) => {
                 if let Some(f) = form.fields.get_mut(i) {
-                    f.value = value;
+                    if f.secret {
+                        wipe(&mut f.value);
+                    }
+                    f.value = value.0;
                 }
                 Some(Self::Form(form))
             }
             (Self::Form(mut form), Act::Ok) => {
-                let values: Vec<String> = form.fields.iter().map(|f| f.value.clone()).collect();
-                match pages::submit(state, &form.then, &values, fx) {
+                let mut values: Vec<String> = form.fields.iter().map(|f| f.value.clone()).collect();
+                let done = pages::submit(state, &form.then, &values, fx);
+                for (field, value) in form.fields.iter().zip(&mut values) {
+                    if field.secret {
+                        wipe(value);
+                    }
+                }
+                match done {
                     Ok(()) => None,
                     Err(why) => {
                         form.error = why;
@@ -141,6 +184,12 @@ impl Sheet {
                 None
             }
             (Self::Picture { .. }, Act::Cancel | Act::Ok) => None,
+            (Self::Finger(_), Act::Cancel | Act::Ok) => {
+                if let Some(stop) = state.finger.take() {
+                    let _ = stop.try_send(());
+                }
+                None
+            }
             (sheet, _) => Some(sheet),
         }
     }
@@ -153,6 +202,7 @@ impl Sheet {
             ),
             Self::Form(f) => (f.title.clone(), f.body.clone()),
             Self::Picture { title, body, .. } => (title.clone(), body.clone()),
+            Self::Finger(words) => ("Add a fingerprint".to_owned(), words.clone()),
         };
         let mut content = column![text(title).size(18).font(bold()).color(ui.ink())].spacing(12);
         if !body.is_empty() {
@@ -180,7 +230,7 @@ impl Sheet {
                     let mut input = ui
                         .text_field(field.label, &field.value)
                         .secure(field.secret)
-                        .on_input(move |v| Msg::Sheet(Act::Typed(i, v)))
+                        .on_input(move |v| Msg::Sheet(Act::Typed(i, Hidden(v))))
                         .on_submit(Msg::Sheet(Act::Ok));
                     if i == 0 {
                         input = input.id(FIRST);
@@ -196,6 +246,14 @@ impl Sheet {
                     .push(ui.button(f.ok, Kind::Solid, Some(Msg::Sheet(Act::Ok)), false));
             }
             Self::Picture { .. } => {}
+            Self::Finger(_) => {
+                buttons = buttons.push(ui.button(
+                    "Cancel",
+                    Kind::Plain,
+                    Some(Msg::Sheet(Act::Cancel)),
+                    false,
+                ));
+            }
         }
         if let Self::Picture { picture, .. } = self {
             content = content.push(
@@ -215,12 +273,15 @@ impl Sheet {
         match self {
             Self::Keep(left) => serde_json::json!({ "kind": "keep", "left": left }),
             Self::Picture { title, .. } => serde_json::json!({ "kind": "picture", "title": title }),
+            Self::Finger(words) => serde_json::json!({ "kind": "finger", "words": words }),
             Self::Form(f) => serde_json::json!({
                 "kind": "form",
                 "title": f.title,
                 "error": f.error,
                 "fields": f.fields.iter().map(|f| {
-                    if f.secret { "*".repeat(f.value.chars().count()) } else { f.value.clone() }
+                    if !f.secret { f.value.clone() }
+                    else if f.value.is_empty() { String::new() }
+                    else { "*".into() }
                 }).collect::<Vec<_>>(),
             }),
         }

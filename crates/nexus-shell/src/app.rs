@@ -162,6 +162,11 @@ struct Open {
     asked: Option<Instant>,
 }
 
+/// The text size where none is given.
+pub const TEXT: f32 = 14.0;
+/// Between a toast's edge and its card.
+const TOAST_EDGE: f32 = 6.0;
+
 struct Toast {
     serial: u32,
     note: u32,
@@ -1541,20 +1546,11 @@ impl Shell {
         self.sync_toasts()
     }
 
-    fn toast_height(note: &Note) -> u32 {
-        let lines = |s: &str, per: usize| {
-            s.lines()
-                .map(|l| l.chars().count().div_ceil(per).max(1))
-                .sum::<usize>()
-        };
-        let mut h = 34 + 20 * lines(&note.summary, 30).min(2);
-        if !note.body.is_empty() {
-            h += 19 * lines(&note.body, 36).min(4);
-        }
-        if note.actions.iter().any(|a| a.0 != "default") {
-            h += 36;
-        }
-        h.max(64) as u32
+    /// The panel around the card, as tall as the card needs.
+    fn toast_height(&self, note: &Note) -> u32 {
+        let room = surfaces::TOAST_WIDTH as f32 - 2.0 * TOAST_EDGE;
+        let card = flyouts::calendar::toast_height(note, self.data.ui, room);
+        (card + 2.0 * TOAST_EDGE) as u32
     }
 
     fn sync_toasts(&mut self) -> Do<Message> {
@@ -1564,7 +1560,7 @@ impl Shell {
             .toasts
             .iter()
             .filter_map(|t| notes.get(t.note))
-            .map(|n| Self::toast_height(n) + 8)
+            .map(|n| self.toast_height(n) + 8)
             .sum();
         match (self.toast_surface, height) {
             (None, 0) => Do::none(),
@@ -2506,10 +2502,10 @@ impl Shell {
         for toast in &self.toasts {
             if let Some(note) = self.data.notes.get(toast.note) {
                 list = list.push(
-                    ui.panel(flyouts::calendar::note_card(note, ui, false), 12.0)
-                        .padding(6)
+                    ui.panel(flyouts::calendar::note_card(note, ui, false, true), 12.0)
+                        .padding(TOAST_EDGE)
                         .width(Length::Fill)
-                        .height(Self::toast_height(note)),
+                        .height(self.toast_height(note)),
                 );
             }
         }
@@ -2643,7 +2639,7 @@ pub fn run() -> Result<(), iced_layershell::Error> {
         },
         fonts: vec![nexus_ui::FONT_UI.into(), nexus_ui::FONT_MONO.into()],
         default_font: nexus_ui::ui_font(),
-        default_text_size: 14.0.into(),
+        default_text_size: TEXT.into(),
         antialiasing: true,
         ..LayerSettings::default()
     })
