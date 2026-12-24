@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# accounts
 # The reader beside the password, with the real fprintd and libfprint's
 # virtual device. Needs fprintd and libpam-fprintd in the container:
 #   docker build -t nexusos-unlock-test -f tools/dev/unlock.Dockerfile tools/dev
@@ -53,3 +54,32 @@ got=$(answer stranger mine)
 got=$(answer stranger stranger stranger mine)
 [[ $got == "NEXUS-PAM NO" ]] || fail "three misses: $got"
 pass "the enrolled finger unlocks; three misses leave the password"
+
+# The sign on the lock screen: waiting, not recognised, recognised.
+pw=nx-finger-test
+echo "root:$pw" | chpasswd
+install -m 644 "$root/distro/overlay/etc/pam.d/nexus-lock" /etc/pam.d/nexus-lock
+export USER=root
+start_comp "" NEXUS_LOCKER="$bin/nexus-lock" NEXUS_XWAYLAND=0
+msg action lock >/dev/null
+expect "lock" true stat_of locked
+sleep 3
+move 1279 0
+key Up
+sleep 1
+shot sign-waiting
+sleep 1
+before=$(stat_of frames)
+sleep 3
+resting=$(($(stat_of frames) - before))
+echo "   frames over 3 s with the sign at rest: $resting"
+((resting <= 1)) || fail "the resting sign draws"
+finger stranger
+sleep 1.5
+shot sign-no
+expect "a stranger" true stat_of locked
+(($(differ_in 260x60+510+390 sign-waiting sign-no) > 100)) || fail "the miss does not show"
+finger mine
+expect "the finger unlocks" false stat_of locked
+stop_comp
+pass "the sign: waits without drawing, shows a miss, and the finger unlocks"

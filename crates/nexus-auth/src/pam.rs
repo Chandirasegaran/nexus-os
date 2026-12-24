@@ -20,6 +20,10 @@ const YES: &str = "NEXUS-PAM YES\n";
 const EXPIRED: &str = "NEXUS-PAM EXPIRED\n";
 const NO: &str = "NEXUS-PAM NO\n";
 const GONE: &str = "NEXUS-PAM GONE\n";
+/// One finger that was not recognised. More may follow, then the answer.
+const MISS: &str = "NEXUS-PAM MISS\n";
+/// Set by an asker that wants to hear of each miss.
+const MISSES: &str = "NEXUS_PAM_MISSES";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
@@ -46,14 +50,24 @@ pub fn check(
 }
 
 /// Wait for a finger. It ends with this process: the reader is then free.
-pub fn touch(program: &Path, service: &str, user: &str) -> Answer {
+/// `missed` hears of each finger that was not recognised.
+pub fn touch(program: &Path, service: &str, user: &str, missed: impl FnMut() + Send + 'static) -> Answer {
     let mut command = Command::new(program);
-    command.args([TOUCH_FLAG, service, user]);
+    command.args([TOUCH_FLAG, service, user]).env(MISSES, "1");
     // A day: PAM's own limits end it long before.
-    ask(command, &[], Duration::from_secs(86_400))
+    ask_hearing(command, &[], Duration::from_secs(86_400), Some(Box::new(missed)))
 }
 
-fn ask(mut command: Command, password: &[u8], limit: Duration) -> Answer {
+fn ask(command: Command, password: &[u8], limit: Duration) -> Answer {
+    ask_hearing(command, password, limit, None)
+}
+
+fn ask_hearing(
+    mut command: Command,
+    password: &[u8],
+    limit: Duration,
+    mut missed: Option<Box<dyn FnMut() + Send>>,
+) -> Answer {
     let child = command
         .env_remove("WAYLAND_SOCKET")
         .stdin(Stdio::piped())
@@ -73,8 +87,16 @@ fn ask(mut command: Command, password: &[u8], limit: Duration) -> Answer {
     };
     let (send, receive) = mpsc::channel();
     std::thread::spawn(move || {
+        let mut out = std::io::BufReader::new(stdout.take(1024));
         let mut text = String::new();
-        let ok = stdout.take(64).read_to_string(&mut text).is_ok();
+        // Misses come first, one line each; all the rest is the answer.
+        if let Some(missed) = &mut missed {
+            while std::io::BufRead::read_line(&mut out, &mut text).is_ok_and(|n| n > 0) && text == MISS {
+                text.clear();
+                missed();
+            }
+        }
+        let ok = (&mut out).take(64).read_to_string(&mut text).is_ok();
         let _ = send.send(ok.then_some(text));
     });
     let text = receive.recv_timeout(limit).ok().flatten();
@@ -226,7 +248,19 @@ extern "C" fn converse(
                     std::ptr::copy_nonoverlapping(bytes.as_ptr(), copy, bytes.len());
                     (*replies.add(i)).text = copy.cast();
                 }
-                ERROR_MSG | TEXT_INFO => {}
+                // pam_fprintd says this in English here: the helper never
+                // sets a locale.
+                ERROR_MSG => {
+                    let said = (**messages.add(i)).text;
+                    if password.is_none()
+                        && !said.is_null()
+                        && CStr::from_ptr(said).to_bytes().starts_with(b"Failed to match")
+                        && std::env::var_os(MISSES).is_some()
+                    {
+                        libc::write(1, MISS.as_ptr().cast(), MISS.len());
+                    }
+                }
+                TEXT_INFO => {}
                 // Anything else wants something a password box cannot give.
                 _ => return CONV_ERR,
             }
@@ -307,6 +341,21 @@ mod tests {
         ] {
             assert_eq!(fake(no, 2000), Answer::No, "{no}");
         }
+    }
+
+    #[test]
+    fn misses_are_heard_and_change_nothing() {
+        let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let heard = count.clone();
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "echo 'NEXUS-PAM MISS'; echo 'NEXUS-PAM MISS'; echo 'NEXUS-PAM YES'"]);
+        let missed = Box::new(move || {
+            heard.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        assert_eq!(ask_hearing(command, &[], Duration::from_secs(2), Some(missed)), Answer::Yes);
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 2);
+        // Unasked, a miss line spoils the answer.
+        assert_eq!(fake("echo 'NEXUS-PAM MISS'; echo 'NEXUS-PAM YES'", 2000), Answer::No);
     }
 
     #[test]

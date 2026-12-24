@@ -1,7 +1,9 @@
 //! `nexus-lock`: the lock screen. `nexus-comp` owns the locked state and starts
 //! this; if it dies, the screens stay covered and another is started.
 
+mod media;
 mod notices;
+mod weather;
 
 use iced::{Element, Subscription, Task, window};
 use iced_sessionlock::{application, to_session_message};
@@ -9,11 +11,14 @@ use nexus_auth::{
     look::Look,
     pam::{self, Answer},
     secret::Secret,
-    ui::{self, Act, Keyboard, Person, Screen},
+    ui::{self, Act, Keyboard, Music, Person, Screen, Step, sign},
     user,
 };
+use nexus_config::LockScreen;
+use nexus_ui::icons::Icons;
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
@@ -30,19 +35,36 @@ enum Message {
     Keyboard(Keyboard),
     Checked(Option<Answer>),
     Tick,
-    Notice,
+    Notice(notices::Notice),
     /// The reader answered.
     Touched(Option<Answer>),
+    /// A finger it did not know.
+    Missed,
     /// The reader has been waiting a moment: it is there.
     Hint,
+    Music(Option<media::Now>),
+    /// The shell has had time to write the picture.
+    Art,
+    /// Time for the welcome to be seen.
+    Welcomed,
+    /// Nothing was pressed for a while.
+    Idle,
+    Powered(Option<Result<(), String>>),
+    Sent,
 }
 
 struct Lock {
     screen: Screen,
     user: String,
-    /// Notices since the screen locked.
-    unread: u32,
     reader: Reader,
+    /// What the user allows on the cover.
+    shows: LockScreen,
+    /// Names of the programs whose icons are shown.
+    from: Vec<String>,
+    icons: Icons,
+    now: Option<media::Now>,
+    /// How much "Larger text" draws larger.
+    larger: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +92,22 @@ impl Lock {
             }],
         );
         screen.set_face(Some(&Path::new(&home).join(".face")));
+        let loaded = nexus_config::load();
+        let shows = LockScreen::of(&loaded.table);
+        let appearance = loaded.settings.appearance;
+        screen.cover_first();
+        screen.corner = true;
+        screen.signs = ui::Signs::read();
+        screen.access = ui::Access {
+            larger: appearance.text_factor() > 1.0,
+            contrast: appearance.contrast,
+            less_motion: appearance.reduce_motion,
+            keyboard: shows.keyboard,
+            hide_keys: shows.hide_keys,
+        };
+        if shows.weather {
+            screen.cover.weather = weather::now();
+        }
         // Ending this program does not end the wait after wrong passwords.
         if let Ok(failures) = nexus_auth::kept().parse() {
             screen.wait.restore(failures, Instant::now());
@@ -77,8 +115,12 @@ impl Lock {
         let mut lock = Self {
             screen,
             user: name,
-            unread: 0,
             reader: Reader::Done,
+            shows,
+            from: Vec::new(),
+            icons: Icons::default(),
+            now: None,
+            larger: (appearance.text_factor() as f32).max(ui::LARGER),
         };
         let task = lock.touch();
         (lock, task)
@@ -88,10 +130,15 @@ impl Lock {
     fn touch(&mut self) -> Task<Message> {
         self.reader = Reader::Waiting;
         let user = self.user.clone();
-        let wait = Task::perform(
-            ui::blocking(move || pam::touch(Path::new("/proc/self/exe"), TOUCH, &user)),
-            Message::Touched,
-        );
+        let (send, receive) = iced::futures::channel::mpsc::unbounded();
+        let heard = send.clone();
+        std::thread::spawn(move || {
+            let answer = pam::touch(Path::new("/proc/self/exe"), TOUCH, &user, move || {
+                let _ = heard.unbounded_send(Message::Missed);
+            });
+            let _ = send.unbounded_send(Message::Touched(Some(answer)));
+        });
+        let wait = Task::run(receive, |m| m);
         let hint = Task::perform(
             ui::blocking(|| std::thread::sleep(Duration::from_millis(1500))),
             |_| Message::Hint,
@@ -102,28 +149,37 @@ impl Lock {
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Screen(m) => {
-                let again = matches!(&m, ui::Message::Key { .. })
+                let again = matches!(&m, ui::Message::Key { .. } | ui::Message::Pressed)
                     && matches!(self.reader, Reader::Gone(at) if at.elapsed() > Duration::from_secs(5));
                 let reader = if again { self.touch() } else { Task::none() };
-                if self.screen.update(m) == Some(Act::Submit) {
-                    return Task::batch([reader, self.check()]);
-                }
-                return reader;
+                let act = self.screen.update(m);
+                return Task::batch([reader, self.act(act)]);
             }
             Message::Touched(Some(Answer::Yes | Answer::Expired)) => {
                 nexus_auth::keep("0");
-                return Task::done(Message::UnLock);
+                if self.screen.access.less_motion {
+                    return Task::done(Message::UnLock);
+                }
+                // The greeting, for a third of a second.
+                self.screen.advance();
+                self.screen.show_sign(sign::Sensor::Finger, sign::State::Yes);
+                return Task::perform(ui::blocking(|| std::thread::sleep(sign::WELCOME)), |_| {
+                    Message::Welcomed
+                });
             }
+            Message::Welcomed => return Task::done(Message::UnLock),
             Message::Touched(answer) => {
-                self.screen.prompt = "Password".into();
+                // Three misses fold the sign into the field.
+                self.screen.sign = None;
                 self.reader = match answer {
                     Some(Answer::Gone) => Reader::Gone(Instant::now()),
                     _ => Reader::Done,
                 };
             }
+            Message::Missed => self.screen.show_sign(sign::Sensor::Finger, sign::State::No),
             Message::Hint => {
-                if self.reader == Reader::Waiting {
-                    self.screen.prompt = "Password or finger".into();
+                if self.reader == Reader::Waiting && self.screen.sign.is_none() {
+                    self.screen.show_sign(sign::Sensor::Finger, sign::State::Looking);
                 }
             }
             Message::Keyboard(news) => self.screen.keyboard(news),
@@ -136,13 +192,72 @@ impl Lock {
                 }
                 _ => self.screen.wrong("Wrong password"),
             },
-            Message::Notice => {
-                self.unread = self.unread.saturating_add(1);
-                self.screen.news = notices::line(self.unread);
+            Message::Notice(notice) if self.shows.notices => self.notice(notice),
+            Message::Music(now) => {
+                self.now = now;
+                self.music();
+                // The shell may still be writing this track's picture.
+                return Task::perform(
+                    ui::blocking(|| std::thread::sleep(Duration::from_secs(1))),
+                    |_| Message::Art,
+                );
             }
-            Message::Tick | Message::UnLock => {}
+            Message::Art => self.music(),
+            Message::Idle => self.screen.back(),
+            Message::Powered(Some(Err(why))) => {
+                self.screen.advance();
+                self.screen.note = Some(why);
+            }
+            Message::Tick => {
+                self.screen.signs = ui::Signs::read();
+                if self.shows.weather {
+                    self.screen.cover.weather = weather::now();
+                }
+            }
+            Message::Notice(_) | Message::Powered(_) | Message::Sent | Message::UnLock => {}
         }
         Task::none()
+    }
+
+    fn act(&mut self, act: Option<Act>) -> Task<Message> {
+        match act {
+            Some(Act::Submit) => self.check(),
+            Some(Act::Media(what)) => match &self.now {
+                Some(now) => Task::perform(media::send(now.owner.clone(), what), |()| Message::Sent),
+                None => Task::none(),
+            },
+            Some(Act::Power(power)) => Task::perform(ui::blocking(move || power.perform()), Message::Powered),
+            Some(Act::Access) => {
+                self.screen.accessed();
+                keep_choices(self.screen.access);
+                Task::none()
+            }
+            _ => Task::none(),
+        }
+    }
+
+    fn notice(&mut self, notice: notices::Notice) {
+        let cover = &mut self.screen.cover;
+        cover.notices = cover.notices.saturating_add(1);
+        if self.from.len() < 5 && !self.from.contains(&notice.from) {
+            cover.from.push(self.icons.get(&notice.from));
+            self.from.push(notice.from);
+        }
+        if self.shows.notice_text {
+            cover.lines.push(notice.line);
+            if cover.lines.len() > 3 {
+                cover.lines.remove(0);
+            }
+        }
+    }
+
+    fn music(&mut self) {
+        self.screen.cover.music = self.now.as_ref().map(|now| Music {
+            title: now.title.clone(),
+            artist: now.artist.clone(),
+            playing: now.playing,
+            art: art_file().and_then(|path| media::art(&path, now.track)),
+        });
     }
 
     fn check(&mut self) -> Task<Message> {
@@ -166,12 +281,101 @@ impl Lock {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        Subscription::batch([
-            iced::event::listen_with(|event, _, _| ui::keys(event).map(Message::Screen)),
+        let mut all = vec![
+            iced::event::listen_with(|event, status, _| {
+                ui::events(event, status).map(Message::Screen)
+            }),
             ui::keyboard().map(Message::Keyboard),
-            notices::arrivals().map(|()| Message::Notice),
+            notices::arrivals().map(Message::Notice),
             ui::ticks(!self.screen.open()).map(|()| Message::Tick),
-        ])
+        ];
+        if self.shows.music {
+            all.push(media::watch().map(Message::Music));
+        }
+        // Frames only while something moves.
+        if self.screen.animating() {
+            all.push(ui::frames().map(|()| Message::Screen(ui::Message::Frame)));
+        }
+        if self.screen.step == Step::Password && !self.screen.checking {
+            if let Ok(mut at) = TOUCHED.lock() {
+                *at = Some(self.screen.touched);
+            }
+            all.push(idle().map(|()| Message::Idle));
+        }
+        Subscription::batch(all)
+    }
+}
+
+/// The last key or touch, for the one sleeper of [`idle`].
+static TOUCHED: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// How long without a key until the cover returns. The tests shorten it.
+fn idle_limit() -> Duration {
+    std::env::var("NEXUS_LOCK_IDLE_S")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .map_or(ui::IDLE, Duration::from_secs)
+}
+
+/// Says when nothing was pressed for [`idle_limit`]. It sleeps until then, so
+/// it wakes nothing in between.
+fn idle() -> Subscription<()> {
+    Subscription::run(|| {
+        let (mut send, receive) = iced::futures::channel::mpsc::channel(1);
+        std::thread::spawn(move || {
+            let limit = idle_limit();
+            loop {
+                let last = TOUCHED.lock().ok().and_then(|t| *t).unwrap_or_else(Instant::now);
+                let left = limit.saturating_sub(last.elapsed());
+                if !left.is_zero() {
+                    std::thread::sleep(left);
+                } else if send.try_send(()).is_err_and(|e| e.is_disconnected()) {
+                    break;
+                } else {
+                    std::thread::sleep(limit);
+                }
+            }
+        });
+        receive
+    })
+}
+
+/// Where the shell leaves the music's picture.
+fn art_file() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("nexus-cover"))
+}
+
+/// What is chosen here holds in this person's desktop too. Only what changed
+/// is written.
+fn keep_choices(access: ui::Access) {
+    let loaded = nexus_config::load();
+    let old = loaded.settings.appearance;
+    let new_table = !loaded.table.contains_key("appearance");
+    let result = nexus_config::edit(|table| {
+        let mut set = |section: &str, key: &str, value: toml::Value| {
+            if let Some(t) = table
+                .entry(section)
+                .or_insert_with(|| toml::Value::Table(Default::default()))
+                .as_table_mut()
+            {
+                t.insert(key.into(), value);
+            }
+        };
+        // Dark is what an unwritten section means; keep it so.
+        if new_table {
+            set("appearance", "dark", true.into());
+        }
+        if (old.text_factor() > 1.0) != access.larger {
+            let scale = if access.larger { f64::from(ui::LARGER) } else { 1.0 };
+            set("appearance", "text_scale", scale.into());
+        }
+        set("appearance", "contrast", access.contrast.into());
+        set("appearance", "reduce_motion", access.less_motion.into());
+        set("lock", "keyboard", access.keyboard.into());
+        set("lock", "hide_keys", access.hide_keys.into());
+    });
+    if let Err(err) = result {
+        eprintln!("nexus-lock: the choice is not kept: {err}");
     }
 }
 
@@ -182,6 +386,13 @@ fn main() -> iced_sessionlock::Result {
     iced_sessionlock::disable_clipboard();
     application(Lock::boot, Lock::update, Lock::view)
         .subscription(Lock::subscription)
+        .scale_factor(|lock: &Lock, _| {
+            if lock.screen.access.larger {
+                lock.larger
+            } else {
+                1.0
+            }
+        })
         .font(nexus_ui::FONT_UI)
         .default_font(nexus_ui::ui_font())
         .antialiasing(true)
