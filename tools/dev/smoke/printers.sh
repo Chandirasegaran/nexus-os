@@ -35,7 +35,7 @@ printf 'ServerRoot %s\nRequestRoot %s\nTempDir %s\nCacheDir %s\nStateDir %s\nSer
 cp /usr/sbin/cupsd "$cups/cupsd"
 "$cups/cupsd" -f -c "$cups/root/cupsd.conf" -s "$cups/root/cups-files.conf" >"$out/cupsd.out" 2>&1 &
 sleep 0.5
-ippeveprinter -k -f application/pdf,image/pwg-raster,image/urf,image/jpeg -d "$cups/printed" \
+ippeveprinter -s 600,600 -k -f application/pdf,image/pwg-raster,image/urf,image/jpeg -d "$cups/printed" \
     -p "$port" "Test printer" >"$out/printer.log" 2>&1 &
 
 printed() { find "$cups/printed" -type f | wc -l; }
@@ -165,8 +165,9 @@ job_options() {
         (($(jobs_started) > $1)) && break
         sleep 0.1
     done
-    (($(jobs_started) > $1)) || fail "no job was started"
-    grep '\] argv\[5\]=' "$out/cupsd.log" | tail -n 1
+    (($(jobs_started) > $1)) || fail "no job was started" >&2
+    # 4 is the number of copies, 5 the other options.
+    grep '\] argv\[[45]\]=' "$out/cupsd.log" | tail -n 2
 }
 # Choose "Some" pages and type which: the keyboard goes to the field.
 some_pages() {
@@ -201,7 +202,7 @@ grep -qx "setting printer Test_printer" "$out/one.log" || fail "no printer in th
 grep -qx "setting page-ranges 1-2" "$out/one.log" || fail "no pages in the settings"
 arrived "$before"
 options=$(job_options "$started")
-[[ $options == *copies=2* ]] || fail "copies: $options"
+[[ $options == *'argv[4]="2"'* ]] || fail "copies: $options"
 [[ $options != *page-ranges* ]] || fail "pages picked twice: $options"
 pass "portal: PreparePrint and Print reach the printer, pages left to the program"
 
