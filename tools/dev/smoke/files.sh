@@ -149,9 +149,13 @@ key ctrl+6; is "tiles" Tiles 'a["mode"]'; sleep 0.3; shot tiles-dark
 key ctrl+2
 
 # The view for folders without their own, and for every folder.
-view_row() { # words of a row of the View menu, opened from the empty area
-    key Escape; key shift+F10; run "View"; key Return; sleep 0.3
-    run "$1"; key Return; sleep 0.3
+view_row() { # words of a row of the View menu, opened with its button
+    key Escape; at 852 92; is "view menu" menu 'w["overlay"]'
+    local n i
+    n=$(st "next(i for i,r in enumerate(w['rows']) if '$1' in r)")
+    key Home
+    for ((i = 0; i < n; i++)); do key Down; done
+    key Return; sleep 0.3
 }
 go() { key ctrl+l; run "$1"; key Return; is "in $1" false 'a["loading"]'; sleep 0.3; }
 key ctrl+4; go "$t/Photos"; is "other folders keep theirs" "Large icons" 'a["mode"]'
