@@ -189,3 +189,10 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 - [ ] Phones, network shares, real UDisks2 with LUKS and eject
 - [ ] 100,000 files: first rows in 0.3 s (now 1.2 s), scrolling measured
 - [ ] Sparse files stay sparse; names that are not UTF-8 in zip and 7z; undo after a restart
+
+### New look for Settings and the installer (asked for on 24 December)
+
+- [ ] After the editor, installer, search panel and lock screen are in: prototype, then build. See docs/settings-setup-look.md
+- [ ] Settings with a home page, categories and two levels, like the one in Windows
+- [ ] Modern setup window with cards, a live disk picture and the ring as progress
+- [ ] Animated icons of our own, drawn natively
