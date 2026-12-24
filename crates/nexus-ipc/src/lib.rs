@@ -253,6 +253,9 @@ pub enum Request {
     Screens {
         on: bool,
     },
+    /// Whether a person just pressed the key for a picture at once. True once
+    /// for each press, and only for a moment after it.
+    TakeSnapKey,
     Test {
         input: TestInput,
     },

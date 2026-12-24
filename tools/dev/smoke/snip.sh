@@ -244,6 +244,30 @@ same "$out/want-delay.png" "$file" "after the delay (the count must be gone)"
 pass "delay of 3 s"
 stop_comp
 
+# The key for a picture at once: saved with nothing to choose. The same command
+# without the key shows the frozen screen and takes nothing by itself.
+stray
+start_comp now
+open_foot 1 -o colors.background=204060 --maximized
+start_shell PATH="$bin:$PATH" WAYLAND_DISPLAY="$sock"
+rm -rf "$shots"
+: >"$NEXUS_SNIP_TRACE"
+key super+Print
+wait_for "$NEXUS_SNIP_TRACE" '^taken '
+file=$(sed -n 's/^taken //p' "$NEXUS_SNIP_TRACE")
+[[ $file == "$shots"/* && $(size_of "$file") == 1280x800 ]] || fail "Win+PrintScreen: $file $(size_of "$file")"
+grep -q '^ready ' "$NEXUS_SNIP_TRACE" && fail "Win+PrintScreen asked what to take"
+[[ $(stat -c %a "$file") == 600 ]] || fail "others can read the picture"
+open --now
+sleep 1
+[[ $(ls "$shots" | wc -l) == 1 ]] || fail "a picture without a key press"
+key Escape
+wait "$snip_pid" || fail "nexus-snip failed"
+[[ $(ls "$shots" | wc -l) == 1 ]] || fail "a picture after Escape"
+kill "$shell_pid"
+pass "Win+PrintScreen saves at once, and only by the key"
+stop_comp
+
 # Two screens side by side, and a rectangle across both.
 stray
 start_comp two NEXUS_OUTPUTS=2

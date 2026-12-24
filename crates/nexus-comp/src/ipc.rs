@@ -14,6 +14,7 @@ use std::{
         net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 const MAX_CLIENTS: usize = 32;
@@ -38,7 +39,13 @@ pub struct Ipc {
     guarded: bool,
     /// Caps Lock and Num Lock as last seen.
     locks: (bool, bool),
+    /// When the key for a picture at once was pressed, until it is used.
+    snap_key: Option<Instant>,
 }
+
+/// How long after its key the Snipping Tool may take a picture unasked: time
+/// for the program to start on a busy machine.
+const SNAP_KEY: Duration = Duration::from_secs(3);
 
 impl Ipc {
     pub fn new(
@@ -69,6 +76,7 @@ impl Ipc {
             dragging: false,
             guarded: false,
             locks: (false, false),
+            snap_key: None,
         })
     }
 
@@ -123,6 +131,13 @@ impl Ipc {
             name: name.into(),
             output,
         });
+    }
+
+    /// A key ran `action`: remember it if it is the one for a picture.
+    pub fn key_ran(&mut self, action: &crate::shortcuts::Action) {
+        if matches!(action, crate::shortcuts::Action::Shell(name) if name == "screenshot-screen") {
+            self.snap_key = Some(Instant::now());
+        }
     }
 
     /// Say which of Caps Lock and Num Lock was switched.
@@ -336,6 +351,12 @@ impl Nexus {
                 }
                 Reply::Ok
             }
+            Request::TakeSnapKey => match self.ipc.snap_key.take() {
+                Some(at) if at.elapsed() < SNAP_KEY && !self.guarded() => Reply::Ok,
+                _ => Reply::Error {
+                    message: "no key was pressed for a picture".into(),
+                },
+            },
             Request::ReloadConfig => {
                 self.reload_config();
                 Reply::Ok

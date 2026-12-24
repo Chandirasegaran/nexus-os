@@ -1,7 +1,8 @@
 //! The NexusOS Snipping Tool and screen recorder.
 //!
-//! No command line can take a picture by itself: every start shows the frozen
-//! screen, and a person chooses there.
+//! No command line can take a picture by itself: a start shows the frozen
+//! screen, and a person chooses there. The one picture without a choice is that
+//! of a key press, and the window manager vouches for each press once.
 
 mod draw;
 mod editor;
@@ -40,7 +41,9 @@ fn main() -> ExitCode {
     if has("--open") {
         return editor::run();
     }
-    let done = if has("--hold") {
+    let done = if has("--now") && places::key_pressed() {
+        now(after("--on").map(String::as_str))
+    } else if has("--hold") {
         hold::run(
             after("--note").map(PathBuf::from),
             has("--saved"),
@@ -50,7 +53,7 @@ fn main() -> ExitCode {
         pick(
             &Start {
                 record: has("--record"),
-                shape: if has("--full") {
+                shape: if has("--full") || has("--now") {
                     Shape::Full
                 } else {
                     Settings::load().shape
@@ -133,6 +136,24 @@ fn freeze(pointer: bool) -> Result<Freezing> {
         }
     });
     Ok(Freezing { got, watch })
+}
+
+/// The whole screen, saved and copied at once, with nothing to choose.
+fn now(on: Option<&str>) -> Result<()> {
+    // Not while the picker is open: it would be in the picture.
+    let Some(_one) = only_one() else {
+        return Ok(());
+    };
+    hold::take_down();
+    let Frozen { shots, _watch } = frozen(false)?;
+    let shot = on
+        .and_then(|name| shots.iter().find(|s| s.name == name))
+        .or(shots.first())
+        .ok_or("no screen")?;
+    let picture = take::cut(&shots, &shot.area).ok_or("nothing there")?;
+    // Taken: a lock from here on no longer throws it away.
+    drop(_watch);
+    keep(&take::png(&picture)?, true).map(drop)
 }
 
 fn pick(start: &Start, since: Instant) -> Result<()> {

@@ -415,6 +415,7 @@ impl Nexus {
             },
         );
         if let Some(action) = action.flatten() {
+            self.ipc.key_ran(&action);
             self.run_action(&action);
             if action.repeats_held() && pressed {
                 self.repeat(code.raw(), action);
