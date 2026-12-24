@@ -77,7 +77,8 @@ pass "the music card: previous, play or pause, next, and nothing else"
 key Escape; key shift+Tab; key Return
 sleep 0.5
 shot power-menu
-(($(differ_in 300x100+490+80 cover power-menu) < 2000)) || fail "Shift+Tab left the cover"
+# The line that asks for a key, not the clock: its minute may turn.
+(($(differ_in 300x40+490+745 cover power-menu) < 50)) || fail "Shift+Tab left the cover"
 key Return
 expect "sleep" "Suspend 0 " calls
 : >"$out/calls"
