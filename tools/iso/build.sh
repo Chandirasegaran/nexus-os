@@ -33,6 +33,7 @@ args=(--rm --init --memory 3g ${NEXUS_CPUS:+--cpus "$NEXUS_CPUS"}
   -v "$root/apps/nexus-tasks/data":/src/apps/nexus-tasks/data:ro
   -v "$root/crates/nexus-admin/data":/src/crates/nexus-admin/data:ro
   -v "$root/apps/nexus-settings/data":/src/apps/nexus-settings/data:ro
+  -v "$root/apps/nexus-setup/data":/src/apps/nexus-setup/data:ro
   -v "$root/crates/nexus-portal/data":/src/crates/nexus-portal/data:ro
   -v "$root/apps/nexus-files/data":/src/apps/nexus-files/data:ro
   -v "$root/tools/iso":/src/tools/iso:ro

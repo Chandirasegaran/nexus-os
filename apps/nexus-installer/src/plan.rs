@@ -3,16 +3,20 @@
 
 use crate::answers::{Answers, Mode, Nvidia};
 use crate::parse::Ntfs;
-use crate::probe::{Disk, Part, Probe, BIOS_BOOT_GUID, DYNAMIC_GUIDS, ESP_GUID};
+use crate::probe::{Disk, Part, Probe, System, BIOS_BOOT_GUID, DYNAMIC_GUIDS, ESP_GUID};
 use serde::{Deserialize, Serialize};
 
 pub const MIN_NEXUS_GIB: u64 = 24;
 /// Free space Windows keeps after being shrunk.
 pub const MIN_WINDOWS_FREE_GIB: u64 = 20;
+/// Free space another Linux keeps after being shrunk.
+pub const MIN_LINUX_FREE_GIB: u64 = 10;
+/// Below this charge nothing is written while the charger is off.
+pub const MIN_BATTERY: u8 = 50;
 const ESP_MIB: u64 = 512;
 const BOOT_MIB: u64 = 1024;
 /// What our files need on an existing EFI System Partition.
-const ESP_NEEDS: u64 = 20 << 20;
+const ESP_NEEDS: u64 = 30 << 20;
 const GIB: u64 = 1 << 30;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -40,10 +44,13 @@ pub struct Shrink {
     pub number: u32,
     pub old_sectors: u64,
     pub new_sectors: u64,
-    /// New size of the NTFS file system: exactly the new partition, so that its
-    /// backup boot sector lands in the partition's last sector, where Windows
-    /// and ntfsfix look for it.
-    pub ntfs_bytes: u64,
+    /// New size of the file system: exactly the new partition. NTFS keeps its
+    /// backup boot sector in the partition's last sector, where Windows and
+    /// ntfsfix look for it.
+    pub fs_bytes: u64,
+    /// An ext4 file system of another Linux, not Windows' NTFS.
+    #[serde(default)]
+    pub linux: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +80,9 @@ pub struct Plan {
     pub fingerprint: String,
     pub changes: Vec<String>,
     pub warnings: Vec<String>,
+    /// Systems that stay, and systems that are lost, by name.
+    pub keeps: Vec<String>,
+    pub erases: Vec<String>,
     pub layout: Layout,
     pub answers: Answers,
 }
@@ -87,7 +97,7 @@ fn human(bytes: u64) -> String {
 
 fn describe(disk: &Disk, p: &Part) -> String {
     let what = if p.windows {
-        "Windows".to_string()
+        p.windows_name.clone().unwrap_or_else(|| "Windows".into())
     } else if let Some(linux) = &p.linux {
         linux.clone()
     } else if p.fstype.is_empty() {
@@ -368,36 +378,54 @@ fn erase(probe: &Probe, disk: &Disk, answers: &Answers) -> Result<Built, Refusal
 
 /// ntfsresize cannot be interrupted safely, so a flat battery is a real risk.
 pub const ON_BATTERY: &str = "The computer runs on its battery. Plug in the charger, then try \
-     again. If the power fails while Windows is being made smaller, Windows can need a repair. \
+     again. If the power fails while a system is being made smaller, it can need a repair. \
      Nothing was changed.";
 
-fn alongside(probe: &Probe, disk: &Disk, answers: &Answers) -> Result<Built, Refusal> {
-    let uefi = probe.firmware == "uefi";
-    check_dynamic(disk)?;
+const BITLOCKER_NOTE: &str = "BitLocker is on: keep its recovery key at hand. Windows may ask \
+     for it after the boot menu changes. If it does, start Windows from the computer's own boot \
+     menu instead.";
+
+const WAY_OUT: &str = "Make free space inside that system or in Windows, then choose \
+     \"Free space\". Nothing was changed.";
+
+/// The system a partition holds, by the name people know it.
+fn system_of<'a>(disk: &'a Disk, part: &str) -> Option<&'a System> {
+    disk.systems.iter().find(|s| s.part == part)
+}
+
+/// What can be taken from one system.
+struct Room<'a> {
+    part: &'a Part,
+    name: String,
+    linux: bool,
+    /// Size of the file system now, and the least it can be.
+    volume: u64,
+    min: u64,
+    keep_free_gib: u64,
+}
+
+fn room_in_windows<'a>(disk: &'a Disk, from: Option<&str>) -> Result<Room<'a>, Refusal> {
+    let chosen = disk
+        .partitions
+        .iter()
+        .filter(|p| p.windows || p.bitlocker)
+        .filter(|p| from.is_none_or(|f| p.path == f))
+        .max_by_key(|p| p.sectors);
     if disk.partitions.iter().any(|p| p.bitlocker) {
         return refuse(
             "bitlocker",
-            "BitLocker (device encryption) is turned on. In Windows, open Settings, search for \
-             \"BitLocker\" or \"Device encryption\", turn it off, wait until decryption has \
-             finished, then shut Windows down and try again. Nothing was changed.",
+            "BitLocker (device encryption) is on, so Windows cannot be made smaller from here. \
+             In Windows, open Disk Management, right-click drive C:, choose \"Shrink Volume\" \
+             (this works with BitLocker on), then install into the free space. Keep the \
+             BitLocker recovery key at hand. Nothing was changed.",
         );
     }
-    let Some(win) = disk
-        .partitions
-        .iter()
-        .filter(|p| p.windows)
-        .max_by_key(|p| p.sectors)
-    else {
+    let Some(win) = chosen.filter(|p| p.windows) else {
         return refuse(
             "no-windows",
             "No Windows installation was found on this disk. Nothing was changed.",
         );
     };
-    if probe.on_battery {
-        return refuse("on-battery", ON_BATTERY);
-    }
-    check_table_matches_firmware(disk, uefi)?;
-    check_mbr_gap(disk, uefi)?;
     let (volume, min) = match &win.ntfs {
         Some(Ntfs::Ok { volume, min }) => (*volume, *min),
         Some(Ntfs::Hibernated) => {
@@ -427,6 +455,110 @@ fn alongside(probe: &Probe, disk: &Disk, answers: &Answers) -> Result<Built, Ref
             );
         }
     };
+    Ok(Room {
+        part: win,
+        name: win.windows_name.clone().unwrap_or_else(|| "Windows".into()),
+        linux: false,
+        volume,
+        min,
+        keep_free_gib: MIN_WINDOWS_FREE_GIB,
+    })
+}
+
+/// Only an ext4 file system that was shut down cleanly is made smaller.
+fn room_in_linux<'a>(disk: &'a Disk, from: Option<&str>) -> Result<Room<'a>, Refusal> {
+    let linux = |p: &&Part| system_of(disk, &p.path).is_some_and(|s| s.kind == "linux");
+    let Some(part) = disk
+        .partitions
+        .iter()
+        .filter(linux)
+        .filter(|p| from.is_none_or(|f| p.path == f))
+        .max_by_key(|p| p.sectors)
+    else {
+        return refuse(
+            "no-linux",
+            "No other Linux was found there. Nothing was changed.",
+        );
+    };
+    let name = system_of(disk, &part.path).map_or_else(|| "Linux".into(), |s| s.name.clone());
+    let why = match part.fstype.as_str() {
+        "ext4" => None,
+        "crypto_LUKS" => Some("is encrypted"),
+        "LVM2_member" => Some("uses LVM volumes"),
+        "btrfs" => Some("uses the btrfs file system"),
+        _ => Some("uses a file system that cannot be made smaller here"),
+    };
+    if let Some(why) = why {
+        return refuse("linux-layout", format!("{name} {why}. {WAY_OUT}"));
+    }
+    if disk.partitions.iter().any(|p| p.fstype == "swsuspend") {
+        return refuse(
+            "linux-hibernated",
+            "A Linux on this disk is hibernated. Start it, shut it down completely, then try again. Nothing was changed.",
+        );
+    }
+    let Some(ext) = part.ext.as_ref().filter(|e| e.clean && e.min > 0) else {
+        return refuse(
+            "linux-damaged",
+            format!("The disk of {name} has errors or was not shut down cleanly. Start it once and shut it down, then try again. Nothing was changed."),
+        );
+    };
+    Ok(Room {
+        part,
+        name,
+        linux: true,
+        volume: ext.size,
+        min: ext.min,
+        keep_free_gib: MIN_LINUX_FREE_GIB,
+    })
+}
+
+/// How much can be taken, in bytes: (the least NexusOS needs, the most there is).
+fn limits(disk: &Disk, room: &Room, need: &Need) -> Result<(u64, u64, u64), Refusal> {
+    let win = room.part;
+    let keep = room.min.saturating_add(room.keep_free_gib * GIB);
+    // Unused space right after it joins what we free.
+    let next = disk
+        .partitions
+        .iter()
+        .map(|p| p.start)
+        .filter(|s| *s > win.start)
+        .min()
+        .unwrap_or(disk.last_lba + 1)
+        .min(disk.last_lba + 1);
+    let gap = next.saturating_sub(win.start + win.sectors) * disk.sector;
+    let spare = room.volume.saturating_sub(keep) + gap;
+    let least = MIN_NEXUS_GIB * GIB + (need.mib() << 20);
+    if spare < least {
+        let name = &room.name;
+        return refuse(
+            "too-full",
+            format!(
+                "{name} has too little free space. NexusOS needs {} and {name} must keep {} \
+                 free, but only {} can be taken. Delete files or uninstall programs there, \
+                 then try again. Nothing was changed.",
+                human(least),
+                human(room.keep_free_gib * GIB),
+                human(spare)
+            ),
+        );
+    }
+    Ok((least, spare, next))
+}
+
+fn alongside(probe: &Probe, disk: &Disk, answers: &Answers) -> Result<Built, Refusal> {
+    let uefi = probe.firmware == "uefi";
+    check_dynamic(disk)?;
+    let room = match answers.mode {
+        Mode::AlongsideLinux => room_in_linux(disk, answers.from.as_deref())?,
+        _ => room_in_windows(disk, answers.from.as_deref())?,
+    };
+    // Resizing cannot be interrupted, so no battery at all here.
+    if probe.on_battery {
+        return refuse("on-battery", ON_BATTERY);
+    }
+    check_table_matches_firmware(disk, uefi)?;
+    check_mbr_gap(disk, uefi)?;
 
     let mut warnings = Vec::new();
     let esp = if uefi {
@@ -437,33 +569,7 @@ fn alongside(probe: &Probe, disk: &Disk, answers: &Answers) -> Result<Built, Ref
     let need = need_for(disk, answers, uefi, &esp);
     check_mbr_slots(disk, &need)?;
 
-    let mib = (1 << 20) / disk.sector;
-    let keep = min.saturating_add(MIN_WINDOWS_FREE_GIB * GIB);
-    // Unused space right after Windows joins what we free.
-    let next = disk
-        .partitions
-        .iter()
-        .map(|p| p.start)
-        .filter(|s| *s > win.start)
-        .min()
-        .unwrap_or(disk.last_lba + 1)
-        .min(disk.last_lba + 1);
-    let gap = next.saturating_sub(win.start + win.sectors) * disk.sector;
-    let spare = volume.saturating_sub(keep) + gap;
-    let least = MIN_NEXUS_GIB * GIB + (need.mib() << 20);
-    if spare < least {
-        return refuse(
-            "too-full",
-            format!(
-                "Windows has too little free space. NexusOS needs {} and Windows must keep {} \
-                 free, but only {} can be taken. Delete files or uninstall programs in Windows, \
-                 then try again. Nothing was changed.",
-                human(least),
-                human(MIN_WINDOWS_FREE_GIB * GIB),
-                human(spare)
-            ),
-        );
-    }
+    let (least, spare, next) = limits(disk, &room, &need)?;
     let wanted = match answers.size_gib {
         Some(g) => g.saturating_mul(GIB),
         None => (spare / 2).max(least),
@@ -479,19 +585,38 @@ fn alongside(probe: &Probe, disk: &Disk, answers: &Answers) -> Result<Built, Ref
         );
     }
 
-    let old_end = win.start + win.sectors;
+    let mib = (1 << 20) / disk.sector;
+    let (old, name) = (room.part, &room.name);
+    let old_end = old.start + old.sectors;
     let region_end = next.max(old_end) / mib * mib;
     let new_end = ((region_end - wanted / disk.sector) / mib * mib).min(old_end);
-    let new_sectors = new_end - win.start;
+    let new_sectors = new_end - old.start;
     let mut layout = base_layout(disk, uefi, esp);
-    if new_sectors < win.sectors {
+    let mut changes = vec![format!("Back up the partition table of {}.", disk.path)];
+    if new_sectors < old.sectors {
         layout.shrink = Some(Shrink {
-            path: win.path.clone(),
-            number: win.number,
-            old_sectors: win.sectors,
+            path: old.path.clone(),
+            number: old.number,
+            old_sectors: old.sectors,
             new_sectors,
-            ntfs_bytes: new_sectors * disk.sector,
+            fs_bytes: new_sectors * disk.sector,
+            linux: room.linux,
         });
+        changes.push(format!(
+            "Make {name} on {} smaller: {} -> {}. None of its files are removed.",
+            old.path,
+            human(old.sectors * disk.sector),
+            human(new_sectors * disk.sector)
+        ));
+        warnings.push("Back up your important files before changing partitions.".into());
+        warnings.push(format!(
+            "Keep the charger plugged in and do not turn the computer off. Making {name} smaller is not safe to interrupt: a power cut then can leave it needing a repair."
+        ));
+        if !room.linux {
+            warnings.push(
+                "Windows will check its disk once the next time it starts. Let it finish.".into(),
+            );
+        }
     }
     fill(
         &mut layout,
@@ -500,20 +625,6 @@ fn alongside(probe: &Probe, disk: &Disk, answers: &Answers) -> Result<Built, Ref
         disk.sector,
         probe.ram_mib,
     );
-
-    let changes = vec![
-        format!("Back up the partition table of {}.", disk.path),
-        format!(
-            "Make Windows on {} smaller: {} -> {}. No Windows files are removed.",
-            win.path,
-            human(win.sectors * disk.sector),
-            human(new_sectors * disk.sector)
-        ),
-    ];
-    warnings.push("Back up your important files before changing partitions.".into());
-    warnings.push("Keep the charger plugged in. If the power fails while Windows is being made smaller, Windows must repair its disk (chkdsk) before you use it again.".into());
-    warnings
-        .push("Windows will check its disk once the next time it starts. Let it finish.".into());
     Ok(Built {
         layout,
         changes,
@@ -575,9 +686,6 @@ fn free_space(probe: &Probe, disk: &Disk, answers: &Answers) -> Result<Built, Re
         disk.sector,
         probe.ram_mib,
     );
-    if disk.partitions.iter().any(|p| p.bitlocker) {
-        warnings.push("BitLocker is on: Windows may ask for its recovery key after the boot menu changes. Find the key first.".into());
-    }
     Ok(Built {
         layout,
         changes: vec![
@@ -607,6 +715,7 @@ fn manual(probe: &Probe, disk: &Disk, answers: &Answers) -> Result<Built, Refusa
     let formattable = |p: &Part, least: u64| -> Result<(), Refusal> {
         if p.windows
             || p.bitlocker
+            || p.fstype == "swsuspend"
             || p.esp.is_some()
             || p.kind == ESP_GUID
             || p.kind == BIOS_BOOT_GUID
@@ -614,7 +723,7 @@ fn manual(probe: &Probe, disk: &Disk, answers: &Answers) -> Result<Built, Refusa
             return refuse(
                 "protected",
                 format!(
-                    "{} holds Windows or boot files and will not be formatted.",
+                    "{} holds Windows, boot files or a hibernated system and will not be formatted.",
                     p.path
                 ),
             );
@@ -651,7 +760,7 @@ fn manual(probe: &Probe, disk: &Disk, answers: &Answers) -> Result<Built, Refusa
                     ));
                 }
             }
-            Some(_) => return refuse("esp-full", format!("{path} has less than 20 MB free.")),
+            Some(_) => return refuse("esp-full", format!("{path} has less than 30 MB free.")),
             None => return refuse("no-esp", format!("{path} is not an EFI System Partition.")),
         }
         layout.esp = Some(Slot::Existing(path.clone()));
@@ -739,7 +848,7 @@ fn rest_of_changes(disk: &Disk, a: &Answers, l: &Layout, c: &mut Vec<String>) {
         format!("Install the boot menu (GRUB) into the start of {}.", l.disk)
     });
     if l.dual_boot {
-        c.push("Add the other systems, including Windows, to the boot menu.".into());
+        c.push("Add the other systems to the boot menu.".into());
     }
 }
 
@@ -765,9 +874,15 @@ pub fn plan(probe: &Probe, answers: &Answers) -> Result<Plan, Refusal> {
             format!("{} is in use. Close anything using it first.", busy.path),
         );
     }
+    if probe.on_battery && probe.battery_percent.is_some_and(|p| p < MIN_BATTERY) {
+        return refuse(
+            "on-battery",
+            format!("The battery is below {MIN_BATTERY} % and no charger is plugged in. Plug it in, then try again. Nothing was changed."),
+        );
+    }
     let mut built = match answers.mode {
         Mode::EraseDisk => erase(probe, disk, answers),
-        Mode::AlongsideWindows => alongside(probe, disk, answers),
+        Mode::AlongsideWindows | Mode::AlongsideLinux => alongside(probe, disk, answers),
         Mode::UseFreeSpace => free_space(probe, disk, answers),
         Mode::Manual => manual(probe, disk, answers),
     }?;
@@ -782,6 +897,32 @@ pub fn plan(probe: &Probe, answers: &Answers) -> Result<Plan, Refusal> {
                 .push("No NVIDIA graphics card was detected.".into());
         }
     }
+    let names = |list: &mut Vec<String>, disk: &Disk| {
+        list.extend(disk.systems.iter().map(|s| s.name.clone()))
+    };
+    let (mut keeps, mut erases) = (Vec::new(), Vec::new());
+    for d in probe.disks.iter().filter(|d| !d.live_medium) {
+        if d.path == disk.path && built.layout.wipe {
+            names(&mut erases, d);
+        } else {
+            names(&mut keeps, d);
+        }
+    }
+    // A manual choice may format a system.
+    if let Slot::Existing(root) = &built.layout.root {
+        if let Some(s) = system_of(disk, root) {
+            keeps.retain(|k| *k != s.name);
+            erases.push(s.name.clone());
+        }
+    }
+    if !keeps.is_empty() {
+        built
+            .changes
+            .push(format!("Left as they are: {}.", keeps.join(", ")));
+    }
+    if !built.layout.wipe && disk.partitions.iter().any(|p| p.bitlocker) {
+        built.warnings.push(BITLOCKER_NOTE.into());
+    }
     let fingerprint = fingerprint(disk);
     let bound =
         serde_json::to_string(&(&built.layout, answers, &fingerprint)).map_err(|e| Refusal {
@@ -793,9 +934,138 @@ pub fn plan(probe: &Probe, answers: &Answers) -> Result<Plan, Refusal> {
         fingerprint,
         changes: built.changes,
         warnings: built.warnings,
+        keeps,
+        erases,
         layout: built.layout,
         answers: answers.clone(),
     })
+}
+
+/// One thing that can be chosen for a disk, or why it cannot.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Choice {
+    pub mode: Mode,
+    /// The partition room is taken from, and its system's name.
+    pub from: Option<String>,
+    pub name: String,
+    pub min_gib: u64,
+    pub max_gib: u64,
+    pub default_gib: u64,
+    pub refusal: Option<Why>,
+}
+
+/// A refusal as it travels to the window.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Why {
+    pub code: String,
+    pub message: String,
+}
+
+/// Stand-in answers to ask `plan` whether a choice is possible.
+fn trial(disk: &str, mode: Mode, from: Option<String>) -> Answers {
+    Answers {
+        mode,
+        disk: disk.into(),
+        from,
+        size_gib: None,
+        manual: Default::default(),
+        encrypt: false,
+        full_name: "A".into(),
+        username: "a".into(),
+        hostname: "a".into(),
+        locale: "en_US.UTF-8".into(),
+        keyboard: crate::answers::Keyboard {
+            layout: "us".into(),
+            variant: String::new(),
+        },
+        timezone: "Etc/UTC".into(),
+        nvidia: Nvidia::Nouveau,
+        clock_12h: false,
+        microsoft_fonts: false,
+    }
+}
+
+/// Every choice for one disk, with the limits of its size.
+pub fn choices(probe: &Probe, disk: &Disk) -> Vec<Choice> {
+    let mut list = Vec::new();
+    let mut add = |mode: Mode, from: Option<String>, name: String| {
+        let outcome = plan(probe, &trial(&disk.path, mode, from.clone()));
+        let mut choice = Choice {
+            mode,
+            from: from.clone(),
+            name,
+            min_gib: 0,
+            max_gib: 0,
+            default_gib: 0,
+            refusal: None,
+        };
+        // Manual is offered whenever the disk can be touched at all.
+        match outcome {
+            Ok(p) => {
+                let sectors = match p.layout.root {
+                    Slot::New { sectors, .. } => sectors,
+                    Slot::Existing(_) => 0,
+                };
+                let now = (sectors * disk.sector) / GIB;
+                let (least, most) = match mode {
+                    Mode::AlongsideWindows | Mode::AlongsideLinux => {
+                        let room = if mode == Mode::AlongsideLinux {
+                            room_in_linux(disk, from.as_deref())
+                        } else {
+                            room_in_windows(disk, from.as_deref())
+                        };
+                        let need = Need {
+                            esp: matches!(p.layout.esp, Some(Slot::New { .. })),
+                            bios_boot: p.layout.bios_boot.is_some(),
+                            boot: false,
+                        };
+                        room.and_then(|r| limits(disk, &r, &need))
+                            .map_or((0, 0), |(a, b, _)| (a, b))
+                    }
+                    _ => {
+                        let free = disk.free.iter().map(|f| f.1).max().unwrap_or(0);
+                        (MIN_NEXUS_GIB * GIB, free * disk.sector)
+                    }
+                };
+                if matches!(mode, Mode::EraseDisk) {
+                    choice.default_gib = now;
+                } else {
+                    choice.min_gib = least.div_ceil(GIB);
+                    choice.max_gib = most / GIB;
+                    choice.default_gib = match mode {
+                        Mode::UseFreeSpace => choice.max_gib,
+                        _ => (choice.max_gib / 2).max(choice.min_gib),
+                    };
+                }
+            }
+            Err(r) => {
+                choice.refusal = Some(Why {
+                    code: r.code.into(),
+                    message: r.message,
+                })
+            }
+        }
+        list.push(choice);
+    };
+    for s in &disk.systems {
+        let from = (!s.part.is_empty()).then(|| s.part.clone());
+        match s.kind.as_str() {
+            "windows" => add(Mode::AlongsideWindows, from, s.name.clone()),
+            "linux" => add(Mode::AlongsideLinux, from, s.name.clone()),
+            _ => {}
+        }
+    }
+    add(Mode::UseFreeSpace, None, String::new());
+    add(Mode::EraseDisk, None, String::new());
+    list
+}
+
+/// Fills in the choices of every disk, for the window.
+pub fn add_choices(probe: &mut Probe) {
+    let found: Vec<_> = probe.disks.iter().map(|d| choices(probe, d)).collect();
+    for (disk, list) in probe.disks.iter_mut().zip(found) {
+        disk.choices = list;
+    }
 }
 
 #[cfg(test)]

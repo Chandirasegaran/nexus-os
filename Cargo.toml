@@ -36,6 +36,7 @@ members = [
     "apps/nexus-settings",
     "apps/nexus-accessories",
     "apps/nexus-installer",
+    "apps/nexus-setup",
     "apps/nexus-apps",
 ]
 

@@ -162,10 +162,10 @@ def unlock(s, vm, shot):
         vm.key("ret")
 
 
-def boot_installed(s, firmware, disk, vars_file, encrypt=False, name="installed"):
+def boot_installed(s, firmware, disk, vars_file, encrypt=False, name="installed", hook=None, **kw):
     """Boots from the disk alone, logs in on the screen, checks the system."""
     began = time.monotonic()
-    with VM(s.dir, name, firmware, [disk], vars_file=vars_file) as vm:
+    with VM(s.dir, name, firmware, disk if isinstance(disk, list) else [disk], vars_file=vars_file, **kw) as vm:
         if encrypt:
             unlock(s, vm, f"{name}-passphrase")
         vm.ready()
@@ -267,6 +267,8 @@ lsinitramfs /boot/initrd.img-$k | grep -E '/(drivers/(gpu|net/wireless|bluetooth
             s.check("root is on the encrypted volume", has("root-src=/dev/mapper/nexus-root,ext4"))
         if firmware == "secureboot":
             s.check("Secure Boot enabled", has("secureboot=SecureBoot enabled"))
+        if hook:
+            hook(vm)
         vm.sh("systemctl poweroff")
         with contextlib.suppress(subprocess.TimeoutExpired):
             vm.proc.wait(30)
@@ -322,6 +324,10 @@ sync
 
 # --- the fake Windows -------------------------------------------------------
 
+# The disk must hold everything before the machine is killed: vfat alone never
+# asks the drive to flush.
+FLUSH = "sync; python3 -c 'import os; os.fsync(os.open(\"/dev/vda\", os.O_WRONLY))'"
+
 BUILD_WINDOWS = rf"""set -e
 sfdisk -q /dev/vda <<'T'
 label: gpt
@@ -348,6 +354,7 @@ dd if=/dev/urandom of=/run/w/winre.wim bs=1M count=64 status=none
 umount /run/w
 mount -t ntfs-3g /dev/vda3 /run/w
 mkdir -p /run/w/Windows/System32 /run/w/Users/asha/Documents
+printf 'MZ\xbd\x04\xef\xfe\x00\x00\x01\x00\x00\x00\x0a\x00\x00\x00\x67\x58\x00\x00\x00\x00' > /run/w/Windows/System32/ntoskrnl.exe
 for i in 1 2 3 4 5 6; do dd if=/dev/urandom of=/run/w/Users/asha/Documents/file$i.bin bs=1M count=40 status=none; done
 for i in $(seq 200); do head -c 5000 /dev/urandom > /run/w/Windows/System32/small$i.dll; done
 # Fill the volume with 1 GiB files of zeros (the image stays sparse). The one
@@ -414,7 +421,7 @@ def windows_base(s):
                 s.check("test file is near the end of the Windows volume",
                         cluster * 4096 > 45 << 30, f"at {cluster * 4096 / (1 << 30):.1f} GiB of 54")
                 _, out = vm.sh(SUMS, 300, check=True)
-                vm.sh("sync; blockdev --flushbufs /dev/vda", check=True)
+                vm.sh(FLUSH, check=True)
             with open(sums, "w") as f:
                 f.write(out + "\n")
     with open(sums) as f:
@@ -514,8 +521,25 @@ CUTS = [("mid-resize-1", "resize-windows", 2.0, 30_000_000),
         ("mid-bootloader", "bootloader", 1.5, None)]
 
 
-class Cut(Exception):
-    pass
+def cut_during(vm, plan, step, delay, kill=True):
+    """Starts the install and, `delay` after `step` begins, is where the power
+    fails. Returns (the step was reached, the last lines of the log)."""
+    vm.sh(apply_command(plan["token"]) + " > /run/apply.log 2>&1 &\ntrue")
+    end = time.monotonic() + 600
+    tail = ("touch /run/apply.log; timeout 2 tail -n 40 /run/apply.log; "
+            "tail -n 3 /var/log/nexus-installer.log")
+    while time.monotonic() < end:
+        _, out = vm.sh(tail)
+        if f'"step":"{step}"' in out or '"event":"error"' in out or '"event":"done"' in out:
+            break
+        time.sleep(0.2)
+    reached = f'"step":"{step}"' in out
+    time.sleep(delay)
+    _, last = vm.sh("grep '^== ' /var/log/nexus-installer.log | tail -n 1; "
+                    "grep '^\\$ ' /var/log/nexus-installer.log | tail -n 1 | cut -c1-120; tail -n 1 /run/apply.log")
+    if kill:
+        vm.kill()
+    return reached, last
 
 
 def powercut():
@@ -532,19 +556,7 @@ def powercut():
                 continue
             written = "awk '$3 == \"vda\" {print int($10 / 2048)}' /proc/diskstats"
             _, before = vm.sh(written)
-            vm.sh(apply_command(plan["token"]) + " > /run/apply.log 2>&1 &\ntrue")
-            end = time.monotonic() + 600
-            tail = ("touch /run/apply.log; timeout 2 tail -n 40 /run/apply.log; "
-                    "tail -n 3 /var/log/nexus-installer.log")
-            while time.monotonic() < end:
-                _, out = vm.sh(tail)
-                if f'"step":"{step}"' in out or '"event":"error"' in out or '"event":"done"' in out:
-                    break
-                time.sleep(0.2)
-            reached = f'"step":"{step}"' in out
-            time.sleep(delay)
-            _, last = vm.sh("grep '^== ' /var/log/nexus-installer.log | tail -n 1; "
-                            "grep '^\\$ ' /var/log/nexus-installer.log | tail -n 1 | cut -c1-120; tail -n 1 /run/apply.log")
+            reached, last = cut_during(vm, plan, step, delay, kill=False)
             _, after = vm.sh(written)
             vm.kill()
         s.note(f"{label}: {int(after) - int(before)} MiB written to the disk when the power failed")
@@ -556,7 +568,313 @@ def powercut():
     return s.finish()
 
 
+# --- three systems: Windows, a Pop!_OS with systemd-boot, and us ------------
+
+def pop_loader():
+    """Real systemd-boot, and a small program in the place of Pop's kernel."""
+    boot, fake = os.path.join(BASE, "systemd-bootx64.efi"), os.path.join(BASE, "fakepop.efi")
+    with lock("pop-loader"):
+        if not os.path.exists(boot):
+            subprocess.run(["docker", "run", "--rm", "-v", f"{BASE}:/w", "nexusos-iso-builder", "bash", "-c",
+                            "cd /tmp && apt-get update -qq && apt-get download -qq systemd-boot-efi && "
+                            "dpkg-deb -x systemd-boot-efi_*.deb x && "
+                            "cp x/usr/lib/systemd/boot/efi/systemd-bootx64.efi /w/"], check=True)
+        if not os.path.exists(fake):
+            with open(os.path.join(BASE, "fakepop.cfg"), "w") as f:
+                f.write('echo "FAKE_POP_BOOTED"\nsleep 600\n')
+            subprocess.run(["docker", "run", "--rm", "-v", f"{BASE}:/w", "nexusos-iso-builder",
+                            "grub-mkstandalone", "-O", "x86_64-efi", "-o", "/w/fakepop.efi",
+                            "--modules=echo sleep normal", "--locales=", "--fonts=", "--themes=",
+                            "boot/grub/grub.cfg=/w/fakepop.cfg"], check=True)
+    return boot, fake
+
+
+# Windows' disk, grown, with Pop!_OS after the recovery partition and about
+# 30 GiB free at the end.
+BUILD_POP = r"""set -e
+sgdisk -e /dev/vda >/dev/null
+echo 'size=40GiB, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name="pop"' | sfdisk -q --append /dev/vda
+udevadm settle
+mkfs.ext4 -q -L pop /dev/vda5
+mkdir -p /run/w
+mount /dev/vda5 /run/w
+mkdir -p /run/w/etc /run/w/boot /run/w/home/asha
+printf 'PRETTY_NAME="Pop!_OS 24.04 LTS"\nNAME="Pop!_OS"\nID=pop\n' > /run/w/etc/os-release
+head -c 3000000 /dev/urandom > /run/w/boot/vmlinuz-6.9.3-pop
+head -c 3000000 /dev/urandom > /run/w/boot/initrd.img-6.9.3-pop
+# Top directories are spread over the whole disk, so a shrink has to move some.
+for i in $(seq 48); do mkdir /run/w/d$i; dd if=/dev/urandom of=/run/w/d$i/file.bin bs=1M count=6 status=none; done
+uuid=$(blkid -s UUID -o value /dev/vda5)
+umount /run/w
+mount -t vfat /dev/vda1 /run/w
+mkdir -p /run/w/EFI/systemd /run/w/EFI/Pop_OS /run/w/loader/entries
+cp /run/nxp/systemd-bootx64.efi /run/w/EFI/systemd/
+cp /run/nxp/fakepop.efi /run/w/EFI/Pop_OS/
+printf 'default Pop_OS-current.conf\ntimeout 0\n' > /run/w/loader/loader.conf
+printf 'title Pop!_OS\nefi /EFI/Pop_OS/fakepop.efi\noptions root=UUID=%s ro\n' "$uuid" > /run/w/loader/entries/Pop_OS-current.conf
+umount /run/w
+efibootmgr -q -c -d /dev/vda -p 1 -L 'Pop!_OS' -l '\EFI\systemd\systemd-bootx64.efi'
+dvd=$(efibootmgr | sed -n 's/^Boot\([0-9A-F]*\)\*\? UEFI QEMU DVD.*/\1/p' | head -1)
+pop=$(efibootmgr | sed -n 's/^Boot\([0-9A-F]*\)\*\? Pop!_OS.*/\1/p')
+win=$(efibootmgr | sed -n 's/^Boot\([0-9A-F]*\)\*\? Windows Boot Manager.*/\1/p')
+efibootmgr -q -o $dvd,$pop,$win
+efibootmgr
+"""
+
+# Everything of the two other systems. systemd-boot writes its random seed when
+# Pop starts, so that one file is left out.
+SUMS_POP = """
+mount -o ro,noload /dev/vda5 /run/w
+(cd /run/w && find . -type f -print0 | sort -z | xargs -0 sha256sum) > /run/popsums
+umount /run/w
+echo "pop-files $(wc -l </run/popsums) $(sha256sum </run/popsums | cut -c1-32)"
+mount -t vfat -o ro /dev/vda1 /run/w
+(cd /run/w && find EFI/Microsoft EFI/Boot EFI/systemd EFI/Pop_OS loader -type f ! -name random-seed -print0 | sort -z | xargs -0 sha256sum) | sed 's/^/esp /'
+umount /run/w
+"""
+
+
+def three_base(s):
+    """Builds the three-system disk once. Returns (image, NVRAM, checksums)."""
+    win, win_vars, _ = windows_base(s)
+    image, nvram, sums = (os.path.join(BASE, f"three.{e}") for e in ("qcow2", "vars", "sums"))
+    with lock("three"):
+        if not os.path.exists(sums):
+            s.note("adding Pop!_OS beside the fake Windows")
+            qcow2(image, "127G", backing=win)
+            shutil.copy(win_vars, nvram)
+            extra = payload(s.path("payload-pop"))
+            for part in pop_loader():
+                shutil.copy(part, extra)
+            with live(s, "build-pop", "uefi", [image], vars_file=nvram, payload=extra) as vm:
+                _, out = vm.sh(BUILD_POP, 300, check=True)
+                s.note(out.replace("\n", "\n    "))
+                _, out = vm.sh(SUMS + SUMS_POP, 400, check=True)
+                vm.sh(FLUSH, check=True)
+            with open(sums, "w") as f:
+                f.write(out + "\n")
+    with open(sums) as f:
+        return image, nvram, f.read().strip()
+
+
+def entries(text):
+    """(labels by number, boot order) from efibootmgr."""
+    labels = {m[1]: m[2].split("\t")[0].strip()
+              for m in re.finditer(r"^Boot([0-9A-F]{4})\*? (.*)$", text, re.M)}
+    order = re.search(r"BootOrder: ([0-9A-F,]+)", text)
+    return labels, order[1].split(",") if order else []
+
+
+def menu_start(s, disk, vars_file, label, marker, menu=None, index=0):
+    """Boots the disk alone; with `menu`, picks that line of the NexusOS menu."""
+    with VM(s.dir, f"start-{label}", "uefi", [disk], vars_file=vars_file, agent=False) as vm:
+        end = time.monotonic() + 60
+        picked = False
+        while time.monotonic() < end and marker not in vm.log():
+            if menu and not picked and re.search(r'starting Boot\w+ "NexusOS"', vm.log()):
+                time.sleep(2.5)
+                for _ in range(index):
+                    vm.key("down")
+                vm.shot(f"menu-{label}")
+                vm.key("ret")
+                picked = True
+            time.sleep(0.3)
+        vm.shot(label)
+        return marker in vm.log()
+
+
+def three(way):
+    """NexusOS as the third system: free space, or room from Windows or Pop."""
+    s = Scenario(f"three-{way}")
+    image, nvram, sums = three_base(s)
+    disk = qcow2(s.path("disk.qcow2"), backing=image)
+    vars_file = s.path("vars.fd")
+    shutil.copy(nvram, vars_file)
+    size = {"size_gib": 26}
+    change = {"free": dict(mode="use-free-space", **size),
+              "windows": dict(mode="alongside-windows", **size),
+              "linux": dict(mode="alongside-linux", **size, **{"from": "/dev/vda5"})}[way]
+    with live(s, "live", "uefi", [disk], vars_file=vars_file) as vm:
+        if way == "linux":
+            # No free space left: the room has to come out of Pop!_OS.
+            vm.sh("echo ',,0FC63DAF-8483-4772-8E79-3D69D8477DE4' | sfdisk -q --append /dev/vda; udevadm settle",
+                  check=True)
+        _, probe = vm.sh("PATH=/usr/local/sbin:$PATH nexus-installer probe 2>/dev/null", 200)
+        found = json.loads(probe.splitlines()[-1])["disks"][0]
+        names = [x["name"] for x in found["systems"]]
+        s.check("the probe names both systems", names == ["Windows 11", "Pop!_OS 24.04 LTS"], str(names))
+        for c in found["choices"]:
+            s.note(f"choice {c['mode']} {c['name']}: {c['min_gib']}..{c['max_gib']} GiB "
+                   + (c["refusal"] or {}).get("code", ""))
+        _, before = vm.sh("efibootmgr")
+        plan = install(s, vm, answers(**change))
+        s.check("the plan keeps both by name", plan["keeps"] == names, str(plan["keeps"]))
+        shrink = plan["layout"]["shrink"]
+        wanted = {"free": None, "windows": "/dev/vda3", "linux": "/dev/vda5"}[way]
+        s.check("the plan takes room from the right place", (shrink or {}).get("path") == wanted, str(shrink))
+        _, after = vm.sh("efibootmgr")
+        s.note(after)
+    old, old_order = entries(before)
+    new, new_order = entries(after)
+    ours = [k for k, v in new.items() if v == "NexusOS"]
+    s.check("firmware: ours first, every other entry and their order kept",
+            len(ours) == 1 and new_order[0] == ours[0] and new_order[1:] == old_order
+            and all(new.get(k) == v for k, v in old.items()), f"{old_order} -> {new_order}")
+    number = {v: k for k, v in new.items()}
+
+    def next_boot(label):
+        return lambda vm: vm.sh(f"efibootmgr -q -n {number[label]}", check=True)
+
+    out = boot_installed(s, "uefi", disk, vars_file, hook=next_boot("Windows Boot Manager"))
+    menu = [l[5:] for l in out.splitlines() if l.startswith("grub=")]
+    s.note("menu: " + " | ".join(menu))
+    windows_at = next((i for i, n in enumerate(menu) if n.startswith("Windows Boot Manager")), None)
+    pop = [i for i, n in enumerate(menu) if "Pop!_OS" in n]
+    s.check("our menu lists Windows and Pop!_OS, each once", windows_at is not None and len(pop) == 1
+            and menu[pop[0]] == "Pop!_OS 24.04 LTS", str(menu))
+    s.check("Windows starts from the firmware", menu_start(s, disk, vars_file, "firmware-windows",
+                                                           "FAKE_WINDOWS_BOOTED"))
+    s.check("Windows starts from our menu", windows_at is not None and menu_start(
+        s, disk, vars_file, "menu-windows", "FAKE_WINDOWS_BOOTED", True, windows_at))
+    s.check("Pop!_OS starts from our menu", pop and menu_start(
+        s, disk, vars_file, "menu-pop", "FAKE_POP_BOOTED", True, pop[0]))
+    boot_installed(s, "uefi", disk, vars_file, name="again", hook=next_boot("Pop!_OS"))
+    s.check("Pop!_OS starts from the firmware", menu_start(s, disk, vars_file, "firmware-pop", "FAKE_POP_BOOTED"))
+    with live(s, "verify", "uefi", [disk], vars_file=s.path("verify.vars")) as vm:
+        status, now = vm.sh(SUMS + SUMS_POP, 400)
+        same = status == 0 and now.strip() == sums
+        differ = sorted(set(now.strip().splitlines()) ^ set(sums.splitlines()))
+        s.check("every file of Windows and Pop!_OS is unchanged", same, "" if same else str(differ)[:600])
+        _, out = vm.sh("ntfsresize --info --force /dev/vda3 >/dev/null; echo ntfs=$?; e2fsck -f -n /dev/vda5 >/dev/null; echo ext=$?", 200)
+        s.check("both file systems check clean", "ntfs=0" in out and "ext=0" in out, out.replace("\n", " "))
+    return s.finish()
+
+
+def small_esp_4k():
+    """A disk with 4096 byte sectors and a nearly full 100 MB EFI partition."""
+    s = Scenario("small-esp-4k")
+    disk = qcow2(s.path("disk.qcow2"), "48G")
+    vars_file = s.path("vars.fd")
+    prepare = f"""set -e
+printf 'label: gpt\\nsize=100MiB, type={ESP_TYPE}\\nsize=4GiB, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4\\n' | sfdisk -q /dev/vda
+udevadm settle
+mkfs.vfat -F 16 /dev/vda1 >/dev/null
+mkfs.ext4 -q /dev/vda2
+mkdir -p /run/w
+mount /dev/vda1 /run/w; mkdir -p /run/w/EFI/Other; dd if=/dev/urandom of=/run/w/EFI/Other/big.bin bs=1M count=85 status=none; umount /run/w
+mount /dev/vda2 /run/w; dd if=/dev/urandom of=/run/w/data.bin bs=1M count=32 status=none; umount /run/w
+sync
+"""
+    state = ("sha256sum /dev/vda1 /dev/vda2; sfdisk --dump /dev/vda | grep -E '^/dev/vda[12] ' | sed 's/ *$//'")
+    with live(s, "live", "uefi", [disk], vars_file=vars_file, sector=4096) as vm:
+        vm.sh(prepare, check=True)
+        _, size = vm.sh("blockdev --getss /dev/vda")
+        s.check("the disk has 4096 byte sectors", size.strip() == "4096", size)
+        _, before = vm.sh(state, check=True)
+        plan = install(s, vm, answers(mode="use-free-space"))
+        s.check("too full: a second EFI partition in the new space", "New" in plan["layout"]["esp"],
+                str(plan["layout"]["esp"]))
+        _, after = vm.sh(state, check=True)
+        s.check("the first EFI partition and the data are byte for byte the same", before == after,
+                "" if before == after else f"{before} != {after}")
+    boot_installed(s, "uefi", disk, vars_file, sector=4096)
+    return s.finish()
+
+
+def two_disks():
+    """NexusOS takes the second disk; not a byte of the first is written."""
+    s = Scenario("two-disks")
+    made = qcow2(s.path("first.base.qcow2"), "20G")
+    vars_file = s.path("vars.fd")
+    with live(s, "make", "uefi", [made], vars_file=s.path("make.vars")) as vm:
+        vm.sh(f"""set -e
+printf 'label: gpt\\nsize=300MiB, type={ESP_TYPE}\\nsize=4GiB, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4\\n' | sfdisk -q /dev/vda
+udevadm settle; mkfs.vfat -F 32 /dev/vda1 >/dev/null; mkfs.ext4 -q /dev/vda2; mkdir -p /run/w
+mount /dev/vda2 /run/w; mkdir -p /run/w/etc; echo 'PRETTY_NAME="Other Linux"' >/run/w/etc/os-release
+dd if=/dev/urandom of=/run/w/data.bin bs=1M count=32 status=none; umount /run/w; sync""", 120, check=True)
+    first = qcow2(s.path("first.qcow2"), backing=made)
+    second = qcow2(s.path("second.qcow2"), "40G")
+    with live(s, "live", "uefi", [first, second], vars_file=vars_file) as vm:
+        plan = install(s, vm, answers(disk="/dev/vdb"))
+        s.check("the plan keeps the system on the other disk", plan["keeps"] == ["Other Linux"], str(plan["keeps"]))
+    written, same = untouched(first)
+    s.check("the first disk is untouched", written == 0 and same, f"{written} bytes written")
+    out = boot_installed(s, "uefi", [first, second], vars_file)
+    s.check("our menu lists the other disk's Linux", "Other Linux" in out or "grub=" in out)
+    return s.finish()
+
+
+# Twenty moments while room is taken from Pop!_OS and after:
+# (label, step, seconds after it, disk speed limit)
+SLOW = 15_000_000
+LINUX_CUTS = ([(f"check-{i}", "check-linux", d, SLOW) for i, d in enumerate([0.2, 1.5])]
+              + [(f"resize-{i}", "resize-linux", d, SLOW)
+                 for i, d in enumerate([0.1, 0.8, 1.6, 2.5, 3.5, 5.0, 6.5, 8.0])]
+              + [(f"table-{i}", "shrink-partition", d, None) for i, d in enumerate([0.0, 0.3])]
+              + [(f"new-{i}", "partition", d, None) for i, d in enumerate([0.1, 0.8])]
+              + [(f"copy-{i}", "copy", d, None) for i, d in enumerate([1.0, 8.0, 20.0])]
+              + [(f"menu-{i}", "bootloader", d, None) for i, d in enumerate([0.3, 2.0, 5.0])])
+
+
+def powercut_linux():
+    s = Scenario("powercut-linux")
+    only = os.environ.get("NEXUS_CUTS")
+    image, nvram, sums = three_base(s)
+    for label, step, delay, limit in LINUX_CUTS:
+        if only and label not in only.split(","):
+            continue
+        disk = qcow2(s.path(f"{label}.qcow2"), backing=image)
+        vars_file = s.path(f"{label}.vars")
+        shutil.copy(nvram, vars_file)
+        with live(s, f"live-{label}", "uefi", [disk], vars_file=vars_file) as vm:
+            vm.sh("echo ',,0FC63DAF-8483-4772-8E79-3D69D8477DE4' | sfdisk -q --append /dev/vda; udevadm settle",
+                  check=True)
+            status, plan = installer(vm, answers(mode="alongside-linux", size_gib=26, **{"from": "/dev/vda5"}))
+            if status:
+                s.check(f"{label}: plan", False, json.dumps(plan))
+                continue
+            if limit:
+                vm.qmp.cmd("block_set_io_throttle", device="d0", bps=limit, bps_rd=0, bps_wr=0,
+                           iops=0, iops_rd=0, iops_wr=0)
+            reached, last = cut_during(vm, plan, step, delay)
+        s.check(f"{label}: power cut during or after '{step}'", reached and '"event":"done"' not in last,
+                last.replace("\n", " | ")[-200:])
+        check = s.path(f"verify-{label}.vars")
+        with live(s, f"verify-{label}", "uefi", [disk], vars_file=check) as vm:
+            _, out = vm.sh("e2fsck -f -p /dev/vda5; echo e2=$?", 300)
+            code = re.search(r"e2=(\d+)", out)[1]
+            status, now = vm.sh(SUMS + SUMS_POP, 400)
+            differ = sorted(set(now.strip().splitlines()) ^ set(sums.splitlines()))
+            s.check(f"{label}: Pop!_OS checks (e2fsck {code}) and every file of both is unchanged",
+                    code in ("0", "1") and status == 0 and not differ, str(differ)[:400] if differ else "")
+        vars_copy = s.path(f"start-{label}.vars")
+        shutil.copy(vars_file, vars_copy)
+        s.check(f"{label}: Pop!_OS still starts from the firmware",
+                menu_start(s, disk, vars_copy, f"after-{label}", "FAKE_POP_BOOTED"))
+    return s.finish()
+
+
 VARIANTS = ["bitlocker", "hibernated", "dirty", "too-full"]
+
+# Pop!_OS as it installs itself with encryption: the root cannot be read, only
+# its boot entry names it.
+MAKE_LUKS = rf"""set -e
+sfdisk -q /dev/vde <<'T'
+label: gpt
+size=512MiB, type={ESP_TYPE}
+type=CA7D7CCB-63ED-4C53-861C-1742536059CC
+T
+udevadm settle
+mkfs.vfat -F 32 /dev/vde1 >/dev/null
+printf '%s' '{PASSPHRASE}' | cryptsetup luksFormat -q --type luks2 --pbkdf pbkdf2 --pbkdf-force-iterations 1000 --key-file=- /dev/vde2
+mkdir -p /run/w
+mount /dev/vde1 /run/w
+mkdir -p /run/w/EFI/systemd /run/w/loader/entries
+echo boot > /run/w/EFI/systemd/systemd-bootx64.efi
+printf 'title Pop!_OS\\noptions root=/dev/mapper/data-root ro\\n' > /run/w/loader/entries/Pop_OS-current.conf
+umount /run/w
+sync
+"""
 
 MAKE_VARIANTS = r"""set -e
 mkdir -p /run/w
@@ -582,8 +900,13 @@ def refusals():
         vm.sh(MAKE_VARIANTS, 300, check=True)
     disks = [qcow2(s.path(f"{v}.qcow2"), backing=m) for v, m in zip(VARIANTS, made)]
     blank = qcow2(s.path("blank.qcow2"), "40G")
+    luks_base = qcow2(s.path("luks.base.qcow2"), "60G")
+    with live(s, "make-luks", "uefi", [made[0], made[1], made[2], made[3], luks_base],
+              vars_file=s.path("make-luks.vars")) as vm:
+        vm.sh(MAKE_LUKS, 120, check=True)
+    luks = qcow2(s.path("luks.qcow2"), backing=luks_base)
     stick = qcow2(s.path("usbstick.qcow2"), backing=os.path.realpath(ISO))
-    with live(s, "live", "uefi", disks + [blank], usb_iso=stick, vars_file=s.path("live.vars")) as vm:
+    with live(s, "live", "uefi", disks + [blank, luks], usb_iso=stick, vars_file=s.path("live.vars")) as vm:
         _, out = vm.sh("findmnt -no SOURCE /run/live/medium; lsblk -dno NAME,SIZE,TYPE")
         s.note("live medium and disks: " + out.replace("\n", " | "))
         medium = re.sub(r"\d+$", "", out.splitlines()[0])
@@ -595,6 +918,12 @@ def refusals():
                 error = reply.get("error", {})
                 s.check(f"{label} refused ({mode})", status == 2 and error.get("code") == code,
                         error.get("message", json.dumps(reply)[:300]))
+        for mode, extra in [("alongside-linux", {"from": "/dev/vdf2"}), ("use-free-space", {})]:
+            status, reply = installer(vm, answers(mode=mode, disk="/dev/vdf", **extra))
+            error = reply.get("error", {})
+            code = "linux-layout" if mode == "alongside-linux" else "no-space"
+            s.check(f"encrypted Pop!_OS refused ({mode})", status == 2 and error.get("code") == code,
+                    error.get("message", json.dumps(reply)[:300]))
         status, plan = installer(vm, answers(disk="/dev/vde"))
         s.check("a plan for the blank disk", status == 0)
         _, out = vm.sh(apply_command("0000000000000000"))
@@ -602,9 +931,186 @@ def refusals():
         vm.sh("echo 'label: gpt\n,1GiB' | sfdisk -q /dev/vde; udevadm settle; sfdisk --dump /dev/vde > /run/changed", check=True)
         _, out = vm.sh(apply_command(plan["token"]) + "; sfdisk --dump /dev/vde | diff - /run/changed && echo table-same")
         s.check("a disk changed after planning is refused", '"code":"changed"' in out and "table-same" in out, out[-200:])
-    for label, image in zip(VARIANTS + ["live medium"], disks + [stick]):
+    for label, image in zip(VARIANTS + ["live medium", "encrypted Pop!_OS"], disks + [stick, luks]):
         written, same = untouched(image)
         s.check(f"{label}: disk unchanged", written == 0 and same, f"{written} bytes written, qemu-img compare {'identical' if same else 'DIFFERS'}")
+    return s.finish()
+
+
+# --- the window, on the live desktop, with the real engine --------------------
+
+SETUP = os.environ.get("NEXUS_SETUP_BIN")
+
+LIVE_DESKTOP = """for i in $(seq 90); do pgrep -u live -x nexus-shell >/dev/null && break; sleep 1; done
+sleep 12
+pgrep -u live -af live-welcome
+cat /home/live/.config/nexus/settings.toml
+"""
+
+LIVE_RUN = """set -e
+for i in $(seq 90); do pgrep -u live -x nexus-shell >/dev/null && break; sleep 1; done
+{config}
+[ -e /run/nxp/nexus-installer ] && mount --bind /run/nxp/nexus-installer /usr/bin/nexus-installer
+[ -e /run/nxp/nexus-setup ] && mount --bind /run/nxp/nexus-setup /usr/bin/nexus-setup
+pgrep -u live -x nexus-shell >/dev/null
+# The start-up notice goes by itself.
+for i in $(seq 40); do pgrep -u live -f live-welcome >/dev/null || break; sleep 1; done
+sleep 3
+! pgrep -u live -f live-welcome
+"""
+
+
+def open_setup(vm, scale):
+    """Starts the window from a terminal of the live session, as polkit only
+    answers that session: the terminal's place on the task bar is clicked."""
+    width, height, _ = vm.screen()
+    vm.click(width // 2 + 128 * scale, height - 30 * scale)
+    time.sleep(6)
+    vm.type("NEXUS_SETUP_DEBUG=$XDG_RUNTIME_DIR/setup.sock setsid -f nexus-setup >/tmp/setup.log 2>&1")
+    vm.key("ret")
+    time.sleep(3)
+    vm.shot("opened")
+
+
+ASK = """python3 -c 'import socket,json
+s=socket.socket(socket.AF_UNIX); s.connect("/run/user/%s/setup.sock"); s.sendall(b"state\\n")
+w=json.loads(s.makefile().read())["windows"][0]; a=w["app"]; a["width"]=w["width"]; a["height"]=w["height"]; a["overlay"]=w["overlay"]; print("JSON "+json.dumps(a))'"""
+
+
+class Window:
+    def __init__(self, s, vm, look):
+        self.s, self.vm, self.look = s, vm, look
+        _, uid = vm.sh("id -u live")
+        self.ask = ASK.replace("%s", uid.strip())
+
+    def state(self):
+        for _ in range(40):
+            status, out = self.vm.sh(self.ask)
+            found = [l for l in out.splitlines() if l.startswith("JSON ")]
+            if found:
+                return json.loads(found[-1][5:])
+            time.sleep(0.5)
+        raise RuntimeError("the window does not answer: " + self.vm.sh("cat /tmp/setup.log")[1])
+
+    def wait(self, what, test, limit=60):
+        end = time.monotonic() + limit
+        while True:
+            state = self.state()
+            if test(state):
+                return state
+            if time.monotonic() > end:
+                self.vm.shot(f"{self.look}-stuck")
+                self.s.check(what, False, json.dumps(state)[:500])
+                raise RuntimeError(what)
+            time.sleep(0.4)
+
+    def to(self, focus):
+        for _ in range(50):
+            if self.state()["focus"] == focus:
+                return
+            self.vm.key("tab")
+        raise RuntimeError(f"cannot reach {focus} by keyboard")
+
+    def press(self, focus):
+        self.to(focus)
+        self.vm.key("ret")
+
+    def screen(self, name):
+        self.wait(f"screen {name}", lambda a: a["screen"] == name)
+        time.sleep(1.0)
+
+    def shot(self, label):
+        time.sleep(0.5)
+        self.vm.shot(f"{self.look}-{label}")
+
+    def click_next(self):
+        _, out = self.vm.sh("""uid=$(id -u live); sock=$(ls /run/user/$uid/wayland-* | grep -v lock | head -1)
+runuser -u live -- env XDG_RUNTIME_DIR=/run/user/$uid NEXUS_SOCKET=/run/user/$uid/nexus-${sock##*/}.sock nexus-msg windows""")
+        found = json.loads(out[out.index("{"):])["windows"]
+        r = next(x["rect"] for x in found if x.get("app_id") == "org.nexusos.Setup")
+        width, _, _ = self.vm.screen()
+        scale = 2 if width > 2000 else 1
+        self.vm.click((r["x"] + r["w"] - 70) * scale, (r["y"] + r["h"] - 30) * scale)
+
+
+def walk(w, install_it):
+    """Every screen, by keyboard; the Next of one of them by mouse."""
+    w.screen("Welcome")
+    w.wait("the disks are read", lambda a: a["probed"], 200)
+    w.shot("1-welcome")
+    w.press("Start")
+    w.screen("Keyboard")
+    w.shot("2-keyboard")
+    w.press("Next")
+    w.screen("Network")
+    w.shot("3-network")
+    # "Next" by mouse, at its place in the window's bottom right corner.
+    w.click_next()
+    w.screen("Where")
+    w.shot("4-where")
+    rows = [r["mode"] for r in w.state()["rows"]]
+    w.s.check("the choices for three systems", rows == ["alongside-windows", "alongside-linux", "use-free-space",
+                                                        "erase-disk", "manual"], str(rows))
+    w.press("Row(2)")
+    w.press("Next")
+    w.screen("You")
+    w.vm.type("Test Person")
+    w.to("Password")
+    w.vm.type(PASSWORD)
+    w.to("Password2")
+    w.vm.type(PASSWORD)
+    w.shot("5-you")
+    w.press("Next")
+    w.screen("Extras")
+    w.shot("6-extras")
+    w.press("Next")
+    w.screen("Check")
+    w.wait("a plan", lambda a: a["plan"] and a["plan"].get("button"), 120)
+    w.shot("7-check")
+    button = w.state()["plan"]["button"]
+    w.s.check("the button names both", button == "Install beside Windows 11 and Pop!_OS 24.04 LTS", button)
+    if not install_it:
+        return
+    w.press("Next")
+    w.screen("Installing")
+    w.wait("copying", lambda a: a["percent"] >= 35, 200)
+    w.shot("8-installing")
+    _, held = w.vm.sh("systemd-inhibit --list --no-pager; grep -h lock_after_s /home/live/.config/nexus/settings.toml")
+    w.s.check("no sleep and no lock while installing", "NexusOS" in held and "sleep" in held
+              and "lock_after_s = 0" in held, held.replace("\n", " | ")[-300:])
+    w.wait("done", lambda a: a["screen"] == "Done", 900)
+    w.shot("9-done")
+    outcome = w.state()["outcome"]
+    w.s.check("installed through the window", outcome["installed"], str(outcome))
+
+
+def window():
+    s = Scenario("window")
+    image, nvram, sums = three_base(s)
+    extra = payload(s.path("payload-window"))
+    if SETUP:
+        shutil.copy(SETUP, os.path.join(extra, "nexus-setup"))
+    for look, res, config, install_it in [
+            ("dark-1280", "1280x800", "", True),
+            ("light-2880", "2880x1800",
+             "sed -i '1i [appearance]\\ndark = false\\n[display]\\nscale = 2.0' /home/live/.config/nexus/settings.toml; u=$(id -u live); w=$(ls /run/user/$u/wayland-? | head -1); runuser -u live -- env XDG_RUNTIME_DIR=/run/user/$u NEXUS_SOCKET=/run/user/$u/nexus-${w##*/}.sock nexus-msg reload-config; sleep 4", False)]:
+        if look not in os.environ.get("NEXUS_LOOKS", look):
+            continue
+        os.environ["NEXUS_VM_RES"] = res
+        disk = qcow2(s.path(f"{look}.qcow2"), backing=image)
+        vars_file = s.path(f"{look}.vars")
+        shutil.copy(nvram, vars_file)
+        with live(s, f"live-{look}", "uefi", [disk], vars_file=vars_file, tablet=True, payload=extra) as vm:
+            if install_it:
+                _, out = vm.sh(LIVE_DESKTOP, 120)
+                vm.shot(f"{look}-0-live-desktop")
+                s.check("the live desktop offers the installer and never locks",
+                        "live-welcome" in out and "lock_after_s = 0" in out and "org.nexusos.Setup" in out,
+                        out.replace("\n", " | ")[-300:])
+            vm.sh(LIVE_RUN.format(config=config), 120, check=True)
+            open_setup(vm, 1 if look.endswith("1280") else 2)
+            walk(Window(s, vm, look), install_it)
+    os.environ.pop("NEXUS_VM_RES")
     return s.finish()
 
 
@@ -617,6 +1123,13 @@ SCENARIOS = {
     "freespace": lambda: keeps_data("use-free-space"),
     "manual": lambda: keeps_data("manual"),
     "refusals": refusals,
+    "three-free": lambda: three("free"),
+    "three-windows": lambda: three("windows"),
+    "three-linux": lambda: three("linux"),
+    "small-esp-4k": small_esp_4k,
+    "two-disks": two_disks,
+    "powercut-linux": powercut_linux,
+    "window": lambda: window(),
     "powercut": powercut,
 }
 

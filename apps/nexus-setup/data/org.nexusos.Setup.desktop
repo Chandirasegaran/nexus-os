@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Install NexusOS
+Name[ta]=NexusOS-ஐ நிறுவு
+GenericName=Installer
+GenericName[ta]=நிறுவி
+Comment=Put NexusOS on this computer
+Comment[ta]=இந்தக் கணினியில் NexusOS-ஐ நிறுவுங்கள்
+Exec=nexus-setup
+TryExec=nexus-setup
+Icon=org.nexusos.Setup
+Terminal=false
+Categories=System;
+Keywords=install;setup;disk;
+StartupNotify=true
+StartupWMClass=org.nexusos.Setup

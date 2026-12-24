@@ -8,6 +8,7 @@ use zeroize::Zeroizing;
 pub enum Mode {
     EraseDisk,
     AlongsideWindows,
+    AlongsideLinux,
     UseFreeSpace,
     Manual,
 }
@@ -43,6 +44,10 @@ pub enum Nvidia {
 pub struct Answers {
     pub mode: Mode,
     pub disk: String,
+    /// The partition room is taken from (alongside-linux, or one of several
+    /// Windows).
+    #[serde(default)]
+    pub from: Option<String>,
     /// Space for NexusOS (alongside-windows, use-free-space).
     #[serde(default)]
     pub size_gib: Option<u64>,
@@ -58,6 +63,9 @@ pub struct Answers {
     pub timezone: String,
     #[serde(default)]
     pub nvidia: Nvidia,
+    /// Show the time as 1:00 pm, not 13:00.
+    #[serde(default)]
+    pub clock_12h: bool,
     /// The user accepted Microsoft's licence for its core fonts.
     #[serde(default)]
     pub microsoft_fonts: bool,
@@ -173,6 +181,7 @@ impl Answers {
         let m = &self.manual;
         let paths = [
             Some(self.disk.as_str()),
+            self.from.as_deref(),
             m.esp.as_deref(),
             m.boot.as_deref(),
         ];

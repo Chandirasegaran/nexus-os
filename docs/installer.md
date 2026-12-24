@@ -53,9 +53,10 @@ of steps at the side. Nothing is written before the last question.
   The words tell how to make free space in Windows' own Disk Management, which
   works with it on, and to keep the recovery key at hand.
 - **EFI partition:** the one that is there is used if it has 30 MB free, and
-  never formatted. We add `EFI/nexusos` and nothing else: `EFI/Microsoft`,
-  `EFI/systemd`, `EFI/BOOT`, `loader/` stay byte for byte. Too small: a second
-  one in the new space.
+  never formatted. We add `EFI/debian` and nothing else (Debian's signed GRUB
+  reads only that folder; a partition that already has one is not used):
+  `EFI/Microsoft`, `EFI/systemd`, `EFI/BOOT`, `loader/` stay byte for byte. Too
+  small or taken: a second one in the new space.
 - **Firmware entries:** add ours and put it first; every other entry and its
   order stay. A failed install puts the order back.
 - **Our boot menu** lists Windows and the other Linux by name. A Linux that uses
@@ -69,10 +70,20 @@ of steps at the side. Nothing is written before the last question.
 
 - The plan has a fingerprint of the disk. `apply` refuses if anything changed
   since, on battery below 50 %, or if the disk is in use.
-- Table and first and last megabyte of each partition that is changed are saved
-  to the stick or the new system before writing, with a command to put them back.
+- Table, and first and last megabyte of each partition that is changed, are
+  saved before writing to `EFI/nexusos/backup` on the EFI partition that is
+  there (a copy in memory where there is none), then to the new system in
+  `/var/lib/nexus-installer`, with `restore.sh` to put the table back.
 - Every step is known to be harmless when cut by power loss, or named as not.
+  Not harmless: `ntfsresize` and `resize2fs` while they move data. Making a
+  system smaller therefore wants the charger, whatever the battery's charge.
 - Secrets go through stdin only, never in a file, log or command line.
+
+## Live desktop
+
+The installer is pinned to the task bar and a notice at start-up offers it. The
+live user's screen never locks (it has no password). While installing, sleep,
+lock, blanking, the lid and the power key are held off.
 
 ## Tests (virtual disks only)
 
@@ -87,3 +98,11 @@ of steps at the side. Nothing is written before the last question.
 - The window driven by keyboard and by mouse in QEMU through a whole install,
   pictures of each screen, dark and light, 1280x800 and 2880x1800 at 200 %.
 - A wrong confirmation, a full stick, an engine that dies: words, no harm.
+
+Run them with `tools/iso/test-install.sh`; the window also against a stand-in
+engine in `tools/dev/smoke.sh setup`.
+
+## Not done yet
+
+- Time zone from the network (it is chosen from a list).
+- Engine messages, the list of changes and the warnings are English only.
