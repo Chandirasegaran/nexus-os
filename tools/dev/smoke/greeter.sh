@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # The login screen against a stand-in greetd, and the start script's fallback.
+# accounts
 source "$(dirname "$0")/lib.sh"
 [[ -f /.dockerenv && $(id -u) == 0 ]] || { echo "SKIP [$name]: needs root in a container"; exit 0; }
 

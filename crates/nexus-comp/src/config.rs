@@ -130,7 +130,10 @@ impl Default for Touchpad {
 pub struct Power {
     /// Turn the screens off after this many seconds without input; 0 never.
     pub screen_off_after_s: u64,
-    /// Lock after this many seconds without input; 0 never.
+    /// Dim the screens after this many seconds without input; 0 never.
+    pub dim_after_s: u64,
+    /// Lock this many seconds after the screens dim (after the last input when
+    /// they never dim); 0 never.
     pub lock_after_s: u64,
 }
 
@@ -138,7 +141,46 @@ impl Default for Power {
     fn default() -> Self {
         Self {
             screen_off_after_s: 600,
-            lock_after_s: 600,
+            dim_after_s: 300,
+            lock_after_s: 300,
+        }
+    }
+}
+
+/// What being idle for a while means now, and when to look again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Idle {
+    pub dim: bool,
+    pub lock: bool,
+    pub off: bool,
+    pub next: Duration,
+}
+
+impl Power {
+    pub fn after(&self, idle: Duration) -> Idle {
+        let dim = Duration::from_secs(self.dim_after_s);
+        let off = Duration::from_secs(self.screen_off_after_s);
+        let lock = match self.lock_after_s {
+            0 => Duration::ZERO,
+            after => Duration::from_secs(self.dim_after_s.saturating_add(after)),
+        };
+        // Look again in a minute when nothing is due sooner.
+        let mut next = Duration::from_secs(60);
+        let mut due = |at: Duration| {
+            if at.is_zero() {
+                return false;
+            }
+            if idle < at {
+                next = next.min(at - idle);
+            }
+            idle >= at
+        };
+        let (dim, lock, off) = (due(dim), due(lock), due(off));
+        Idle {
+            dim,
+            lock,
+            off,
+            next: next.max(Duration::from_secs(1)),
         }
     }
 }
@@ -421,6 +463,15 @@ mod tests {
         assert_eq!(c.scale_of("HDMI-A-1"), 1.0);
         assert!(!c.touchpad.natural_scroll && c.touchpad.tap);
         assert_eq!(c.power.screen_off_after_s, 0);
+        // Dimmed after five minutes, locked five after that.
+        let power = Config::from_text("").power;
+        let at = |s| power.after(Duration::from_secs(s));
+        assert_eq!((at(299).dim, at(299).next), (false, Duration::from_secs(1)));
+        assert!(at(300).dim && !at(300).lock);
+        assert!(at(600).lock && at(600).off);
+        let power = Config::from_text("[power]\ndim_after_s = 0\nlock_after_s = 60\n").power;
+        let idle = power.after(Duration::from_secs(60));
+        assert!(!idle.dim && idle.lock);
         assert_eq!(Config::from_text("").power.screen_off_after_s, 600);
     }
 }

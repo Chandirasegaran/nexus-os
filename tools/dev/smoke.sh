@@ -7,7 +7,7 @@ cd "$(dirname "$0")/../.."
 [[ -f /.dockerenv ]] || { echo "run this inside the container (tools/dev/run.sh)"; exit 2; }
 
 echo "== build (release)"
-cargo build -q --release -p nexus-shell -p nexus-comp -p nexus-ipc -p nexus-portal -p nexus-calc -p nexus-files -p nexus-settings -p nexus-lock -p nexus-greeter -p nexus-ask
+cargo build -q --release -p nexus-shell -p nexus-comp -p nexus-ipc -p nexus-portal -p nexus-calc -p nexus-files -p nexus-settings -p nexus-lock -p nexus-greeter -p nexus-ask -p nexus-authd -p nexus-pam-pin
 cargo build -q --release -p nexus-portal --example inuse
 # The location question is asked by the program watching: here the example.
 cp "${CARGO_TARGET_DIR:-target}/release/nexus-portal-chooser" "${CARGO_TARGET_DIR:-target}/release/examples/"
@@ -20,19 +20,43 @@ if ((${#scenarios[@]} == 0)); then
     done
 fi
 mkdir -p .scratch/smoke
+rm -f .scratch/smoke/*.status
 declare -A pids
 SECONDS=0
 # Eight at a time: with more, pictures come late, and the PC runs out of
 # inotify instances (128 per user on many systems).
+run() { # scenario
+    timeout 150 bash "tools/dev/smoke/$1.sh" >".scratch/smoke/$1.out" 2>&1
+}
+# Those that change the accounts and passwords of the container share them, so
+# they run one after another, beside the others.
+alone=()
 for s in "${scenarios[@]}"; do
+    if grep -q '^# accounts$' "tools/dev/smoke/$s.sh"; then
+        alone+=("$s")
+        continue
+    fi
     while (($(jobs -rp | wc -l) >= ${SMOKE_JOBS:-8})); do sleep 0.2; done
-    timeout 150 bash "tools/dev/smoke/$s.sh" >".scratch/smoke/$s.out" 2>&1 &
+    run "$s" &
     pids[$s]=$!
 done
+if ((${#alone[@]})); then
+    (
+        for s in "${alone[@]}"; do
+            run "$s" || echo $? >".scratch/smoke/$s.status"
+        done
+    ) &
+    pids[alone]=$!
+fi
 failed=0
 for s in "${scenarios[@]}"; do
     status=0
-    wait "${pids[$s]}" || status=$?
+    if [[ -n ${pids[$s]:-} ]]; then
+        wait "${pids[$s]}" || status=$?
+    else
+        wait "${pids[alone]}" 2>/dev/null || true
+        [[ ! -e .scratch/smoke/$s.status ]] || status=$(cat ".scratch/smoke/$s.status")
+    fi
     cat ".scratch/smoke/$s.out"
     if ((status != 0)); then
         echo "FAILED: $s (exit $status)"

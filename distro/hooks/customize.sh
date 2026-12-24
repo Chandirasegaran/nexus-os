@@ -25,6 +25,23 @@ if compgen -G '/bins/nexus-*' >/dev/null; then
     echo "installed ${f##*/}"
   done
 fi
+# The PIN module of the sign-in screens.
+if [ -f /bins/libpam_nexus_pin.so ]; then
+  install -D -m 644 /bins/libpam_nexus_pin.so "$root/usr/lib/x86_64-linux-gnu/security/pam_nexus_pin.so"
+  chroot "$root" systemctl enable nexus-authd.socket
+  # The login screen takes a PIN too, once the password was used since start.
+  # greetd's file includes the console's (`login`), which gets no PIN.
+  pam="$root/etc/pam.d/greetd"
+  [ "$(grep -c '^@include login$' "$pam")" = 1 ] || { echo "ERROR: unexpected $pam"; exit 1; }
+  sed -i '/^@include login$/{
+i auth    requisite    pam_nologin.so
+i auth    [success=done default=ignore]    pam_nexus_pin.so
+a auth    optional    pam_nexus_pin.so reset
+}' "$pam"
+fi
+# A finger is asked for only beside the password field (nexus-lock-touch), not
+# ahead of every password prompt of sudo, polkit and the console.
+chroot "$root" pam-auth-update --disable fprintd
 # Our terminal: its menu entry, icon, and the name other programs start it by.
 if [ -x "$root/usr/bin/nexus-terminal" ]; then
   data="$src/apps/nexus-terminal/data"

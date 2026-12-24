@@ -1,9 +1,9 @@
 """Login, lock, sleep and the password window in QEMU.
 
     NEXUS_KEEP=1 tools/iso/test-install.sh uefi   # makes the installed disk
-    python3 -B tools/iso/login_test.py [live|installed|sleep]
+    python3 -B tools/iso/login_test.py [live|installed|accounts|monitors|pin|sleep]
 """
-import os, sys, time
+import base64, json, os, sys, time
 
 from vmlib import VM, close, login_screen
 from install_test import BASE, PASSWORD, USER, Scenario, live, qcow2
@@ -145,6 +145,158 @@ def installed():
     return s.finish()
 
 
+def session(vm):
+    return vm.sh(f"pgrep -u {USER} -x nexus-shell >/dev/null")[0] == 0
+
+
+def at_login(s, vm):
+    """Sign out, and a fresh login screen."""
+    vm.sh(f"loginctl terminate-user {USER}; systemctl stop greetd; sleep 2; pkill -u {USER}; systemctl start greetd", 60)
+    ok = vm.wait_screen(login_screen, 60)
+    time.sleep(2)
+    return ok
+
+
+def sign_in(s, vm, keys, label, want=True, wait=40):
+    s.check(f"{label}: at the login screen", at_login(s, vm))
+    for key in keys:
+        vm.type(key)
+    vm.type("\n")
+    if want:
+        s.check(label, until(lambda: session(vm), wait), vm.shot(label.split(":")[0].replace(" ", "-")))
+    else:
+        time.sleep(8)
+        s.check(label, not session(vm), vm.shot(label.split(":")[0].replace(" ", "-")))
+
+
+def set_password(vm, password):
+    # Through a file of base64: the text may be long or not Latin.
+    line = base64.b64encode(f"{USER}:{password}\n".encode()).decode()
+    vm.sh(f"echo {line} | base64 -d | chpasswd", check=True)
+
+
+def keyboard(vm, layout, variant=""):
+    vm.sh(f"sed -i -e 's/^XKBLAYOUT=.*/XKBLAYOUT=\"{layout}\"/' -e 's/^XKBVARIANT=.*/XKBVARIANT=\"{variant}\"/' /etc/default/keyboard", check=True)
+
+
+def as_user(vm, script):
+    """Runs a script with the user's session bus."""
+    line = base64.b64encode(script.encode()).decode()
+    return vm.sh(f"echo {line} | base64 -d | runuser -u {USER} -- env XDG_RUNTIME_DIR=/run/user/$(id -u {USER}) "
+                 f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u {USER})/bus sh 2>&1")[1]
+
+
+def installed_vm(s, **options):
+    base = os.path.join(BASE, "uefi")
+    disk = qcow2(s.path("disk.qcow2"), backing=os.path.join(base, "disk.qcow2"))
+    return VM(s.dir, "installed", "uefi", [disk], vars_file=os.path.join(base, "vars.fd"), **options)
+
+
+def accounts():
+    """Layouts, the longest password, locked and expired accounts."""
+    s = Scenario("login-accounts")
+    with installed_vm(s) as vm:
+        vm.ready()
+        vm.sh("systemctl is-system-running --wait", 150)
+        vm.sh("cp /etc/default/keyboard /root/keyboard.was")
+        # InScript Tamil: the keys k and l give two Tamil letters.
+        set_password(vm, "\u0b95\u0ba4" * 4)
+        keyboard(vm, "in", "tam")
+        sign_in(s, vm, "kl" * 4, "Tamil layout: a Tamil password signs in")
+        keyboard(vm, "fr")
+        set_password(vm, "aaaazzzz")
+        sign_in(s, vm, "qqqqwwww", "French layout: the keys as printed there")
+        vm.sh("cp /root/keyboard.was /etc/default/keyboard")
+        set_password(vm, "n" * 511)
+        sign_in(s, vm, "n" * 511, "511 bytes: a password of that length signs in", wait=60)
+        set_password(vm, PASSWORD)
+        vm.sh(f"passwd -l {USER}")
+        sign_in(s, vm, PASSWORD, "locked: the right password is refused", want=False)
+        vm.sh(f"passwd -u {USER}; chage -E 0 {USER}")
+        sign_in(s, vm, PASSWORD, "expired: the right password is refused", want=False)
+        vm.sh(f"chage -E -1 {USER}")
+        sign_in(s, vm, PASSWORD, "and back: it signs in")
+        vm.sh("systemctl poweroff")
+    return s.finish()
+
+
+def monitors():
+    """A second monitor plugged in and pulled while the screen is locked."""
+    s = Scenario("login-monitors")
+    with installed_vm(s, gpu="virtio-vga,max_outputs=2") as vm:
+        vm.ready()
+        vm.sh("systemctl is-system-running --wait", 150)
+        sign_in(s, vm, PASSWORD, "signs in")
+        time.sleep(5)
+        connector = "/sys/class/drm/card*-Virtual-2/status"
+        lit = f"cat {connector}"
+        vm.key("meta_l", "l")
+        s.check("locks", vm.wait_screen(login_screen, 15))
+        vm.sh(f"echo on > $(ls {connector}); udevadm trigger --action=change --subsystem-match=drm")
+        time.sleep(5)
+        _, out = vm.sh(f"{lit}; journalctl -b --no-pager -t nexus-session -t nexus-comp | grep -iE 'screen|output|monitor' | tail -5")
+        s.check("the second monitor is there", out.startswith("connected"), out)
+        s.note(out.replace("\n", " | "))
+        s.check("still locked with two", running(vm, "nexus-lock"), vm.shot("plugged"))
+        vm.sh(f"echo off > $(ls {connector}); udevadm trigger --action=change --subsystem-match=drm")
+        time.sleep(5)
+        s.check("pulled again: the lock screen stays", vm.wait_screen(login_screen, 10)
+                and running(vm, "nexus-lock") and running(vm, "nexus-comp"), vm.shot("pulled"))
+        time.sleep(1)
+        vm.type(PASSWORD + "\n")
+        s.check("and unlocks", until(lambda: not running(vm, "nexus-lock"), 20))
+        vm.sh("systemctl poweroff")
+    return s.finish()
+
+
+PIN_CLIENT = """python3 -I -c 'import socket
+s = socket.socket(socket.AF_UNIX); s.connect("/run/nexus-authd.sock")
+s.sendall(b"".join(w.encode() + bytes(1) for w in {words})); s.shutdown(socket.SHUT_WR)
+print(s.recv(64).decode(), end="")'"""
+
+
+def pin():
+    """A PIN on the installed system, the keyring, and a second polkit agent."""
+    s = Scenario("login-pin")
+    with installed_vm(s) as vm:
+        vm.ready()
+        vm.sh("systemctl is-system-running --wait", 150)
+        _, out = vm.sh("grep -c pam_nexus_pin /etc/pam.d/greetd; systemctl is-active nexus-authd.socket; "
+                       "grep -c fprintd /etc/pam.d/common-auth")
+        s.check("the PIN is set up and no finger is asked before passwords", out.split() == ["2", "active", "0"], out)
+        sign_in(s, vm, PASSWORD, "password: signs in")
+        time.sleep(8)
+        out = as_user(vm, "busctl --user get-property org.freedesktop.secrets "
+                          "/org/freedesktop/secrets/collection/login org.freedesktop.Secret.Collection Locked")
+        s.check("the login password opened the keyring", out.strip() == "b false", out)
+        # polkit takes a registration only from inside the session.
+        terminal(s, vm)
+        vm.type('busctl call org.freedesktop.PolicyKit1 /org/freedesktop/PolicyKit1/Authority '
+                'org.freedesktop.PolicyKit1.Authority RegisterAuthenticationAgent "(sa{sv})ss" '
+                'unix-session 1 session-id s $XDG_SESSION_ID C /org/nexusos/Second >/tmp/nx-second 2>&1\n')
+        until(lambda: vm.sh("test -s /tmp/nx-second")[0] == 0, 15)
+        _, out = vm.sh("cat /tmp/nx-second")
+        s.check("a second password window cannot register", "already exists" in out, out)
+        out = as_user(vm, PIN_CLIENT.format(words=json.dumps(["set", USER, PASSWORD, "2468"])))
+        s.check("the user sets a PIN", out.strip() == "ok", out)
+        _, out = vm.sh("journalctl -b -u nexus-authd --no-pager | tail -5; ls /var/lib/nexus-authd")
+        s.note(out.replace("\n", " | "))
+        sign_in(s, vm, "2468", "PIN: signs in at the login screen")
+        time.sleep(5)
+        vm.key("meta_l", "l")
+        s.check("locks", vm.wait_screen(login_screen, 15) and until(lambda: running(vm, "nexus-lock"), 5))
+        time.sleep(2)
+        vm.type("2468\n")
+        s.check("PIN: unlocks the lock screen", until(lambda: not running(vm, "nexus-lock"), 20), vm.shot("pin-unlocked"))
+        # As after a restart of the computer: the password first.
+        vm.sh("rm -f /run/nexus-authd/*")
+        sign_in(s, vm, "2468", "after a start: the PIN is not enough", want=False)
+        _, out = vm.sh(f"journalctl -b --no-pager | grep -c -F -e '{PASSWORD}'")
+        s.check("no password in the journal", out.split()[:1] == ["0"], out)
+        vm.sh("systemctl poweroff")
+    return s.finish()
+
+
 def sleep():
     """Sleep and wake on a graphics card that QEMU can bring back (virtio-gpu
     cannot, nor can the test agent's port): after waking only the screen and
@@ -189,6 +341,6 @@ def sleep():
 
 
 if __name__ == "__main__":
-    which = sys.argv[1:] or ["live", "installed", "sleep"]
-    results = [{"live": live_boot, "installed": installed, "sleep": sleep}[name]() for name in which]
+    which = sys.argv[1:] or ["live", "installed", "accounts", "monitors", "pin", "sleep"]
+    results = [{"live": live_boot, "installed": installed, "accounts": accounts, "monitors": monitors, "pin": pin, "sleep": sleep}[name]() for name in which]
     sys.exit(0 if all(results) else 1)
