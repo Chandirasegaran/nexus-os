@@ -35,8 +35,8 @@ use std::{
 
 /// The most room the card may take; it is only as tall as what it says.
 const SIZE: (u32, u32) = (460, 480);
-/// Four ridges of a finger.
-const FINGER: &str = "M5 14v-2a7 7 0 0 1 14 0v3M8 17v-5a4 4 0 0 1 8 0v5M12 12v7M19 18v1";
+/// A fingerprint, as on the lock screen but with fewer ridges.
+const FINGER: &str = "M12 11.500v2c0 3 .600 5 1.500 7M9.300 18c-.500-2-.700-3.500-.700-6a3.400 3.400 0 0 1 6.800 0v1c0 2.500 .600 4.300 1.500 6M6 17.500c-.800-2-1-3.700-1-5.500a7 7 0 0 1 11-5.700M18.300 9.300c.500 1 .700 1.800 .700 2.700 0 1.800 .200 3 .800 4.500M7 3.600a10 10 0 0 1 10 0";
 const DETAILS: &str = "Details";
 const LESS: &str = "Less";
 const BLOCK: &str = "Block for now";

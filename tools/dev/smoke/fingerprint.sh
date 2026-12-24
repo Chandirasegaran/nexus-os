@@ -90,7 +90,8 @@ move 1279 0
 key Up
 sleep 1
 shot sign-waiting
-sleep 1
+# Two breaths of two seconds, then it rests.
+sleep 4
 before=$(stat_of frames)
 sleep 3
 resting=$(($(stat_of frames) - before))
@@ -99,8 +100,16 @@ echo "   frames over 3 s with the sign at rest: $resting"
 finger stranger
 sleep 1.5
 shot sign-no
+sleep 1.5
+shot sign-rest
+# Beside the print and beside the cross: the shake left no lines behind.
+for beside in 6x60+605+290 8x40+683+330; do
+    (($(differ_in $beside sign-waiting sign-rest) == 0)) || fail "the shake left something at $beside"
+done
 expect "a stranger" true stat_of locked
 (($(differ_in 260x60+510+390 sign-waiting sign-no) > 100)) || fail "the miss does not show"
+(for i in $(seq 10 40); do import -window root -crop 420x330+430+190 +repage "$out/yes-$i.png"; done) &
+shots=$!
 finger mine
 expect "the finger unlocks" false stat_of locked
 stop_comp

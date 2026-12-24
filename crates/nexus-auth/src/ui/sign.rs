@@ -1,7 +1,9 @@
-//! Finger and face unlock, shown: our own sign made from the Power ring. It
+//! Finger and face unlock, shown: our own sign made from the Power ring for
+//! a face, and a fingerprint whose ridges fill one after the other for a finger. It
 //! tells the state in shape, movement and words, never by colour alone. PAM
 //! alone decides; the sign only follows.
 
+use super::print;
 use iced::{
     Color, Element, Point, Rectangle, Renderer, Theme, Vector,
     mouse::Cursor,
@@ -41,7 +43,7 @@ pub struct Sign {
 
 pub const SIZE: f32 = 96.0;
 /// How long the screen waits on a "Yes", so that it can be seen.
-pub const WELCOME: Duration = Duration::from_millis(350);
+pub const WELCOME: Duration = Duration::from_millis(500);
 const BLINK: Duration = Duration::from_millis(1200);
 
 impl Sign {
@@ -59,8 +61,10 @@ impl Sign {
         match (self.state, self.sensor) {
             // Searching stops after ten seconds.
             (State::Looking, Sensor::Face) => Duration::from_secs(10),
-            (State::Looking, Sensor::Finger) => Duration::from_millis(900),
-            (State::Checking, _) => Duration::from_millis(600),
+            // Two breaths, then it rests.
+            (State::Looking, Sensor::Finger) => Duration::from_secs(4),
+            (State::Checking, Sensor::Finger) => Duration::from_millis(1300),
+            (State::Checking, Sensor::Face) => Duration::from_millis(600),
             (State::Yes, _) => WELCOME,
             (State::No, _) => Duration::from_millis(450),
             (State::Blind(_), _) => Duration::ZERO,
@@ -137,6 +141,10 @@ fn line(width: f32, color: Color) -> Stroke<'static> {
         .with_line_cap(canvas::LineCap::Round)
 }
 
+fn round(width: f32, color: Color) -> Stroke<'static> {
+    line(width, color).with_line_join(canvas::LineJoin::Round)
+}
+
 impl Draw {
     /// The ring with its gap at the top, as on the power button.
     fn ring(&self, frame: &mut Frame, c: Point) {
@@ -155,20 +163,39 @@ impl Draw {
         frame.stroke(&ring, line(6.0, self.accent));
     }
 
-    /// Five ridges of a finger, drawn one after the other.
+    /// The ridges, quiet; over them, in the accent, as much as is filled.
     fn finger(&self, frame: &mut Frame, c: Point) {
-        let yes = self.sign.state == State::Yes;
-        let shown = if self.sign.state == State::Looking { self.t } else { 1.0 };
-        let (width, color) = if yes { (4.0, self.accent) } else { (2.5, self.ink) };
-        for i in 0..5 {
-            let part = (shown * 5.0 - i as f32).clamp(0.0, 1.0);
-            if part == 0.0 {
-                continue;
+        let t = self.t;
+        let quiet = match self.sign.state {
+            State::Looking => 0.775 + 0.225 * (t * 2.0 * TAU).cos(),
+            State::No | State::Blind(_) => 0.45,
+            State::Checking | State::Yes => 0.3,
+        };
+        let filled = |turn: f32| match self.sign.state {
+            State::Checking => (t * 7.5 - turn) / 1.6,
+            // All ridges are full when three quarters of the time are gone.
+            State::Yes => (t * 7.2 - turn) / 1.0,
+            _ => 0.0,
+        };
+        let ridge = |points: Vec<(f32, f32)>| {
+            Path::new(|p| {
+                let mut at = points
+                    .into_iter()
+                    .map(|(x, y)| Point::new(c.x + x - SIZE / 2.0, c.y + y - SIZE / 2.0));
+                if let Some(first) = at.next() {
+                    p.move_to(first);
+                }
+                at.for_each(|point| p.line_to(point));
+            })
+        };
+        let ink = Color { a: self.ink.a * quiet, ..self.ink };
+        for (points, turn) in print::RIDGES.into_iter().zip(print::TURNS) {
+            frame.stroke(&ridge(points.to_vec()), round(3.2, ink));
+            let part = filled(turn).clamp(0.0, 1.0);
+            if part > 0.0 {
+                let eased = 1.0 - (1.0 - part).powi(2);
+                frame.stroke(&ridge(print::some(points, eased)), round(3.4, self.accent));
             }
-            let r = 5.0 + i as f32 * 5.5;
-            let start = PI * 0.85 - i as f32 * 0.05;
-            let sweep = PI * (1.3 + 0.08 * i as f32);
-            frame.stroke(&arc(Point::new(c.x, c.y + 3.0), r, start, start + sweep * part), line(width, color));
         }
     }
 
@@ -196,7 +223,15 @@ impl Draw {
     fn tick(&self, frame: &mut Frame, c: Point) {
         // On a small disc at the lower right, so it reads over the drawing.
         let at = Point::new(c.x + 28.0, c.y + 28.0);
-        frame.fill(&Path::circle(at, 13.0 * self.t.max(0.3)), self.accent);
+        // For a finger only once its ridges are full.
+        let shown = match self.sign.sensor {
+            Sensor::Finger => (self.t * 4.0 - 3.0).clamp(0.0, 1.0),
+            Sensor::Face => self.t.max(0.3),
+        };
+        if shown < 0.3 {
+            return;
+        }
+        frame.fill(&Path::circle(at, 13.0 * shown), self.accent);
         let tick = Path::new(|p| {
             p.move_to(Point::new(at.x - 6.0, at.y));
             p.line_to(Point::new(at.x - 1.5, at.y + 4.5));
@@ -234,10 +269,15 @@ impl<M> canvas::Program<M> for Draw {
         if self.sign.state == State::No {
             c.x += (self.t * PI * 6.0).sin() * 6.0 * (1.0 - self.t);
         }
-        self.ring(&mut frame, c);
+        // The software renderer repaints only the bounds of what is drawn, without
+        // the width of lines: this makes that the whole field.
+        frame.fill_rectangle(Point::ORIGIN, frame.size(), Color::TRANSPARENT);
         match self.sign.sensor {
             Sensor::Finger => self.finger(&mut frame, c),
-            Sensor::Face => self.eye(&mut frame, c),
+            Sensor::Face => {
+                self.ring(&mut frame, c);
+                self.eye(&mut frame, c);
+            }
         }
         match self.sign.state {
             State::Yes => self.tick(&mut frame, c),

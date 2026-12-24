@@ -6,6 +6,7 @@ mod back;
 pub mod corner;
 pub mod cover;
 pub mod osk;
+mod print;
 pub mod sign;
 
 pub use corner::{Access, Power, Signs};
