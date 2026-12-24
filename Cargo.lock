@@ -3566,6 +3566,7 @@ dependencies = [
  "tiny-skia",
  "wayland-client",
  "wayland-protocols",
+ "wayland-protocols-misc",
  "wayland-protocols-wlr",
  "zbus",
 ]
@@ -3683,6 +3684,7 @@ dependencies = [
  "shell-core",
  "tiny-skia",
  "unicode-script",
+ "xkbcommon",
 ]
 
 [[package]]

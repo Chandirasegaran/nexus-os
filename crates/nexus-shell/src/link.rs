@@ -49,6 +49,9 @@ fn listen() -> io::Result<()> {
     if let Reply::Windows { windows } = snapshot.request(&Request::Windows)? {
         ext::send(Ext::Compositor(Event::Windows { windows }));
     }
+    if let Reply::Stats { stats } = snapshot.request(&Request::Stats)? {
+        ext::send(Ext::Layout(stats.layout));
+    }
     while let Some(line) = client.line()? {
         // The first line is the reply to `Subscribe`, not an event.
         if let Ok(event) = serde_json::from_str::<Event>(&line) {

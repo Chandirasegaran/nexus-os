@@ -22,6 +22,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("super+ctrl+F4", "workspace-close"),
     ("super+ctrl+Left", "workspace-left"),
     ("super+ctrl+Right", "workspace-right"),
+    ("super+ctrl+o", "on-screen-keyboard"),
     ("super+space", "next-layout"),
     // Phase 2 and later: recognised now, handled by the shell.
     ("super+s", "search"),
@@ -95,6 +96,7 @@ const WORDS: &[(&str, &str)] = &[
     ("widgets", "Widgets"),
     ("clipboard-history", "Clipboard history"),
     ("emoji", "Emoji panel"),
+    ("on-screen-keyboard", "On-screen keyboard"),
     ("snip", "Snipping tool"),
     ("snip-screen", "Picture of the screen"),
     ("record-screen", "Record the screen"),

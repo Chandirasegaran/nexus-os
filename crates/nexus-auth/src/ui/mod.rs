@@ -653,7 +653,7 @@ impl Screen {
             osk::Key::Char(row, at) => {
                 if let Some(t) = self.osk.typed(row, at) {
                     self.enter_text(&t);
-                    self.osk.shift = false;
+                    self.osk.consume_oneshot();
                 }
             }
             osk::Key::Space => self.enter_text(" "),
@@ -661,13 +661,14 @@ impl Screen {
                 self.ahead = false;
                 self.secret.pop();
             }
-            osk::Key::Shift => self.osk.shift = !self.osk.shift,
+            osk::Key::Shift => self.osk.tap_shift(),
             osk::Key::Symbols => self.osk.symbols = !self.osk.symbols,
             osk::Key::Enter => return self.act(Act::Submit),
             osk::Key::Hide => {
                 self.access.keyboard = false;
                 return Some(Act::Access);
             }
+            _ => {}
         }
         None
     }

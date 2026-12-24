@@ -37,6 +37,7 @@ pub mod glyph;
 pub mod icons;
 pub mod motion;
 pub mod nav;
+pub mod osk;
 pub mod status;
 mod steady;
 pub mod tabs;

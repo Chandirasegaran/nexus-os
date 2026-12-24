@@ -18,7 +18,7 @@ use std::{
 
 /// Every tile there is, with its name on screen. Casting and screen recording
 /// have no feature behind them yet, so they are never offered.
-pub const ALL: [(&str, &str); 20] = [
+pub const ALL: [(&str, &str); 21] = [
     ("wifi", "Wi-Fi"),
     ("ethernet", "Ethernet"),
     ("bluetooth", "Bluetooth"),
@@ -35,6 +35,7 @@ pub const ALL: [(&str, &str); 20] = [
     ("micaccess", "Mic access"),
     ("location", "Location"),
     ("keyboard", "Keyboard light"),
+    ("osk", "Keyboard"),
     ("limit", "80% limit"),
     ("saver", "Battery saver"),
     ("cast", "Cast"),
@@ -63,6 +64,7 @@ pub fn default_list(has_wifi: bool) -> Vec<Tile> {
         "power",
         "vpn",
         "screens",
+        "osk",
     ]
     .into_iter()
     .filter(|id| !has_wifi || *id != "ethernet")

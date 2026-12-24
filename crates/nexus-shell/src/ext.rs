@@ -58,6 +58,8 @@ pub enum Ext {
     MarkTick(u64),
     /// A second of the "keep this layout?" countdown has passed.
     Countdown(u64),
+    /// Initial keyboard layout name reported by the compositor.
+    Layout(String),
 }
 
 type Sender = mpsc::UnboundedSender<Ext>;

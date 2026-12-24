@@ -18,16 +18,20 @@ use std::{
     io::{Read, Write},
     os::fd::{AsFd, OwnedFd},
     sync::{Arc, mpsc},
+    time::Instant,
 };
 use wayland_client::{
     Connection, Dispatch, QueueHandle, delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
-        wl_buffer, wl_compositor, wl_output, wl_region, wl_registry, wl_seat, wl_shm, wl_shm_pool,
-        wl_surface,
+        wl_buffer, wl_compositor, wl_keyboard, wl_output, wl_region, wl_registry, wl_seat, wl_shm,
+        wl_shm_pool, wl_surface,
     },
 };
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
+use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{
+    zwp_virtual_keyboard_manager_v1, zwp_virtual_keyboard_v1,
+};
 use wayland_protocols_wlr::{
     data_control::v1::client::{
         zwlr_data_control_device_v1 as device, zwlr_data_control_manager_v1,
@@ -44,6 +48,25 @@ pub enum Command {
     Wallpaper(Wallpaper),
     SetClipboard(Content),
     Watch(bool),
+    OskShow {
+        keymap: String,
+    },
+    OskHide,
+    OskKey {
+        evdev: u32,
+        pressed: bool,
+        mods: u32,
+        group: u32,
+    },
+    OskMods {
+        mods: u32,
+        group: u32,
+    },
+    OskUnicode {
+        codepoint: u32,
+        mods: u32,
+        restore_group: u32,
+    },
 }
 
 #[derive(Clone)]
@@ -88,6 +111,10 @@ struct State {
     seat: wl_seat::WlSeat,
     manager: Option<zwlr_data_control_manager_v1::ZwlrDataControlManagerV1>,
     device: Option<device::ZwlrDataControlDeviceV1>,
+    vk_manager: Option<zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1>,
+    vk: Option<zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1>,
+    vk_keymap: Option<String>,
+    born: Instant,
     screens: Vec<Screen>,
     choice: Wallpaper,
     watching: bool,
@@ -123,6 +150,8 @@ fn run(
     let (globals, mut queue) = registry_queue_init::<State>(&connection)?;
     let qh = queue.handle();
     let manager = globals.bind(&qh, 1..=2, ()).ok();
+    // Optional protocol; without it the on-screen keyboard shows without typing.
+    let vk_manager = globals.bind(&qh, 1..=1, ()).ok();
     let seat: wl_seat::WlSeat = globals.bind(&qh, 1..=7, ())?;
     let mut state = State {
         compositor: globals.bind(&qh, 4..=5, ())?,
@@ -131,6 +160,10 @@ fn run(
         viewporter: globals.bind(&qh, 1..=1, ())?,
         device: None,
         manager,
+        vk_manager,
+        vk: None,
+        vk_keymap: None,
+        born: Instant::now(),
         seat,
         screens: Vec::new(),
         choice,
@@ -313,6 +346,88 @@ impl State {
                 device.set_selection(Some(&source));
                 self.serving = Some(content);
             }
+            Command::OskShow { keymap } => self.osk_show(keymap, qh),
+            Command::OskHide => self.osk_hide(),
+            Command::OskKey {
+                evdev,
+                pressed,
+                mods,
+                group,
+            } => self.osk_key(evdev, pressed, mods, group),
+            Command::OskMods { mods, group } => {
+                if let Some(vk) = &self.vk {
+                    vk.modifiers(mods, 0, 0, group);
+                }
+            }
+            Command::OskUnicode {
+                codepoint,
+                mods,
+                restore_group,
+            } => self.osk_unicode(codepoint, mods, restore_group),
+        }
+    }
+
+    fn time_ms(&self) -> u32 {
+        self.born.elapsed().as_millis() as u32
+    }
+
+    fn osk_show(&mut self, keymap: String, qh: &QueueHandle<Self>) {
+        if self.vk.is_none()
+            && let Some(manager) = &self.vk_manager
+        {
+            self.vk = Some(manager.create_virtual_keyboard(&self.seat, qh, ()));
+        }
+        let Some(vk) = &self.vk else { return };
+        if self.vk_keymap.as_deref() != Some(keymap.as_str()) {
+            match upload_keymap(vk, &keymap) {
+                Ok(()) => self.vk_keymap = Some(keymap),
+                Err(err) => eprintln!("nexus-shell: virtual keyboard keymap: {err}"),
+            }
+        }
+    }
+
+    fn osk_hide(&mut self) {
+        if let Some(vk) = self.vk.take() {
+            vk.modifiers(0, 0, 0, 0);
+            vk.destroy();
+        }
+        self.vk_keymap = None;
+    }
+
+    fn osk_key(&self, evdev: u32, pressed: bool, mods: u32, group: u32) {
+        let Some(vk) = &self.vk else { return };
+        let time = self.time_ms();
+        if pressed {
+            vk.modifiers(mods, 0, 0, group);
+            vk.key(time, evdev, 1);
+        } else {
+            vk.key(time, evdev, 0);
+            vk.modifiers(mods, 0, 0, group);
+        }
+    }
+
+    fn osk_unicode(&self, codepoint: u32, mods: u32, restore_group: u32) {
+        let Some(vk) = &self.vk else { return };
+        let temp = format!(
+            "xkb_keymap {{\n\
+             xkb_keycodes {{ minimum = 8; maximum = 9; <K> = 9; }};\n\
+             xkb_types {{ include \"complete\" }};\n\
+             xkb_compatibility {{ include \"complete\" }};\n\
+             xkb_symbols {{ key <K> {{ [ U{codepoint:04X} ] }}; }};\n\
+             }};\n"
+        );
+        if upload_keymap(vk, &temp).is_err() {
+            return;
+        }
+        let time = self.time_ms();
+        vk.modifiers(mods, 0, 0, 0);
+        vk.key(time, 1, 1);
+        vk.key(time, 1, 0);
+        if let Some(main) = &self.vk_keymap {
+            if let Err(err) = upload_keymap(vk, main) {
+                eprintln!("nexus-shell: virtual keyboard keymap: {err}");
+            }
+            vk.modifiers(0, 0, 0, restore_group);
         }
     }
 
@@ -360,6 +475,17 @@ impl State {
             }));
         });
     }
+}
+
+fn upload_keymap(
+    vk: &zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1,
+    text: &str,
+) -> std::io::Result<()> {
+    let mut file = File::from(memfd_create("nexus-osk-keymap", MemfdFlags::CLOEXEC)?);
+    file.write_all(text.as_bytes())?;
+    let size = u32::try_from(text.len()).map_err(|_| std::io::Error::other("keymap too large"))?;
+    vk.keymap(wl_keyboard::KeymapFormat::XkbV1 as u32, file.as_fd(), size);
+    Ok(())
 }
 
 fn buffer(
@@ -583,3 +709,5 @@ delegate_noop!(State: wp_viewporter::WpViewporter);
 delegate_noop!(State: wp_viewport::WpViewport);
 delegate_noop!(State: zwlr_layer_shell_v1::ZwlrLayerShellV1);
 delegate_noop!(State: zwlr_data_control_manager_v1::ZwlrDataControlManagerV1);
+delegate_noop!(State: zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1);
+delegate_noop!(State: zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1);

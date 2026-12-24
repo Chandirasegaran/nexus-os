@@ -72,6 +72,7 @@ pub enum Effect {
     },
     Together(bool),
     BatteryPercent(nexus_config::Percent),
+    Osk(bool),
 }
 
 impl Effect {
@@ -90,6 +91,7 @@ impl Effect {
                 | Self::Copy(_)
                 | Self::Paste(_)
                 | Self::Type(_)
+                | Self::Osk(_)
         )
     }
 }
