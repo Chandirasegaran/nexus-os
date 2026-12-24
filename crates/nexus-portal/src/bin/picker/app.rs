@@ -307,6 +307,7 @@ impl App for PickerApp {
             Msg::SaveNameTyped(s) => {
                 self.model.selected_raw_name = None;
                 self.save_name = s;
+                self.ring.at = self.controls().iter().position(|&c| c == Control::Name);
             }
             Msg::ToggleView => self.toggle_view(),
             Msg::ToggleHidden => self.toggle_hidden(),

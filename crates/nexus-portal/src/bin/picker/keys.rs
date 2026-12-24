@@ -106,6 +106,11 @@ impl PickerApp {
         if press.captured {
             return self.handle_captured_key(named, cx);
         }
+        // The name field has no `on_submit`: the same Enter would reach the
+        // question it opens and answer it.
+        if named == Some(Named::Enter) && self.control() == Some(Control::Name) {
+            return self.confirm(cx);
+        }
         if matches!(named, Some(Named::Enter | Named::Space))
             && let Some(message) = self.pressed_control()
         {

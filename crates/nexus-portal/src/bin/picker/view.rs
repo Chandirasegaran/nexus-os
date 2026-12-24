@@ -348,7 +348,6 @@ fn bottom_bar<'a>(app: &'a PickerApp, cx: &'a Cx<Msg>) -> Element<'a, Msg> {
             .text_field("File name", &app.save_name)
             .id(SAVE_NAME_ID)
             .on_input(Msg::SaveNameTyped)
-            .on_submit(Msg::Confirm)
             .size(13)
             .width(Length::Fill);
         col = col.push(
