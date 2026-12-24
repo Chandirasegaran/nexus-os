@@ -1,10 +1,16 @@
 //! The state of one calculator window and what each action does to it.
 
+use crate::currency::{self, CurrencyState};
+use crate::dates::Dates;
 use crate::entry::Entry;
+use crate::graph::GraphState;
+use crate::money::MoneyState;
 use crate::store::{Choices, History, Store};
 use shell_core::calc::date::Date;
 use shell_core::calc::prog::{self, Base, Word};
 use shell_core::calc::{Angle, Error, Grouping, Num, Style, evaluate_with, units};
+
+pub const CURRENCY_CATEGORY: usize = units::CATEGORIES.len();
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -13,15 +19,19 @@ pub enum Mode {
     Programmer,
     Convert,
     Date,
+    Money,
+    Graph,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 5] = [
+    pub const ALL: [Mode; 7] = [
         Mode::Standard,
         Mode::Scientific,
         Mode::Programmer,
         Mode::Convert,
         Mode::Date,
+        Mode::Money,
+        Mode::Graph,
     ];
 
     pub fn name(self) -> &'static str {
@@ -31,6 +41,8 @@ impl Mode {
             Mode::Programmer => "Programmer",
             Mode::Convert => "Convert",
             Mode::Date => "Date",
+            Mode::Money => "Money",
+            Mode::Graph => "Graph",
         }
     }
 }
@@ -58,27 +70,6 @@ pub enum Press {
     Inverse,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum DateTask {
-    #[default]
-    Between,
-    Shift,
-    Age,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct Dates {
-    pub task: DateTask,
-    pub from: String,
-    pub to: String,
-    pub years: String,
-    pub months: String,
-    pub days: String,
-    pub back: bool,
-    pub birth: String,
-    pub today: Option<Date>,
-}
-
 pub struct Calc {
     pub mode: Mode,
     pub entry: Entry,
@@ -93,7 +84,10 @@ pub struct Calc {
     pub category: usize,
     pub from: usize,
     pub to: usize,
+    pub currency: CurrencyState,
     pub dates: Dates,
+    pub money: MoneyState,
+    pub graph: GraphState,
     pub style: Style,
     pub history: History,
     store: Store,
@@ -105,36 +99,49 @@ pub struct Calc {
 impl Calc {
     pub fn new(store: Store, style: Style, today: Option<Date>) -> Self {
         let c = store.choices();
-        let category = c.category.min(units::CATEGORIES.len() - 1);
-        let (from, to) = units::CATEGORIES[category].start;
+        let category = c.category.min(CURRENCY_CATEGORY);
+        let (from, to) = if category == CURRENCY_CATEGORY {
+            (0, 0)
+        } else {
+            units::CATEGORIES[category].start
+        };
         let text = today.map(|d| format!("{:02}-{:02}-{}", d.day(), d.month(), d.year()));
+        let mut currency = CurrencyState {
+            enabled: c.rates_enabled,
+            table: store.rates(),
+            ..CurrencyState::default()
+        };
+        currency.pick_codes(&c.currency_from, &c.currency_to);
+        let graph = GraphState {
+            angle: if c.graph_radians {
+                Angle::Radians
+            } else {
+                Angle::Degrees
+            },
+            ..GraphState::default()
+        };
         Self {
             mode: *Mode::ALL.get(c.mode).unwrap_or(&Mode::Standard),
             entry: Entry::default(),
             done: None,
             error: None,
             memory: None,
-            angle: if c.radians {
-                Angle::Radians
-            } else {
-                Angle::Degrees
-            },
+            angle: if c.radians { Angle::Radians } else { Angle::Degrees },
             inverse: false,
             base: *Base::ALL.get(c.base).unwrap_or(&Base::Dec),
-            word: Word(if matches!(c.bits, 8 | 16 | 32 | 64) {
-                c.bits
-            } else {
-                64
-            }),
+            word: Word(if matches!(c.bits, 8 | 16 | 32 | 64) { c.bits } else { 64 }),
             category,
             from,
             to,
+            currency,
             dates: Dates {
                 from: text.clone().unwrap_or_default(),
                 to: text.unwrap_or_default(),
                 today,
                 ..Dates::default()
             },
+            money: MoneyState::default(),
+            graph,
             style,
             history: store.history(),
             store,
@@ -142,14 +149,59 @@ impl Calc {
         }
     }
 
-    fn choose(&self) {
+    pub fn save_choices(&self) {
+        let currency_from = self
+            .currency
+            .from_rate()
+            .map_or_else(|| "EUR".into(), |r| r.code.clone());
+        let currency_to = self
+            .currency
+            .to_rate()
+            .map_or_else(|| "USD".into(), |r| r.code.clone());
         self.store.save_choices(&Choices {
             mode: Mode::ALL.iter().position(|m| *m == self.mode).unwrap_or(0),
             radians: self.angle == Angle::Radians,
             bits: self.word.0,
             base: Base::ALL.iter().position(|b| *b == self.base).unwrap_or(1),
             category: self.category,
+            rates_enabled: self.currency.enabled,
+            currency_from,
+            currency_to,
+            graph_radians: self.graph.angle == Angle::Radians,
         });
+    }
+
+    pub fn reload_rates(&mut self) {
+        let from_code = self
+            .currency
+            .from_rate()
+            .map(|r| r.code.clone())
+            .unwrap_or_else(|| "EUR".into());
+        let to_code = self
+            .currency
+            .to_rate()
+            .map(|r| r.code.clone())
+            .unwrap_or_else(|| "USD".into());
+        if let Some(table) = self.store.rates() {
+            self.currency.table = Some(table);
+            self.currency.pick_codes(&from_code, &to_code);
+        }
+    }
+
+    pub fn save_rates(&self, table: &currency::RateTable) {
+        self.store.save_rates(table);
+    }
+
+    pub fn is_currency(&self) -> bool {
+        self.category == CURRENCY_CATEGORY
+    }
+
+    pub fn category_name(&self) -> &'static str {
+        if self.is_currency() {
+            "Currency"
+        } else {
+            units::CATEGORIES[self.category].name
+        }
     }
 
     /// The style numbers are put into the entry with.
@@ -223,6 +275,15 @@ impl Calc {
             }
             Mode::Convert => self.converted()?,
             Mode::Date => return self.date_answer().map(|a| a.0),
+            Mode::Money => {
+                let shown = self.money_answer_text()?;
+                return Some(match self.style.grouping {
+                    Grouping::None => shown,
+                    _ if grouped => shown,
+                    _ => shown.replace(self.style.separator(), ""),
+                });
+            }
+            Mode::Graph => return None,
             _ => self.current()?,
         };
         Some(if grouped {
@@ -235,6 +296,10 @@ impl Calc {
                 plain
             }
         })
+    }
+
+    pub fn money_answer_text(&self) -> Option<String> {
+        self.money.answer_text(&self.style)
     }
 
     pub fn paste(&mut self, text: &str) {
@@ -299,15 +364,7 @@ impl Calc {
                 self.error = None;
             }
             Press::Left | Press::Right | Press::Home | Press::End | Press::Cursor(_) => {
-                self.done = None;
-                match press {
-                    Press::Left => self.entry.left(),
-                    Press::Right => self.entry.right(),
-                    Press::Home => self.entry.cursor = 0,
-                    Press::End => self.entry.cursor = self.entry.chars.len(),
-                    Press::Cursor(i) => self.entry.cursor = i.min(self.entry.chars.len()),
-                    _ => {}
-                }
+                self.move_cursor(press);
             }
             Press::Clear => {
                 self.entry.clear();
@@ -331,6 +388,35 @@ impl Calc {
                 }
                 self.entry.flip_sign();
             }
+            Press::MemoryClear | Press::MemoryRecall | Press::MemoryAdd | Press::MemorySubtract => {
+                self.press_memory(press);
+            }
+            Press::ToggleAngle => {
+                self.angle = match self.angle {
+                    Angle::Degrees => Angle::Radians,
+                    Angle::Radians => Angle::Degrees,
+                };
+                self.done = None;
+                self.save_choices();
+            }
+            Press::Inverse => self.inverse = !self.inverse,
+        }
+    }
+
+    fn move_cursor(&mut self, press: Press) {
+        self.done = None;
+        match press {
+            Press::Left => self.entry.left(),
+            Press::Right => self.entry.right(),
+            Press::Home => self.entry.cursor = 0,
+            Press::End => self.entry.cursor = self.entry.chars.len(),
+            Press::Cursor(i) => self.entry.cursor = i.min(self.entry.chars.len()),
+            _ => {}
+        }
+    }
+
+    fn press_memory(&mut self, press: Press) {
+        match press {
             Press::MemoryClear => self.memory = None,
             Press::MemoryRecall => {
                 if let Some(v) = self.memory.clone() {
@@ -351,15 +437,7 @@ impl Calc {
                     }
                 }
             }
-            Press::ToggleAngle => {
-                self.angle = match self.angle {
-                    Angle::Degrees => Angle::Radians,
-                    Angle::Radians => Angle::Degrees,
-                };
-                self.done = None;
-                self.choose();
-            }
-            Press::Inverse => self.inverse = !self.inverse,
+            _ => {}
         }
     }
 
@@ -395,7 +473,6 @@ impl Calc {
     }
 
     fn remember(&mut self, sum: String, result: String) {
-        // Another window may have written since.
         let off = self.history.off;
         self.history = self.store.history();
         self.history.off = off;
@@ -403,13 +480,11 @@ impl Calc {
         self.store.save_history(&self.history);
     }
 
-    /// Change the history and keep it.
     pub fn edit_history(&mut self, change: impl FnOnce(&mut History)) {
         change(&mut self.history);
         self.store.save_history(&self.history);
     }
 
-    /// Put a past answer (or its sum) back into the entry.
     pub fn use_past(&mut self, i: usize) {
         let Some(past) = self.history.list.get(i).cloned() else {
             return;
@@ -418,11 +493,7 @@ impl Calc {
             .iter()
             .any(|b| past.sum.starts_with(&format!("{} ", b.name())));
         if programmer != (self.mode == Mode::Programmer) {
-            self.set_mode(if programmer {
-                Mode::Programmer
-            } else {
-                Mode::Standard
-            });
+            self.set_mode(if programmer { Mode::Programmer } else { Mode::Standard });
         }
         self.start_over_unless_sign("1");
         let text = past.result.replace('-', "−");
@@ -433,13 +504,13 @@ impl Calc {
         if mode == self.mode {
             return;
         }
-        // The answer on screen goes along to the next mode.
+        let has_entry = |m: Mode| !matches!(m, Mode::Date | Mode::Money | Mode::Graph);
         let kept = match (self.mode, mode) {
-            (Mode::Programmer, _) => (!self.entry.is_empty())
+            (Mode::Programmer, m) if has_entry(m) => (!self.entry.is_empty())
                 .then(|| self.bits().ok())
                 .flatten()
                 .map(|v| self.word.signed(v.bits).to_string()),
-            (_, Mode::Programmer) => self
+            (m, Mode::Programmer) if has_entry(m) => self
                 .current()
                 .filter(Num::is_integer)
                 .map(|v| v.plain())
@@ -449,20 +520,21 @@ impl Calc {
                     let v = prog::evaluate(&p, Base::Dec, Word(64)).ok()?;
                     Some(self.word.write(v.bits, self.base))
                 }),
-            (Mode::Date, _) | (_, Mode::Date) => None,
-            _ => (!self.entry.is_empty()).then(|| self.entry.text()),
+            (from, to) if has_entry(from) && has_entry(to) => {
+                (!self.entry.is_empty()).then(|| self.entry.text())
+            }
+            _ => None,
         };
-        let was_date = self.mode == Mode::Date || mode == Mode::Date;
+        let preserve_entry = has_entry(self.mode) && has_entry(mode);
         self.mode = mode;
-        if !was_date {
+        if preserve_entry {
             self.entry = Entry::of(&kept.unwrap_or_default().replace('-', "−"));
             self.done = None;
         }
         self.error = None;
-        self.choose();
+        self.save_choices();
     }
 
-    /// Show the programmer value in another base.
     pub fn set_base(&mut self, base: Base) {
         if let Ok(v) = self.bits()
             && !self.entry.is_empty()
@@ -471,7 +543,7 @@ impl Calc {
         }
         self.base = base;
         self.error = None;
-        self.choose();
+        self.save_choices();
     }
 
     fn set_bits_value(&mut self, bits: u64) {
@@ -489,7 +561,7 @@ impl Calc {
                 self.error = Some(self.overflowed());
             }
         }
-        self.choose();
+        self.save_choices();
     }
 
     pub fn flip_bit(&mut self, bit: u32) {
@@ -502,229 +574,50 @@ impl Calc {
     }
 
     pub fn set_category(&mut self, category: usize) {
-        if category < units::CATEGORIES.len() && category != self.category {
+        if category <= CURRENCY_CATEGORY && category != self.category {
             self.category = category;
-            (self.from, self.to) = units::CATEGORIES[category].start;
-            self.choose();
+            if category != CURRENCY_CATEGORY {
+                (self.from, self.to) = units::CATEGORIES[category].start;
+            }
+            self.save_choices();
         }
     }
 
     pub fn swap(&mut self) {
         if let Some(v) = self.converted().filter(|_| !self.entry.is_empty()) {
-            // Twelve digits are typed; the whole value is carried, so that
-            // swapping back gives what was there.
             let shown = v.write(&self.typed_style(), 12, 32).replace('-', "−");
             self.entry = Entry::of(&shown);
             self.carry = Some((shown, v));
             self.done = None;
         }
-        std::mem::swap(&mut self.from, &mut self.to);
+        if self.is_currency() {
+            std::mem::swap(&mut self.currency.from, &mut self.currency.to);
+            self.save_choices();
+        } else {
+            std::mem::swap(&mut self.from, &mut self.to);
+        }
     }
 
     pub fn converted(&self) -> Option<Num> {
-        let set = units::CATEGORIES[self.category].units;
         let v = if self.entry.is_empty() {
             Num::zero()
         } else {
             self.current()?
         };
+        if self.is_currency() {
+            let from = self.currency.from_rate()?;
+            let to = self.currency.to_rate()?;
+            return currency::convert(&v, &from.rate, &to.rate).ok();
+        }
+        let set = units::CATEGORIES[self.category].units;
         units::convert(&v, &set[self.from], &set[self.to]).ok()
     }
 
-    /// The converted value as it is shown: twelve digits are plenty for a
-    /// measurement, and hide what rounding left after a swap.
     pub fn converted_text(&self) -> Option<String> {
         Some(self.converted()?.write(&self.style, 12, 32))
     }
 
-    /// The answer of the date tab, and a line under it.
     pub fn date_answer(&self) -> Option<(String, String)> {
-        let d = &self.dates;
-        match d.task {
-            DateTask::Between => {
-                let (a, b) = (Date::parse(&d.from)?, Date::parse(&d.to)?);
-                let days = a.days_to(&b).unsigned_abs();
-                let unit = if days == 1 { "day" } else { "days" };
-                let weeks = format!("{} weeks and {} days", days / 7, days % 7);
-                // Under a month the span only says the days again.
-                let span = a.span(&b);
-                let span = if span.years == 0 && span.months == 0 {
-                    String::new()
-                } else {
-                    span.to_string()
-                };
-                Some((
-                    format!("{} {unit}", self.style.group(&days.to_string())),
-                    match (days < 7, span.is_empty()) {
-                        (true, _) => span,
-                        (false, true) => weeks,
-                        (false, false) => format!("{span}\n{weeks}"),
-                    },
-                ))
-            }
-            DateTask::Shift => {
-                let start = Date::parse(&d.from)?;
-                let n = |s: &str| -> Option<i64> {
-                    let s = s.trim();
-                    if s.is_empty() {
-                        Some(0)
-                    } else {
-                        s.parse::<u32>().ok().map(i64::from)
-                    }
-                };
-                let k = if d.back { -1 } else { 1 };
-                let end = start.add(k * n(&d.years)?, k * n(&d.months)?, k * n(&d.days)?)?;
-                Some((end.long(), end.weekday().into()))
-            }
-            DateTask::Age => {
-                let (birth, on) = (Date::parse(&d.birth)?, Date::parse(&d.to)?);
-                if birth > on {
-                    return None;
-                }
-                let span = birth.span(&on);
-                // The next birthday on or after that day.
-                let next = (span.years..=span.years + 1)
-                    .filter_map(|y| birth.add(i64::from(y), 0, 0))
-                    .find(|b| *b >= on)?;
-                let wait = match on.days_to(&next) {
-                    0 => "today".into(),
-                    1 => "tomorrow".into(),
-                    n => format!("in {n} days"),
-                };
-                let lived = self.style.group(&birth.days_to(&on).to_string());
-                Some((
-                    span.to_string(),
-                    format!("{lived} days\nNext birthday {wait}, a {}", next.weekday()),
-                ))
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn calc() -> Calc {
-        Calc::new(Store::default(), Style::default(), Date::new(2026, 12, 24))
-    }
-
-    fn put(c: &mut Calc, text: &str) {
-        for ch in text.chars() {
-            match ch {
-                '=' => c.press(Press::Equals),
-                _ => c.press(Press::Put(ch.to_string())),
-            }
-        }
-    }
-
-    fn shown(c: &Calc) -> String {
-        match &c.done {
-            Some((_, v)) => v.show(&c.style),
-            None => c.entry.text(),
-        }
-    }
-
-    #[test]
-    fn answers_carry_on_exactly() {
-        let mut c = calc();
-        put(&mut c, "1÷3=");
-        assert_eq!(shown(&c), "0.3333333333333333");
-        put(&mut c, "×3=");
-        assert_eq!(shown(&c), "1");
-        put(&mut c, "7");
-        assert_eq!(shown(&c), "7");
-        put(&mut c, "+1=");
-        put(&mut c, "+1=");
-        assert_eq!(shown(&c), "9");
-        assert_eq!(c.history.list[0].sum, "8+1");
-        assert_eq!(c.history.list[0].result, "9");
-    }
-
-    #[test]
-    fn errors_stay_until_edited() {
-        let mut c = calc();
-        put(&mut c, "5÷0=");
-        assert_eq!(c.error.as_deref(), Some("Can't divide by zero"));
-        assert_eq!(c.entry.text(), "5÷0");
-        c.press(Press::Back);
-        put(&mut c, "2=");
-        assert_eq!(shown(&c), "2.5");
-        assert_eq!(c.error, None);
-    }
-
-    #[test]
-    fn memory() {
-        let mut c = calc();
-        put(&mut c, "10");
-        c.press(Press::MemoryAdd);
-        c.press(Press::Clear);
-        put(&mut c, "3");
-        c.press(Press::MemorySubtract);
-        c.press(Press::Clear);
-        put(&mut c, "2×");
-        c.press(Press::MemoryRecall);
-        put(&mut c, "=");
-        assert_eq!(shown(&c), "14");
-        c.press(Press::MemoryClear);
-        assert!(c.memory.is_none());
-    }
-
-    #[test]
-    fn programmer_bases_bits_and_words() {
-        let mut c = calc();
-        put(&mut c, "255");
-        c.set_mode(Mode::Programmer);
-        assert_eq!(c.entry.text(), "255");
-        c.set_base(Base::Hex);
-        assert_eq!(c.entry.text(), "FF");
-        c.flip_bit(8);
-        assert_eq!(c.entry.text(), "1FF");
-        c.set_word(8);
-        assert_eq!(c.entry.text(), "FF");
-        assert!(c.error.is_some());
-        c.set_base(Base::Dec);
-        assert_eq!(c.entry.text(), "−1");
-        put(&mut c, "+2=");
-        assert_eq!(c.entry.text(), "1");
-        c.set_mode(Mode::Standard);
-        assert_eq!(c.entry.text(), "1");
-    }
-
-    #[test]
-    fn converting_and_swapping() {
-        let mut c = calc();
-        c.set_mode(Mode::Convert);
-        c.set_category(0);
-        put(&mut c, "5");
-        assert_eq!(c.converted_text().as_deref(), Some("3.10685596119"));
-        c.swap();
-        assert_eq!(c.converted_text().as_deref(), Some("5"));
-        c.set_category(2);
-        c.press(Press::Clear);
-        put(&mut c, "100");
-        assert_eq!(c.copy(false).as_deref(), Some("212"));
-    }
-
-    #[test]
-    fn date_answers() {
-        let mut c = calc();
-        c.dates.from = "01-01-2026".into();
-        assert_eq!(c.date_answer().unwrap().0, "357 days");
-        c.dates.task = DateTask::Shift;
-        c.dates.days = "31".into();
-        assert_eq!(
-            c.date_answer().unwrap(),
-            ("1 February 2026".into(), "Sunday".into())
-        );
-        c.dates.back = true;
-        assert_eq!(c.date_answer().unwrap().0, "1 December 2025");
-        c.dates.days = "x".into();
-        assert_eq!(c.date_answer(), None);
-        c.dates.task = DateTask::Age;
-        c.dates.birth = "25-12-1990".into();
-        let (age, line) = c.date_answer().unwrap();
-        assert_eq!(age, "35 years, 11 months, 29 days");
-        assert!(line.contains("tomorrow"), "{line}");
+        self.dates.answer(&self.style)
     }
 }

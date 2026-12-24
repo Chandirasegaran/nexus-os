@@ -9,12 +9,14 @@ description = "NexusOS Calculator"
 shell-core = { path = "../../crates/shell-core" }
 nexus-app = { path = "../../crates/nexus-app" }
 nexus-config = { path = "../../crates/nexus-config" }
+nexus-motion = { path = "../../crates/nexus-motion" }
 nexus-ui = { path = "../../crates/nexus-ui" }
 iced = { version = "0.14", default-features = false, features = [
     "tiny-skia",
     "smol",
     "wayland",
     "advanced",
+    "canvas",
 ] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

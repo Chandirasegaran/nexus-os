@@ -2963,6 +2963,7 @@ dependencies = [
  "iced",
  "nexus-app",
  "nexus-config",
+ "nexus-motion",
  "nexus-ui",
  "serde",
  "serde_json",
