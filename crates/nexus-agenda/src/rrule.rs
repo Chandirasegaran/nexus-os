@@ -511,7 +511,7 @@ mod tests {
             run("FREQ=WEEKLY;INTERVAL=3", d(2000, 1, 3), d(2026, 1, 1), d(2026, 1, 31)),
             ["2026-01-19"]
         );
-        assert_eq!(run("FREQ=MONTHLY;INTERVAL=5", d(2000, 1, 7), d(2026, 1, 1), d(2026, 12, 31)).len(), 3);
+        assert_eq!(run("FREQ=MONTHLY;INTERVAL=5", d(2000, 1, 7), d(2026, 1, 1), d(2026, 12, 31)).len(), 2);
         // A count is counted from the start.
         assert!(run("FREQ=DAILY;COUNT=10", s, d(2026, 6, 1), d(2026, 6, 2)).is_empty());
     }

@@ -79,6 +79,25 @@ fn unit(w: &str) -> Option<i64> {
     }
 }
 
+/// A time as typed into a field: `14:00`, `2 pm`, `14`.
+pub fn clock_time(text: &str) -> Option<NaiveTime> {
+    let w: String = text.split_whitespace().collect::<String>().to_ascii_lowercase();
+    time(&w, true).map(|t| t.0)
+}
+
+/// A date as typed into a field: `2026-12-24`, `24/12/2026`, `24 Dec 2026`,
+/// `tomorrow`, `friday`.
+pub fn field_date(text: &str, today: NaiveDate) -> Option<NaiveDate> {
+    let text = text.trim();
+    for format in ["%Y-%m-%d", "%d/%m/%Y", "%d %b %Y", "%a %d %b %Y"] {
+        if let Ok(d) = NaiveDate::parse_from_str(text, format) {
+            return Some(d);
+        }
+    }
+    let found = parse(text, today.and_time(NaiveTime::MIN), NaiveDate::MIN);
+    (found.title.is_empty() && found.start.date() != NaiveDate::MIN).then(|| found.start.date())
+}
+
 /// `now` is the local wall clock; `day` the day looked at, used when the
 /// words name none.
 pub fn parse(text: &str, now: NaiveDateTime, day: NaiveDate) -> Draft {
@@ -291,6 +310,17 @@ mod tests {
         is("Night shift 10pm to 6am", "Night shift", "24/12 22:00-06:00");
         is("Buy 2 chairs", "Buy 2 chairs", "24/12");
         is("Sat exam", "Sat exam", "24/12");
+    }
+
+    #[test]
+    fn fields() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 24).unwrap();
+        for text in ["2026-12-25", "25/12/2026", "25 Dec 2026", "tomorrow", "25 dec"] {
+            assert_eq!(field_date(text, today), today.succ_opt(), "{text}");
+        }
+        assert_eq!(field_date("soon", today), None);
+        assert_eq!(clock_time(" 2 PM"), NaiveTime::from_hms_opt(14, 0, 0));
+        assert_eq!(clock_time("25"), None);
     }
 
     #[test]

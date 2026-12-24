@@ -121,6 +121,30 @@ pub fn watch(dirs: Vec<PathBuf>, mut changed: impl FnMut() + Send + 'static) -> 
     Ok(())
 }
 
+/// Sleep until the wall clock reaches `at`, also across a suspend.
+pub fn wait_until(at: chrono::DateTime<chrono::Utc>) {
+    use rustix::time::{Itimerspec, TimerfdClockId, TimerfdFlags, TimerfdTimerFlags, Timespec};
+    let spec = Itimerspec {
+        it_interval: Timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        },
+        it_value: Timespec {
+            tv_sec: at.timestamp().max(1),
+            tv_nsec: at.timestamp_subsec_nanos().min(999_999_999).into(),
+        },
+    };
+    let done = rustix::time::timerfd_create(TimerfdClockId::Realtime, TimerfdFlags::CLOEXEC)
+        .and_then(|fd| {
+            rustix::time::timerfd_settime(&fd, TimerfdTimerFlags::ABSTIME, &spec)?;
+            rustix::io::read(&fd, &mut [0u8; 8])
+        });
+    if done.is_err() {
+        let left = (at - chrono::Utc::now()).to_std().unwrap_or_default();
+        std::thread::sleep(left);
+    }
+}
+
 /// Let the reminder service look again. It does nothing where there is no
 /// systemd, and is not waited for.
 pub fn poke() {

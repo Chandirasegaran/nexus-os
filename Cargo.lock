@@ -2996,6 +2996,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-calendar"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "iced",
+ "nexus-agenda",
+ "nexus-app",
+ "nexus-config",
+ "nexus-ui",
+ "serde_json",
+ "shell-core",
+]
+
+[[package]]
 name = "nexus-comp"
 version = "0.1.0"
 dependencies = [
