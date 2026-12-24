@@ -5,18 +5,29 @@
 set -uo pipefail
 mkdir -p /usr/share/fonts/truetype/nexus .scratch
 cp -r assets/fonts/* /usr/share/fonts/truetype/nexus/ && fc-cache -f
+# A file .ci-quick holds the crates on its first line and the smoke tests on its
+# second: then only those are checked (build/run.sh gh NAME 'crates' 'tests').
+crates=() tests=()
+if [[ -f .ci-quick ]]; then
+    { read -ra crates; read -ra tests; } <.ci-quick
+    export SMOKE_CRATES="${crates[*]}"
+    echo "== quick: ${crates[*]} / ${tests[*]}"
+fi
+what=(--workspace)
+((${#crates[@]} == 0)) || what=("${crates[@]/#/-p}")
 case ${1:-} in
     code)
-        cargo clippy -q --release --workspace --all-targets --locked -- -D warnings || exit 1
+        cargo clippy -q --release "${what[@]}" --all-targets --locked -- -D warnings || exit 1
         echo "clippy ok"
-        cargo test --release --workspace --locked >.scratch/unit.log 2>&1
+        cargo test --release "${what[@]}" --locked >.scratch/unit.log 2>&1
         r=$?
         ((r == 0)) || grep -E "^error|panicked|FAILED|failures:" -A6 .scratch/unit.log | tail -60
         awk '/^test result/ {p += $4; f += $6} END {print p, "passed", f, "failed"}' .scratch/unit.log
         exit $r
         ;;
     desktop)
-        bash tools/dev/smoke.sh >.scratch/smoke.log 2>&1
+        if ((${#crates[@]} && ${#tests[@]} == 0)); then exit 0; fi
+        bash tools/dev/smoke.sh "${tests[@]}" >.scratch/smoke.log 2>&1
         r=$?
         # A test that failed among the others gets one run by itself: slow
         # machines make pictures late.

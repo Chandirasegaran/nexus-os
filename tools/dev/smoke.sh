@@ -7,7 +7,13 @@ cd "$(dirname "$0")/../.."
 [[ -f /.dockerenv ]] || { echo "run this inside the container (tools/dev/run.sh)"; exit 2; }
 
 echo "== build (release)"
+if [[ -n ${SMOKE_CRATES:-} ]]; then
+    # Only the desktop and the named programs, for a quick check of one app.
+    read -ra names <<<"$SMOKE_CRATES"
+    cargo build -q --release -p nexus-shell -p nexus-comp -p nexus-ipc -p nexus-portal "${names[@]/#/-p}"
+else
 cargo build -q --release -p nexus-shell -p nexus-comp -p nexus-ipc -p nexus-portal -p nexus-calc -p nexus-snip -p nexus-files -p nexus-edit -p nexus-tasks -p nexus-admin -p nexus-lock -p nexus-greeter -p nexus-ask -p nexus-settings -p nexus-authd -p nexus-pam-pin -p nexus-setup -p nexus-photos
+fi
 cargo build -q --release -p nexus-portal --example inuse
 # The location question is asked by the program watching: here the example.
 cp "${CARGO_TARGET_DIR:-target}/release/nexus-portal-chooser" "${CARGO_TARGET_DIR:-target}/release/examples/"
