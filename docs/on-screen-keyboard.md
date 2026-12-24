@@ -34,7 +34,7 @@ login screens (`nexus-auth`).
 - **Touch & mouse:** Custom `KeyCap` widgets track mouse presses and
   independent `touch::Finger` slots so two fingers on two keys register as two
   keys (and holding a modifier with one finger while typing with another works).
-- **Triggers:** Quick Settings `"Keyboard"` tile (off by default), shortcut
+- **Triggers:** the `"Keyboard"` tile of the quick settings (one to add: the pencil, "More tiles"), shortcut
   `Super+Ctrl+O`, and `nexus-msg action on-screen-keyboard`.
 - **Security:** Types through `zwp_virtual_keyboard_v1`, which `nexus-comp`
   restricts to unsandboxed clients and blocks whenever the screen is locked or

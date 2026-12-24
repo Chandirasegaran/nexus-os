@@ -141,6 +141,15 @@ start_shell() { # extra env...
     env WAYLAND_DISPLAY="$sock" NEXUS_SESSION_DRYRUN=1 NEXUS_DEBUG_SEARCH=1 \
         PATH="$XDG_RUNTIME_DIR/bin:$PATH" "$@" "$bin/nexus-shell" >>"$out/shell.log" 2>&1 &
     shell_pid=$!
+    # On a busy machine the bars come late: wait for the strips they take.
+    local taken
+    for _ in $(seq 50); do
+        taken=$(msg outputs 2>/dev/null | python3 -c '
+import json, sys
+print(any(o["work_area"] != o["rect"] for o in json.load(sys.stdin)["outputs"]))' 2>/dev/null) || break
+        [[ $taken == False ]] || break
+        sleep 0.2
+    done
     sleep 2
     kill -0 "$shell_pid" || { cat "$out/shell.log"; fail "nexus-shell exited"; }
 }
