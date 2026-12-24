@@ -215,3 +215,11 @@ fi
 if grep -rsn NOPASSWD "$root/etc/sudoers" "$root/etc/sudoers.d"; then
   echo "ERROR: password-free sudo rule in the image"; exit 1
 fi
+
+# GParted starts through our helper, or root could not open its window. The
+# copy in /usr/local goes before the package's own and survives its updates.
+if [ -f "$root/usr/share/applications/gparted.desktop" ]; then
+  mkdir -p "$root/usr/local/share/applications"
+  sed 's|^Exec=.*|Exec=/usr/libexec/nexus/gparted %f|' "$root/usr/share/applications/gparted.desktop" \
+    >"$root/usr/local/share/applications/gparted.desktop"
+fi

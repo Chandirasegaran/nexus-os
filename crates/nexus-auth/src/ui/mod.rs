@@ -117,6 +117,9 @@ pub struct Screen {
     pub wait: Wait,
     /// PAM is being asked.
     pub checking: bool,
+    /// Enter was pressed while the answer before was still checked or waited
+    /// for: what is in the field is sent as soon as that is over.
+    ahead: bool,
     /// What went wrong, or what PAM said.
     pub note: Option<String>,
     pub revealed: bool,
@@ -169,6 +172,7 @@ impl Screen {
             secret: Secret::default(),
             wait: Wait::default(),
             checking: false,
+            ahead: false,
             note: None,
             revealed: false,
             caps: false,
@@ -241,13 +245,26 @@ impl Screen {
         !self.checking && self.wait.left(Instant::now()) == 0
     }
 
-    /// The answer was wrong.
+    /// The answer was wrong. What was typed since it was sent stays: losing
+    /// its first letters would make the next answer wrong too.
     pub fn wrong(&mut self, note: &str) {
         self.checking = false;
-        self.secret.clear();
         self.revealed = false;
         self.wait.wrong(Instant::now());
         self.note = Some(note.into());
+    }
+
+    /// Another question is asked: nothing typed for the one before goes there.
+    pub fn asked(&mut self) {
+        self.checking = false;
+        self.ahead = false;
+        self.revealed = false;
+        self.secret.clear();
+    }
+
+    /// Whether an answer typed ahead is to be sent now, as for `Act::Submit`.
+    pub fn send_ahead(&mut self) -> bool {
+        self.open() && std::mem::take(&mut self.ahead) && self.act(Act::Submit).is_some()
     }
 
     pub fn update(&mut self, message: Message) -> Option<Act> {
@@ -329,6 +346,7 @@ impl Screen {
     /// Back to the cover; what was typed is wiped.
     pub fn back(&mut self) {
         if self.has_cover && self.step == Step::Password && !self.checking {
+            self.ahead = false;
             self.secret.clear();
             self.revealed = false;
             self.menu = None;
@@ -378,9 +396,14 @@ impl Screen {
     fn act(&mut self, act: Act) -> Option<Act> {
         match act {
             Act::Submit => {
-                if !self.open() || (self.secret.is_empty() && !self.visible) {
+                if !self.open() {
+                    self.ahead = !self.secret.is_empty();
                     return None;
                 }
+                if self.secret.is_empty() && !self.visible {
+                    return None;
+                }
+                self.ahead = false;
                 self.checking = true;
                 self.note = None;
                 Some(Act::Submit)
@@ -580,6 +603,7 @@ impl Screen {
                     self.back();
                 } else {
                     self.secret.clear();
+                    self.ahead = false;
                     self.focus = Some(0);
                     self.revealed = false;
                 }
@@ -588,8 +612,8 @@ impl Screen {
             Key::Named(Named::Space) if at != Some(Control::Field) && at.is_some() => {
                 return self.activate(at?);
             }
-            _ if !self.open() => {}
             Key::Named(Named::Backspace) => {
+                self.ahead = false;
                 if modifiers.control() {
                     self.secret.clear();
                 } else {
@@ -615,6 +639,10 @@ impl Screen {
 
     fn enter_text(&mut self, text: &str) {
         self.focus = Some(0);
+        if std::mem::take(&mut self.ahead) {
+            // One answer was finished with Enter: this starts another.
+            self.secret.clear();
+        }
         if !self.secret.push(text) {
             self.note = Some("That is as long as a password can be".into());
         }
@@ -623,15 +651,16 @@ impl Screen {
     fn tap(&mut self, key: osk::Key) -> Option<Act> {
         match key {
             osk::Key::Char(row, at) => {
-                if self.open()
-                    && let Some(t) = self.osk.typed(row, at)
-                {
+                if let Some(t) = self.osk.typed(row, at) {
                     self.enter_text(&t);
                     self.osk.shift = false;
                 }
             }
-            osk::Key::Space if self.open() => self.enter_text(" "),
-            osk::Key::Back if self.open() => self.secret.pop(),
+            osk::Key::Space => self.enter_text(" "),
+            osk::Key::Back => {
+                self.ahead = false;
+                self.secret.pop();
+            }
             osk::Key::Shift => self.osk.shift = !self.osk.shift,
             osk::Key::Symbols => self.osk.symbols = !self.osk.symbols,
             osk::Key::Enter => return self.act(Act::Submit),
@@ -639,7 +668,6 @@ impl Screen {
                 self.access.keyboard = false;
                 return Some(Act::Access);
             }
-            osk::Key::Space | osk::Key::Back => {}
         }
         None
     }
@@ -1213,14 +1241,40 @@ mod tests {
         assert_eq!(s.secret.as_str(), "a");
         assert_eq!(press(&mut s, Some(Named::Enter), ""), Some(Act::Submit));
         assert_eq!(press(&mut s, Some(Named::Enter), ""), None, "one at a time");
-        press(&mut s, None, "z");
-        assert_eq!(s.secret.as_str(), "a", "no typing while checking");
-        for _ in 0..3 {
+        drop(std::mem::take(&mut s.secret));
+        assert_eq!(press(&mut s, Some(Named::Enter), ""), None);
+        s.wrong("Wrong password");
+        assert!(!s.send_ahead(), "Enter alone sends nothing");
+        for _ in 0..2 {
             s.wrong("Wrong password");
         }
         assert!(s.secret.is_empty() && !s.open());
+    }
+
+    #[test]
+    fn an_answer_typed_while_the_last_is_checked_is_kept_whole() {
+        let mut s = screen();
+        press(&mut s, None, "x");
+        assert_eq!(press(&mut s, Some(Named::Enter), ""), Some(Act::Submit));
+        // The program takes what is sent.
+        drop(std::mem::take(&mut s.secret));
         press(&mut s, None, "a");
-        assert!(s.secret.is_empty());
+        s.wrong("Wrong password");
+        press(&mut s, None, "b");
+        assert_eq!(s.secret.as_str(), "ab");
+        assert!(!s.send_ahead(), "not before Enter");
+        assert_eq!(press(&mut s, Some(Named::Enter), ""), Some(Act::Submit));
+        drop(std::mem::take(&mut s.secret));
+        press(&mut s, None, "c");
+        assert_eq!(press(&mut s, Some(Named::Enter), ""), None, "one at a time");
+        press(&mut s, None, "d");
+        assert_eq!(s.secret.as_str(), "d", "a finished answer and more is a new one");
+        assert_eq!(press(&mut s, Some(Named::Enter), ""), None);
+        assert!(!s.send_ahead(), "still checking");
+        s.wrong("Wrong password");
+        assert!(s.send_ahead() && s.checking);
+        s.asked();
+        assert!(s.secret.is_empty() && !s.send_ahead());
     }
 
     #[test]
