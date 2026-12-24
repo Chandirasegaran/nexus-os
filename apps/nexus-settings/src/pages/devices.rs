@@ -60,7 +60,7 @@ pub type Bluetooth = Handle<bluetooth::State, Command, Event>;
 
 #[derive(Default)]
 pub struct State {
-    bluetooth: Option<Bluetooth>,
+    pub bluetooth: Option<Bluetooth>,
     pub printers: Option<Printers>,
     /// Printers found on the network, as `(uri, name)`.
     found: Vec<(String, String)>,
@@ -91,6 +91,11 @@ fn pointers_in(text: &str) -> (bool, bool) {
         names.iter().any(|n| !touch(n)),
         names.iter().any(|n| touch(n)),
     )
+}
+
+pub fn has_pointer() -> bool {
+    let (mouse, touchpad) = pointers();
+    mouse || touchpad
 }
 
 pub fn has_touchpad() -> bool {
@@ -191,14 +196,15 @@ pub fn found(s: &mut Shared, list: Result<String, String>, fx: &mut Fx) {
     }
 }
 
-pub fn enter(s: &mut Shared, fx: &mut Fx) {
+/// `look` also searches for devices nearby.
+pub fn enter(s: &mut Shared, fx: &mut Fx, look: bool) {
     let handle = s.devices.bluetooth.get_or_insert_with(|| {
         let handle = bluetooth::start();
         fx.task(Task::run(handle.updates(), Msg::Bluetooth));
         handle
     });
     // Devices nearby are only looked for while this page shows.
-    if handle.state().powered {
+    if look && handle.state().powered {
         handle.send(Command::Discover { on: true });
     }
     fx.task(system::later(|| {
@@ -217,7 +223,7 @@ pub fn update(s: &mut Shared, update: Update<bluetooth::State, Event>, fx: &mut 
         Update::State(state) => {
             if state.powered
                 && !state.discovering
-                && s.in_view == "devices"
+                && s.in_view == "bluetooth"
                 && let Some(b) = &s.devices.bluetooth
             {
                 b.send(Command::Discover { on: true });

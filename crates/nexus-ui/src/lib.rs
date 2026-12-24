@@ -31,6 +31,7 @@
 //! flag that draws the ring, and [`nav::Ring`] moves it with Tab and the
 //! arrow keys. Window tabs for our own apps are in [`tabs`].
 
+pub mod anim_icon;
 pub mod fonts;
 pub mod glyph;
 pub mod icons;
