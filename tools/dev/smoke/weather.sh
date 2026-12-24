@@ -108,7 +108,15 @@ n=$(drawn_in 3)
 ((n <= 1)) || fail "frames with reduce motion: $n"
 shot still
 
-# Small window.
+# A large window, its top and its bottom; then a small one.
+quit
+printf '{"width":1000,"height":700}' >"$XDG_DATA_HOME/nexus/weather-window.json"
+look true false yes
+launch
+sleep 1.5; shot wide
+move 700 500
+for _ in $(seq 30); do xdotool click 5; sleep 0.03; done
+sleep 0.8; shot wide-bottom
 quit
 printf '{"width":640,"height":480}' >"$XDG_DATA_HOME/nexus/weather-window.json"
 look true false yes

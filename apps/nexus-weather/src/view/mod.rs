@@ -38,15 +38,14 @@ pub struct Look<'a> {
     pub height: f32,
 }
 
-impl Look<'_> {
-    pub fn inks(&self) -> Inks {
-        let states = self.ui.states();
-        Inks {
-            sun: self.ui.color_of(states.saver),
-            moon: self.ui.color_of(states.performance),
-            cloud: self.ui.mute(),
-            water: self.ui.color_of(states.performance),
-        }
+/// The colours of the small drawings on the page.
+pub fn inks(ui: Ui) -> Inks {
+    let states = ui.states();
+    Inks {
+        sun: ui.color_of(states.saver),
+        moon: ui.color_of(states.performance),
+        cloud: ui.mute(),
+        water: ui.color_of(states.performance),
     }
 }
 
@@ -57,7 +56,7 @@ pub fn title<'a>(ui: Ui, words: impl text::IntoFragment<'a>) -> iced::widget::Te
 pub fn page<'a>(app: &'a Forecasts, cx: &'a Cx<Msg>) -> Element<'a, Msg> {
     let places = app.places();
     if app.search.open || places.is_empty() {
-        return finder::view(app, cx.ui, !places.is_empty());
+        return finder::view(app, cx.ui, inks(cx.ui), !places.is_empty());
     }
     let beside = places.len() > 1 && cx.size.width >= 640.0;
     let look = Look {

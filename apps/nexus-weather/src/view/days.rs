@@ -1,6 +1,6 @@
 //! The coming days, each with its range on a common scale.
 
-use super::{Look, title};
+use super::{Look, inks, title};
 use crate::{app::Msg, draw::icon::Icon, units};
 use iced::{
     Alignment, Element, Length,
@@ -40,7 +40,7 @@ fn line<'a>(look: Look<'a>, i: usize, d: &'a Day, on: (f64, f64), room: f32) -> 
         code: d.code,
         day: true,
         still: look.still,
-        inks: look.inks(),
+        inks: inks(look.ui),
     })
     .width(28)
     .height(28);

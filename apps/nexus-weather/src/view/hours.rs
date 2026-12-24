@@ -1,6 +1,6 @@
 //! The next 24 hours.
 
-use super::{HOUR_WIDTH, HOURS, Look, title};
+use super::{HOUR_WIDTH, HOURS, Look, inks, title};
 use crate::{
     app::Msg,
     draw::chart::{Chart, HEIGHT},
@@ -8,7 +8,7 @@ use crate::{
 };
 use iced::{
     Alignment, Element, Length, Padding,
-    widget::{canvas, column, row, scrollable},
+    widget::{Space, canvas, column, container, row, scrollable, stack},
 };
 use nexus_forecast::Forecast;
 
@@ -17,14 +17,23 @@ pub fn view<'a>(look: Look<'a>, f: &'a Forecast) -> Element<'a, Msg> {
     let (_, unit, per) = units::wind_unit(&app.settings.wind);
     let points = hours::points(&f.hours, app.metric, app.settings.fahrenheit, per);
     let count = points.len();
+    let words = row(points.iter().map(|p| {
+        let value = ui.text(p.label.clone()).size(13);
+        column![
+            container(value).center_x(HOUR_WIDTH).center_y(32),
+            Space::new().height(HEIGHT - 60.0),
+            container(ui.muted(p.time.clone()).size(12))
+                .center_x(HOUR_WIDTH)
+                .center_y(28),
+        ]
+        .into()
+    }));
     let chart = canvas(Chart {
         hours: points,
         selected: app.hour.unwrap_or(0),
         since: app.drawn,
         still: look.still,
-        inks: look.inks(),
-        ink: ui.ink(),
-        mute: ui.mute(),
+        inks: inks(ui),
         accent: ui.accent(),
         hover: ui.panel_fill(),
     })
@@ -41,7 +50,7 @@ pub fn view<'a>(look: Look<'a>, f: &'a Forecast) -> Element<'a, Msg> {
             ui.segmented(&hours::NAMES, app.metric, Msg::Metric, None),
         ]
         .align_y(Alignment::Center),
-        scrollable(iced::widget::container(chart).padding(Padding::ZERO.bottom(12)))
+        ui.scroll(container(stack![chart, words]).padding(Padding::ZERO.bottom(12)))
             .id(HOURS)
             .width(Length::Fill)
             .direction(scrollable::Direction::Horizontal(

@@ -108,7 +108,9 @@ fn sun(frame: &mut Frame, sky: &Look) {
     }
     let at = Point::new(x * frame.width(), y * frame.height());
     let tint = look::SUN.mix(look::SUN_LOW, sky.low_sun);
-    for (radius, alpha) in [(84.0, 0.05), (62.0, 0.07), (45.0, 0.10), (33.0, 0.16)] {
+    for i in 0..14 {
+        let radius = 25.0 + 5.0 * i as f32;
+        let alpha = 0.075 * (1.0 - i as f32 / 14.0);
         frame.fill(&Path::circle(at, radius), color(tint, seen * alpha));
     }
     frame.fill(&Path::circle(at, 23.0), color(tint, seen));
@@ -170,7 +172,15 @@ fn clouds(frame: &mut Frame, sky: &Look, t: f32) {
         let y = 24.0 + scatter(i, 12) * h * (0.16 + 0.26 * sky.cloud);
         let s = 0.6 + near * 0.8;
         let strength = 0.6 + 0.4 * sky.cloud;
-        for (scale, alpha) in [(1.14, 0.12), (1.0, 0.26), (0.72, 0.10)] {
+        let strength = strength * (1.0 - 0.6 * sky.fog);
+        for (scale, alpha) in [
+            (1.24, 0.04),
+            (1.16, 0.05),
+            (1.08, 0.07),
+            (1.0, 0.11),
+            (0.9, 0.11),
+            (0.76, 0.07),
+        ] {
             frame.fill(
                 &puffs(Point::new(x, y), s * scale),
                 color(sky.cloud_ink, alpha * strength),
@@ -197,7 +207,7 @@ fn fog(frame: &mut Frame, sky: &Look, t: f32) {
     for i in 0..5 {
         let y = h * (0.20 + 0.14 * i as f32);
         let sway = (t * (0.08 + 0.03 * i as f32) + i as f32 * 1.7).sin() * w * 0.12;
-        for (grow, alpha) in [(12.0, 0.25), (0.0, 0.5)] {
+        for (grow, alpha) in [(16.0, 0.12), (10.0, 0.14), (5.0, 0.16), (0.0, 0.2)] {
             let band = Path::rounded_rectangle(
                 Point::new(-w * 0.2 + sway - grow, y - grow),
                 Size::new(w * 1.3 + 2.0 * grow, h * 0.09 + 2.0 * grow),
@@ -251,12 +261,20 @@ fn snow(frame: &mut Frame, sky: &Look, t: f32) {
 
 /// Shade behind the words, on the left.
 fn scrim(frame: &mut Frame) {
-    let end = (frame.width() * 0.75).max(560.0);
-    let shade = color(look::SCRIM, look::SCRIM_ALPHA);
-    let fill = gradient::Linear::new(Point::ORIGIN, Point::new(end, 0.0))
-        .add_stop(0.0, shade)
-        .add_stop(0.6, shade)
-        .add_stop(1.0, color(look::SCRIM, 0.0));
+    let end = (frame.width() * 0.82).max(600.0);
+    // Full behind the words, then away in small steps so that no edge shows.
+    let mut fill = gradient::Linear::new(Point::ORIGIN, Point::new(end, 0.0));
+    for (at, share) in [
+        (0.0, 1.0),
+        (0.45, 1.0),
+        (0.56, 0.85),
+        (0.67, 0.6),
+        (0.78, 0.33),
+        (0.89, 0.11),
+        (1.0, 0.0),
+    ] {
+        fill = fill.add_stop(at, color(look::SCRIM, look::SCRIM_ALPHA * share));
+    }
     let area = all(frame);
     frame.fill(&area, fill);
 }

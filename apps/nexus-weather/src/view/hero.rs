@@ -15,7 +15,7 @@ use nexus_forecast::{degrees, words};
 
 pub fn view<'a>(look: Look<'a>, places_button: bool) -> Element<'a, Msg> {
     let (ui, app) = (look.ui, look.app);
-    let tall = (look.height * 0.44).clamp(232.0, 320.0);
+    let tall = (look.height * 0.44).clamp(232.0, 320.0).floor();
     let sky = canvas(Sky {
         from: app.from,
         to: app.to,
@@ -89,7 +89,7 @@ fn reading<'a>(look: Look<'a>) -> Element<'a, Msg> {
             h.chance
         ),
         (None, Some(d)) => format!(
-            "Feels like {}. High {}, low {}",
+            "Feels like {} · H {} · L {}",
             degrees(f.feels, far),
             degrees(d.high, far),
             degrees(d.low, far)

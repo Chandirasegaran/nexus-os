@@ -228,6 +228,7 @@ impl<M> canvas::Program<M> for Icon {
     ) -> Vec<Geometry> {
         let mut frame = Frame::new(renderer, bounds.size());
         let side = bounds.width.min(bounds.height);
+        super::whole(&mut frame);
         let middle = frame.center();
         paint(
             &mut frame,

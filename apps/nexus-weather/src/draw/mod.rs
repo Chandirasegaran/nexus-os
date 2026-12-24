@@ -7,7 +7,12 @@ pub mod icon;
 pub mod sky;
 
 use crate::look::Rgb;
-use iced::{Color, Event, time::Instant, widget::canvas::Action, window};
+use iced::{
+    Color, Event, Point,
+    time::Instant,
+    widget::canvas::{Action, Frame, Path},
+    window,
+};
 use std::{sync::OnceLock, time::Duration};
 
 /// At most thirty frames a second.
@@ -43,6 +48,13 @@ impl Clock {
             _ => STILL,
         }
     }
+}
+
+/// Cover the whole frame with nothing. The software renderer redraws only the
+/// bounds of what is painted, without stroke widths; this makes them the frame.
+pub fn whole(frame: &mut Frame) {
+    let all = Path::rectangle(Point::ORIGIN, frame.size());
+    frame.fill(&all, Color::TRANSPARENT);
 }
 
 pub fn color(c: impl Into<Rgb>, alpha: f32) -> Color {

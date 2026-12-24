@@ -1,23 +1,45 @@
 //! Typing the name of a place and picking it from what is found.
 
 use super::{FIELD, title};
-use crate::app::{Forecasts, Msg};
+use crate::{
+    app::{Forecasts, Msg},
+    draw::icon::{Icon, Inks},
+};
 use iced::{
     Element, Length,
-    widget::{column, container},
+    widget::{canvas, column, container},
 };
 use nexus_app::{Kind, Ui};
 
-pub fn view<'a>(app: &'a Forecasts, ui: Ui, can_leave: bool) -> Element<'a, Msg> {
+pub fn view<'a>(app: &'a Forecasts, ui: Ui, inks: Inks, can_leave: bool) -> Element<'a, Msg> {
     let search = &app.search;
-    let mut list = column![
-        title(ui, "Add a place"),
+    let mut list = column![].spacing(12);
+    if !can_leave {
+        // The first start: a picture and what to do.
+        let picture = canvas(Icon {
+            code: 2,
+            day: true,
+            still: true,
+            inks,
+        })
+        .width(96)
+        .height(96);
+        list = list.push(container(picture).center_x(Length::Fill));
+        list = list.push(
+            ui.text("Add a city to see its weather.")
+                .size(13)
+                .width(Length::Fill)
+                .center(),
+        );
+    }
+    list = list.extend([
+        title(ui, "Add a place").into(),
         ui.search_field("City name, then Enter", &search.query)
             .id(FIELD)
             .on_input(Msg::Typed)
-            .on_submit(Msg::Find),
-    ]
-    .spacing(12);
+            .on_submit(Msg::Find)
+            .into(),
+    ]);
     if !search.message.is_empty() {
         list = list.push(ui.muted(search.message.as_str()).size(13));
     }
@@ -41,7 +63,6 @@ pub fn view<'a>(app: &'a Forecasts, ui: Ui, can_leave: bool) -> Element<'a, Msg>
     if can_leave {
         list = list.push(ui.button("Cancel", Kind::Plain, Some(Msg::Cancel), false));
     }
-    container(ui.scroll(list.padding(24).max_width(520)))
-        .center_x(Length::Fill)
-        .into()
+    let page = container(list.padding(24).max_width(520)).center_x(Length::Fill);
+    container(ui.scroll(page)).center_y(Length::Fill).into()
 }

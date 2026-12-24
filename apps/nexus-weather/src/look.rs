@@ -212,7 +212,7 @@ pub fn look(c: &Conditions) -> Look {
     let (rain, snow) = falling(c.code, c.rain);
     let fog = if matches!(c.code, 45 | 48) { 1.0 } else { 0.0 };
     let (sky, cloud_ink) = colours(c, sun.elevation, cloud);
-    let clear = 1.0 - ((cloud - 0.4) * 1.5).clamp(0.0, 0.92);
+    let clear = 1.0 - ((cloud - 0.4) * 1.8).clamp(0.0, 1.0);
     let dark = 1.0 - smooth(-12.0, -3.0, sun.elevation);
     let east = -(c.from.to_radians().sin()) as f32;
     Look {

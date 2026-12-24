@@ -1,5 +1,5 @@
-//! The next hours: a value, its line, the weather and the time of each. A
-//! click on an hour shows its sky.
+//! The next hours: the line of a value and the weather of each. A click on an
+//! hour shows its sky. The words lie over it as widgets.
 
 use super::{
     Clock,
@@ -11,12 +11,9 @@ use crate::{
     view::{FADE, HOUR_WIDTH},
 };
 use iced::{
-    Color, Event, Pixels, Point, Rectangle, Renderer, Size, Theme, alignment, mouse,
+    Color, Event, Point, Rectangle, Renderer, Size, Theme, mouse,
     time::Instant,
-    widget::{
-        canvas::{self, Action, Frame, Geometry, Path, Stroke},
-        text,
-    },
+    widget::canvas::{self, Action, Frame, Geometry, Path, Stroke},
 };
 
 pub const HEIGHT: f32 = 152.0;
@@ -29,8 +26,6 @@ pub struct Chart {
     pub since: Instant,
     pub still: bool,
     pub inks: Inks,
-    pub ink: Color,
-    pub mute: Color,
     pub accent: Color,
     pub hover: Color,
 }
@@ -97,19 +92,6 @@ fn middle(i: usize) -> f32 {
     (i as f32 + 0.5) * HOUR_WIDTH
 }
 
-fn write(frame: &mut Frame, content: &str, at: Point, size: f32, color: Color) {
-    frame.fill_text(canvas::Text {
-        content: content.to_owned(),
-        position: at,
-        color,
-        size: Pixels(size),
-        font: nexus_ui::ui_font(),
-        align_x: text::Alignment::Center,
-        align_y: alignment::Vertical::Center,
-        ..canvas::Text::default()
-    });
-}
-
 impl canvas::Program<Msg> for Chart {
     type State = State;
 
@@ -144,6 +126,7 @@ impl canvas::Program<Msg> for Chart {
         cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
         let mut frame = Frame::new(renderer, bounds.size());
+        super::whole(&mut frame);
         let column = |frame: &mut Frame, i: usize, color: Color| {
             let area = Path::rounded_rectangle(
                 Point::new(i as f32 * HOUR_WIDTH + 2.0, 0.0),
@@ -159,16 +142,13 @@ impl canvas::Program<Msg> for Chart {
         self.line(&mut frame);
         let time = state.clock.seconds(self.still);
         for (i, h) in self.hours.iter().enumerate() {
-            let x = middle(i);
-            write(&mut frame, &h.label, Point::new(x, 16.0), 13.0, self.ink);
             icon::paint(
                 &mut frame,
-                (Point::new(x, 106.0), 30.0),
+                (Point::new(middle(i), 106.0), 30.0),
                 (icon::kind(h.code), h.day),
                 (time + i as f32 * 0.37, self.still),
                 self.inks,
             );
-            write(&mut frame, &h.time, Point::new(x, 138.0), 12.0, self.mute);
         }
         vec![frame.into_geometry()]
     }

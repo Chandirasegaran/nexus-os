@@ -38,7 +38,8 @@ def forecast(lat, lon):
     return {
         "utc_offset_seconds": offset,
         "current": {"temperature_2m": temp, "apparent_temperature": temp + 2,
-                    "relative_humidity_2m": 68, "weather_code": code, "is_day": 1,
+                    "relative_humidity_2m": 68, "weather_code": code,
+                    "is_day": int(6 <= (dt.datetime.now(dt.timezone.utc).hour + offset // 3600) % 24 < 18),
                     "wind_speed_10m": 18, "wind_direction_10m": 90,
                     "precipitation": mm, "cloud_cover": cloud},
         "hourly": {"time": [h.strftime("%Y-%m-%dT%H:%M") for h in hours],
