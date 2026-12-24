@@ -318,9 +318,13 @@ impl PickerApp {
                     .checked(self.active_filter == Some(i))
             })
             .collect();
-        items.push(
-            Item::new("All files", Msg::SelectFilter(None)).checked(self.active_filter.is_none()),
-        );
+        // Many programs bring their own.
+        if !self.request.filters.iter().any(kinds::is_any) {
+            items.push(
+                Item::new("All files", Msg::SelectFilter(None))
+                    .checked(self.active_filter.is_none()),
+            );
+        }
         cx.menu(items);
     }
 

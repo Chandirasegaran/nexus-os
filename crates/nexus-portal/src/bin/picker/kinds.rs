@@ -5,6 +5,8 @@ use nexus_portal::picker::{Filter, FilterKind, FilterRule};
 
 /// How many endings an entry of the type menu lists.
 const SHOWN: usize = 4;
+/// About as many characters as one line of the menu holds.
+const LINE: usize = 32;
 /// A MIME rule such as `image/*` stands for many endings; no more are kept.
 const MOST: usize = 64;
 
@@ -105,7 +107,7 @@ fn of_mime(mime: &str) -> impl Iterator<Item = &'static str> {
 }
 
 /// A type that lets every file through.
-fn is_any(filter: &Filter) -> bool {
+pub fn is_any(filter: &Filter) -> bool {
     filter.rules.iter().any(|r| match r.kind {
         FilterKind::Glob => r.pattern == "*" || r.pattern == "*.*",
         FilterKind::Mime => r.pattern == "*/*",
@@ -164,12 +166,17 @@ pub fn label(filter: &Filter) -> String {
     if is_any(filter) || endings.is_empty() || name.contains("*.") {
         return name.to_owned();
     }
-    let mut list: Vec<String> = endings
-        .iter()
-        .take(SHOWN)
-        .map(|e| format!("*.{e}"))
-        .collect();
-    if endings.len() > SHOWN {
+    // Fewer than four when they would not fit one line of the menu.
+    let mut list: Vec<String> = Vec::new();
+    let mut length = name.chars().count();
+    for ending in endings.iter().take(SHOWN) {
+        length += ending.chars().count() + 4;
+        if length > LINE && !list.is_empty() {
+            break;
+        }
+        list.push(format!("*.{ending}"));
+    }
+    if endings.len() > list.len() {
         list.push("\u{2026}".into());
     }
     format!("{name} ({})", list.join(", "))

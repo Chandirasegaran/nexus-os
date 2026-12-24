@@ -299,12 +299,19 @@ d = json.load(open("$out/save_many.json"))
 assert d["results"]["uris"] == ["file://$t/Projects/alpha.txt", "file://$t/Projects/beta.txt"], d
 PY
 pass "SaveFiles and 640x480 layout"
+ask small '{"method":"SaveFile","title":"Save small","current_name":"a.png","filters":[["PNG image",[[0,"*.png"]]]],"choices":[["ro","Read only",[],"false"]]}'
+sleep 0.4
+shot type-640x480
+key Escape
+wait "$client_pid" || true
+wait_closed
 
 # 8. The real Firefox opens and saves through this picker.
 printf '[appearance]\ndark = true\n' >"$XDG_CONFIG_HOME/nexus/settings.toml"
 cat >"$t/page.html" <<'NX_HTML_END'
 <!doctype html><title>pick a file</title>
-<body style="margin:0"><input type="file" style="width:100vw;height:80vh"
+<body style="margin:0"><button style="width:100vw;height:80vh"
+ onclick="f.click()">Pick</button><input id="f" type="file" hidden
  onchange="document.title='got '+this.files[0].name"></body>
 NX_HTML_END
 mkdir -p "$HOME/ff"
@@ -325,9 +332,6 @@ sleep 3
 read -r fx fy fw fh < <(msg windows | python3 -c 'import json,sys; r=json.load(sys.stdin)["windows"][0]["rect"]; print(r["x"],r["y"],r["w"],r["h"])')
 move $((fx + fw / 2)) $((fy + fh / 2))
 xdotool click 1
-sleep 3
-shot firefox-clicked
-echo "   windows after the click: $(titles)"
 wait_picker
 sleep 1
 shot firefox-open
