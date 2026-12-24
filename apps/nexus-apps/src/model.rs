@@ -295,7 +295,7 @@ mod tests {
             file_arg("file:///tmp/my%20app.deb"),
             PathBuf::from("/tmp/my app.deb")
         );
-        assert_eq!(truncate_ellipsis("செயலிகள்", 5), "செயலி…");
+        assert_eq!(truncate_ellipsis("செயலிகள்", 6), "செயலி…");
         assert_eq!(truncate_ellipsis("short", 10), "short");
     }
 }

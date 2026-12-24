@@ -15,9 +15,10 @@ import sys
 import time
 
 sys.dont_write_bytecode = True
-from install_test import PASSWORD, USER  # noqa: E402
 from vmlib import VM, login_screen  # noqa: E402
 
+# The account install_test.py makes on the machines it installs.
+USER, PASSWORD = "tester", "nx-test-password"
 REPO = pathlib.Path(__file__).resolve().parents[2]
 BUILD = next((p for p in REPO.parents if p.name == "build"), REPO / "build")
 OUT = pathlib.Path(os.environ.get("NEXUS_VM_DIR", BUILD / "vm" / "apps"))
@@ -34,7 +35,7 @@ deb() { # name version [depends] [postinst]
     printf 'Package: %s\nVersion: %s\nArchitecture: all\nMaintainer: Test <test@invalid>\nDescription: test package\n' $1 $2 >$d/DEBIAN/control
     [ -z "${3:-}" ] || echo "Depends: $3" >>$d/DEBIAN/control
     if [ -n "${4:-}" ]; then printf '#!/bin/sh\n%s\n' "$4" >$d/DEBIAN/postinst; chmod 755 $d/DEBIAN/postinst; fi
-    dpkg-deb -q --root-owner-group -b $d $R/repo/$1_$2_all.deb >/dev/null
+    dpkg-deb --root-owner-group -b $d $R/repo/$1_$2_all.deb >/dev/null
 }
 index() {
     (cd $R/repo && for f in *.deb; do dpkg-deb -f $f

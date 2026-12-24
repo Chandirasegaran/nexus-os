@@ -30,7 +30,7 @@ deb() { # name version [depends] [postinst]
         printf '#!/bin/sh\n%s\n' "$4" >"$d/DEBIAN/postinst"
         chmod 755 "$d/DEBIAN/postinst"
     fi
-    dpkg-deb -q --root-owner-group -b "$d" "$work/repo/$1_$2_all.deb" >/dev/null
+    dpkg-deb --root-owner-group -b "$d" "$work/repo/$1_$2_all.deb" >/dev/null
 }
 index() {
     (cd "$work/repo" && for f in *.deb; do
