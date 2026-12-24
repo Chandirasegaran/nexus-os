@@ -115,6 +115,8 @@ pub enum Input {
     Activate(usize),
     /// The "more" list of a row.
     More(usize),
+    /// A day of the month shown.
+    Day(chrono::NaiveDate),
     /// The button that does what Enter does.
     Go,
     /// Typed before the field had the keyboard.

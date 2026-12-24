@@ -2,6 +2,7 @@
 
 use crate::{App, Ask, Cx, Dialog, Info, Item, KeyPress, chrome, debug, ipc, probe, size};
 use iced::{
+    advanced::widget::{operate, operation::focusable::{find_focused, unfocus}},
     Element, Point, Size, Subscription, Task, event,
     futures::channel::{mpsc::UnboundedReceiver, mpsc::UnboundedSender, mpsc::unbounded, oneshot},
     keyboard::{self, Key, Modifiers, key::Named},
@@ -71,6 +72,7 @@ pub(crate) enum Msg<M> {
     Query(window::Id, String),
     Answer(window::Id, usize),
     Dismiss(window::Id),
+    Field(window::Id, iced::widget::Id),
     ToastDone(window::Id, u64),
 }
 
@@ -98,6 +100,8 @@ struct Window<A: App> {
     app: A,
     cx: Cx<A::Message>,
     overlay: Option<Overlay<A::Message>>,
+    /// The field that had the keyboard before the open dialog.
+    field: Option<iced::widget::Id>,
     toast: Option<(String, u64)>,
     pointer: Point,
     /// Whether its size is the one to open at next time.
@@ -203,6 +207,7 @@ impl<A: App> Runtime<A> {
                 app,
                 cx,
                 overlay: None,
+                field: None,
                 toast: None,
                 pointer: Point::new(8.0, chrome::BAR),
                 keep_size: fixed.is_none(),
@@ -264,6 +269,13 @@ impl<A: App> Runtime<A> {
                 Ask::Dialog(d) => {
                     let focus = d.actions.len().saturating_sub(1);
                     w.overlay = Some(Overlay::Dialog(d, focus));
+                    w.field = None;
+                    // No field below the dialog takes its keys meanwhile.
+                    tasks.push(
+                        operate(find_focused())
+                            .map(move |field| Msg::Field(id, field))
+                            .chain(operate(unfocus())),
+                    );
                 }
                 // The app has decided: no second question.
                 Ask::Close => {
@@ -296,6 +308,16 @@ impl<A: App> Runtime<A> {
         Task::batch([task, self.asked(id)])
     }
 
+    /// Take the overlay away for nothing: a field that was typed in before a
+    /// dialog is typed in again.
+    fn dismiss(&mut self, id: window::Id) -> Task<Msg<A::Message>> {
+        let Some(w) = self.windows.get_mut(&id) else {
+            return Task::none();
+        };
+        w.overlay = None;
+        w.field.take().map_or_else(Task::none, operation::focus)
+    }
+
     /// Take the overlay away and run what its row or button stood for.
     fn choose(&mut self, id: window::Id, at: usize) -> Task<Msg<A::Message>> {
         let Some(w) = self.windows.get_mut(&id) else {
@@ -315,7 +337,7 @@ impl<A: App> Runtime<A> {
             Some(Choice::Window(e)) => tabs::window_task(e, id),
             Some(Choice::NewWindow) => self.open(&[]),
             Some(Choice::Close) => self.request_close(id),
-            None => Task::none(),
+            None => self.dismiss(id),
         }
     }
 
@@ -383,6 +405,8 @@ impl<A: App> Runtime<A> {
                         }
                     }
                 }
+                // The Enter that made a field open the dialog is not its answer.
+                Overlay::Dialog(..) if press.captured && named == Some(Named::Enter) => None,
                 Overlay::Dialog(d, focus) => {
                     let mut ring = nav::Ring { at: Some(*focus) };
                     let act = ring.key(&press.key, press.modifiers, d.actions.len(), 1);
@@ -396,10 +420,7 @@ impl<A: App> Runtime<A> {
             };
             return match chosen {
                 Some(Some(i)) => self.choose(id, i),
-                Some(None) => {
-                    w.overlay = None;
-                    Task::none()
-                }
+                Some(None) => self.dismiss(id),
                 None => Task::none(),
             };
         }
@@ -610,9 +631,12 @@ impl<A: App> Runtime<A> {
                     ring.at = Some(0);
                 }
             }
-            Msg::Dismiss(id) => {
-                if let Some(w) = self.windows.get_mut(&id) {
-                    w.overlay = None;
+            Msg::Dismiss(id) => return self.dismiss(id),
+            Msg::Field(id, field) => {
+                if let Some(w) = self.windows.get_mut(&id)
+                    && matches!(w.overlay, Some(Overlay::Dialog(..)))
+                {
+                    w.field = Some(field);
                 }
             }
             Msg::ToastDone(id, n) => {
