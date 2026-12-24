@@ -162,7 +162,8 @@ def unlock(s, vm, shot):
         vm.key("ret")
 
 
-def boot_installed(s, firmware, disk, vars_file, encrypt=False, name="installed", hook=None, **kw):
+def boot_installed(s, firmware, disk, vars_file, encrypt=False, name="installed", hook=None,
+                   swap="file", root_fs="ext4", **kw):
     """Boots from the disk alone, logs in on the screen, checks the system."""
     began = time.monotonic()
     with VM(s.dir, name, firmware, disk if isinstance(disk, list) else [disk], vars_file=vars_file, **kw) as vm:
@@ -252,8 +253,10 @@ grep -E '^menuentry|^submenu' /boot/grub/grub.cfg | cut -d"'" -f2 | sed 's/^/gru
         s.check("no NOPASSWD rule", has("nopasswd=absent"))
         s.check("root locked", has("root=L"))
         s.check("sudo needs the password", has("sudo-n=refused") and has("sudo-pw=0"))
-        s.check("fstab verified, by UUID", has("fstab=verified") and has("/swapfile none swap sw 0 0")
-                and has("swap=/swapfile") and not re.search(r"^/dev/", out, re.M))
+        swaps = (has("/swapfile none swap sw 0 0") and has("swap=/swapfile") if swap == "file"
+                 else re.search(r"^swap=/dev/", out, re.M))
+        s.check("fstab verified, by UUID, swap on",
+                has("fstab=verified") and swaps and not re.search(r"^/dev/", out, re.M))
         # A start-up file made on this computer, as after a kernel update.
         _, out2 = vm.sh("""update-initramfs -u >/dev/null 2>&1; echo "update=$?"
 k=$(uname -r); echo "initrd=$(stat -c %s /boot/initrd.img-$k)"
@@ -264,7 +267,7 @@ lsinitramfs /boot/initrd.img-$k | grep -E '/(drivers/(gpu|net/wireless|bluetooth
                 and int(size[1]) < 60_000_000, f"{int(size[1]) / 1e6:.1f} MB" if size else out2[-300:])
         s.check("no graphics, wireless or sound drivers in it", not re.search(r"(drivers|firmware)/", out2))
         if encrypt:
-            s.check("root is on the encrypted volume", has("root-src=/dev/mapper/nexus-root,ext4"))
+            s.check("root is on the encrypted volume", has(f"root-src=/dev/mapper/nexus-root,{root_fs}"))
         if firmware == "secureboot":
             s.check("Secure Boot enabled", has("secureboot=SecureBoot enabled"))
         if hook:
@@ -627,6 +630,13 @@ efibootmgr -q -o $dvd,$pop,$win
 efibootmgr
 """
 
+# The boot files of Pop!_OS and Windows, without Pop's own partition.
+SUMS_POP_ESP = """
+mount -t vfat -o ro /dev/vda1 /run/w
+(cd /run/w && find EFI/Microsoft EFI/Boot EFI/systemd EFI/Pop_OS loader -type f ! -name random-seed -print0 | sort -z | xargs -0 sha256sum) | sed 's/^/esp /'
+umount /run/w
+"""
+
 # Everything of the two other systems. systemd-boot writes its random seed when
 # Pop starts, so that one file is left out.
 SUMS_POP = """
@@ -943,6 +953,371 @@ def refusals():
     return s.finish()
 
 
+# --- partitions by hand, beside Windows and Pop!_OS --------------------------
+
+MIB_S, GIB_S = 2048, 2048 * 1024
+
+
+def facts_of(vm, disk="/dev/vda"):
+    _, out = vm.sh("PATH=/usr/local/sbin:$PATH nexus-installer probe 2>/dev/null", 200)
+    return next(d for d in json.loads(out.splitlines()[-1])["disks"] if d["path"] == disk)
+
+
+def ref(disk, number):
+    p = next(p for p in disk["partitions"] if p["number"] == number)
+    mbr = disk["table"] == "dos"
+    return {"path": p["path"], "start": p["start"], "sectors": p["sectors"],
+            "id": f"{disk['table_id']}-{number}" if mbr else p["uuid"]}
+
+
+def create(start, gib, mount, fs="ext4"):
+    return {"do": "create", "start": start, "mib": gib * 1024, "mount": mount, "fs": fs}
+
+
+def delete(disk, n):
+    return {"do": "delete", "part": ref(disk, n), "typed": ref(disk, n)["path"][5:]}
+
+
+def change(disk, n, **what):
+    return {"do": "set", "part": ref(disk, n), "typed": ref(disk, n)["path"][5:], **what}
+
+
+def biggest_free(disk):
+    return max(disk["free"], key=lambda f: f[1])[0]
+
+
+def by_hand(changes, **more):
+    return answers(mode="manual", manual={"changes": changes}, **more)
+
+
+def hand_disk(s, name="disk"):
+    image, nvram, sums = three_base(s)
+    disk = qcow2(s.path(f"{name}.qcow2"), backing=image)
+    vars_file = s.path(f"{name}.vars")
+    shutil.copy(nvram, vars_file)
+    return disk, vars_file, sums
+
+
+def part_of_sums(sums, pop_files):
+    """Without Pop!_OS: its files are gone with it; its boot files on the EFI
+    partition stay."""
+    return "\n".join(l for l in sums.splitlines() if pop_files or not l.startswith("pop-files"))
+
+
+def others_start(s, disk, vars_file, sums, out, pop=True):
+    """After the install: the menu, Windows, Pop!_OS and every file."""
+    menu = [l[5:] for l in out.splitlines() if l.startswith("grub=")]
+    s.note("menu: " + " | ".join(menu))
+    win = next((i for i, n in enumerate(menu) if n.startswith("Windows Boot Manager")), None)
+    pops = [i for i, n in enumerate(menu) if "Pop!_OS" in n]
+    s.check("our menu lists Windows" + (" and Pop!_OS" if pop else ", and no removed Pop!_OS"),
+            win is not None and len(pops) == int(pop), str(menu))
+    s.check("Windows starts from our menu", win is not None and menu_start(
+        s, disk, vars_file, "menu-windows", "FAKE_WINDOWS_BOOTED", True, win))
+    if pop:
+        s.check("Pop!_OS starts from our menu", pops and menu_start(
+            s, disk, vars_file, "menu-pop", "FAKE_POP_BOOTED", True, pops[0]))
+    with live(s, "verify", "uefi", [disk], vars_file=s.path("verify.vars")) as vm:
+        status, now = vm.sh(SUMS + (SUMS_POP if pop else SUMS_POP_ESP), 400)
+        wanted = part_of_sums(sums, pop)
+        differ = sorted(set(now.strip().splitlines()) ^ set(wanted.splitlines()))
+        s.check("every file of the systems that stay is unchanged", status == 0 and not differ,
+                str(differ)[:600] if differ else "")
+
+
+def hand_install(s, name, make, prepare=None, pop=True, after=None, encrypt=False, packages="", **boot):
+    """`make(disk facts)` gives the wishes; installs, starts everything."""
+    disk, vars_file, sums = hand_disk(s)
+    with live(s, "live", "uefi", [disk], vars_file=vars_file) as vm:
+        if packages:
+            vm.sh(f"apt-get update -qq && apt-get install -y -qq {packages}", 600, check=True)
+        if prepare:
+            prepare(vm, facts_of(vm))
+        a = by_hand(make(facts_of(vm)), encrypt=encrypt)
+        plan = install(s, vm, a)
+        for line in plan["losing"]:
+            s.note("losing: " + line)
+        _, table = vm.sh("sfdisk --verify /dev/vda 2>&1; sfdisk -l /dev/vda", check=True)
+        s.note(table.replace("\n", "\n    "))
+    out = boot_installed(s, "uefi", disk, vars_file, encrypt=encrypt, hook=after, **boot)
+    others_start(s, disk, vars_file, sums, out, pop)
+    return plan
+
+
+def mounted(s, what):
+    """A hook for `boot_installed`: run a script, then `what(output)`."""
+    script, test = what
+
+    def hook(vm):
+        _, out = vm.sh(script, 90)
+        s.note("| " + out.replace("\n", " | "))
+        test(out)
+    return hook
+
+
+def hand_create():
+    s = Scenario("hand-create")
+
+    def make(d):
+        at = biggest_free(d)
+        return [create(at, 24, "root"), create(at + 24 * GIB_S, 5, "home"),
+                create(at + 29 * GIB_S, 2, "swap")]
+
+    look = ("findmnt -no SOURCE,FSTYPE /home; stat -c 'owner=%U' /home/tester; swapon --show=NAME,SIZE --noheadings",
+            lambda out: s.check("home and swap are their own partitions",
+                                "/dev/vda7 ext4" in out and "owner=tester" in out and "/dev/vda8" in out, out))
+    plan = hand_install(s, "create", make, after=mounted(s, look), swap="part")
+    s.check("nothing is lost by this plan", plan["losing"] == [] and plan["erases"] == [], str(plan["losing"]))
+    return s.finish()
+
+
+def hand_shrink():
+    s = Scenario("hand-shrink")
+
+    def make(d):
+        win = ref(d, 3)
+        end = (win["start"] + 26 * GIB_S) // MIB_S * MIB_S
+        return [change(d, 3, shrink_mib=26 * 1024), create(end, 27, "root"),
+                create(biggest_free(d), 3, "swap")]
+
+    plan = hand_install(s, "shrink", make, swap="part")
+    s.check("Windows was made smaller", plan["layout"]["hand"]["shrinks"][0]["path"] == "/dev/vda3")
+    return s.finish()
+
+
+HOME_FILES = """set -e
+mkdir -p /run/h; mount -o ro,noload /dev/vda6 /run/h
+(cd /run/h && find bob tester/keep.txt -printf '%U:%G %m %p\\n' | sort; sha256sum bob/secret.bin tester/keep.txt)
+umount /run/h
+"""
+
+
+def hand_keep_home():
+    s = Scenario("hand-keep-home")
+    before = []
+
+    def prepare(vm, d):
+        at = biggest_free(d)
+        vm.sh(f"""set -e
+echo 'start={at}, size={8 * GIB_S}, type=933AC7E1-2EB4-4F13-B844-0E14E2AEF915' | sfdisk -q --append /dev/vda
+udevadm settle; mkfs.ext4 -q -L home /dev/vda6; mkdir -p /run/h; mount /dev/vda6 /run/h
+mkdir -p /run/h/bob /run/h/tester
+head -c 5000000 /dev/urandom > /run/h/bob/secret.bin
+echo 'kept notes' > /run/h/tester/keep.txt
+chown -R 1000:1000 /run/h/bob; chown -R 1001:1001 /run/h/tester; chmod 700 /run/h/bob
+umount /run/h; sync""", 120, check=True)
+        before.append(vm.sh(HOME_FILES, 60, check=True)[1])
+
+    def make(d):
+        return [change(d, 5, format="ext4", mount="root"), change(d, 6, mount="home")]
+
+    look = (HOME_FILES.replace("set -e\nmkdir -p /run/h; mount -o ro,noload /dev/vda6 /run/h\n(cd /run/h", "(cd /home")
+            .replace("\numount /run/h\n", "\n") + "id -u tester; findmnt -no SOURCE /home",
+            lambda out: s.check("the kept home: files and owners as before, the account takes its folder's number",
+                                before[0].strip() in out and out.strip().endswith("1001\n/dev/vda6"),
+                                f"{before[0]!r} in {out!r}"))
+    plan = hand_install(s, "keep-home", make, prepare=prepare, pop=False, after=mounted(s, look))
+    s.check("Pop!_OS is named as lost", plan["erases"] == ["Pop!_OS 24.04 LTS"], str(plan["erases"]))
+    return s.finish()
+
+
+def hand_delete():
+    s = Scenario("hand-delete")
+
+    def make(d):
+        return [delete(d, 5), create(ref(d, 5)["start"], 40, "root")]
+
+    plan = hand_install(s, "delete", make, pop=False)
+    s.check("Pop!_OS is named as lost", plan["erases"] == ["Pop!_OS 24.04 LTS"] and len(plan["losing"]) == 1,
+            str(plan["losing"]))
+    return s.finish()
+
+
+def hand_encrypted():
+    s = Scenario("hand-encrypted")
+
+    def make(d):
+        at = biggest_free(d) + GIB_S
+        return [create(at, 24, "root"), create(at + 24 * GIB_S, 3, "home"),
+                create(at + 27 * GIB_S, 2, "data"), create(at + 29 * GIB_S, 1, "swap")]
+
+    look = ("""findmnt -no SOURCE /home; findmnt -no SOURCE /data; swapon --show=NAME --noheadings; readlink -f /dev/mapper/nexus-swap
+stat -c 'keys=%a %U' /etc/nexus-keys /etc/nexus-keys/*; stat -c 'data=%U' /data
+runuser -u tester -- cat /etc/nexus-keys/nexus-home.key >/dev/null 2>&1 && echo key=readable || echo key=closed
+lsblk -rno TYPE | grep -c crypt""",
+            lambda out: s.check("one passphrase: home, data and swap open with keys inside the system",
+                                all(w in out for w in ["/dev/mapper/nexus-home", "/dev/mapper/nexus-data", "/dev/dm-",
+                                                       "keys=700 root", "keys=400 root", "data=tester", "key=closed"])
+                                and out.strip().endswith("4"), out))
+    hand_install(s, "encrypted", make, encrypt=True, after=mounted(s, look), swap="part")
+    return s.finish()
+
+
+def hand_fs(fs):
+    """The system and home on btrfs or xfs: does this computer start from it?"""
+    s = Scenario(f"hand-{fs}")
+
+    def make(d):
+        at = biggest_free(d)
+        return [delete(d, 5), create(ref(d, 5)["start"], 40, "root", fs), create(at, 8, "home", fs)]
+
+    look = ("findmnt -no FSTYPE /; findmnt -no FSTYPE /home",
+            lambda out: s.check(f"system and home are {fs}", out.split() == [fs, fs], out))
+    hand_install(s, fs, make, pop=False, after=mounted(s, look), root_fs=fs,
+                 packages="xfsprogs btrfs-progs")
+    return s.finish()
+
+
+def hand_refusals():
+    s = Scenario("hand-refusals")
+    disk, vars_file, _ = hand_disk(s)
+    with live(s, "live", "uefi", [disk], vars_file=vars_file) as vm:
+        d = facts_of(vm)
+        at = biggest_free(d)
+        root = create(at, 24, "root")
+        wrong_id = change(d, 5, format="ext4", mount="data")
+        wrong_id["part"]["id"] = "00000000-0000-0000-0000-000000000000"
+        moved = delete(d, 5)
+        moved["part"]["start"] += 2048
+        unnamed = delete(d, 5)
+        unnamed["typed"] = "vda"
+        cases = [("delete the EFI partition", [root, delete(d, 1)], "protected"),
+                 ("format the EFI partition", [root, change(d, 1, format="ext4", mount="data")], "protected"),
+                 ("another partition id", [root, wrong_id], "changed"),
+                 ("another first sector", [root, moved], "changed"),
+                 ("delete without the name", [root, unnamed], "confirm"),
+                 ("overlapping Pop!_OS", [create(ref(d, 5)["start"], 24, "root")], "no-room"),
+                 ("system too small", [create(at, 10, "root")], "too-small"),
+                 ("no system", [create(at, 10, "home")], "no-root"),
+                 ("Windows too small", [root, change(d, 3, shrink_mib=1024)], "size"),
+                 ("Pop!_OS kept as home", [root, change(d, 5, mount="home")], "holds-system"),
+                 ("NTFS kept", [root, change(d, 4, mount="data")], "cannot-keep")]
+        for label, changes, code in cases:
+            status, reply = installer(vm, by_hand(changes))
+            error = reply.get("error", {})
+            s.check(f"{label}: refused", status == 2 and error.get("code") == code,
+                    error.get("message", json.dumps(reply)[:300]))
+        status, plan = installer(vm, by_hand([root]))
+        s.check("a good plan", status == 0)
+        _, out = vm.sh(apply_command("0000000000000000"))
+        s.check("wrong confirm token refused", '"code":"confirm"' in out, out[-160:])
+    written, same = untouched(disk)
+    s.check("not a byte written", written == 0 and same, f"{written} bytes")
+    return s.finish()
+
+
+# An MBR disk started the old way: an NTFS data partition marked active and
+# another Linux. The first 440 bytes stand for its boot code.
+BUILD_MBR = r"""set -e
+printf 'label: dos\nlabel-id: 0x5ab1e5ed\nsize=20GiB, type=7, bootable\nsize=8GiB, type=83\n' | sfdisk -q /dev/vda
+udevadm settle
+mkfs.ntfs -Q -q -L DATA /dev/vda1
+mkfs.ext4 -q -L other /dev/vda2
+mkdir -p /run/w
+mount -t ntfs-3g /dev/vda1 /run/w
+for i in 1 2 3 4; do head -c 30000000 /dev/urandom > /run/w/file$i.bin; done
+umount /run/w
+mount /dev/vda2 /run/w; mkdir -p /run/w/etc; echo 'PRETTY_NAME="Other Linux"' >/run/w/etc/os-release
+head -c 20000000 /dev/urandom > /run/w/data.bin; umount /run/w
+head -c 440 /dev/urandom | dd of=/dev/vda conv=notrunc,fsync status=none
+sync
+"""
+
+MBR_SUMS = """set -e
+mkdir -p /run/w
+mount -t ntfs-3g -o ro /dev/vda1 /run/w; (cd /run/w && sha256sum file*.bin); umount /run/w
+mount -o ro,noload /dev/vda2 /run/w; (cd /run/w && sha256sum data.bin etc/os-release); umount /run/w
+"""
+
+
+def hand_mbr():
+    s = Scenario("hand-mbr")
+    base = qcow2(s.path("base.qcow2"), "60G")
+    with live(s, "make", "bios", [base]) as vm:
+        vm.sh(BUILD_MBR, 200, check=True)
+        _, sums = vm.sh(MBR_SUMS, 100, check=True)
+        _, code = vm.sh("head -c 440 /dev/vda | sha256sum", check=True)
+
+    def wishes(d):
+        gap = (ref(d, 1)["start"] + 12 * GIB_S) // MIB_S * MIB_S
+        return [change(d, 1, shrink_mib=12 * 1024), create(gap, 4, "swap"),
+                create(biggest_free(d), 30, "root")]
+
+    # A power cut right after the table write: the boot code must be as it was.
+    cut = qcow2(s.path("cut.qcow2"), backing=base)
+    with live(s, "cut", "bios", [cut]) as vm:
+        status, plan = installer(vm, by_hand(wishes(facts_of(vm))))
+        s.check("plan for the MBR disk", status == 0, json.dumps(plan)[:300])
+        reached, last = cut_during(vm, plan, "format", 0.3)
+        s.check("power cut while formatting", reached and '"event":"done"' not in last, last[-160:])
+    with live(s, "look", "bios", [cut]) as vm:
+        _, now = vm.sh("head -c 440 /dev/vda | sha256sum", check=True)
+        s.check("the table write kept the boot code", now == code, f"{now} / {code}")
+        status, now = vm.sh(MBR_SUMS, 100)
+        s.check("after the cut: every file unchanged", status == 0 and now == sums, "" if now == sums else now)
+
+    disk = qcow2(s.path("disk.qcow2"), backing=base)
+    with live(s, "live", "bios", [disk]) as vm:
+        plan = install(s, vm, by_hand(wishes(facts_of(vm))))
+        _, table = vm.sh("sfdisk --dump /dev/vda", check=True)
+        s.note(table.replace("\n", "\n    "))
+        s.check("same disk signature, still active, four primaries",
+                "label-id: 0x5ab1e5ed" in table and re.search(r"vda1 .*bootable", table)
+                and len(re.findall(r"^/dev/vda[1-4] ", table, re.M)) == 4, table[-300:])
+    out = boot_installed(s, "bios", disk, None, swap="part")
+    s.check("our menu lists the other Linux", "Other Linux" in out)
+    with live(s, "verify", "bios", [disk]) as vm:
+        status, now = vm.sh(MBR_SUMS, 100)
+        s.check("every file of the others is unchanged", status == 0 and now == sums, "" if now == sums else now)
+    return s.finish()
+
+
+# (label, step, seconds after it)
+HAND_CUTS = [("shrink-1", "resize-windows", 1.0), ("table-0", "partition", 0.0), ("table-1", "partition", 0.15),
+             ("table-2", "partition", 0.4), ("table-3", "partition", 1.0), ("format", "format", 0.5)]
+
+
+def powercut_hand():
+    """Windows made smaller, Pop!_OS deleted and new partitions in one go, cut
+    at different moments of the by-hand writes."""
+    s = Scenario("powercut-hand")
+    only = os.environ.get("NEXUS_CUTS")
+    for label, step, delay in HAND_CUTS:
+        if only and label not in only.split(","):
+            continue
+        disk, vars_file, sums = hand_disk(s, label)
+        with live(s, f"live-{label}", "uefi", [disk], vars_file=vars_file) as vm:
+            d = facts_of(vm)
+            end = (ref(d, 3)["start"] + 40 * GIB_S) // MIB_S * MIB_S
+            wishes = [change(d, 3, shrink_mib=40 * 1024), create(end, 13, "swap"), delete(d, 5),
+                      create(ref(d, 5)["start"], 40, "root")]
+            status, plan = installer(vm, by_hand(wishes))
+            if status:
+                s.check(f"{label}: plan", False, json.dumps(plan))
+                continue
+            _, old = vm.sh("sfdisk --dump /dev/vda | grep start=", check=True)
+            reached, last = cut_during(vm, plan, step, delay)
+        s.check(f"{label}: power cut during '{step}'", reached and '"event":"done"' not in last,
+                last.replace("\n", " | ")[-200:])
+        check = s.path(f"after-{label}.vars")
+        shutil.copy(vars_file, check)
+        with live(s, f"verify-{label}", "uefi", [disk], vars_file=check) as vm:
+            _, now = vm.sh("sfdisk --dump /dev/vda | grep start=; sfdisk --verify /dev/vda >/dev/null && echo verified", check=True)
+            lines = now.splitlines()
+            whole = lines[:-1] == old.splitlines() or (len(lines) == 7 and "size=    83886080" in lines[2])
+            s.check(f"{label}: the table is the old one or the new one, whole",
+                    lines[-1] == "verified" and whole, now)
+            status, out = vm.sh(SUMS, 300)
+            wanted = "\n".join(l for l in sums.splitlines() if not l.startswith(("pop-files", "esp ")))
+            s.check(f"{label}: every Windows file, MSR, recovery and loader unchanged",
+                    status == 0 and out.strip() == wanted, "" if out.strip() == wanted else out)
+            _, found = vm.sh("efibootmgr")
+            win = next(k for k, v in entries(found)[0].items() if v == "Windows Boot Manager")
+            vm.sh(f"efibootmgr -q -n {win}; sync", check=True)
+        s.check(f"{label}: Windows starts", menu_start(s, disk, check, f"windows-{label}", "FAKE_WINDOWS_BOOTED"))
+    return s.finish()
+
+
 # --- the window, on the live desktop, with the real engine --------------------
 
 SETUP = os.environ.get("NEXUS_SETUP_BIN")
@@ -970,7 +1345,7 @@ def open_setup(vm, scale):
     """Starts the window from a terminal of the live session, as polkit only
     answers that session: the terminal's place on the task bar is clicked."""
     width, height, _ = vm.screen()
-    vm.click(width // 2 + 128 * scale, height - 30 * scale)
+    vm.click(width // 2 + 102 * scale, height - 30 * scale)
     time.sleep(6)
     vm.type("NEXUS_SETUP_DEBUG=$XDG_RUNTIME_DIR/setup.sock setsid -f nexus-setup >/tmp/setup.log 2>&1")
     vm.key("ret")
@@ -1090,8 +1465,75 @@ def walk(w, install_it):
     w.s.check("installed through the window", outcome["installed"], str(outcome))
 
 
-def window():
-    s = Scenario("window")
+def walk_hand(w, install_it):
+    """To Partitions by hand; a partition made and a deletion asked for and
+    taken back, then the install."""
+    w.screen("Welcome")
+    w.wait("the disks are read", lambda a: a["probed"], 200)
+    w.shot("h1-welcome")
+    w.press("Start")
+    w.screen("Keyboard")
+    w.press("Next")
+    w.screen("Network")
+    w.press("Next")
+    w.screen("Where")
+    w.shot("h2-where")
+    w.press("Row(4)")
+    w.shot("h3-where-by-hand")
+    w.press("Next")
+    w.screen("Hand")
+    w.shot("h4-hand")
+    hand = w.state()["hand"]
+    w.s.check("nothing is wished for at first", hand["changes"] == 0 and "no-root" in hand["missing"], str(hand))
+    # Pop!_OS's system partition: asked by name, then left alone.
+    items = hand["items"]
+    pop = next(i for i, x in enumerate(items) if x["path"] == "/dev/vda5")
+    w.press(f"Part({pop})")
+    w.press("HandDelete")
+    w.shot("h5-delete-asks")
+    w.press("HandDelete")
+    w.s.check("no deletion without the name", w.state()["hand"]["changes"] == 0)
+    w.to("HandTyped")
+    w.vm.type("vda5")
+    w.press("HandDelete")
+    w.s.check("deleted with the name", w.state()["hand"]["changes"] == 1)
+    w.shot("h6-deleted")
+    w.press("Undo")
+    w.s.check("undo takes it back", w.state()["hand"]["changes"] == 0)
+    free = max((x["sectors"], i) for i, x in enumerate(w.state()["hand"]["items"]) if x["free"])[1]
+    w.press(f"Part({free})")
+    w.press("HandCreate")
+    state = w.state()["hand"]
+    w.s.check("a system partition in the free space", state["changes"] == 1 and not state["missing"], str(state))
+    w.shot("h7-created")
+    w.press("Next")
+    w.screen("You")
+    w.vm.type("Test Person")
+    w.to("Password")
+    w.vm.type(PASSWORD)
+    w.to("Password2")
+    w.vm.type(PASSWORD)
+    w.shot("h8-you")
+    w.press("Next")
+    w.screen("Extras")
+    w.press("Next")
+    w.screen("Check")
+    w.wait("a plan", lambda a: a["plan"] and a["plan"].get("button"), 120)
+    w.shot("h9-check")
+    if not install_it:
+        return
+    w.press("Next")
+    w.screen("Installing")
+    w.wait("copying", lambda a: a["percent"] >= 35, 200)
+    w.shot("h10-installing")
+    w.wait("done", lambda a: a["screen"] == "Done", 900)
+    w.shot("h11-done")
+    outcome = w.state()["outcome"]
+    w.s.check("installed by hand through the window", outcome["installed"], str(outcome))
+
+
+def window(hand=False):
+    s = Scenario("window-hand" if hand else "window")
     image, nvram, sums = three_base(s)
     extra = payload(s.path("payload-window"))
     if SETUP:
@@ -1115,7 +1557,7 @@ def window():
                         out.replace("\n", " | ")[-300:])
             vm.sh(LIVE_RUN.format(config=config), 120, check=True)
             open_setup(vm, 1 if look.endswith("1280") else 2)
-            walk(Window(s, vm, look), install_it)
+            (walk_hand if hand else walk)(Window(s, vm, look), install_it)
     os.environ.pop("NEXUS_VM_RES")
     return s.finish()
 
@@ -1136,7 +1578,18 @@ SCENARIOS = {
     "two-disks": two_disks,
     "powercut-linux": powercut_linux,
     "window": lambda: window(),
+    "window-hand": lambda: window(hand=True),
     "powercut": powercut,
+    "hand-create": hand_create,
+    "hand-shrink": hand_shrink,
+    "hand-keep-home": hand_keep_home,
+    "hand-delete": hand_delete,
+    "hand-encrypted": hand_encrypted,
+    "hand-btrfs": lambda: hand_fs("btrfs"),
+    "hand-xfs": lambda: hand_fs("xfs"),
+    "hand-refusals": hand_refusals,
+    "hand-mbr": hand_mbr,
+    "powercut-hand": powercut_hand,
 }
 
 if __name__ == "__main__":

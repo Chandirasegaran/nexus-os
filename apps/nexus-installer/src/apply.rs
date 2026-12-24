@@ -8,10 +8,15 @@
 //! after its file system. NOT harmless: `ntfsresize` and `resize2fs` while they
 //! move data. That is why they need the charger, and why the plan says so.
 //!
-//! ext4 is used for `/`: it is Debian's default, the most robust choice after a
-//! power cut, and nothing here needs btrfs snapshots yet.
+//! ext4 is used for `/` unless the user chose another file system by hand: it
+//! is Debian's default and the most robust choice after a power cut.
+//!
+//! By hand (`by_hand.rs`), deleting and creating happen in one write of the
+//! table, after every shrink of a file system.
 
-use crate::answers::{keyboards, Answers, Nvidia, Secrets};
+mod by_hand;
+
+use crate::answers::{keyboards, Answers, Fs, Nvidia, Secrets};
 use crate::parse::{self, Table};
 use crate::plan::{Plan, Shrink, Slot};
 use crate::probe::{Probe, System, BIOS_BOOT_GUID, ESP_GUID};
@@ -127,6 +132,8 @@ struct Ctx<'a> {
     progress: &'a dyn Fn(&str, u8, &str),
     state: String,
     warnings: Vec<String>,
+    /// By hand: home, data and swap as they were set up.
+    extras: Vec<by_hand::Made>,
 }
 
 fn write(path: &str, text: &str) -> Result<(), String> {
@@ -209,6 +216,10 @@ impl Ctx<'_> {
         };
         copy(disk, "first-mib.bin", 0)?;
         let mut changed: Vec<&str> = l.shrink.iter().map(|s| s.path.as_str()).collect();
+        if let Some(h) = &l.hand {
+            changed.extend(h.shrinks.iter().map(|s| s.path.as_str()));
+            changed.extend(h.erased.iter().map(String::as_str));
+        }
         for slot in [Some(&l.root), l.boot.as_ref()].into_iter().flatten() {
             if let Slot::Existing(path) = slot {
                 changed.push(path);
@@ -271,6 +282,9 @@ impl Ctx<'_> {
     /// file system never extends beyond the partition, whenever the power fails.
     fn shrink(&mut self) -> Result<(), String> {
         let layout = &self.plan.layout;
+        if layout.hand.is_some() {
+            return self.shrink_by_hand();
+        }
         let Some(s) = &layout.shrink else {
             return Ok(());
         };
@@ -394,6 +408,9 @@ impl Ctx<'_> {
     }
 
     fn partition(&mut self) -> Result<Devices, String> {
+        if self.plan.layout.hand.is_some() {
+            return self.partition_by_hand();
+        }
         let l = &self.plan.layout;
         let gpt = l.table == "gpt";
         let slots = [
@@ -482,6 +499,9 @@ impl Ctx<'_> {
 
     /// Returns the device that holds `/`.
     fn format(&mut self, dev: &Devices, mounts: &mut Mounts) -> Result<String, String> {
+        if self.plan.layout.hand.is_some() {
+            return self.format_by_hand(dev, mounts);
+        }
         let l = &self.plan.layout;
         self.step("format", 26, "Formatting");
         if let (Some(Slot::New { .. }), Some(esp)) = (&l.esp, &dev.esp) {
@@ -511,7 +531,7 @@ impl Ctx<'_> {
                 &["cryptsetup", "open", "--key-file=-", &root, MAPPER],
                 pass.as_bytes(),
             )?;
-            mounts.mapper = Some(MAPPER.into());
+            mounts.mappers.push(MAPPER.into());
             root = format!("/dev/mapper/{MAPPER}");
         }
         run(&["mkfs.ext4", "-F", "-q", "-L", "nexusos", &root])?;
@@ -606,28 +626,30 @@ impl Ctx<'_> {
     fn configure(&self, dev: &Devices, root: &str) -> Result<(), String> {
         let (l, a) = (&self.plan.layout, &self.plan.answers);
         self.step("configure", 78, "Writing the settings");
-        let mut fstab = format!(
-            "UUID={} / ext4 defaults,errors=remount-ro 0 1\n",
-            uuid(root)?
-        );
+        let mut fstab = format!("UUID={} / {}\n", uuid(root)?, self.root_options());
         if let Some(boot) = &dev.boot {
             fstab += &format!("UUID={} /boot ext4 defaults 0 2\n", uuid(boot)?);
         }
         if let Some(esp) = &dev.esp {
             fstab += &format!("UUID={} /boot/efi vfat umask=0077 0 1\n", uuid(esp)?);
         }
+        fstab += &self.extra_fstab()?;
         if l.swap_mib > 0 {
             let size = format!("{}M", l.swap_mib);
             let file = format!("{TARGET}/swapfile");
-            run(&["mkswap", "--size", &size, "--file", &file])?;
+            // btrfs needs a file of its own kind, without copy on write.
+            if l.hand.as_ref().is_some_and(|h| h.root_fs == Fs::Btrfs) {
+                run(&["btrfs", "filesystem", "mkswapfile", "--size", &size, &file])?;
+            } else {
+                run(&["mkswap", "--size", &size, "--file", &file])?;
+            }
             fstab += "/swapfile none swap sw 0 0\n";
         }
         write("etc/fstab", &fstab)?;
         if a.encrypt {
-            write(
-                "etc/crypttab",
-                &format!("{MAPPER} UUID={} none luks,discard\n", uuid(&dev.root)?),
-            )?;
+            let mut crypttab = format!("{MAPPER} UUID={} none luks,discard\n", uuid(&dev.root)?);
+            crypttab += &self.extra_crypttab()?;
+            write("etc/crypttab", &crypttab)?;
             // The passphrase prompt uses the chosen keyboard.
             write("etc/initramfs-tools/conf.d/nexus-keyboard", "KEYMAP=y\n")?;
         }
@@ -722,7 +744,10 @@ impl Ctx<'_> {
         if !wanted.contains(&"sudo") {
             return Err("the sudo group is missing".into());
         }
-        chroot(&[
+        let groups = wanted.join(",");
+        let uid = self.plan.layout.hand.as_ref().and_then(|h| h.uid);
+        let uid = uid.map(|u| u.to_string());
+        let mut useradd = vec![
             "useradd",
             "--create-home",
             "--shell",
@@ -730,9 +755,16 @@ impl Ctx<'_> {
             "--comment",
             &a.full_name,
             "--groups",
-            &wanted.join(","),
-            &a.username,
-        ])?;
+            &groups,
+        ];
+        // A folder that is already there keeps its owner.
+        if let Some(uid) = &uid {
+            useradd.extend(["--uid", uid]);
+        }
+        useradd.push(&a.username);
+        chroot(&useradd)?;
+        self.fill_kept_home()?;
+        self.give_new_data()?;
         let line = secret_line(&format!("{}:", a.username), &self.secrets.password);
         run_in(&in_target(&["chpasswd"]), &line)?;
         chroot(&["usermod", "--password", "!", "root"]).map(drop)
@@ -849,6 +881,7 @@ impl Ctx<'_> {
             .iter()
             .filter(move |d| !(l.wipe && d.path == l.disk))
             .flat_map(|d| &d.systems)
+            .filter(move |s| !l.hand.as_ref().is_some_and(|h| h.erased.contains(&s.part)))
     }
 
     fn check_menu(&mut self) {
@@ -1004,6 +1037,7 @@ impl Ctx<'_> {
             mounts.mount(&[boot], &format!("{TARGET}/boot"))?;
         }
         self.copy()?;
+        self.mount_extras(&mut mounts)?;
         if let Some(esp) = &dev.esp {
             mounts.mount(
                 &["-t", "vfat", "-o", "umask=0077", esp],
@@ -1201,6 +1235,7 @@ pub fn apply(
         secrets,
         probe,
         progress,
+        extras: Vec::new(),
         state: "Nothing was changed.".into(),
         warnings: plan.warnings.clone(),
     };

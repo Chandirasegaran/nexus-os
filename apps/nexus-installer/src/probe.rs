@@ -472,8 +472,10 @@ impl Block {
 
 pub fn probe() -> Result<Probe, String> {
     // A mapping left by an installer that was killed.
-    if fs::metadata("/dev/mapper/nexus-root").is_ok() {
-        let _ = sys::run(&["cryptsetup", "close", "nexus-root"]);
+    for name in ["nexus-root", "nexus-home", "nexus-data", "nexus-swap"] {
+        if fs::metadata(format!("/dev/mapper/{name}")).is_ok() {
+            let _ = sys::run(&["cryptsetup", "close", name]);
+        }
     }
     let out = sys::run(&[
         "lsblk",

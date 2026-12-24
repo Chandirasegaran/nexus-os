@@ -120,7 +120,7 @@ pub fn read_stdin() -> Result<Zeroizing<String>, String> {
 #[derive(Default)]
 pub struct Mounts {
     points: Vec<String>,
-    pub mapper: Option<String>,
+    pub mappers: Vec<String>,
 }
 
 impl Mounts {
@@ -142,7 +142,7 @@ impl Drop for Mounts {
                 let _ = run(&["umount", "--recursive", "--lazy", &at]);
             }
         }
-        if let Some(name) = self.mapper.take() {
+        while let Some(name) = self.mappers.pop() {
             let _ = run(&["udevadm", "settle"]);
             let _ = run(&["cryptsetup", "close", &name]);
         }

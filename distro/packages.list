@@ -137,6 +137,7 @@ ntfs-3g
 dosfstools
 exfatprogs
 btrfs-progs
+xfsprogs
 cryptsetup
 cryptsetup-initramfs
 parted
