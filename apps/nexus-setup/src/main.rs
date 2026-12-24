@@ -2,6 +2,8 @@
 //! through `pkexec`. One question per screen, nothing is written before the
 //! last one.
 
+mod art;
+mod byhand;
 mod engine;
 mod model;
 mod session;
@@ -12,16 +14,19 @@ use iced::widget::{Id, operation};
 use iced::{Element, Size, Task};
 use model::KEYBOARDS;
 use nexus_app::{App, Cx, Dialog, Info, KeyPress};
-use nexus_installer::answers::{self, Answers, Keyboard, Manual, Mode, Nvidia};
-use nexus_installer::plan::{Choice, Plan, Why};
+use nexus_installer::answers::{self, Answers, Fs, Keyboard, Manual, Mode, Nvidia, Use};
+use nexus_installer::plan::{self, Choice, Plan, Why};
 use nexus_installer::probe::{Disk, Probe};
 use nexus_system::{Secret, Update, network};
+use nexus_ui::anim_icon::Motion;
 use serde_json::json;
 use std::sync::Arc;
+use std::time::Instant;
 
 fn main() -> std::process::ExitCode {
     let mut info = Info::new("org.nexusos.Setup", "setup", "Install NexusOS");
-    info.size = Size::new(960.0, 680.0);
+    // Fits above the task bar of a 1280x800 and a 1366x768 screen.
+    info.size = Size::new(1100.0, 660.0);
     info.min_size = Size::new(760.0, 540.0);
     nexus_app::run::<Setup>(info)
 }
@@ -32,6 +37,8 @@ pub enum Screen {
     Keyboard,
     Network,
     Where,
+    /// Partitions by hand, part of the step "Where".
+    Hand,
     You,
     Extras,
     Check,
@@ -64,9 +71,20 @@ pub enum At {
     Passphrase,
     Passphrase2,
     EraseWord,
-    Root(usize),
-    Esp(usize),
-    Boot(usize),
+    /// A piece of the disk, in the picture and the list.
+    Part(usize),
+    HandSize,
+    /// 0 leaves it as it is.
+    HandUse(usize),
+    HandFs(usize),
+    HandTyped,
+    HandApply,
+    HandCreate,
+    HandFormat,
+    HandDelete,
+    Undo,
+    Reset,
+    Suggest,
     Name,
     User,
     Host,
@@ -99,6 +117,8 @@ impl At {
                 | At::Password
                 | At::Password2
                 | At::ZoneSearch
+                | At::HandSize
+                | At::HandTyped
         )
     }
 
@@ -151,6 +171,8 @@ pub enum Message {
     Engine(engine::Event),
     Net(Box<Update<network::State, network::Event>>),
     Step(isize),
+    /// A frame of something that moves.
+    Tick(Instant),
     Closing,
     KeepOpen,
     CloseAnyway,
@@ -175,9 +197,17 @@ pub struct Setup {
     pub passphrase: String,
     pub passphrase2: String,
     pub erase_word: String,
-    pub root: Option<usize>,
-    pub esp: Option<usize>,
-    pub boot: Option<usize>,
+    pub hand: byhand::Hand,
+    pub motion: Motion,
+    pub wall: Option<iced::widget::image::Handle>,
+    /// The clock of the things that move.
+    now_at: Instant,
+    opened_at: Option<Instant>,
+    /// The disk after the install on "Where", and the widths it moves from.
+    after: Vec<model::Segment>,
+    from: Vec<f32>,
+    slid_at: Option<Instant>,
+    reduce: bool,
     pub full_name: String,
     pub username: String,
     user_edited: bool,
@@ -243,7 +273,7 @@ impl Setup {
             return Vec::new();
         };
         let mut rows: Vec<Row> = disk.choices.iter().cloned().map(Row::Choice).collect();
-        if !disk.partitions.is_empty() {
+        if !disk.table.is_empty() {
             rows.push(Row::Manual);
         }
         rows
@@ -284,13 +314,137 @@ impl Setup {
         found
     }
 
+    /// What the by-hand page stands on.
+    pub fn ground(&self) -> Option<byhand::Ground<'_>> {
+        match &self.probe {
+            Some(Ok(probe)) => Some(byhand::Ground {
+                probe,
+                disk: self.chosen_disk()?,
+                encrypt: self.encrypt,
+                username: &self.username,
+            }),
+            _ => None,
+        }
+    }
+
+    pub fn offered(&self, fs: Fs) -> bool {
+        fs == Fs::Ext4
+            || matches!(&self.probe, Some(Ok(p)) if p.filesystems.iter().any(|f| f == fs.name()))
+    }
+
+    /// Is the chosen piece going to be formatted?
+    pub fn formats(&self, g: byhand::Ground, item: &plan::hand::Item) -> bool {
+        let chosen = match g.part(item) {
+            Some(p) => self.hand.format || byhand::must_format(self.hand.mount, p),
+            None => true,
+        };
+        chosen && !matches!(self.hand.mount, Some(Use::Swap | Use::Boot))
+    }
+
+    /// The partition's name is asked: to delete it, or to format what holds
+    /// something.
+    pub fn asks_name(&self, g: byhand::Ground, item: &plan::hand::Item) -> bool {
+        g.part(item).is_some_and(|p| {
+            let format = self.hand.format || byhand::must_format(self.hand.mount, p);
+            self.hand.asking || (format && byhand::holds_something(p))
+        })
+    }
+
+    /// How far the wallpaper has opened.
+    pub fn opening(&self) -> f32 {
+        self.opened_at
+            .map_or(1.0, |from| art::eased(from, self.now_at, art::OPENING))
+    }
+
+    /// The disk after the install and the widths to draw it with now.
+    pub fn after_shown(&self) -> (Vec<model::Segment>, Vec<f32>) {
+        let to = view::shares(&self.after);
+        let t = self
+            .slid_at
+            .map_or(1.0, |from| art::eased(from, self.now_at, art::SLIDE));
+        let widths = to
+            .iter()
+            .enumerate()
+            .map(|(i, to)| {
+                let from = self.from.get(i).copied().unwrap_or(0.0);
+                from + (to - from) * t
+            })
+            .collect();
+        (self.after.clone(), widths)
+    }
+
+    pub fn after_of(&self, plan: &Plan) -> Vec<model::Segment> {
+        let (Some(disk), Some(g)) = (self.chosen_disk(), self.ground()) else {
+            return Vec::new();
+        };
+        if plan.layout.hand.is_some() {
+            model::by_hand(disk, &self.hand.preview(g).items)
+        } else {
+            model::after(disk, &plan.layout)
+        }
+    }
+
+    pub fn keeps_others(&self) -> bool {
+        matches!(&self.plan, Some(Ok(p)) if !p.keeps.is_empty())
+    }
+
+    /// Works out the picture "After" of the page "Where", and moves to it.
+    fn retarget(&mut self) -> Task<Message> {
+        if self.screen != Screen::Where {
+            return Task::none();
+        }
+        let manual = self.chosen_row().is_some_and(|r| r.mode() == Mode::Manual);
+        let mut after = Vec::new();
+        if let (Some(mut a), Some(Ok(probe)), Some(disk), false) =
+            (self.answers(), &self.probe, self.chosen_disk(), manual)
+        {
+            // Stand-ins for what the next pages ask.
+            a.full_name = "A".into();
+            (a.username, a.hostname) = ("a".into(), "a".into());
+            a.locale = "en_US.UTF-8".into();
+            a.encrypt = self.encrypt;
+            if let Ok(plan) = plan::plan(probe, &a) {
+                after = model::after(disk, &plan.layout);
+            }
+        }
+        if after == self.after {
+            return Task::none();
+        }
+        let widths = self.after_shown().1;
+        // A new part grows from nothing where it appears.
+        self.from = after
+            .iter()
+            .map(|new| {
+                self.after
+                    .iter()
+                    .position(|old| old.look == new.look && old.name == new.name)
+                    .and_then(|i| widths.get(i).copied())
+                    .unwrap_or(0.0)
+            })
+            .collect();
+        self.after = after;
+        if self.reduce {
+            self.from = view::shares(&self.after);
+            return Task::none();
+        }
+        self.now_at = Instant::now();
+        self.slid_at = Some(self.now_at);
+        art::frames(art::SLIDE)
+    }
+
+    /// The icons move once.
+    fn wave(&mut self) -> Task<Message> {
+        self.motion.play(Instant::now());
+        if self.motion.moving() {
+            art::frames(nexus_ui::anim_icon::LONGEST)
+        } else {
+            Task::none()
+        }
+    }
+
     fn answers(&self) -> Option<Answers> {
         let disk = self.chosen_disk()?;
         let row = self.chosen_row()?;
-        let part = |i: Option<usize>| {
-            i.and_then(|i| disk.partitions.get(i))
-                .map(|p| p.path.clone())
-        };
         let (_, layout, variant) = KEYBOARDS[self.layout];
         let locale = match self.lang {
             Lang::Tamil => "ta_IN.UTF-8",
@@ -306,14 +460,13 @@ impl Setup {
                 Row::Manual => None,
             },
             size_gib: self.slider().map(|_| self.size),
-            manual: if manual {
-                Manual {
-                    root: part(self.root).unwrap_or_default(),
-                    esp: part(self.esp),
-                    boot: part(self.boot),
-                }
-            } else {
-                Manual::default()
+            manual: Manual {
+                changes: if manual {
+                    self.hand.changes.clone()
+                } else {
+                    Vec::new()
+                },
+                ..Manual::default()
             },
             encrypt: self.encrypt,
             full_name: self.full_name.trim().to_string(),
@@ -336,7 +489,23 @@ impl Setup {
     }
 
     /// Why Next is not yet possible, in words; `None` when it is.
-    pub fn missing(&self) -> Option<&'static str> {
+    pub fn missing(&self) -> Option<String> {
+        if let (Screen::Hand | Screen::You, Some(g)) = (self.screen, self.ground())
+            && self.chosen_row().is_some_and(|r| r.mode() == Mode::Manual)
+        {
+            let found = self.hand.preview(g);
+            let problem = found
+                .missing
+                .iter()
+                .find(|r| self.screen == Screen::Hand || r.code == "home-owner");
+            if let Some(r) = problem {
+                return Some(byhand::why(r.code, &r.message, self.lang));
+            }
+        }
+        self.unanswered().map(String::from)
+    }
+
+    fn unanswered(&self) -> Option<&'static str> {
         match self.screen {
             Screen::Where => {
                 let Some(row) = self.chosen_row() else {
@@ -367,12 +536,6 @@ impl Setup {
                     return Some(self.t(
                         "Type the disk's name to erase it.",
                         "அழிக்க வட்டின் பெயரைத் தட்டச்சு செய்யவும்.",
-                    ));
-                }
-                if row.mode() == Mode::Manual && self.root.is_none() {
-                    return Some(self.t(
-                        "Choose a partition for NexusOS.",
-                        "NexusOS-க்கு ஒரு பகிர்வைத் தேர்ந்தெடுக்கவும்.",
                     ));
                 }
                 None
@@ -441,17 +604,8 @@ impl Setup {
                 if self.slider().is_some() {
                     list.push(At::Size);
                 }
-                match self.chosen_row().map(|r| r.mode()) {
-                    Some(Mode::EraseDisk) => list.push(At::EraseWord),
-                    Some(Mode::Manual) => {
-                        let n = self.chosen_disk().map_or(0, |d| d.partitions.len());
-                        list.extend((0..n).map(At::Root));
-                        list.extend((0..n).map(At::Esp));
-                        if self.encrypt {
-                            list.extend((0..n).map(At::Boot));
-                        }
-                    }
-                    _ => {}
+                if self.chosen_row().map(|r| r.mode()) == Some(Mode::EraseDisk) {
+                    list.push(At::EraseWord);
                 }
                 if self.row.is_some() {
                     list.push(At::Encrypt);
@@ -460,6 +614,7 @@ impl Setup {
                     }
                 }
             }
+            Screen::Hand => list.extend(self.hand_items()),
             Screen::You => {
                 list.extend([
                     At::Name,
@@ -482,7 +637,7 @@ impl Setup {
             Screen::Installing => list.push(At::Log),
             Screen::Done => {
                 if matches!(self.outcome, Some(Outcome::Installed { .. })) {
-                    list.push(At::Restart);
+                    list.extend([At::Restart, At::Try]);
                 }
                 list.extend([At::Log, At::SaveLog]);
             }
@@ -493,6 +648,59 @@ impl Setup {
         ) {
             list.extend([At::Back, At::Next]);
         }
+        list
+    }
+
+    /// The by-hand page's controls, in the order they are drawn.
+    fn hand_items(&self) -> Vec<At> {
+        let Some(g) = self.ground() else {
+            return Vec::new();
+        };
+        let found = self.hand.preview(g);
+        let mut list: Vec<At> = (0..byhand::shown(&found, g.disk).len())
+            .map(At::Part)
+            .collect();
+        let Some(item) = self.hand.chosen(&found) else {
+            return list;
+        };
+        let part = g.part(item);
+        let locked = part.is_some_and(|p| plan::hand::protected(g.disk, p).is_some());
+        if !locked && item.auto.is_none() {
+            if item.free || part.is_some_and(|p| plan::hand::smallest(g.disk, p).is_ok()) {
+                list.push(At::HandSize);
+            }
+            if part.is_some() {
+                list.push(At::HandUse(0));
+            }
+            list.extend((1..=byhand::USES.len()).map(At::HandUse));
+            if self.formats(g, item) {
+                let systems = byhand::FILE_SYSTEMS.into_iter().enumerate();
+                list.extend(
+                    systems
+                        .filter(|(_, f)| self.offered(*f))
+                        .map(|(i, _)| At::HandFs(i)),
+                );
+            }
+            if self.asks_name(g, item) {
+                list.push(At::HandTyped);
+            }
+            if item.free {
+                list.push(At::HandCreate);
+            } else {
+                list.push(At::HandApply);
+                if part.is_some_and(|p| !byhand::must_format(self.hand.mount, p)) {
+                    list.push(At::HandFormat);
+                }
+                list.push(At::HandDelete);
+            }
+        }
+        if self.hand.can_undo() {
+            list.push(At::Undo);
+        }
+        if !self.hand.changes.is_empty() {
+            list.push(At::Reset);
+        }
+        list.push(At::Suggest);
         list
     }
 
@@ -514,7 +722,15 @@ impl Setup {
             None if step > 0 => 0,
             None => n - 1,
         };
-        self.focus_on(items[next as usize])
+        // A page longer than the window goes along with the focus.
+        let along = next as f32 / (n - 1).max(1) as f32;
+        Task::batch([
+            operation::snap_to(
+                Id::new(view::PAGE),
+                iced::widget::scrollable::RelativeOffset { x: 0.0, y: along },
+            ),
+            self.focus_on(items[next as usize]),
+        ])
     }
 
     fn enter(&mut self, screen: Screen, cx: &mut Cx<Message>) -> Task<Message> {
@@ -524,6 +740,7 @@ impl Setup {
             Screen::Keyboard => At::Layout(self.layout),
             Screen::Network => At::Next,
             Screen::Where => self.row.map_or(At::Next, At::Row),
+            Screen::Hand => At::Suggest,
             Screen::You => At::Name,
             Screen::Extras => At::Next,
             Screen::Check => At::Next,
@@ -531,7 +748,21 @@ impl Setup {
             Screen::Done if matches!(self.outcome, Some(Outcome::Installed { .. })) => At::Restart,
             Screen::Done => At::SaveLog,
         };
-        let mut tasks = vec![self.focus_on(first)];
+        let mut tasks = vec![
+            operation::snap_to(
+                Id::new(view::PAGE),
+                iced::widget::scrollable::RelativeOffset { x: 0.0, y: 0.0 },
+            ),
+            self.focus_on(first),
+            self.wave(),
+        ];
+        if screen == Screen::Hand {
+            let mut hand = std::mem::take(&mut self.hand);
+            if let Some(g) = self.ground() {
+                hand.select(g, hand.sel);
+            }
+            self.hand = hand;
+        }
         match screen {
             Screen::Network if self.wifi.is_none() => {
                 let handle = network::start();
@@ -572,9 +803,7 @@ impl Setup {
     /// The first choice that is possible and harms nothing.
     fn suggest(&mut self) {
         self.row = None;
-        self.root = None;
-        self.esp = None;
-        self.boot = None;
+        self.hand = byhand::Hand::default();
         let found = self.rows().iter().position(|r| {
             r.refusal().is_none() && !matches!(r.mode(), Mode::EraseDisk | Mode::Manual)
         });
@@ -616,7 +845,10 @@ impl Setup {
             Screen::Welcome => Screen::Keyboard,
             Screen::Keyboard => Screen::Network,
             Screen::Network => Screen::Where,
-            Screen::Where => Screen::You,
+            Screen::Where if self.chosen_row().is_some_and(|r| r.mode() == Mode::Manual) => {
+                Screen::Hand
+            }
+            Screen::Where | Screen::Hand => Screen::You,
             Screen::You => Screen::Extras,
             Screen::Extras => Screen::Check,
             Screen::Check => return self.install(cx),
@@ -630,6 +862,10 @@ impl Setup {
             Screen::Keyboard => Screen::Welcome,
             Screen::Network => Screen::Keyboard,
             Screen::Where => Screen::Network,
+            Screen::Hand => Screen::Where,
+            Screen::You if self.chosen_row().is_some_and(|r| r.mode() == Mode::Manual) => {
+                Screen::Hand
+            }
             Screen::You => Screen::Where,
             Screen::Extras => Screen::You,
             Screen::Check => Screen::Extras,
@@ -690,11 +926,21 @@ impl Setup {
                     self.suggest();
                 }
             }
-            At::Row(i) => self.pick_row(i),
+            At::Row(i) => {
+                self.pick_row(i);
+                return self.wave();
+            }
             At::Encrypt => self.encrypt = !self.encrypt,
-            At::Root(i) => self.root = Some(i),
-            At::Esp(i) => self.esp = Some(i),
-            At::Boot(i) => self.boot = Some(i),
+            At::Part(_)
+            | At::HandUse(_)
+            | At::HandFs(_)
+            | At::HandApply
+            | At::HandCreate
+            | At::HandFormat
+            | At::HandDelete
+            | At::Undo
+            | At::Reset
+            | At::Suggest => return self.by_hand(at),
             At::Zone(i) => {
                 if let Some(z) = self.found_zones().get(i).map(|z| (*z).clone()) {
                     self.zone = z;
@@ -719,6 +965,42 @@ impl Setup {
                 });
             }
             _ => {}
+        }
+        Task::none()
+    }
+
+    fn by_hand(&mut self, at: At) -> Task<Message> {
+        let mut hand = std::mem::take(&mut self.hand);
+        if let Some(g) = self.ground() {
+            match at {
+                At::Part(i) => {
+                    let found = hand.preview(g);
+                    if let Some(start) = byhand::shown(&found, g.disk).get(i).map(|x| x.start) {
+                        hand.select(g, start);
+                    }
+                }
+                At::HandUse(i) => {
+                    hand.mount = i.checked_sub(1).and_then(|i| byhand::USES.get(i).copied());
+                    hand.asking = false;
+                }
+                At::HandFs(i) => hand.fs = byhand::FILE_SYSTEMS[i.min(2)],
+                At::HandFormat => {
+                    hand.format = !hand.format;
+                    hand.asking = false;
+                }
+                At::HandApply => hand.apply(g),
+                At::HandCreate => hand.create(g),
+                At::HandDelete => hand.delete(g),
+                At::Undo => hand.undo(g),
+                At::Reset => hand.start_again(g),
+                At::Suggest => hand.suggest(g),
+                _ => {}
+            }
+        }
+        let asking = hand.asking;
+        self.hand = hand;
+        if at == At::HandDelete && asking {
+            return self.focus_on(At::HandTyped);
         }
         Task::none()
     }
@@ -753,8 +1035,71 @@ impl Setup {
             At::Password => self.password = text,
             At::Password2 => self.password2 = text,
             At::ZoneSearch => self.zone_search = text,
+            At::HandSize => self.hand.size = text,
+            At::HandTyped => self.hand.typed = text,
             _ => {}
         }
+    }
+
+    fn react(&mut self, message: Message, cx: &mut Cx<Message>) -> Task<Message> {
+        match message {
+            Message::Go(at) => return self.go(at, cx),
+            Message::Typed(at, text) => self.typed(at, text),
+            Message::SizeTo(v) => {
+                self.size = v.into();
+                self.focus = At::Size;
+            }
+            Message::Probed(found) => {
+                self.probe = Some(found);
+                self.disk = 0;
+                self.suggest();
+                self.after.clear();
+                if self.screen == Screen::Where
+                    && self.focus == At::Next
+                    && let Some(i) = self.row
+                {
+                    return self.focus_on(At::Row(i));
+                }
+            }
+            Message::Planned(n, plan) => {
+                if n == self.asked && self.screen == Screen::Check {
+                    self.plan = Some(plan);
+                }
+            }
+            Message::Engine(e) => return self.event(e, cx),
+            Message::Net(update) => match *update {
+                Update::State(s) => self.net = s,
+                Update::Event(network::Event::Connected { name }) => {
+                    self.net_note = format!("{} {name}", self.t("Connected to", "இணைந்தது:"));
+                }
+                Update::Event(network::Event::ConnectFailed { name, .. }) => {
+                    self.net_note = format!(
+                        "{} {name}. {}",
+                        self.t("Could not connect to", "இணைக்க முடியவில்லை:"),
+                        self.t("Check the password.", "கடவுச்சொல்லைச் சரிபார்க்கவும்.")
+                    );
+                }
+                Update::Event(_) => {}
+            },
+            Message::Step(step) => return self.step_focus(step),
+            Message::Closing => cx.dialog(Dialog {
+                title: self.t("The installation is running", "நிறுவல் நடைபெறுகிறது").into(),
+                body: self
+                    .t(
+                        "It goes on even if this window is closed, but you will not see how it ends.",
+                        "சாளரத்தை மூடினாலும் நிறுவல் தொடரும்; ஆனால் முடிவைக் காண இயலாது.",
+                    )
+                    .into(),
+                actions: vec![
+                    ("Close anyway", Some(Message::CloseAnyway)),
+                    ("Keep open", Some(Message::KeepOpen)),
+                ],
+            }),
+            Message::KeepOpen => {}
+            Message::CloseAnyway => cx.close(),
+            Message::Tick(_) => {}
+        }
+        Task::none()
     }
 
     fn event(&mut self, event: engine::Event, cx: &mut Cx<Message>) -> Task<Message> {
@@ -819,9 +1164,15 @@ impl App for Setup {
             passphrase: String::new(),
             passphrase2: String::new(),
             erase_word: String::new(),
-            root: None,
-            esp: None,
-            boot: None,
+            hand: byhand::Hand::default(),
+            motion: Motion::new(false),
+            wall: None,
+            now_at: Instant::now(),
+            opened_at: None,
+            after: Vec::new(),
+            from: Vec::new(),
+            slid_at: None,
+            reduce: false,
             full_name: String::new(),
             username: String::new(),
             user_edited: false,
@@ -847,71 +1198,34 @@ impl App for Setup {
     }
 
     /// The disks are read while the first questions are answered.
-    fn opened(&mut self, _cx: &mut Cx<Message>) -> Task<Message> {
-        blocking(|| engine::probe().map(Arc::new), Message::Probed)
+    fn opened(&mut self, cx: &mut Cx<Message>) -> Task<Message> {
+        self.reduce = !matches!(
+            nexus_ui::motion::policy(cx.reduce_motion),
+            nexus_motion::Policy::Full
+        );
+        self.motion = Motion::new(cx.reduce_motion);
+        self.wall = art::wallpaper();
+        let mut tasks = vec![blocking(|| engine::probe().map(Arc::new), Message::Probed)];
+        if !self.reduce {
+            self.now_at = Instant::now();
+            self.opened_at = Some(self.now_at);
+            tasks.push(art::frames(art::OPENING));
+        }
+        Task::batch(tasks)
     }
 
     fn update(&mut self, message: Message, cx: &mut Cx<Message>) -> Task<Message> {
-        match message {
-            Message::Go(at) => return self.go(at, cx),
-            Message::Typed(at, text) => self.typed(at, text),
-            Message::SizeTo(v) => {
-                self.size = v.into();
-                self.focus = At::Size;
-            }
-            Message::Probed(found) => {
-                self.probe = Some(found);
-                self.disk = 0;
-                self.suggest();
-                if self.screen == Screen::Where
-                    && self.focus == At::Next
-                    && let Some(i) = self.row
-                {
-                    return self.focus_on(At::Row(i));
-                }
-            }
-            Message::Planned(n, plan) => {
-                if n == self.asked && self.screen == Screen::Check {
-                    self.plan = Some(plan);
-                }
-            }
-            Message::Engine(e) => return self.event(e, cx),
-            Message::Net(update) => match *update {
-                Update::State(s) => self.net = s,
-                Update::Event(network::Event::Connected { name }) => {
-                    self.net_note = format!("{} {name}", self.t("Connected to", "இணைந்தது:"));
-                }
-                Update::Event(network::Event::ConnectFailed { name, .. }) => {
-                    self.net_note = format!(
-                        "{} {name}. {}",
-                        self.t("Could not connect to", "இணைக்க முடியவில்லை:"),
-                        self.t("Check the password.", "கடவுச்சொல்லைச் சரிபார்க்கவும்.")
-                    );
-                }
-                Update::Event(_) => {}
-            },
-            Message::Step(step) => return self.step_focus(step),
-            Message::Closing => cx.dialog(Dialog {
-                title: self.t("The installation is running", "நிறுவல் நடைபெறுகிறது").into(),
-                body: self
-                    .t(
-                        "It goes on even if this window is closed, but you will not see how it ends.",
-                        "சாளரத்தை மூடினாலும் நிறுவல் தொடரும்; ஆனால் முடிவைக் காண இயலாது.",
-                    )
-                    .into(),
-                actions: vec![
-                    ("Close anyway", Some(Message::CloseAnyway)),
-                    ("Keep open", Some(Message::KeepOpen)),
-                ],
-            }),
-            Message::KeepOpen => {}
-            Message::CloseAnyway => cx.close(),
+        if let Message::Tick(now) = message {
+            self.now_at = now;
+            self.motion.tick(now);
+            return Task::none();
         }
-        Task::none()
+        let task = self.react(message, cx);
+        Task::batch([task, self.retarget()])
     }
 
     fn view<'a>(&'a self, cx: &'a Cx<Message>) -> Element<'a, Message> {
-        view::page(self, cx.ui)
+        nexus_ui::steady(view::page(self, cx.ui))
     }
 
     fn key(&self, press: &KeyPress) -> Option<Message> {
@@ -984,6 +1298,25 @@ impl App for Setup {
                 }),
                 Some(Err(e)) => json!({ "refused": e.code, "message": e.message }),
             },
+            "hand": self.ground().filter(|_| self.screen == Screen::Hand).map(|g| {
+                let found = self.hand.preview(g);
+                let items: Vec<_> = byhand::shown(&found, g.disk)
+                    .iter()
+                    .map(|i| json!({
+                        "path": i.path, "start": i.start, "sectors": i.sectors, "free": i.free,
+                        "new": i.new, "mount": i.mount, "format": i.format,
+                    }))
+                    .collect();
+                json!({
+                    "items": items,
+                    "sel": self.hand.sel,
+                    "changes": self.hand.changes.len(),
+                    "size": self.hand.size,
+                    "lines": found.lines.iter().map(plan::hand::What::english).collect::<Vec<_>>(),
+                    "missing": found.missing.iter().map(|r| r.code).collect::<Vec<_>>(),
+                    "note": self.hand.note.as_ref().map(|n| n.0),
+                })
+            }),
             "percent": self.percent,
             "now": self.now,
             "outcome": match &self.outcome {
