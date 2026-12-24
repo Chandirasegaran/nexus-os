@@ -5,7 +5,7 @@ use super::formats::{self, Format, Holds, Packed, ToolKind};
 use super::list::unpacked;
 use super::pack::{self, PackOptions, Packer};
 use super::repair;
-use super::safety::{SplitReader, inside, to_zip_time, zip_error};
+use super::safety::{self, SplitReader, inside, to_zip_time, zip_error};
 use super::tools;
 use crate::job::{Answer, Ctx, Fail, Question, Stop, fail};
 use crate::{delete, sys};
@@ -516,11 +516,7 @@ fn test_zip(ctx: &mut Ctx<'_>, archive: &Path, volumes: &[PathBuf]) -> Result<Te
             bytes_checked: 0,
         });
     }
-    let mut zip = if volumes.len() <= 1 {
-        zip::ZipArchive::new(BufReader::new(File::open(&volumes[0])?)).map_err(zip_error)?
-    } else {
-        zip::ZipArchive::new(SplitReader::open(volumes)?).map_err(zip_error)?
-    };
+    let mut zip = zip::ZipArchive::new(safety::open_zip_stream(volumes)?).map_err(zip_error)?;
     ctx.progress.files = zip.len() as u64;
     let mut bytes_checked = 0u64;
     let mut pw = ctx.password.clone();

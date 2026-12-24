@@ -178,18 +178,15 @@ fn list_zip(volumes: &[PathBuf], all: &mut Listing) -> Result<(), ListError> {
     if volumes.len() == 1 {
         all.comment = repair::read_zip_comment(&volumes[0]).ok().flatten();
     }
-    let mut zip = if volumes.len() == 1 {
-        zip::ZipArchive::new(BufReader::new(File::open(&volumes[0])?)).map_err(|e| other(e.to_string()))
+    let mut zip = if volumes.len() > 1
+        && formats::split_part(volumes[0].file_name().unwrap_or_default()).is_none()
+    {
+        let entries = tools::sevenz_list(volumes, None).map_err(other)?;
+        all.from_tool_entries(entries);
+        return Ok(());
     } else {
-        // Multi-volume `.zip.001` uses SplitReader; `.z01`+`.zip` falls back to 7zz.
-        if formats::split_part(volumes[0].file_name().unwrap_or_default()).is_some() {
-            zip::ZipArchive::new(SplitReader::open(volumes)?).map_err(|e| other(e.to_string()))
-        } else {
-            let entries = tools::sevenz_list(volumes, None).map_err(other)?;
-            all.from_tool_entries(entries);
-            return Ok(());
-        }
-    }?;
+        zip::ZipArchive::new(safety::open_zip_stream(volumes)?).map_err(|e| other(e.to_string()))?
+    };
     for i in 0..zip.len() {
         let f = zip.by_index_raw(i).map_err(|e| other(e.to_string()))?;
         let mtime = f.last_modified().and_then(safety::zip_time);

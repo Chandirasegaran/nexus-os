@@ -3,14 +3,14 @@
 use super::formats::{self, Holds, Packed, ToolKind};
 use super::list::unpacked;
 use super::place;
-use super::safety::{SplitReader, inside, link_stays, safe_file_mode, zip_error, zip_time};
+use super::safety::{self, SplitReader, inside, link_stays, safe_file_mode, zip_error, zip_time};
 use super::tools;
 use crate::job::{Answer, Ctx, Fail, Question, Stop, fail, words};
 use crate::{delete, name, sys};
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{self, BufReader, Read, Seek, Write};
+use std::io::{self, BufReader, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -216,17 +216,10 @@ fn tar_from(
     Ok(())
 }
 
-trait ReadSeek: Read + Seek {}
-impl<T: Read + Seek> ReadSeek for T {}
-
-fn open_zip_reader(volumes: &[PathBuf]) -> Result<zip::ZipArchive<Box<dyn ReadSeek>>, Fail> {
-    if volumes.len() <= 1 {
-        let r: Box<dyn ReadSeek> = Box::new(BufReader::new(File::open(&volumes[0])?));
-        zip::ZipArchive::new(r).map_err(zip_error)
-    } else {
-        let r: Box<dyn ReadSeek> = Box::new(SplitReader::open(volumes)?);
-        zip::ZipArchive::new(r).map_err(zip_error)
-    }
+fn open_zip_reader(
+    volumes: &[PathBuf],
+) -> Result<zip::ZipArchive<Box<dyn safety::ReadSeek>>, Fail> {
+    zip::ZipArchive::new(safety::open_zip_stream(volumes)?).map_err(zip_error)
 }
 
 fn zip_entries(u: &mut Unpack<'_, '_>) -> Result<(), Fail> {

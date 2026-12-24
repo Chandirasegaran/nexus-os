@@ -4,7 +4,7 @@ use crate::job::{Ctx, Fail, fail};
 use crate::{name, sys};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
@@ -84,6 +84,18 @@ pub(crate) fn to_zip_time(mtime: i64) -> Option<zip::DateTime> {
         w.second() as u8,
     )
     .ok()
+}
+
+pub(crate) trait ReadSeek: Read + Seek {}
+impl<T: Read + Seek> ReadSeek for T {}
+
+/// Open either a single archive file or a `.001` split sequence as one seekable stream.
+pub(crate) fn open_zip_stream(volumes: &[PathBuf]) -> io::Result<Box<dyn ReadSeek>> {
+    if volumes.len() <= 1 {
+        Ok(Box::new(BufReader::new(File::open(&volumes[0])?)))
+    } else {
+        Ok(Box::new(SplitReader::open(volumes)?))
+    }
 }
 
 /// A seekable reader across ordered split-volume files (`.001`, `.002`, ...).
