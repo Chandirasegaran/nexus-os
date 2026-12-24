@@ -1,11 +1,12 @@
 //! Bluetooth, mouse, touchpad and keyboards.
 
-use super::{Fx, Msg, State as Shared, Then};
+use super::{Fx, Msg, State as Shared, Then, tell_compositor};
 use crate::{
     rows::{Control, Group, Row, Value, group},
     sheet::{Field, Form, Sheet},
 };
 use iced::Task;
+use nexus_ipc::Request;
 use nexus_system::{
     Handle, Secret, Update,
     bluetooth::{self, Command, Event, Question},
@@ -283,32 +284,49 @@ fn input_groups(s: &Shared) -> Vec<Group> {
             ],
         ));
     }
-    if touchpad {
-        out.push(group(
-            "Touchpad",
-            vec![
-                Row::slider(
-                    "touchpad-speed",
-                    "Touchpad speed",
-                    percent(s.get_number("touchpad", "speed", 0.0)),
-                    0,
-                    100,
-                    10,
-                    "",
-                ),
-                Row::toggle("tap", "Tap to click", s.get_bool("touchpad", "tap", true)),
-                Row::toggle(
-                    "touchpad-natural",
-                    "Touchpad natural scrolling",
-                    s.get_bool("touchpad", "natural_scroll", true),
-                ),
-                Row::toggle(
-                    "dwt",
-                    "Ignore touchpad while typing",
-                    s.get_bool("touchpad", "disable_while_typing", true),
-                ),
-            ],
-        ));
+    if touchpad || s.has_touch {
+        if touchpad {
+            out.push(group(
+                "Touchpad",
+                vec![
+                    Row::slider(
+                        "touchpad-speed",
+                        "Touchpad speed",
+                        percent(s.get_number("touchpad", "speed", 0.0)),
+                        0,
+                        100,
+                        10,
+                        "",
+                    ),
+                    Row::toggle("tap", "Tap to click", s.get_bool("touchpad", "tap", true)),
+                    Row::toggle(
+                        "touchpad-natural",
+                        "Touchpad natural scrolling",
+                        s.get_bool("touchpad", "natural_scroll", true),
+                    ),
+                    Row::toggle(
+                        "dwt",
+                        "Ignore touchpad while typing",
+                        s.get_bool("touchpad", "disable_while_typing", true),
+                    ),
+                ],
+            ));
+        }
+        if s.has_touch {
+            out.push(group(
+                "Touch screen",
+                vec![
+                    Row::toggle(
+                        "touch-edge-swipes",
+                        "Edge swipes",
+                        s.settings().touch.edge_swipes,
+                    )
+                    .help(
+                        "Swipe in from the left for Overview, right for Quick settings, bottom for Start.",
+                    ),
+                ],
+            ));
+        }
         out.push(group(
             "Three fingers",
             vec![
@@ -440,6 +458,10 @@ pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {
         ("gesture-workspaces", _) => toggle(s, fx, "gestures", "workspaces", true),
         ("gesture-overview", _) => toggle(s, fx, "gestures", "overview", true),
         ("gesture-desktop", _) => toggle(s, fx, "gestures", "desktop", true),
+        ("touch-edge-swipes", _) => {
+            s.save(fx, |set| set.touch.edge_swipes ^= true);
+            tell_compositor(&Request::ReloadConfig);
+        }
         ("layouts", Value::Press(_)) => {
             let have = layouts(s);
             let options = LAYOUTS

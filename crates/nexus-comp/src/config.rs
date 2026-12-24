@@ -72,6 +72,8 @@ pub struct OutputConfig {
     pub scale: Option<f64>,
     /// Top left corner in the desktop, `[x, y]`.
     pub position: Option<(i32, i32)>,
+    /// `"normal"`, `"90"`, `"180"`, or `"270"`.
+    pub transform: Option<String>,
 }
 
 impl OutputConfig {
@@ -278,6 +280,7 @@ pub struct Config {
     pub power: Power,
     pub windows: Windows,
     pub gestures: Gestures,
+    pub touch: nexus_config::Touch,
 }
 
 impl Config {
@@ -294,6 +297,15 @@ impl Config {
             .get(name)
             .and_then(|m| m.scale)
             .map_or(self.scale, clamp_scale)
+    }
+
+    /// The rotation of the monitor called `name`.
+    pub fn transform_of(&self, name: &str) -> smithay::utils::Transform {
+        self.monitors
+            .get(name)
+            .and_then(|m| m.transform.as_deref())
+            .and_then(crate::monitors::parse_transform)
+            .unwrap_or(smithay::utils::Transform::Normal)
     }
 
     pub fn load() -> Self {
@@ -320,6 +332,7 @@ impl Config {
             },
             Color::rgb(look.accent_rgb()),
         );
+        config.touch = shared.settings.touch;
         config
     }
 
@@ -342,6 +355,13 @@ impl Config {
             }
             action
         };
+        for (name, out) in &file.outputs {
+            if let Some(t) = &out.transform
+                && crate::monitors::parse_transform(t).is_none()
+            {
+                tracing::warn!("outputs.{name}: bad transform {t:?}");
+            }
+        }
         let h = &file.hot_corners;
         let env = |name: &str| std::env::var(name).ok();
         let scale = env("NEXUS_SCALE")
@@ -383,6 +403,7 @@ impl Config {
                 file.windows
             },
             gestures: file.gestures,
+            touch: nexus_config::Touch::default(),
         }
     }
 }
@@ -461,7 +482,7 @@ mod tests {
     #[test]
     fn monitor_and_input_settings() {
         let c = Config::from_text(
-            "[outputs.\"eDP-1\"]\nmode = \"1920x1080@59.9\"\nscale = 1.5\nposition = [0, 0]\n\
+            "[outputs.\"eDP-1\"]\nmode = \"1920x1080@59.9\"\nscale = 1.5\nposition = [0, 0]\ntransform = \"90\"\n\
              [touchpad]\nnatural_scroll = false\n[power]\nscreen_off_after_s = 0\n",
         );
         assert_eq!(
@@ -470,6 +491,8 @@ mod tests {
         );
         assert_eq!(c.scale_of("eDP-1"), 1.5);
         assert_eq!(c.scale_of("HDMI-A-1"), 1.0);
+        assert_eq!(c.transform_of("eDP-1"), smithay::utils::Transform::_90);
+        assert_eq!(c.transform_of("HDMI-A-1"), smithay::utils::Transform::Normal);
         assert!(!c.touchpad.natural_scroll && c.touchpad.tap);
         assert_eq!(c.power.screen_off_after_s, 0);
         // Dimmed after five minutes, locked five after that.

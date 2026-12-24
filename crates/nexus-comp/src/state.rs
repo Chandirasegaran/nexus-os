@@ -138,7 +138,9 @@ impl Screen {
             .output
             .current_mode()
             .map(|m| {
-                m.size
+                self.output
+                    .current_transform()
+                    .transform_size(m.size)
                     .to_f64()
                     .to_logical(self.output.current_scale().fractional_scale())
                     .to_i32_round()
@@ -226,6 +228,9 @@ pub struct Nexus {
     pub icon_rects: HashMap<String, Rect>,
     pub cursor: Cursor,
     pub gestures: Recognizer,
+    /// The screen on which a touch gesture started, if any.
+    pub gesture_screen: Option<usize>,
+    pub touch: crate::touch::TouchRouter,
     pub win_tap: WinTap,
     pub suppressed_keys: HashSet<u32>,
     pub held_keys: HashSet<u32>,
@@ -427,6 +432,8 @@ impl Nexus {
             snap_hint: None,
             icon_rects: HashMap::new(),
             gestures: Recognizer::default(),
+            gesture_screen: None,
+            touch: Default::default(),
             win_tap: WinTap::default(),
             suppressed_keys: HashSet::new(),
             held_keys: HashSet::new(),
@@ -676,6 +683,13 @@ impl Nexus {
                 .change_current_state(None, None, None, Some(new));
             x = new.x + screen.rect().size.w;
             layer_map_for_output(&screen.output).arrange();
+            if let Some(lock) = &screen.lock_surface {
+                let size = screen.rect().size;
+                lock.with_pending_state(|s| {
+                    s.size = Some((size.w.max(0) as u32, size.h.max(0) as u32).into());
+                });
+                lock.send_configure();
+            }
             let shift = new - old;
             if shift != Point::default() {
                 for w in self.windows.iter_mut().filter(|w| w.screen == name) {
@@ -772,11 +786,42 @@ impl Nexus {
         }
     }
 
+    pub fn transform_of(&self, name: &str) -> smithay::utils::Transform {
+        self.wanted
+            .get(name)
+            .and_then(|w| w.transform.as_deref())
+            .and_then(crate::monitors::parse_transform)
+            .unwrap_or_else(|| self.config.transform_of(name))
+    }
+
+    pub fn has_touch(&self) -> bool {
+        match &self.backend {
+            Some(Backend::Drm(d)) => d.has_touch(),
+            Some(Backend::Winit(_)) => self.seat.get_touch().is_some(),
+            None => false,
+        }
+    }
+
+    pub fn osk_open(&self, si: usize) -> bool {
+        self.screens.get(si).is_some_and(|s| {
+            layer_map_for_output(&s.output)
+                .layers()
+                .any(|l| l.namespace() == "nexus-keyboard")
+        })
+    }
+
     /// Light the monitors as asked, all of it or nothing.
     pub fn configure_outputs(
         &mut self,
         outputs: Vec<nexus_ipc::OutputSetting>,
     ) -> Result<(), String> {
+        for o in &outputs {
+            if let Some(t) = &o.transform
+                && crate::monitors::parse_transform(t).is_none()
+            {
+                return Err(format!("unknown transform {t:?}"));
+            }
+        }
         let wanted: crate::monitors::Wanted =
             outputs.into_iter().map(|o| (o.name.clone(), o)).collect();
         let connected = crate::backend::monitors(self);
@@ -890,6 +935,7 @@ impl Nexus {
         self.config.power = config.power;
         self.config.windows = config.windows;
         self.config.gestures = config.gestures;
+        self.config.touch = config.touch;
         self.config.scale = config.scale;
         crate::backend::drm::reload(self);
         tracing::info!("configuration reloaded");

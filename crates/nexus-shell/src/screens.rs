@@ -28,6 +28,7 @@ pub fn monitors(outputs: &[OutputInfo]) -> Vec<Monitor> {
             mode: o.mode.as_ref().map(mode),
             modes: o.modes.iter().map(mode).collect(),
             mirror_of: o.mirror_of.clone(),
+            transform: o.transform.clone(),
         })
         .collect()
 }
@@ -48,6 +49,7 @@ fn request(layout: &Layout) -> Request {
                     refresh: m.refresh,
                 }),
                 mirror_of: s.mirror_of.clone(),
+                transform: Some(s.transform.clone()),
             })
             .collect(),
     }

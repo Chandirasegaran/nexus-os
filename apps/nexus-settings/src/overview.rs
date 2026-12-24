@@ -46,7 +46,7 @@ pub fn icon(id: &str) -> Icon {
 /// Whether the computer has what a page is about, as far as is known.
 fn offered(state: &State, id: &str) -> bool {
     match id {
-        "mouse" => pages::devices::has_pointer(),
+        "mouse" => pages::devices::has_pointer() || state.has_touch,
         "bluetooth" => state
             .devices
             .bluetooth

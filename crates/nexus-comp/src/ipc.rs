@@ -312,6 +312,7 @@ impl Nexus {
                         .seat
                         .get_keyboard()
                         .is_some_and(|k| k.modifier_state().caps_lock),
+                    touch: self.has_touch(),
                 };
                 Reply::Stats { stats }
             }
@@ -383,9 +384,37 @@ impl Nexus {
                 }
                 let time = self.now().as_millis() as u32;
                 match input {
-                    TestInput::SwipeBegin { fingers } => self.swipe_begin(fingers, time),
+                    TestInput::SwipeBegin { fingers } => {
+                        self.gesture_screen = None;
+                        self.swipe_begin(fingers, time);
+                    }
                     TestInput::SwipeUpdate { dx, dy } => self.swipe_update(dx, dy, time),
                     TestInput::SwipeEnd { cancelled } => self.swipe_end(cancelled, time),
+                    TestInput::TouchDown { finger, x, y } => {
+                        if !x.is_finite() || !y.is_finite() {
+                            return Reply::Error {
+                                message: "bad touch position".into(),
+                            };
+                        }
+                        self.activity();
+                        self.touch_down(Some(finger).into(), (x, y).into(), time);
+                        self.touch_frame();
+                    }
+                    TestInput::TouchMotion { finger, x, y } => {
+                        if !x.is_finite() || !y.is_finite() {
+                            return Reply::Error {
+                                message: "bad touch position".into(),
+                            };
+                        }
+                        self.activity();
+                        self.touch_motion(Some(finger).into(), (x, y).into(), time);
+                        self.touch_frame();
+                    }
+                    TestInput::TouchUp { finger } => {
+                        self.activity();
+                        self.touch_up(Some(finger).into(), time);
+                        self.touch_frame();
+                    }
                 }
                 Reply::Ok
             }
@@ -514,6 +543,8 @@ impl Nexus {
                         refresh: m.refresh,
                     }),
                     mirror_of: None,
+                    transform: crate::monitors::transform_name(s.output.current_transform())
+                        .to_owned(),
                     name,
                 }
             })
@@ -539,6 +570,8 @@ impl Nexus {
                 serial: info.serial,
                 modes: info.modes,
                 mode: info.mode,
+                transform: crate::monitors::transform_name(self.transform_of(&info.name))
+                    .to_owned(),
                 ..OutputInfo::default()
             });
         }

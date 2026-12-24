@@ -468,6 +468,20 @@ fn lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Tile>, D::Error
     Ok(value.try_into().unwrap_or_default())
 }
 
+/// `[touch]`: touch screen interactions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Touch {
+    /// Swipes from a screen edge open Overview, Start or Quick settings.
+    pub edge_swipes: bool,
+}
+
+impl Default for Touch {
+    fn default() -> Self {
+        Self { edge_swipes: true }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Settings {
     pub appearance: Appearance,
@@ -485,6 +499,7 @@ pub struct Settings {
     pub notices: Notices,
     pub quick_settings: QuickSettings,
     pub privacy: Privacy,
+    pub touch: Touch,
 }
 
 /// `[lock]`: what the lock screen shows, and what was chosen on it.
@@ -586,6 +601,7 @@ pub fn parse(text: &str) -> Loaded {
         notices: section(&table, "notices", w),
         quick_settings: section(&table, "quick_settings", w),
         privacy: section(&table, "privacy", w),
+        touch: section(&table, "touch", w),
     };
     Loaded {
         settings,
@@ -681,6 +697,7 @@ pub fn merge(old: &str, s: &Settings) -> io::Result<String> {
     put(&mut t, "battery", &s.battery)?;
     put(&mut t, "notices", &s.notices)?;
     put(&mut t, "quick_settings", &s.quick_settings)?;
+    put(&mut t, "touch", &s.touch)?;
     toml::to_string_pretty(&t).map_err(io::Error::other)
 }
 
@@ -888,5 +905,15 @@ mod tests {
         );
         assert_eq!(std::fs::read_dir(dir.join("a")).unwrap().count(), 1);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn touch_edge_swipes_default_on_and_round_trip() {
+        let s = Settings::default();
+        assert!(s.touch.edge_swipes);
+        let mut off = s.clone();
+        off.touch.edge_swipes = false;
+        let text = merge("", &off).unwrap();
+        assert_eq!(parse(&text).settings.touch, off.touch);
     }
 }

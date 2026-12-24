@@ -494,7 +494,10 @@ fn size_of(state: &Nexus, source: &Source) -> Option<(Size<i32, Physical>, f64)>
     match source {
         Source::Screen(name) => {
             let s = screen(name)?;
-            let size = s.output.current_mode()?.size;
+            let size = s
+                .output
+                .current_transform()
+                .transform_size(s.output.current_mode()?.size);
             Some((size, s.output.current_scale().fractional_scale()))
         }
         Source::Window(id) => {

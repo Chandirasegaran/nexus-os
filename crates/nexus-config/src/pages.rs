@@ -223,6 +223,12 @@ pub const ENTRIES: &[Entry] = &[
         "three finger gesture touchpad",
     ),
     e(
+        "mouse",
+        "touch-edge-swipes",
+        "Edge swipes",
+        "touch screen touchscreen swipe overview quick settings start",
+    ),
+    e(
         "keyboard",
         "layouts",
         "Keyboard layouts",
@@ -255,6 +261,12 @@ pub const ENTRIES: &[Entry] = &[
     ),
     e("display", "resolution", "Resolution", "screen size pixels"),
     e("display", "rate", "Refresh rate", "hertz hz smooth"),
+    e(
+        "display",
+        "orientation",
+        "Orientation",
+        "rotate rotation portrait landscape turn transform",
+    ),
     e(
         "display",
         "scale",

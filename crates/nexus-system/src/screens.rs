@@ -21,8 +21,12 @@ pub struct Mode {
     pub refresh: i32,
 }
 
+fn normal() -> String {
+    "normal".into()
+}
+
 /// A connected monitor, enabled or not.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Monitor {
     /// Connector, such as `eDP-1`.
     pub name: String,
@@ -40,6 +44,26 @@ pub struct Monitor {
     /// The connector it shows a copy of.
     #[serde(default)]
     pub mirror_of: Option<String>,
+    /// `"normal"`, `"90"`, `"180"`, or `"270"`.
+    #[serde(default = "normal")]
+    pub transform: String,
+}
+
+impl Default for Monitor {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            identity: String::new(),
+            enabled: false,
+            x: 0,
+            y: 0,
+            scale: 0.0,
+            mode: None,
+            modes: Vec::new(),
+            mirror_of: None,
+            transform: normal(),
+        }
+    }
 }
 
 impl Monitor {
@@ -54,7 +78,13 @@ impl Monitor {
         let pixels = self
             .mode
             .or_else(|| self.modes.first().copied())
-            .map_or(0, |m| m.width);
+            .map_or(0, |m| {
+                if matches!(self.transform.as_str(), "90" | "270") {
+                    m.height
+                } else {
+                    m.width
+                }
+            });
         let scale = if self.scale > 0.0 { self.scale } else { 1.0 };
         (f64::from(pixels) / scale).round() as i32
     }
@@ -87,6 +117,8 @@ pub struct Setting {
     pub scale: f64,
     pub mode: Option<Mode>,
     pub mirror_of: Option<String>,
+    #[serde(default = "normal")]
+    pub transform: String,
 }
 
 pub type Layout = Vec<Setting>;
@@ -103,6 +135,7 @@ pub fn current(monitors: &[Monitor]) -> Layout {
             scale: m.scale,
             mode: m.mode,
             mirror_of: m.mirror_of.clone(),
+            transform: m.transform.clone(),
         })
         .collect()
 }
@@ -152,6 +185,7 @@ pub fn arrange(monitors: &[Monitor], projection: Projection) -> Layout {
                 scale: m.scale,
                 mode: m.mode.or_else(|| m.modes.first().copied()),
                 mirror_of,
+                transform: m.transform.clone(),
             }
         })
         .collect();
@@ -281,6 +315,7 @@ pub fn from_outputs(outputs: &[nexus_ipc::OutputInfo]) -> Vec<Monitor> {
                 height: (f64::from(o.rect.h) * o.scale).round() as i32,
                 refresh: 0,
             }),
+            transform: o.transform.clone(),
             ..Monitor::default()
         })
         .collect()
@@ -377,5 +412,15 @@ mod tests {
         swapped.reverse();
         assert!(again.get(&swapped).is_some());
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn rotated_monitor_swaps_width_when_extending() {
+        let mut m = pair();
+        m[1].transform = "90".into();
+        let extend = arrange(&m, Projection::Extend);
+        // eDP-1 is 1920x1080 at 1.25 scale, rotated 90 -> width is 1080 / 1.25 = 864.
+        assert_eq!((of(&extend, "eDP-1").x, of(&extend, "DP-1").x), (0, 864));
+        assert_eq!(of(&extend, "eDP-1").transform, "90");
     }
 }

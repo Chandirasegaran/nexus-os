@@ -5,6 +5,7 @@ use crate::{capture, render, screencopy, state::Nexus};
 use shell_core::theme::WALLPAPER;
 use smithay::{
     backend::{
+        input::InputEvent,
         renderer::{ImportDma, damage::OutputDamageTracker, gles::GlesRenderer},
         winit::{self, WinitEvent, WinitGraphicsBackend},
     },
@@ -80,16 +81,28 @@ pub fn apply(state: &mut Nexus) {
             state.detach_screen(name);
         }
     }
-    if let Some(Backend::Winit(w)) = &mut state.backend {
-        w.damage = OutputDamageTracker::new(size, state.config.scale, FLIP);
-    }
     layout_outputs(state, size);
-    state.sync_work_area();
+    let damage = damage_tracker(state, size);
+    if let Some(Backend::Winit(w)) = &mut state.backend {
+        w.damage = damage;
+    }
+    state.arrange_screens();
     state.schedule_redraw();
 }
 
 /// GL draws upside down relative to the window.
 const FLIP: Transform = Transform::Flipped180;
+
+fn damage_tracker(state: &Nexus, size: Size<i32, Physical>) -> OutputDamageTracker {
+    if state.screens.len() == 1 {
+        let name = state.screens[0].name();
+        let scale = state.scale_of(&name);
+        let transform = state.screens[0].output.current_transform();
+        OutputDamageTracker::new(size, scale, transform.invert() + FLIP)
+    } else {
+        OutputDamageTracker::new(size, state.config.scale, FLIP)
+    }
+}
 
 pub fn init(
     event_loop: &EventLoop<'static, Nexus>,
@@ -101,6 +114,9 @@ pub fn init(
     let (mut graphics, events) = winit::init_from_attributes::<GlesRenderer>(attributes)?;
     // We draw the pointer ourselves.
     graphics.window().set_cursor_visible(false);
+    if state.config.test_input {
+        state.seat.add_touch();
+    }
 
     let size = graphics.window_size();
     let mut outputs = Vec::new();
@@ -135,7 +151,7 @@ pub fn init(
             .create_global::<Nexus>(&state.display, formats),
     );
 
-    let damage = OutputDamageTracker::new(size, state.config.scale, FLIP);
+    let damage = damage_tracker(state, size);
     state.backend = Some(Backend::Winit(Box::new(Winit {
         graphics,
         damage,
@@ -147,14 +163,29 @@ pub fn init(
         .handle()
         .insert_source(events, |event, _, state: &mut Nexus| match event {
             WinitEvent::Resized { size, .. } => {
-                if let Some(Backend::Winit(w)) = &mut state.backend {
-                    w.damage = OutputDamageTracker::new(size, state.config.scale, FLIP);
-                }
                 layout_outputs(state, size);
-                state.sync_work_area();
+                let damage = damage_tracker(state, size);
+                if let Some(Backend::Winit(w)) = &mut state.backend {
+                    w.damage = damage;
+                }
+                state.arrange_screens();
                 state.schedule_redraw();
             }
-            WinitEvent::Input(event) => state.input(event),
+            WinitEvent::Input(event) => {
+                let is_touch = matches!(
+                    event,
+                    InputEvent::TouchDown { .. }
+                        | InputEvent::TouchMotion { .. }
+                        | InputEvent::TouchUp { .. }
+                );
+                if is_touch && state.seat.get_touch().is_none() {
+                    state.seat.add_touch();
+                }
+                state.input(event);
+                if is_touch {
+                    state.touch_frame();
+                }
+            }
             WinitEvent::Redraw => redraw(state),
             WinitEvent::CloseRequested => state.loop_signal.stop(),
             WinitEvent::Focus(focused) => {
@@ -174,21 +205,24 @@ pub fn init(
 /// Share the window between the outputs, side by side.
 fn layout_outputs(state: &mut Nexus, size: Size<i32, Physical>) {
     let n = state.screens.len().max(1) as i32;
-    let scale = state.config.scale;
     let each = size.w / n;
-    for (i, screen) in state.screens.iter().enumerate() {
+    let mut x = 0;
+    for screen in &state.screens {
+        let name = screen.name();
+        let scale = state.scale_of(&name);
+        let transform = state.transform_of(&name);
         let mode = Mode {
             size: (each, size.h).into(),
             refresh: 60_000,
         };
-        let x = (f64::from(i as i32 * each) / scale).round() as i32;
         screen.output.change_current_state(
             Some(mode),
-            Some(Transform::Normal),
+            Some(transform),
             Some(Scale::Fractional(scale)),
             Some((x, 0).into()),
         );
         screen.output.set_preferred(mode);
+        x += screen.rect().size.w;
         layer_map_for_output(&screen.output).arrange();
     }
 }
@@ -251,7 +285,15 @@ fn draw(
         let (renderer, mut framebuffer) = winit.graphics.bind()?;
         let mut elements = render::elements(state, renderer, now, None, true);
         render::share_frames(state, &mut elements, None);
-        render::warm(state, &mut elements, size);
+        let warm_size = if state.screens.len() == 1 {
+            state.screens[0]
+                .output
+                .current_transform()
+                .transform_size(size)
+        } else {
+            size
+        };
+        render::warm(state, &mut elements, warm_size);
         let result = winit.damage.render_output(
             renderer,
             &mut framebuffer,

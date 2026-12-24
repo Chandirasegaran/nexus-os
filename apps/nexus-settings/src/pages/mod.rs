@@ -63,6 +63,8 @@ pub enum Msg {
     Task(bool),
     /// The monitors, from the compositor.
     Outputs(Vec<OutputInfo>),
+    /// Whether the compositor sees a touch screen.
+    Touch(bool),
     Power(Update<battery::State, battery::Event>),
     Network(Update<nm::State, nm::Event>),
     Network2(Box<network::Extra>, Option<String>),
@@ -163,6 +165,8 @@ pub struct State {
     /// What filters the shortcuts.
     pub filter: String,
     pub shortcuts: shortcuts::Keys,
+    /// Whether a touch screen is present (defaults to true without a compositor).
+    pub has_touch: bool,
 }
 
 impl State {
@@ -188,6 +192,7 @@ impl State {
             history: Vec::new(),
             filter: String::new(),
             shortcuts: shortcuts::Keys::default(),
+            has_touch: true,
         }
     }
 
@@ -255,8 +260,11 @@ impl State {
     /// without asking a service.
     pub fn has(&self, _page: &str, row: &str) -> bool {
         match row {
-            "tap" | "dwt" | "touchpad-speed" | "touchpad-natural" | "gesture-workspaces"
-            | "gesture-overview" | "gesture-desktop" => devices::has_touchpad(),
+            "tap" | "dwt" | "touchpad-speed" | "touchpad-natural" => devices::has_touchpad(),
+            "gesture-workspaces" | "gesture-overview" | "gesture-desktop" => {
+                devices::has_touchpad() || self.has_touch
+            }
+            "touch-edge-swipes" => self.has_touch,
             "battery" | "charge-limit" | "battery-percent" => has_battery(),
             "pin" | "finger" => std::path::Path::new(nexus_auth::pin::SOCKET).exists(),
             "camera-allowed" | "microphone-allowed" | "location-allowed" => {
@@ -268,7 +276,7 @@ impl State {
 
     /// Listen to what changes the whole time the window is open.
     pub fn follow(&mut self) -> Task<Msg> {
-        Task::run(outputs(), Msg::Outputs)
+        Task::run(outputs(), |m| m)
     }
 
     /// The layout waiting to be kept has this many seconds.
@@ -303,22 +311,25 @@ pub fn tell_compositor(request: &Request) -> Option<String> {
     }
 }
 
-/// The monitors now, and after every change.
-fn outputs() -> async_channel::Receiver<Vec<OutputInfo>> {
+/// The monitors now, and after every change. Also asks whether there is a touch screen.
+fn outputs() -> async_channel::Receiver<Msg> {
     let (tx, rx) = async_channel::unbounded();
     std::thread::spawn(move || {
         let Ok(mut client) = nexus_ipc::Client::connect() else {
             return;
         };
         if let Ok(nexus_ipc::Reply::Outputs { outputs }) = client.request(&Request::Outputs) {
-            let _ = tx.send_blocking(outputs);
+            let _ = tx.send_blocking(Msg::Outputs(outputs));
+        }
+        if let Ok(nexus_ipc::Reply::Stats { stats }) = client.request(&Request::Stats) {
+            let _ = tx.send_blocking(Msg::Touch(stats.touch));
         }
         if client.request(&Request::Subscribe).is_err() {
             return;
         }
         while let Ok(Some(line)) = client.line() {
             if let Ok(nexus_ipc::Event::Outputs { outputs }) = serde_json::from_str(&line)
-                && tx.send_blocking(outputs).is_err()
+                && tx.send_blocking(Msg::Outputs(outputs)).is_err()
             {
                 return;
             }
@@ -365,7 +376,10 @@ pub fn module(page: &str) -> &'static str {
 fn belongs(page: &str, group: &str, id: &str) -> bool {
     match page {
         "bluetooth" => matches!(group, "Bluetooth" | "Nearby"),
-        "mouse" => matches!(group, "Mouse" | "Touchpad" | "Three fingers"),
+        "mouse" => matches!(
+            group,
+            "Mouse" | "Touchpad" | "Touch screen" | "Three fingers"
+        ),
         "keyboard" => group == "Keyboard",
         "wifi" => matches!(
             group,
@@ -507,6 +521,7 @@ pub fn message(state: &mut State, msg: Msg, fx: &mut Fx) {
         Msg::Task(back) => fx.task(sheet::tab(back)),
         Msg::Captured(wait, got) => shortcuts::captured(state, wait, got, fx),
         Msg::Outputs(list) => state.display.outputs = list,
+        Msg::Touch(on) => state.has_touch = on,
         // Asking monitors over the cable is done unasked; a computer without
         // `ddcutil` has nothing to be told.
         Msg::Power(Update::Event(battery::Event::Failed { message }))

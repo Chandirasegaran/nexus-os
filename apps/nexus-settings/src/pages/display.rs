@@ -15,6 +15,12 @@ use std::{
 };
 
 const SCALES: [u32; 9] = [100, 125, 150, 175, 200, 225, 250, 275, 300];
+const ORIENTATIONS: [(&str, &str); 4] = [
+    ("normal", "Landscape"),
+    ("90", "Portrait"),
+    ("180", "Landscape upside down"),
+    ("270", "Portrait other way"),
+];
 /// The warmest and mildest night light, in kelvin.
 const WARM: (u32, u32) = (2500, 6000);
 
@@ -74,6 +80,7 @@ fn monitors(outputs: &[OutputInfo]) -> Vec<Monitor> {
             mode: o.mode.as_ref().map(mode),
             modes: o.modes.iter().map(mode).collect(),
             mirror_of: o.mirror_of.clone(),
+            transform: o.transform.clone(),
         })
         .collect()
 }
@@ -94,6 +101,7 @@ fn request(layout: &Layout) -> Request {
                     refresh: m.refresh,
                 }),
                 mirror_of: s.mirror_of.clone(),
+                transform: Some(s.transform.clone()),
             })
             .collect(),
     }
@@ -303,6 +311,15 @@ pub fn groups(s: &Shared) -> Vec<Group> {
             )
             .help("Size of text and everything else."),
         );
+        one.push(Row::list(
+            "orientation",
+            "Orientation",
+            ORIENTATIONS
+                .iter()
+                .map(|(_, label)| (*label).to_owned())
+                .collect(),
+            ORIENTATIONS.iter().position(|(t, _)| *t == o.transform),
+        ));
     }
 
     let mut light = Vec::new();
@@ -431,7 +448,12 @@ fn changed(s: &State, change: impl FnOnce(&mut screens::Setting)) -> Option<Layo
     let at = layout.iter().position(|l| l.name == name)?;
     let width = |l: &screens::Setting| {
         l.mode.map_or(0, |m| {
-            (f64::from(m.width) / l.scale.max(1.0)).round() as i32
+            let w = if matches!(l.transform.as_str(), "90" | "270") {
+                m.height
+            } else {
+                m.width
+            };
+            (f64::from(w) / l.scale.max(1.0)).round() as i32
         })
     };
     let before = width(&layout[at]);
@@ -521,6 +543,9 @@ pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {
         ("scale", _) => SCALES
             .get(pick)
             .and_then(|v| changed(&s.display, |l| l.scale = f64::from(*v) / 100.0)),
+        ("orientation", _) => ORIENTATIONS
+            .get(pick)
+            .and_then(|(t, _)| changed(&s.display, |l| l.transform = (*t).to_owned())),
         ("brightness", Value::Number(v)) => {
             s.power(fx)
                 .send(power::Command::SetBrightness { percent: v as u8 });
@@ -586,5 +611,51 @@ mod tests {
         assert_eq!((strength(6000), strength(2500)), (0, 100));
         assert_eq!(kelvin(0), 6000);
         assert_eq!(kelvin(100), 2500);
+    }
+
+    #[test]
+    fn changing_orientation_shifts_neighbouring_screens() {
+        let state = State {
+            outputs: vec![
+                OutputInfo {
+                    name: "eDP-1".into(),
+                    enabled: true,
+                    scale: 1.0,
+                    mode: Some(nexus_ipc::Mode {
+                        width: 1920,
+                        height: 1080,
+                        refresh: 60_000,
+                    }),
+                    rect: nexus_ipc::Rect {
+                        x: 0,
+                        y: 0,
+                        w: 1920,
+                        h: 1080,
+                    },
+                    ..OutputInfo::default()
+                },
+                OutputInfo {
+                    name: "HDMI-A-1".into(),
+                    enabled: true,
+                    scale: 1.0,
+                    mode: Some(nexus_ipc::Mode {
+                        width: 1280,
+                        height: 800,
+                        refresh: 60_000,
+                    }),
+                    rect: nexus_ipc::Rect {
+                        x: 1920,
+                        y: 0,
+                        w: 1280,
+                        h: 800,
+                    },
+                    ..OutputInfo::default()
+                },
+            ],
+            ..State::default()
+        };
+        let layout = changed(&state, |l| l.transform = "90".into()).unwrap();
+        assert_eq!(layout[0].transform, "90");
+        assert_eq!(layout[1].x, 1080);
     }
 }

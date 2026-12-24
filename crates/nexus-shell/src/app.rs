@@ -1985,7 +1985,9 @@ impl Shell {
         if let Some(place) = name.strip_prefix("desktop-menu ") {
             return self.desktop_menu(place, under);
         }
-        let here = self.here();
+        let here = under
+            .filter(|o| self.data.output(o).is_some())
+            .map_or_else(|| self.here(), str::to_owned);
         let kind = match name {
             "start" => Kind::Start,
             "search" => Kind::Find,
