@@ -1,6 +1,7 @@
 //! NexusOS Apps: wiring for the app window and sandboxed archive unpacker.
 #![forbid(unsafe_code)]
 
+mod actions;
 mod app;
 mod view;
 mod worker;

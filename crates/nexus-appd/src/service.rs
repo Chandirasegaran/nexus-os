@@ -17,9 +17,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use zbus::{
-    Connection, fdo::Error, message::Header, object_server::SignalEmitter, zvariant,
-};
+use zbus::{Connection, fdo::Error, message::Header, object_server::SignalEmitter, zvariant};
 
 const LOOK: &str = "org.nexusos.apps.look";
 const CHANGE: &str = "org.nexusos.apps.change";
@@ -28,6 +26,38 @@ const IDLE: Duration = Duration::from_secs(60);
 
 fn failed(e: impl ToString) -> Error {
     Error::Failed(e.to_string())
+}
+
+/// Run something that blocks away from the thread that answers the bus.
+async fn off<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, Error> {
+    let (done, result) = async_channel::bounded(1);
+    std::thread::spawn(move || {
+        // Nobody to tell if the caller has gone.
+        let _ = done.try_send(work());
+    });
+    result.recv().await.map_err(|_| failed("The work stopped."))
+}
+
+/// The user at the other end, as the bus knows them.
+async fn caller(conn: &Connection, header: &Header<'_>) -> Result<u32, Error> {
+    let sender = header.sender().ok_or_else(|| failed("no sender"))?;
+    let bus = zbus::fdo::DBusProxy::new(conn).await.map_err(failed)?;
+    bus.get_connection_unix_user(sender.to_owned().into())
+        .await
+        .map_err(failed)
+}
+
+/// A `.deb` is for the user who opened it.
+async fn own_copy(job: &Job, conn: &Connection, header: &Header<'_>) -> Result<(), Error> {
+    let Job::InstallDeb(token) = job else {
+        return Ok(());
+    };
+    let uid = caller(conn, header).await?;
+    if token.starts_with(&format!("{uid:x}-")) {
+        Ok(())
+    } else {
+        Err(failed(crate::Error::ReopenFile))
+    }
 }
 
 /// Ask polkit whether the program that sent `header` may do `action`.
@@ -142,7 +172,7 @@ impl Apps {
     ) -> Result<String, Error> {
         let _call = self.call();
         allowed(conn, &header, LOOK).await?;
-        let mut status = Work::default().status();
+        let mut status = off(|| Work::default().status()).await?;
         status.busy = self.0.job.try_lock().is_none();
         json(&status)
     }
@@ -168,7 +198,9 @@ impl Apps {
         let _call = self.call();
         allowed(conn, &header, LOOK).await?;
         let what = job(&what)?;
-        json(&Work::default().plan(&what).map_err(failed)?)
+        own_copy(&what, conn, &header).await?;
+        let plan = off(move || Work::default().plan(&what)).await?;
+        json(&plan.map_err(failed)?)
     }
 
     /// Fetch the package lists.
@@ -193,12 +225,7 @@ impl Apps {
     ) -> Result<String, Error> {
         let _call = self.call();
         allowed(conn, &header, LOOK).await?;
-        let sender = header.sender().ok_or_else(|| failed("no sender"))?;
-        let uid = zbus::fdo::DBusProxy::new(conn)
-            .await
-            .map_err(failed)?
-            .get_connection_unix_user(sender.to_owned().into())
-            .await?;
+        let uid = caller(conn, &header).await?;
         let file = std::fs::File::from(OwnedFd::from(file));
         let info = self
             .work(&emitter, &header, move |w, _| w.inspect(file, uid))
@@ -218,6 +245,7 @@ impl Apps {
         let _call = self.call();
         allowed(conn, &header, CHANGE).await?;
         let what = job(&what)?;
+        own_copy(&what, conn, &header).await?;
         self.work(&emitter, &header, move |w, p| w.run(&what, without_undo, p))
             .await
     }
@@ -234,11 +262,7 @@ impl Apps {
     }
 
     #[zbus(signal)]
-    async fn progress(
-        emitter: &SignalEmitter<'_>,
-        percent: u32,
-        words: &str,
-    ) -> zbus::Result<()>;
+    async fn progress(emitter: &SignalEmitter<'_>, percent: u32, words: &str) -> zbus::Result<()>;
 }
 
 pub fn serve() -> Result<(), String> {
@@ -260,7 +284,9 @@ pub fn serve() -> Result<(), String> {
             .map_err(|e| e.to_string())?;
         // Held while repairing, so that nothing starts beside it.
         let repairing = shared.job.lock().await;
-        conn.request_name(BUS_NAME).await.map_err(|e| e.to_string())?;
+        conn.request_name(BUS_NAME)
+            .await
+            .map_err(|e| e.to_string())?;
         if work.unfinished() {
             let (done, wait) = async_channel::bounded(1);
             std::thread::spawn(move || {
@@ -277,7 +303,12 @@ pub fn serve() -> Result<(), String> {
             if idle && last.elapsed() >= IDLE {
                 return Ok(());
             }
-            Timer::at(if idle { last + IDLE } else { Instant::now() + IDLE }).await;
+            Timer::at(if idle {
+                last + IDLE
+            } else {
+                Instant::now() + IDLE
+            })
+            .await;
         }
     })
 }
@@ -342,7 +373,9 @@ pub mod client {
             }
             std::future::pending().await
         };
-        futures_lite::future::or(call, progress).await.map_err(words)
+        futures_lite::future::or(call, progress)
+            .await
+            .map_err(words)
     }
 
     pub async fn refresh(tell: impl Fn(u32, String)) -> Result<(), String> {
@@ -364,12 +397,7 @@ pub mod client {
     ) -> Result<(), String> {
         let what = serde_json::to_string(&job).map_err(|e| e.to_string())?;
         let p = proxy().await?;
-        watched(
-            &p,
-            p.call::<_, _, ()>("Run", &(what, without_undo)),
-            tell,
-        )
-        .await
+        watched(&p, p.call::<_, _, ()>("Run", &(what, without_undo)), tell).await
     }
 
     pub async fn undo(tell: impl Fn(u32, String)) -> Result<(), String> {

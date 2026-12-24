@@ -106,7 +106,12 @@ impl Store {
 
     /// The last two complete ones stay.
     pub fn prune(&self) -> io::Result<()> {
-        let keep: Vec<u64> = self.list().into_iter().take(KEEP).map(|(id, _)| id).collect();
+        let keep: Vec<u64> = self
+            .list()
+            .into_iter()
+            .take(KEEP)
+            .map(|(id, _)| id)
+            .collect();
         for id in self.ids() {
             if !keep.contains(&id) {
                 self.remove(id)?;
@@ -134,10 +139,21 @@ mod tests {
         let store = Store(dir.clone());
         for when in 1..=3 {
             let (id, _) = store.begin().unwrap();
-            store.finish(id, &Manifest { when, ..Manifest::default() }).unwrap();
+            store
+                .finish(
+                    id,
+                    &Manifest {
+                        when,
+                        ..Manifest::default()
+                    },
+                )
+                .unwrap();
         }
         let (half, _) = store.begin().unwrap();
-        assert_eq!(store.list().iter().map(|x| x.1.when).collect::<Vec<_>>(), [3, 2]);
+        assert_eq!(
+            store.list().iter().map(|x| x.1.when).collect::<Vec<_>>(),
+            [3, 2]
+        );
         store.prune().unwrap();
         assert!(!store.folder(half).exists());
         assert_eq!(store.ids().len(), 2);

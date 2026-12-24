@@ -32,7 +32,10 @@ fn output(program: &str, args: &[&str]) -> String {
         .args(args)
         .env("LC_ALL", "C.UTF-8")
         .output()
-        .map_or_else(|_| String::new(), |o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .map_or_else(
+            |_| String::new(),
+            |o| String::from_utf8_lossy(&o.stdout).into_owned(),
+        )
 }
 
 /// `dpkg-query -S`: "package[:arch][, package]: /path".
@@ -116,7 +119,11 @@ pub fn apps() -> Vec<App> {
             let package = owners.get(path.to_str()?)?;
             let p = have.get(package)?;
             seen.insert(package.clone()).then(|| App {
-                id: path.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
+                id: path
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
                 package: package.clone(),
                 name: entry.name,
                 icon: entry.icon,

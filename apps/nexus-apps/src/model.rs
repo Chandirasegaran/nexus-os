@@ -2,7 +2,10 @@
 
 use crate::{system, user::Home};
 use chrono::TimeZone;
-use nexus_appd::{DebInfo, Plan, work::{Job, Work}};
+use nexus_appd::{
+    DebInfo, Plan,
+    work::{Job, Work},
+};
 use std::{fmt, path::PathBuf, process::Command};
 
 pub const PAGES: [&str; 3] = ["Installed", "Updates", "Store"];
@@ -65,19 +68,21 @@ pub fn rows(home: &Home) -> Vec<Row> {
             },
         })
         .collect();
-    rows.extend(home.list().into_iter().map(|r| Row {
-        id: format!("nexus-app-{}", r.id),
-        name: r.name.clone(),
-        icon: home
-            .icon(&r)
-            .map_or_else(String::new, |p| p.to_string_lossy().into_owned()),
-        version: r.version,
-        kb: r.kb,
-        installed: r.installed,
-        source: Source::User {
-            id: r.id,
-            appimage: r.appimage,
-        },
+    rows.extend(home.list().into_iter().map(|r| {
+        Row {
+            id: format!("nexus-app-{}", r.id),
+            name: r.name.clone(),
+            icon: home
+                .icon(&r)
+                .map_or_else(String::new, |p| p.to_string_lossy().into_owned()),
+            version: r.version,
+            kb: r.kb,
+            installed: r.installed,
+            source: Source::User {
+                id: r.id,
+                appimage: r.appimage,
+            },
+        }
     }));
     rows.sort_by_key(|r| r.name.to_lowercase());
     rows
@@ -86,7 +91,9 @@ pub fn rows(home: &Home) -> Vec<Row> {
 pub fn updates() -> Result<Updates, String> {
     let work = Work::default();
     Ok(Updates {
-        update: work.plan(&Job::Update(Vec::new())).map_err(|e| e.to_string())?,
+        update: work
+            .plan(&Job::Update(Vec::new()))
+            .map_err(|e| e.to_string())?,
         unused: work.plan(&Job::CleanUp).map_err(|e| e.to_string())?,
     })
 }
@@ -192,11 +199,12 @@ pub fn launch(id: &str) -> Result<(), AppError> {
     let entry = nexus_launcher::data_dirs()
         .iter()
         .find_map(|d| {
-            let text = std::fs::read_to_string(d.join("applications").join(format!("{id}.desktop")));
+            let text =
+                std::fs::read_to_string(d.join("applications").join(format!("{id}.desktop")));
             nexus_launcher::parse_desktop_entry(&text.ok()?)
         })
         .ok_or_else(|| AppError::Launch("It has no menu entry.".into()))?;
-    let mut argv = words(&entry.exec);
+    let mut argv = words(&nexus_launcher::strip_field_codes(&entry.exec));
     if entry.terminal {
         argv.splice(0..0, ["x-terminal-emulator".into(), "-e".into()]);
     }
@@ -279,8 +287,14 @@ mod tests {
 
     #[test]
     fn exec_words_and_file_uris() {
-        assert_eq!(words(r#""/app/my app" --arg %%f"#), ["/app/my app", "--arg", "%f"]);
-        assert_eq!(file_arg("file:///tmp/my%20app.deb"), PathBuf::from("/tmp/my app.deb"));
+        assert_eq!(
+            words(r#""/app/my app" --arg %%f"#),
+            ["/app/my app", "--arg", "%f"]
+        );
+        assert_eq!(
+            file_arg("file:///tmp/my%20app.deb"),
+            PathBuf::from("/tmp/my app.deb")
+        );
         assert_eq!(truncate_ellipsis("செயலிகள்", 5), "செயலி…");
         assert_eq!(truncate_ellipsis("short", 10), "short");
     }

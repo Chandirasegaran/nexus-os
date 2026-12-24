@@ -47,8 +47,7 @@ pub fn view<'a>(
     }
     if found.len() > app.shown {
         list = list.push(
-            container(ui.button("Show more", Kind::Plain, Some(Msg::More), false))
-                .padding([8, 0]),
+            container(ui.button("Show more", Kind::Plain, Some(Msg::More), false)).padding([8, 0]),
         );
     }
     page.push(ui.scroll(list).height(Length::Fill))
@@ -67,7 +66,12 @@ fn groups_bar<'a>(app: &'a Apps, ui: Ui) -> Element<'a, Msg> {
             text(*label).size(12).color(ui.mute())
         };
         let chip = ui
-            .tile_button(container(txt).center_y(Length::Fill).padding([0, 12]), Some(msg), false, focused)
+            .tile_button(
+                container(txt).center_y(Length::Fill).padding([0, 12]),
+                Some(msg),
+                false,
+                focused,
+            )
             .height(32);
         let item: Element<'a, Msg> = if on {
             ui.well(chip, 8.0).into()

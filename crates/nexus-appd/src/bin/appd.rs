@@ -7,7 +7,10 @@ use nexus_appd::{service, work};
 use std::process::ExitCode;
 
 fn print(value: &impl serde::Serialize) -> Result<(), String> {
-    println!("{}", serde_json::to_string(value).map_err(|e| e.to_string())?);
+    println!(
+        "{}",
+        serde_json::to_string(value).map_err(|e| e.to_string())?
+    );
     Ok(())
 }
 

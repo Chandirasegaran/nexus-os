@@ -89,7 +89,9 @@ fn update_row<'a>(app: &'a Apps, ui: Ui, at: usize, c: &'a Change, wide: bool) -
     };
     let max_name = if wide { 48 } else { 26 };
     let left = two_lines(ui, &c.name, &detail, max_name);
-    let mut right = row![size_cell(ui, c.kb)].spacing(8).align_y(Alignment::Center);
+    let mut right = row![size_cell(ui, c.kb)]
+        .spacing(8)
+        .align_y(Alignment::Center);
     if c.old.is_some() {
         let msg = Msg::Run(
             Job::Update(vec![c.name.clone()]),

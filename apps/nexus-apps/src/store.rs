@@ -218,7 +218,9 @@ pub fn load() -> Vec<Entry> {
     let mut seen = HashSet::new();
     let mut all = Vec::new();
     for file in files {
-        let Ok(f) = fs::File::open(&file) else { continue };
+        let Ok(f) = fs::File::open(&file) else {
+            continue;
+        };
         let read: Box<dyn Read> = if file.extension().is_some_and(|e| e == "gz") {
             Box::new(GzDecoder::new(f).take(MOST_CATALOG))
         } else {

@@ -4,7 +4,9 @@
 #![forbid(unsafe_code)]
 
 pub mod apt;
+mod deb;
 pub mod protect;
+mod recover;
 pub mod service;
 pub mod undo;
 pub mod work;
@@ -50,7 +52,11 @@ impl fmt::Display for Error {
             Self::BrokenPackage => write!(f, "This package file is broken."),
             Self::Protected(why) => write!(f, "{why}"),
             Self::NoRoomForUndo => {
-                write!(f, "{}: free some space, or go on without an undo.", work::NO_ROOM)
+                write!(
+                    f,
+                    "{}: free some space, or go on without an undo.",
+                    work::NO_ROOM
+                )
             }
             Self::UndoSaveFailed(why) => write!(f, "The undo could not be kept: {why}"),
             Self::NothingToUndo => write!(f, "There is nothing to undo."),
@@ -92,7 +98,13 @@ pub fn base_name(name: &str) -> &str {
 pub fn sanitize(text: &str, max_chars: usize) -> String {
     text.trim()
         .chars()
-        .map(|c| if matches!(c, '\n' | '\r' | '\t') { ' ' } else { c })
+        .map(|c| {
+            if matches!(c, '\n' | '\r' | '\t') {
+                ' '
+            } else {
+                c
+            }
+        })
         .filter(|c| !c.is_control())
         .take(max_chars)
         .collect::<String>()
@@ -196,8 +208,18 @@ pub fn parse_simulation(text: &str) -> Plan {
             .and_then(|(_, rest)| rest.split([' ', ')']).next())
             .map(|v| sanitize(v, 128));
         match verb {
-            "Inst" => plan.install.push(Change { name, old, new, kb: 0 }),
-            "Remv" | "Purg" => plan.remove.push(Change { name, old, new: None, kb: 0 }),
+            "Inst" => plan.install.push(Change {
+                name,
+                old,
+                new,
+                kb: 0,
+            }),
+            "Remv" | "Purg" => plan.remove.push(Change {
+                name,
+                old,
+                new: None,
+                kb: 0,
+            }),
             _ => {}
         }
     }
@@ -210,12 +232,32 @@ mod tests {
 
     #[test]
     fn names() {
-        for good in ["firefox-esr", "g++", "libsigc++", "0ad", "libgtk-4-1", "python3.13"] {
+        for good in [
+            "firefox-esr",
+            "g++",
+            "libsigc++",
+            "0ad",
+            "libgtk-4-1",
+            "python3.13",
+        ] {
             assert!(package_name(good), "{good}");
         }
         for bad in [
-            "", "a", "-o", "--purge", "Apt", "a b", "a;b", "../x", "/tmp/x.deb", "x=1", "x/sid",
-            "vim-", "vim+", "lib*", "x$(y)",
+            "",
+            "a",
+            "-o",
+            "--purge",
+            "Apt",
+            "a b",
+            "a;b",
+            "../x",
+            "/tmp/x.deb",
+            "x=1",
+            "x/sid",
+            "vim-",
+            "vim+",
+            "lib*",
+            "x$(y)",
         ] {
             assert!(!package_name(bad), "{bad}");
         }

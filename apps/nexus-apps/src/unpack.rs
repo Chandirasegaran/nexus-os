@@ -13,6 +13,8 @@ use std::{
 pub const MOST_SECONDS: &str = "600";
 /// More than this out of an archive stops it.
 pub const MOST_UNPACKED: u64 = 8 << 30;
+/// As many files as an app may hold.
+pub const MOST_FILES: usize = 100_000;
 
 /// What a file is, by its first bytes and its name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,9 +93,12 @@ pub fn unpack_here(archive: &Path, into: &Path) -> Result<(), String> {
             dest: into.to_owned(),
         },
     )?;
-    let cap = (size / 1024 * 100).max(64 * 1024).min(MOST_UNPACKED / 1024);
+    let cap = (size / 1024 * 100).clamp(64 * 1024, MOST_UNPACKED / 1024);
     if size_kb(into) > cap {
         return Err("It is too large.".into());
+    }
+    if walk(into, usize::MAX).len() >= MOST_FILES {
+        return Err("It holds too many files.".into());
     }
     Ok(())
 }
@@ -138,7 +143,10 @@ pub fn bwrap(ro: &[(&Path, &str)], out: &Path, seconds: &str) -> Command {
     for (from, to) in ro {
         c.arg("--ro-bind").arg(from).arg(to);
     }
-    c.arg("--bind").arg(out).arg("/run/out").stdin(Stdio::null());
+    c.arg("--bind")
+        .arg(out)
+        .arg("/run/out")
+        .stdin(Stdio::null());
     c
 }
 
@@ -147,10 +155,14 @@ pub fn unpack_sandboxed(archive: &Path, into: &Path) -> Result<(), String> {
     // The name says what kind it is.
     let inner = Path::new("/run/in").join(archive.file_name().ok_or("no name")?);
     let inner = inner.to_str().ok_or("The file's name is not text.")?;
-    let out = bwrap(&[(&me, "/run/unpack"), (archive, inner)], into, MOST_SECONDS)
-        .args(["/run/unpack", "--unpack", inner, "/run/out"])
-        .output()
-        .map_err(word)?;
+    let out = bwrap(
+        &[(&me, "/run/unpack"), (archive, inner)],
+        into,
+        MOST_SECONDS,
+    )
+    .args(["/run/unpack", "--unpack", inner, "/run/out"])
+    .output()
+    .map_err(word)?;
     if out.status.success() {
         return Ok(());
     }
@@ -175,7 +187,7 @@ pub fn walk(root: &Path, depth: usize) -> Vec<(PathBuf, PathBuf)> {
             let Ok(kind) = e.file_type() else { continue };
             if kind.is_dir() && level < depth {
                 todo.push((e.path(), level + 1));
-            } else if kind.is_file() && found.len() < 20000 {
+            } else if kind.is_file() && found.len() < MOST_FILES {
                 let rel = e.path().strip_prefix(root).unwrap_or(&e.path()).to_owned();
                 found.push((rel, e.path()));
             }
@@ -201,7 +213,12 @@ pub fn programs(seen: &[(PathBuf, PathBuf)], name: &str) -> (Vec<PathBuf>, bool)
 fn desktop_execs(seen: &[(PathBuf, PathBuf)]) -> Vec<String> {
     seen.iter()
         .filter(|f| f.0.extension().is_some_and(|x| x == "desktop"))
-        .filter_map(|f| fs::read_to_string(&f.1).ok())
+        .filter_map(|f| {
+            let mut text = String::new();
+            let file = fs::File::open(&f.1).ok()?;
+            file.take(1 << 20).read_to_string(&mut text).ok()?;
+            Some(text)
+        })
         .filter_map(|t| {
             let exec = t.lines().find_map(|l| l.strip_prefix("Exec="))?;
             let first = exec.split_whitespace().next()?.trim_matches('"');
@@ -272,7 +289,9 @@ pub fn icon_in(seen: &[(PathBuf, PathBuf)], name: &str) -> Option<PathBuf> {
     let wanted = slug(name);
     seen.iter()
         .filter(|(rel, full)| {
-            rel.extension().is_some_and(|x| x == "png" || x == "svg")
+            // The path goes into a menu entry: one line.
+            !rel.to_string_lossy().chars().any(char::is_control)
+                && rel.extension().is_some_and(|x| x == "png" || x == "svg")
                 && fs::symlink_metadata(full).is_ok_and(|m| m.is_file() && m.len() < 2 << 20)
         })
         .map(|(rel, _)| {
@@ -312,7 +331,15 @@ pub fn size_kb(dir: &Path) -> u64 {
 pub fn name_and_version(file: &str) -> (String, String) {
     let mut stem = file;
     for end in [
-        ".appimage", ".tar.gz", ".tar.xz", ".tar.bz2", ".tar.zst", ".tgz", ".txz", ".zip", ".7z",
+        ".appimage",
+        ".tar.gz",
+        ".tar.xz",
+        ".tar.bz2",
+        ".tar.zst",
+        ".tgz",
+        ".txz",
+        ".zip",
+        ".7z",
         ".tar",
     ] {
         let cut = stem.len().saturating_sub(end.len());

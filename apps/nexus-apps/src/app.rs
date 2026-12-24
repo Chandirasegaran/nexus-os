@@ -62,7 +62,7 @@ pub enum Msg {
     Uninstall(usize),
     UninstallPlanned(usize, Result<Plan, String>, Vec<PathBuf>),
     RemoveDeb(String, Vec<PathBuf>),
-    DebTrashed(String, Result<(), String>),
+    DataTrashed(Result<(), String>),
     RemoveUser(String, Vec<PathBuf>),
     UserRemoved(Result<(), String>),
     Install(String),
@@ -109,11 +109,17 @@ pub struct Apps {
     pending_file: Option<PathBuf>,
     wanted: Option<String>,
     pub home: Home,
+    /// Data folders waiting for their package to be removed.
+    pub then_trash: Vec<PathBuf>,
 }
 
 impl Apps {
     pub fn visible(&self) -> Vec<usize> {
-        model::filter_rows(self.rows.as_deref().unwrap_or_default(), &self.query, self.by_size)
+        model::filter_rows(
+            self.rows.as_deref().unwrap_or_default(),
+            &self.query,
+            self.by_size,
+        )
     }
 
     pub fn found(&self) -> Vec<&store::Entry> {
@@ -125,9 +131,10 @@ impl Apps {
     }
 
     pub fn installed_package(&self, package: &str) -> Option<usize> {
-        self.rows.as_deref()?.iter().position(
-            |r| matches!(&r.source, Source::Deb { package: p, .. } if p == package),
-        )
+        self.rows
+            .as_deref()?
+            .iter()
+            .position(|r| matches!(&r.source, Source::Deb { package: p, .. } if p == package))
     }
 
     pub fn rows_on_page(&self) -> usize {
@@ -161,7 +168,11 @@ impl Apps {
         self.rows_seq += 1;
         let seq = self.rows_seq;
         let home = self.home.clone();
-        off_or(Msg::Nothing, move || model::rows(&home), move |r| Msg::Loaded(seq, r))
+        off_or(
+            Msg::Nothing,
+            move || model::rows(&home),
+            move |r| Msg::Loaded(seq, r),
+        )
     }
 
     fn status_task() -> Task<Msg> {
@@ -185,7 +196,9 @@ impl Apps {
     }
 
     pub fn request_app_icons(&mut self, dark: bool) {
-        let Some(worker) = &mut self.icon_worker else { return };
+        let Some(worker) = &mut self.icon_worker else {
+            return;
+        };
         for row in self.rows.as_deref().unwrap_or_default() {
             worker.want(
                 self.icon_seq,
@@ -200,7 +213,9 @@ impl Apps {
     }
 
     pub fn request_store_icons(&mut self) {
-        let Some(worker) = &mut self.icon_worker else { return };
+        let Some(worker) = &mut self.icon_worker else {
+            return;
+        };
         let entries: Vec<(String, PathBuf)> = store::find(
             self.store.as_deref().unwrap_or_default(),
             &self.query,
@@ -335,7 +350,7 @@ impl Apps {
             | Msg::Uninstall(_)
             | Msg::UninstallPlanned(..)
             | Msg::RemoveDeb(..)
-            | Msg::DebTrashed(..)
+            | Msg::DataTrashed(_)
             | Msg::RemoveUser(..)
             | Msg::UserRemoved(_)
             | Msg::Install(_)
@@ -497,18 +512,14 @@ impl Apps {
             Msg::Uninstall(i) => return self.plan_uninstall(i),
             Msg::UninstallPlanned(i, plan, data) => self.ask_uninstall(i, plan, data, cx),
             Msg::RemoveDeb(package, data) => return self.remove_deb(package, data),
-            Msg::DebTrashed(package, Ok(())) => {
-                let title = format!("Uninstalling {package}");
-                let job = Job::Remove {
-                    names: vec![package],
-                    purge: false,
-                };
-                return self.run(Some(job), title, false);
-            }
-            Msg::DebTrashed(_, Err(e)) => cx.toast(e),
+            Msg::DataTrashed(Err(e)) => cx.toast(e),
             Msg::RemoveUser(id, data) => {
                 let home = self.home.clone();
-                return off_or(Msg::Nothing, move || home.uninstall(&id, data), Msg::UserRemoved);
+                return off_or(
+                    Msg::Nothing,
+                    move || home.uninstall(&id, data),
+                    Msg::UserRemoved,
+                );
             }
             Msg::UserRemoved(Ok(())) => {
                 cx.toast("Moved to the Trash");
@@ -587,6 +598,7 @@ impl App for Apps {
             pending_file: None,
             wanted: None,
             home: Home::from_system(),
+            then_trash: Vec::new(),
         };
         app.pending_file = app.take(args);
         app

@@ -11,11 +11,7 @@ use nexus_appd::DebInfo;
 use nexus_apps::{model, user::Staged};
 use nexus_ui::{Kind, Ui, bold};
 
-pub fn sheet_modal<'a>(
-    app: &'a Apps,
-    cx: &'a Cx<Msg>,
-    sheet: &'a Sheet,
-) -> Element<'a, Msg> {
+pub fn sheet_modal<'a>(app: &'a Apps, cx: &'a Cx<Msg>, sheet: &'a Sheet) -> Element<'a, Msg> {
     let ui = cx.ui;
     let mut content = column![].spacing(12).max_width(500);
     let mut actions = row![Space::new().width(Length::Fill)].spacing(8);
@@ -44,9 +40,12 @@ pub fn sheet_modal<'a>(
             } else {
                 "Install"
             };
-            actions = actions
-                .push(cancel("Cancel"))
-                .push(app.control_button(ui, verb, Kind::Solid, Msg::Confirm));
+            actions = actions.push(cancel("Cancel")).push(app.control_button(
+                ui,
+                verb,
+                Kind::Solid,
+                Msg::Confirm,
+            ));
         }
         Sheet::Text(heading_text, words, find) => {
             content = content
@@ -108,10 +107,16 @@ fn deb_body<'a>(
         .cloned()
         .collect();
     if !others.is_empty() {
-        col = col.push(muted_line(ui, format!("Also installs {}", model::names(&others))));
+        col = col.push(muted_line(
+            ui,
+            format!("Also installs {}", model::names(&others)),
+        ));
     }
     if !info.plan.remove.is_empty() {
-        col = col.push(muted_line(ui, format!("Removes {}", model::names(&info.plan.remove))));
+        col = col.push(muted_line(
+            ui,
+            format!("Removes {}", model::names(&info.plan.remove)),
+        ));
     }
     if !info.known_source {
         col = col.push(muted_line(
@@ -158,14 +163,13 @@ fn user_body<'a>(
     if staged.unsure {
         col = col.push(body_text(ui, "Which program starts it?"));
         for (i, p) in staged.programs.iter().enumerate() {
-            let kind = if i == chosen { Kind::Solid } else { Kind::Plain };
+            let kind = if i == chosen {
+                Kind::Solid
+            } else {
+                Kind::Plain
+            };
             let at = app.ring == Some(i);
-            col = col.push(ui.button(
-                p.display().to_string(),
-                kind,
-                Some(Msg::Choose(i)),
-                at,
-            ));
+            col = col.push(ui.button(p.display().to_string(), kind, Some(Msg::Choose(i)), at));
         }
     }
     col

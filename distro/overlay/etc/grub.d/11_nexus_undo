@@ -23,7 +23,7 @@ cat <<CFG
 if [ -f $boot/nexus-undo-available ]; then
 menuentry "Undo the last update" --class nexus {
 $(prepare_grub_to_access_device "${GRUB_DEVICE_BOOT}" | sed 's/^/  /')
-  linux $boot/vmlinuz-$good root=$rootdev ro nexus.undo=1 systemd.unit=nexus-undo.target
+  linux $boot/vmlinuz-$good root=$rootdev ro ${GRUB_CMDLINE_LINUX} nexus.undo=1 systemd.unit=nexus-undo.target
   initrd $boot/initrd.img-$good
 }
 fi

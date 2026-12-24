@@ -73,10 +73,14 @@ grep -q "nexus-nxtest" "$work/log" || fail "the refusal does not name the part"
 [[ $(version nx-lib) == installed* ]] || fail "nx-lib went"
 pass "a system part cannot be taken"
 
+# apt reads a name it does not know as a pattern: "nx-ap." would be nx-app.
+a run '{"Remove":{"names":["nx-ap."],"purge":false}}' && fail "a pattern was taken for a name"
+a run '{"Install":["nx-ex.ra"]}' && fail "a pattern was installed"
+[[ $(version nx-app) == installed* ]] || fail "a pattern removed nx-app"
 a run '{"Remove":{"names":["nx-app"],"purge":false}}' || fail "remove"
 [[ $(version nx-app) != installed* ]] || fail "still there"
 a run '{"Install":["-oDebug=1"]}' && fail "an option was taken for a name"
-pass "remove, and odd names refused"
+pass "remove; patterns and options are not names"
 
 head -c 200 "$work/repo/nx-extra_1.0_all.deb" >"$work/broken.deb"
 a inspect "$work/broken.deb" && fail "a cut-off package was accepted"

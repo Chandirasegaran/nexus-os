@@ -4,8 +4,8 @@
 //! archive and one empty folder. Removing moves to the Trash.
 
 use crate::unpack::{
-    FileKind, bwrap, clean, file_kind, free_folder, icon_in, is_source, name_and_version,
-    programs, quoted, run_job, size_kb, slug, title, unpack_here, unpack_sandboxed, walk, word,
+    FileKind, bwrap, clean, file_kind, free_folder, icon_in, is_source, name_and_version, programs,
+    quoted, run_job, size_kb, slug, title, unpack_here, unpack_sandboxed, walk, word,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -161,7 +161,10 @@ impl Home {
             (Some(one), None) if one.file_type().is_ok_and(|t| t.is_dir()) => one.path(),
             _ => files.clone(),
         };
-        let prefix = root.strip_prefix(&files).unwrap_or(Path::new("")).to_owned();
+        let prefix = root
+            .strip_prefix(&files)
+            .unwrap_or(Path::new(""))
+            .to_owned();
         let seen = walk(&root, 3);
         let (programs, unsure) = programs(&seen, &name);
         if programs.is_empty() {
@@ -339,7 +342,13 @@ fn extract_appimage_meta(appimage: &Path, meta: &Path) {
     for pattern in ["*.desktop", ".DirIcon", "*.png", "*.svg"] {
         // Best-effort metadata extraction inside sandbox; missing patterns are fine.
         let _ = bwrap(&[(appimage, "/run/app")], meta, "15")
-            .args(["--chdir", "/run/out", "/run/app", "--appimage-extract", pattern])
+            .args([
+                "--chdir",
+                "/run/out",
+                "/run/app",
+                "--appimage-extract",
+                pattern,
+            ])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
@@ -351,9 +360,12 @@ fn read_appimage_meta(
     files: &Path,
     stem: &str,
 ) -> (String, Option<String>, Option<PathBuf>) {
+    // The AppImage made this folder itself: a link in its place could point
+    // anywhere.
+    let own = fs::symlink_metadata(root).is_ok_and(|m| m.is_dir());
     let inside = |p: &Path| {
         let real = fs::canonicalize(p).ok()?;
-        (real.starts_with(fs::canonicalize(root).ok()?) && real.is_file()).then_some(real)
+        (own && real.starts_with(fs::canonicalize(root).ok()?) && real.is_file()).then_some(real)
     };
     let entry = fs::read_dir(root)
         .into_iter()
@@ -397,7 +409,8 @@ mod tests {
     struct Scratch(PathBuf);
     impl Scratch {
         fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("nexus-apps-{name}-{}", std::process::id()));
+            let dir =
+                std::env::temp_dir().join(format!("nexus-apps-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&dir);
             fs::create_dir_all(&dir).unwrap();
             Self(dir)
@@ -454,7 +467,11 @@ mod tests {
             &[Item::File(&absolute, b"x", 0o644)],
             &[Item::Link("app/link", out)],
             &[Item::Link("app/link", "../../../outside")],
-            &[Item::Link("a", "b/c"), Item::File("a/x", b"x", 0o644), Item::Link("d", "..")],
+            &[
+                Item::Link("a", "b/c"),
+                Item::File("a/x", b"x", 0o644),
+                Item::Link("d", ".."),
+            ],
             &[Item::Device("app/dev")],
         ];
         for (i, items) in cases.iter().enumerate() {
@@ -489,15 +506,31 @@ mod tests {
             (home.install(&staged, 0).unwrap(), replaces)
         };
         let (first, none) = put("1.0");
-        assert_eq!((first.name.as_str(), first.version.as_str(), none), ("Demo", "1.0", None));
+        assert_eq!(
+            (first.name.as_str(), first.version.as_str(), none),
+            ("Demo", "1.0", None)
+        );
         let program = home.folder("demo").join("files").join(&first.program);
-        assert_eq!(fs::metadata(&program).unwrap().permissions().mode() & 0o7000, 0);
-        assert!(fs::read_to_string(home.desktop_file("demo")).unwrap().contains("Name=Demo"));
+        assert_eq!(
+            fs::metadata(&program).unwrap().permissions().mode() & 0o7000,
+            0
+        );
+        assert!(
+            fs::read_to_string(home.desktop_file("demo"))
+                .unwrap()
+                .contains("Name=Demo")
+        );
         fs::create_dir_all(home.home.join(".config/demo")).unwrap();
         let (second, old) = put("2.0");
-        assert_eq!((second.version.as_str(), old.as_deref()), ("2.0", Some("1.0")));
+        assert_eq!(
+            (second.version.as_str(), old.as_deref()),
+            ("2.0", Some("1.0"))
+        );
         assert_eq!(home.list().len(), 1);
-        assert_eq!(home.data_folders(&["demo"]), [home.home.join(".config/demo")]);
+        assert_eq!(
+            home.data_folders(&["demo"]),
+            [home.home.join(".config/demo")]
+        );
         home.uninstall("demo", Vec::new()).unwrap();
         assert!(home.list().is_empty() && !home.desktop_file("demo").exists());
         assert!(home.home.join(".config/demo").exists());
@@ -508,14 +541,28 @@ mod tests {
     fn source_code_is_only_opened() {
         let s = Scratch::new("source");
         let file = s.0.join("thing-1.0.tar");
-        archive(&file, &[Item::File("thing/Makefile", b"all:\n", 0o644), Item::File("thing/a.c", b"", 0o644)]);
-        assert!(matches!(s.home().look(&file, false).unwrap(), Looked::Source(p) if p.join("Makefile").exists()));
+        archive(
+            &file,
+            &[
+                Item::File("thing/Makefile", b"all:\n", 0o644),
+                Item::File("thing/a.c", b"", 0o644),
+            ],
+        );
+        assert!(
+            matches!(s.home().look(&file, false).unwrap(), Looked::Source(p) if p.join("Makefile").exists())
+        );
     }
 
     #[test]
     fn names_and_exec_lines() {
-        assert_eq!(name_and_version("Foo-Bar-1.2.3-linux-x86_64.tar.gz"), ("Foo-Bar".into(), "1.2.3".into()));
-        assert_eq!(name_and_version("krita-v5.2.AppImage"), ("krita".into(), "5.2".into()));
+        assert_eq!(
+            name_and_version("Foo-Bar-1.2.3-linux-x86_64.tar.gz"),
+            ("Foo-Bar".into(), "1.2.3".into())
+        );
+        assert_eq!(
+            name_and_version("krita-v5.2.AppImage"),
+            ("krita".into(), "5.2".into())
+        );
         assert_eq!(name_and_version("tool.zip"), ("tool".into(), String::new()));
         assert_eq!(quoted("/a b/$x%"), "\"/a b/\\\\$x%%\"");
     }

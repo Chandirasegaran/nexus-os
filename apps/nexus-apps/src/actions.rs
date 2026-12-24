@@ -21,6 +21,9 @@ use nexus_apps::{
 };
 use std::{path::PathBuf, process::Command};
 
+/// The message that removes, with or without the data folders.
+type Remove = Box<dyn Fn(Vec<PathBuf>) -> Msg>;
+
 impl Apps {
     pub fn typed(&mut self, k: KeyPress, cx: &mut Cx<Msg>) -> Task<Msg> {
         if self.busy.is_some() {
@@ -111,7 +114,9 @@ impl Apps {
         match self.page {
             0 => self.visible().get(self.selected).map(|&i| Msg::Open(i)),
             1 => {
-                let Some(Ok(u)) = &self.updates else { return None };
+                let Some(Ok(u)) = &self.updates else {
+                    return None;
+                };
                 let c = u.update.install.get(self.selected)?;
                 Some(Msg::Run(
                     Job::Update(vec![c.name.clone()]),
@@ -139,7 +144,7 @@ impl Apps {
         let Some(row) = self.rows.as_ref().and_then(|r| r.get(i)).cloned() else {
             return;
         };
-        let (mut body, remove): (String, Box<dyn Fn(Vec<PathBuf>) -> Msg>) = match &row.source {
+        let (mut body, remove): (String, Remove) = match &row.source {
             Source::Deb { package, .. } => {
                 let plan = match plan {
                     Ok(p) if p.refused.is_none() => p,
@@ -209,21 +214,25 @@ impl Apps {
         }
     }
 
+    /// `data` goes to the Trash only once the package has gone: a cancelled
+    /// password must leave everything where it was.
     pub fn remove_deb(&mut self, package: String, data: Vec<PathBuf>) -> Task<Msg> {
+        self.then_trash = data;
+        let title = format!("Uninstalling {package}");
+        let job = Job::Remove {
+            names: vec![package],
+            purge: false,
+        };
+        self.run(Some(job), title, false)
+    }
+
+    fn trash_after(&mut self) -> Task<Msg> {
+        let data = std::mem::take(&mut self.then_trash);
         if data.is_empty() {
-            let title = format!("Uninstalling {package}");
-            let job = Job::Remove {
-                names: vec![package],
-                purge: false,
-            };
-            return self.run(Some(job), title, false);
+            return Task::none();
         }
         let home = self.home.clone();
-        off_or(
-            Msg::Nothing,
-            move || home.trash(data),
-            move |res| Msg::DebTrashed(package, res),
-        )
+        off_or(Msg::Nothing, move || home.trash(data), Msg::DataTrashed)
     }
 
     pub fn confirm_sheet(&mut self) -> Task<Msg> {
@@ -254,6 +263,13 @@ impl Apps {
         cx: &mut Cx<Msg>,
     ) -> Task<Msg> {
         self.busy = None;
+        let trash = if result.is_ok() && matches!(job, Some(Job::Remove { .. })) {
+            self.trash_after()
+        } else {
+            // "Continue anyway" is never asked of a removal.
+            self.then_trash.clear();
+            Task::none()
+        };
         match result {
             Ok(()) => {
                 if matches!(job, Some(Job::InstallDeb(_) | Job::Install(_))) {
@@ -278,7 +294,7 @@ impl Apps {
                 actions: vec![("Close", None)],
             }),
         }
-        self.changed()
+        Task::batch([trash, self.changed()])
     }
 }
 
@@ -302,11 +318,7 @@ pub fn updates_controls(app: &Apps) -> Vec<Msg> {
     let mut all = vec![Msg::CheckUpdates];
     if let Some(Ok(u)) = &app.updates {
         if !u.update.install.is_empty() {
-            all.push(Msg::Run(
-                Job::Update(Vec::new()),
-                "Updating".into(),
-                false,
-            ));
+            all.push(Msg::Run(Job::Update(Vec::new()), "Updating".into(), false));
         }
         if !u.unused.remove.is_empty() {
             all.push(Msg::Run(Job::CleanUp, "Cleaning up".into(), false));

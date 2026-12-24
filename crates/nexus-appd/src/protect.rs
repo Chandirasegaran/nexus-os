@@ -8,11 +8,50 @@ pub const LIST: &str = "/usr/share/nexusos/protected-packages";
 
 /// `*` at the end stands for anything.
 const BUILT_IN: &[&str] = &[
-    "nexus*", "linux-image-amd64", "linux-base", "grub*", "shim*", "initramfs-tools*", "cryptsetup*",
-    "systemd", "systemd-sysv", "systemd-boot*", "libsystemd0", "libpam-systemd", "udev", "dbus",
-    "dbus-daemon", "dbus-user-session", "libc6", "apt", "dpkg", "dpkg-repack", "bash", "coreutils",
-    "login", "passwd", "sudo", "polkitd", "pkexec", "greetd", "network-manager",
-    "wpasupplicant", "firmware-*", "xwayland", "pipewire", "wireplumber",
+    "nexus*",
+    "linux-image-amd64",
+    "linux-base",
+    "grub*",
+    "shim*",
+    "initramfs-tools*",
+    "cryptsetup*",
+    "systemd",
+    "systemd-sysv",
+    "systemd-boot*",
+    "libsystemd0",
+    "libpam-systemd",
+    "udev",
+    "dbus",
+    "dbus-daemon",
+    "dbus-user-session",
+    "libc6",
+    "apt",
+    "dpkg",
+    "dpkg-repack",
+    "bash",
+    "coreutils",
+    "login",
+    "passwd",
+    "sudo",
+    "polkitd",
+    "pkexec",
+    "greetd",
+    "network-manager",
+    "wpasupplicant",
+    "firmware-*",
+    "xwayland",
+    "pipewire",
+    "wireplumber",
+    // Loaded while running, so no program lists them as its libraries.
+    "libgl1*",
+    "libegl*",
+    "libglx*",
+    "libgbm1",
+    "mesa-*",
+    "libvulkan1",
+    "xkb-data",
+    "seatd",
+    "bubblewrap",
 ];
 
 pub struct Protected(Vec<String>);
@@ -70,18 +109,35 @@ mod tests {
     #[test]
     fn system_parts_stay() {
         let p = Protected::new("# comment\nlibwayland-server0\n", ["base-files".to_owned()]);
-        for yes in ["nexus-comp", "libc6:amd64", "grub-efi-amd64", "base-files", "libwayland-server0"] {
+        for yes in [
+            "nexus-comp",
+            "libc6:amd64",
+            "grub-efi-amd64",
+            "base-files",
+            "libwayland-server0",
+        ] {
             assert!(p.holds(yes), "{yes}");
         }
         for no in ["firefox-esr", "libc6-dev-foo", "vlc"] {
             assert!(!p.holds(no), "{no}");
         }
         let plan = Plan {
-            remove: vec![Change { name: "greetd".into(), ..Change::default() }],
+            remove: vec![Change {
+                name: "greetd".into(),
+                ..Change::default()
+            }],
             ..Plan::default()
         };
-        assert!(p.refusal(&plan, &["vlc".into()]).unwrap().contains("also remove greetd"));
-        assert!(p.refusal(&plan, &["greetd".into()]).unwrap().starts_with("greetd is a part"));
+        assert!(
+            p.refusal(&plan, &["vlc".into()])
+                .unwrap()
+                .contains("also remove greetd")
+        );
+        assert!(
+            p.refusal(&plan, &["greetd".into()])
+                .unwrap()
+                .starts_with("greetd is a part")
+        );
         assert_eq!(p.refusal(&Plan::default(), &[]), None);
     }
 }

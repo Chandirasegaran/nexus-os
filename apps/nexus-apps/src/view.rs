@@ -15,7 +15,11 @@ use nexus_apps::model;
 use nexus_ui::{Kind, Ui, bold};
 
 pub fn heading<'a>(ui: Ui, words: impl Into<String>) -> Element<'a, Msg> {
-    text(words.into()).size(16).font(bold()).color(ui.ink()).into()
+    text(words.into())
+        .size(16)
+        .font(bold())
+        .color(ui.ink())
+        .into()
 }
 
 pub fn body_text<'a>(ui: Ui, words: impl Into<String>) -> Element<'a, Msg> {
@@ -32,7 +36,9 @@ pub fn empty_state<'a>(
     detail: Option<&'a str>,
     action: Option<(&'a str, Kind, Msg)>,
 ) -> Element<'a, Msg> {
-    let mut col = column![ui.text(words).size(14)].spacing(8).align_x(Alignment::Center);
+    let mut col = column![ui.text(words).size(14)]
+        .spacing(8)
+        .align_x(Alignment::Center);
     if let Some(d) = detail {
         col = col.push(ui.muted(d).size(12));
     }
@@ -142,7 +148,11 @@ impl Apps {
             ]
             .spacing(12)
             .align_y(Alignment::Center);
-            return Some(ui.well(bar.padding([8, 12]), 8.0).width(Length::Fill).into());
+            return Some(
+                ui.well(bar.padding([8, 12]), 8.0)
+                    .width(Length::Fill)
+                    .into(),
+            );
         }
         if self.status.repaired.is_empty() && !self.status.restart_needed {
             return None;
@@ -158,7 +168,11 @@ impl Apps {
         ]
         .spacing(12)
         .align_y(Alignment::Center);
-        Some(ui.well(bar.padding([8, 12]), 8.0).width(Length::Fill).into())
+        Some(
+            ui.well(bar.padding([8, 12]), 8.0)
+                .width(Length::Fill)
+                .into(),
+        )
     }
 }
 
