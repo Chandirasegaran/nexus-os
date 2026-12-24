@@ -498,6 +498,14 @@ fn whereto(s: &Setup, ui: Ui) -> El<'_> {
                 };
             }
         }
+        if r.mode() == Mode::AlongsideWindows && note.is_empty() {
+            note = s
+                .t(
+                    "Safest: make the room in Windows itself (Disk Management, Shrink volume), then come back and choose the free space.",
+                    "மிகப் பாதுகாப்பானது: Windows-இலேயே இடம் ஒதுக்கி (Disk Management, Shrink volume), பின் இங்கு காலி இடத்தைத் தேர்ந்தெடுக்கவும்.",
+                )
+                .into();
+        }
         let on = s.row == Some(i);
         page = page.push(choice(
             s,

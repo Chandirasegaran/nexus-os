@@ -13,6 +13,11 @@ sed "s/@VERSION@/$VERSION/g" "$src/distro/os-release" >"$root/usr/lib/os-release
 chroot "$root" dpkg-divert --quiet --add --no-rename --divert /etc/issue.debian /etc/issue
 printf 'NexusOS %s \\n \\l\n\n' "$VERSION" >"$root/etc/issue"
 
+# The clock of the computer is in local time, as Windows keeps it. Said here
+# too, so that a live session never writes UTC into it (systemd-timesyncd
+# leaves a clock in local time alone).
+printf '0.0 0 0.0\n0\nLOCAL\n' >"$root/etc/adjtime"
+
 install -m 755 "$src/config/security/nftables.conf" "$root/etc/nftables.conf"
 install -m 644 "$src/config/security/50unattended-upgrades-nexus" "$root/etc/apt/apt.conf.d/"
 

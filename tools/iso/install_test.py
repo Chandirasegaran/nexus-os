@@ -436,15 +436,20 @@ def windows_copy(s, name="disk"):
     return disk, vars_file, sums
 
 
-def files_intact(s, disk, sums, label, also=None):
-    """Boots the ISO again (with scratch NVRAM) and compares the Windows disk."""
+def files_intact(s, disk, sums, label, also=None, cut=False):
+    """Boots the ISO again (with scratch NVRAM) and compares the Windows disk.
+    After a power cut while it was made smaller, the volume may instead be
+    marked for chkdsk, which Windows then runs by itself; we have no Windows
+    here to show that part."""
     with live(s, f"verify-{label}", "uefi", [disk], vars_file=s.path(f"verify-{label}.vars")) as vm:
         status, out = vm.sh(SUMS, 300)
         s.check(f"{label}: every Windows file, MSR, recovery and loader unchanged",
                 status == 0 and out.strip() == sums, "" if out.strip() == sums else f"\n{out}\nwanted:\n{sums}")
         _, out = vm.sh("ntfsfix --no-action /dev/vda3; echo ntfsfix=$?; ntfsresize --info --force /dev/vda3; echo info=$?", 120)
-        s.check(f"{label}: ntfsfix and ntfsresize check the volume clean",
-                "ntfsfix=0" in out and "info=0" in out and "ERROR" not in out,
+        clean = "ntfsfix=0" in out and "info=0" in out and "ERROR" not in out
+        _, flag = vm.sh("ntfsresize --info /dev/vda3 2>&1", 120) if cut and not clean else (0, "")
+        s.check(f"{label}: the volume is clean" + (", or marked for chkdsk" if cut else ""),
+                clean or "scheduled for check" in flag,
                 " | ".join(l for l in out.splitlines() if re.search("ERROR|=|size|successfully|mismatch|accounting failed", l)))
         if also:
             also(vm)
@@ -564,7 +569,8 @@ def powercut():
                 last.replace("\n", " | ")[-260:])
         start_windows(s, disk, vars_file, label)
         files_intact(s, disk, sums, label,
-                     interrupted_resize(s, label) if label.startswith("mid-resize") else None)
+                     interrupted_resize(s, label) if label.startswith("mid-resize") else None,
+                     cut=step in ("resize-windows", "shrink-partition"))
     return s.finish()
 
 
