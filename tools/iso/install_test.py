@@ -1368,6 +1368,8 @@ def open_setup(vm, scale):
     width, height, _ = vm.screen()
     vm.click(width // 2 + 102 * scale, height - 30 * scale)
     time.sleep(6)
+    # Off the task bar, so that no window preview lies over the pictures.
+    vm.move(6, height // 2)
     vm.type("NEXUS_SETUP_DEBUG=$XDG_RUNTIME_DIR/setup.sock setsid -f nexus-setup >/tmp/setup.log 2>&1")
     vm.key("ret")
     time.sleep(3)

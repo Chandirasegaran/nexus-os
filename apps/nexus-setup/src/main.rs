@@ -25,7 +25,8 @@ use std::time::Instant;
 
 fn main() -> std::process::ExitCode {
     let mut info = Info::new("org.nexusos.Setup", "setup", "Install NexusOS");
-    info.size = Size::new(1120.0, 740.0);
+    // Fits above the task bar of a 1280x800 and a 1366x768 screen.
+    info.size = Size::new(1100.0, 660.0);
     info.min_size = Size::new(760.0, 540.0);
     nexus_app::run::<Setup>(info)
 }
@@ -1224,7 +1225,7 @@ impl App for Setup {
     }
 
     fn view<'a>(&'a self, cx: &'a Cx<Message>) -> Element<'a, Message> {
-        view::page(self, cx.ui)
+        nexus_ui::steady(view::page(self, cx.ui))
     }
 
     fn key(&self, press: &KeyPress) -> Option<Message> {

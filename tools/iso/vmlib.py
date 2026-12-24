@@ -182,6 +182,12 @@ class VM:
         self.qmp.cmd("screendump", filename=ppm)
         return read_ppm(ppm)
 
+    def move(self, x, y):
+        """Puts the pointer at a point of the screen (needs `tablet=True`)."""
+        w, h, _ = self.screen()
+        self.qmp.cmd("input-send-event", events=[{"type": "abs", "data": {"axis": "x", "value": x * 32767 // w}},
+                                                 {"type": "abs", "data": {"axis": "y", "value": y * 32767 // h}}])
+
     def click(self, x, y):
         """A click at a point of the screen (needs `tablet=True`)."""
         w, h, _ = self.screen()
