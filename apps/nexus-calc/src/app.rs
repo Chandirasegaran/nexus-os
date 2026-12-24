@@ -304,11 +304,7 @@ impl Calculator {
             Msg::Copy(grouped) => return self.copy(self.calc.copy(grouped), cx),
             Msg::CopyText(t) => return self.copy(Some(t), cx),
             Msg::Paste => return clipboard::read().map(Msg::Pasted),
-            Msg::Pasted(text) => {
-                if let Some(t) = text {
-                    self.calc.paste(&t);
-                }
-            }
+            Msg::Pasted(Some(t)) => self.calc.paste(&t),
             Msg::DisplayMenu => cx.menu(vec![
                 Item::new("Copy", Msg::Copy(false)).detail("Ctrl+C"),
                 Item::new("Copy with grouping", Msg::Copy(true)).detail("Ctrl+G"),

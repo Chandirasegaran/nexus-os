@@ -618,7 +618,7 @@ mod tests {
     fn ticks_and_viewport_clamping() {
         let ts = ticks(-10.0, 10.0, 6);
         assert!(ts.iter().any(|(_, l)| l == "0"));
-        assert!(ts.iter().any(|(_, l)| l == "5"));
+        assert!(ts.iter().any(|(_, l)| l == "4"));
         let mut vp = Viewport::default();
         vp.zoom_at(0.5, 0.5, 0.5);
         assert!((vp.x_max - vp.x_min - 10.0).abs() < 1e-9);

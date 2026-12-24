@@ -130,7 +130,7 @@ at 430 19; is "more menu" menu 'w["overlay"]'
 key Return; is "money" Money 'a["mode"]'
 key Tab; run '1000'; is "GST 18%" "1,180" 'a["money_answer"]'
 shot money-gst
-key PageDown PageDown; is "loan" Loan 'a["money_task"]'
+key Next Next; is "loan" Loan 'a["money_task"]'
 key Tab; run '100000'; is "loan answer" true 'a["money_answer"] is not None'
 shot money
 # Graph.

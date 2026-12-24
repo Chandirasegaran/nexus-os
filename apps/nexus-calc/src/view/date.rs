@@ -6,7 +6,7 @@ use iced::{
     widget::{column, container, mouse_area, row, text},
 };
 use nexus_app::Ui;
-use nexus_calc::dates::DateTask;
+use nexus_calc::dates::{DateTask, Dates};
 
 pub fn view<'a>(app: &'a Calculator, ui: Ui) -> Element<'a, Msg> {
     let d = &app.calc.dates;
@@ -17,6 +17,37 @@ pub fn view<'a>(app: &'a Calculator, ui: Ui) -> Element<'a, Msg> {
         move |i| Msg::Task(tasks[i]),
         None,
     );
+    let inputs = inputs(d, ui);
+    let answer: Element<'a, Msg> = match app.calc.date_answer() {
+        Some((main, below)) => {
+            let size = if main.chars().count() > 24 { 22.0 } else { 30.0 };
+            mouse_area(
+                column![
+                    text(main).size(size).color(ui.ink()),
+                    text(below).size(14).color(ui.mute()),
+                ]
+                .spacing(8),
+            )
+            .on_right_press(Msg::DisplayMenu)
+            .into()
+        }
+        None => ui.muted("Enter a date as day, month, year").size(14).into(),
+    };
+    let page = column![
+        tabs,
+        inputs,
+        ui.well(container(answer).width(Length::Fill).padding(16), 12.0),
+    ]
+    .spacing(16)
+    .max_width(520);
+    container(ui.scroll(page))
+        .width(Length::Fill)
+        .align_x(Alignment::Center)
+        .padding([8, 16])
+        .into()
+}
+
+fn inputs<'a>(d: &'a Dates, ui: Ui) -> Element<'a, Msg> {
     let field = |label: &'a str, value: &'a str, field: Field, hint: &str| {
         column![
             text(label).size(12).color(ui.mute()),
@@ -26,7 +57,7 @@ pub fn view<'a>(app: &'a Calculator, ui: Ui) -> Element<'a, Msg> {
         .spacing(4)
     };
     let date = |label, value, f| field(label, value, f, "DD-MM-YYYY");
-    let inputs: Element<'a, Msg> = match d.task {
+    match d.task {
         DateTask::Between => row![
             date("From", &d.from, Field::From),
             date("To", &d.to, Field::To)
@@ -56,32 +87,5 @@ pub fn view<'a>(app: &'a Calculator, ui: Ui) -> Element<'a, Msg> {
         ]
         .spacing(12)
         .into(),
-    };
-    let answer: Element<'a, Msg> = match app.calc.date_answer() {
-        Some((main, below)) => {
-            let size = if main.chars().count() > 24 { 22.0 } else { 30.0 };
-            mouse_area(
-                column![
-                    text(main).size(size).color(ui.ink()),
-                    text(below).size(14).color(ui.mute()),
-                ]
-                .spacing(8),
-            )
-            .on_right_press(Msg::DisplayMenu)
-            .into()
-        }
-        None => ui.muted("Enter a date as day, month, year").size(14).into(),
-    };
-    let page = column![
-        tabs,
-        inputs,
-        ui.well(container(answer).width(Length::Fill).padding(16), 12.0),
-    ]
-    .spacing(16)
-    .max_width(520);
-    container(ui.scroll(page))
-        .width(Length::Fill)
-        .align_x(Alignment::Center)
-        .padding([8, 16])
-        .into()
+    }
 }

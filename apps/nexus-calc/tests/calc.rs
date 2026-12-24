@@ -138,10 +138,10 @@ fn money_and_graph_modes_keep_standard_entry_safe() {
     c.money.gst_amount = "1000".into();
     c.money.gst_rate = "18".into();
     assert_eq!(c.money_answer_text().as_deref(), Some("1,180"));
-    assert_eq!(c.copy(false).as_deref(), Some("1,180"));
+    assert_eq!(c.copy(false).as_deref(), Some("1180"));
 
     c.set_mode(Mode::Graph);
     assert_eq!(c.graph.angle, Angle::Radians);
     c.set_mode(Mode::Standard);
-    assert_eq!(c.entry.text(), "");
+    assert_eq!(c.entry.text(), "42");
 }

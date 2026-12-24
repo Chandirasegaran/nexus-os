@@ -275,7 +275,14 @@ impl Calc {
             }
             Mode::Convert => self.converted()?,
             Mode::Date => return self.date_answer().map(|a| a.0),
-            Mode::Money => return self.money_answer_text(),
+            Mode::Money => {
+                let shown = self.money_answer_text()?;
+                return Some(match self.style.grouping {
+                    Grouping::None => shown,
+                    _ if grouped => shown,
+                    _ => shown.replace(self.style.separator(), ""),
+                });
+            }
             Mode::Graph => return None,
             _ => self.current()?,
         };
@@ -357,15 +364,7 @@ impl Calc {
                 self.error = None;
             }
             Press::Left | Press::Right | Press::Home | Press::End | Press::Cursor(_) => {
-                self.done = None;
-                match press {
-                    Press::Left => self.entry.left(),
-                    Press::Right => self.entry.right(),
-                    Press::Home => self.entry.cursor = 0,
-                    Press::End => self.entry.cursor = self.entry.chars.len(),
-                    Press::Cursor(i) => self.entry.cursor = i.min(self.entry.chars.len()),
-                    _ => {}
-                }
+                self.move_cursor(press);
             }
             Press::Clear => {
                 self.entry.clear();
@@ -401,6 +400,18 @@ impl Calc {
                 self.save_choices();
             }
             Press::Inverse => self.inverse = !self.inverse,
+        }
+    }
+
+    fn move_cursor(&mut self, press: Press) {
+        self.done = None;
+        match press {
+            Press::Left => self.entry.left(),
+            Press::Right => self.entry.right(),
+            Press::Home => self.entry.cursor = 0,
+            Press::End => self.entry.cursor = self.entry.chars.len(),
+            Press::Cursor(i) => self.entry.cursor = i.min(self.entry.chars.len()),
+            _ => {}
         }
     }
 
