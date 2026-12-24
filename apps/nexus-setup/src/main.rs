@@ -311,6 +311,7 @@ impl Setup {
                     root: part(self.root).unwrap_or_default(),
                     esp: part(self.esp),
                     boot: part(self.boot),
+                    changes: Vec::new(),
                 }
             } else {
                 Manual::default()

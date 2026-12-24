@@ -330,6 +330,7 @@ mod tests {
             },
             swap_mib: 0,
             dual_boot: true,
+            hand: None,
         };
         assert_eq!(before(&d).len(), 2);
         let now = after(&d, &layout);
