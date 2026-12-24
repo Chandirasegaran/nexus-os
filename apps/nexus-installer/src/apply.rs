@@ -2,15 +2,22 @@
 //! menu) nothing changes how the machine starts, so a power cut leaves the
 //! other system starting as before.
 //!
+//! Power loss, step by step. Harmless: the checks, the backup, writing new
+//! partitions, formatting and filling them (the other systems are untouched and
+//! the firmware still starts what it started), and shrinking a partition entry
+//! after its file system. NOT harmless: `ntfsresize` and `resize2fs` while they
+//! move data. That is why they need the charger, and why the plan says so.
+//!
 //! ext4 is used for `/`: it is Debian's default, the most robust choice after a
 //! power cut, and nothing here needs btrfs snapshots yet.
 
 use crate::answers::{keyboards, Answers, Nvidia, Secrets};
 use crate::parse::{self, Table};
-use crate::plan::{Plan, Slot};
-use crate::probe::{Probe, BIOS_BOOT_GUID, ESP_GUID};
+use crate::plan::{Plan, Shrink, Slot};
+use crate::probe::{Probe, System, BIOS_BOOT_GUID, ESP_GUID};
 use crate::sys::{self, log, run, run_in, secret_line, Mounts};
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -22,6 +29,7 @@ const MAPPER: &str = "nexus-root";
 const LIVE_FILES: &[&str] = &[
     "usr/libexec/nexus/live-setup",
     "usr/libexec/nexus/boot-report",
+    "usr/libexec/nexus/live-welcome",
     "etc/systemd/system/nexus-live-setup.service",
     "etc/systemd/system/nexus-boot-report.service",
     "etc/systemd/system/multi-user.target.wants/nexus-live-setup.service",
@@ -29,6 +37,9 @@ const LIVE_FILES: &[&str] = &[
     "etc/sudoers.d/nexus-live",
     "etc/polkit-1/rules.d/49-nexus-live.rules",
     "usr/bin/nexus-installer",
+    "usr/bin/nexus-setup",
+    "usr/share/applications/org.nexusos.Setup.desktop",
+    "usr/share/icons/hicolor/scalable/apps/org.nexusos.Setup.svg",
     "var/lib/systemd/random-seed",
     "var/lib/dbus/machine-id",
 ];
@@ -174,44 +185,116 @@ impl Ctx<'_> {
         (self.progress)(step, percent, message);
     }
 
-    /// Partition table and boot sectors, kept in RAM and later on the new system.
+    /// The partition table, and the first and last megabyte of every partition
+    /// that changes, kept in RAM, on the EFI partition that is there, and later
+    /// on the new system.
     fn backup(&mut self) -> Result<(), String> {
-        let disk = &self.plan.layout.disk;
+        let l = &self.plan.layout;
+        let disk = &l.disk;
         self.step("backup", 3, "Saving a copy of the partition table");
-        fs::create_dir_all(format!("{WORK}/backup")).map_err(|e| e.to_string())?;
+        let dir = format!("{WORK}/backup");
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let dump = sys::output(&["sfdisk", "--dump", disk], None)?;
-        fs::write(format!("{WORK}/backup/partition-table.sfdisk"), dump.stdout)
+        fs::write(format!("{dir}/partition-table.sfdisk"), dump.stdout)
             .map_err(|e| e.to_string())?;
-        let input = format!("if={disk}");
-        let output = format!("of={WORK}/backup/first-mib.bin");
-        run(&["dd", &input, &output, "bs=1M", "count=1", "status=none"]).map(drop)
+        let copy = |from: &str, to: &str, skip_mib: u64| {
+            let (input, output) = (format!("if={from}"), format!("of={dir}/{to}"));
+            let skip = format!("skip={skip_mib}");
+            run(&[
+                "dd",
+                &input,
+                &output,
+                &skip,
+                "bs=1M",
+                "count=1",
+                "status=none",
+            ])
+            .map(drop)
+        };
+        copy(disk, "first-mib.bin", 0)?;
+        let mut changed: Vec<&str> = l.shrink.iter().map(|s| s.path.as_str()).collect();
+        for slot in [Some(&l.root), l.boot.as_ref()].into_iter().flatten() {
+            if let Slot::Existing(path) = slot {
+                changed.push(path);
+            }
+        }
+        let mut restore = format!(
+            "#!/bin/sh\n# Puts the partition table of {disk} back as it was before NexusOS was\n\
+             # installed. Run as root from a live system, inside this folder.\n\
+             sfdisk --wipe never {disk} < partition-table.sfdisk\n"
+        );
+        let old = self.probe.disks.iter().find(|d| &d.path == disk);
+        for part in old.iter().flat_map(|d| &d.partitions) {
+            if !changed.contains(&part.path.as_str()) {
+                continue;
+            }
+            let sector = old.map_or(512, |d| d.sector);
+            let last = ((part.sectors * sector) >> 20).saturating_sub(1);
+            let n = part.number;
+            copy(&part.path, &format!("part{n}-first-mib.bin"), 0)?;
+            copy(&part.path, &format!("part{n}-last-mib.bin"), last)?;
+            restore += &format!(
+                "# Only if the start or end of {path} was damaged:\n\
+                 # dd if=part{n}-first-mib.bin of={path} bs=1M\n\
+                 # dd if=part{n}-last-mib.bin of={path} bs=1M seek={last}\n",
+                path = part.path
+            );
+        }
+        fs::write(format!("{dir}/restore.sh"), restore).map_err(|e| e.to_string())?;
+        if let Err(e) = self.backup_on_esp(true) {
+            log(&format!("no copy on the EFI System Partition: {e}"));
+        }
+        Ok(())
     }
 
-    /// Makes NTFS smaller first and only then its partition, so the file system
-    /// never extends beyond the partition, whenever the power fails.
+    /// The copy on an existing EFI partition survives a power cut, and Windows
+    /// and Linux can both read it there. Taken away again after success.
+    fn backup_on_esp(&self, keep: bool) -> Result<(), String> {
+        let l = &self.plan.layout;
+        let Some(Slot::Existing(esp)) = &l.esp else {
+            return Ok(());
+        };
+        if l.wipe {
+            return Ok(());
+        }
+        let at = format!("{WORK}/esp");
+        let mut mounts = Mounts::default();
+        mounts.mount(&["-t", "vfat", esp], &at)?;
+        let folder = format!("{at}/EFI/nexusos/backup");
+        if keep {
+            run(&["mkdir", "-p", &folder])?;
+            run(&["cp", "-r", &format!("{WORK}/backup/."), &folder])?;
+        } else {
+            run(&["rm", "-rf", &format!("{at}/EFI/nexusos")])?;
+        }
+        run(&["sync"]).map(drop)
+    }
+
+    /// Makes the file system smaller first and only then its partition, so the
+    /// file system never extends beyond the partition, whenever the power fails.
     fn shrink(&mut self) -> Result<(), String> {
         let layout = &self.plan.layout;
         let Some(s) = &layout.shrink else {
             return Ok(());
         };
-        let size = s.ntfs_bytes.to_string();
-        self.step("check-windows", 5, "Checking the Windows file system");
-        run(&["ntfsresize", "--info", &s.path])?;
-        self.step("trial-resize", 7, "Trying the resize without writing");
-        run(&["ntfsresize", "--no-action", "--size", &size, &s.path])?;
-        if crate::probe::on_battery(Path::new("/sys/class/power_supply")) {
-            return Err(crate::plan::ON_BATTERY.into());
+        let name = self
+            .probe
+            .disks
+            .iter()
+            .flat_map(|d| &d.systems)
+            .find(|x| x.part == s.path)
+            .map_or_else(|| "The other system".to_string(), |x| x.name.clone());
+        if s.linux {
+            self.shrink_ext4(s, &name)?;
+        } else {
+            self.shrink_ntfs(s)?;
         }
-        self.step(
-            "resize-windows",
-            10,
-            "Making Windows smaller. Do not turn the computer off",
-        );
-        self.state = "Resizing the Windows file system was interrupted. Start Windows and let it check the disk. The partition table is unchanged.".into();
-        run_in(&["ntfsresize", "--size", &size, &s.path], b"y\n")?;
-        self.state = "The Windows file system was made smaller; the partition table is unchanged. Windows starts as before and may check its disk once.".into();
 
-        self.step("shrink-partition", 20, "Shrinking the Windows partition");
+        self.step(
+            "shrink-partition",
+            20,
+            &format!("Shrinking the partition of {name}"),
+        );
         let before = table(&layout.disk)?;
         let number = s.number.to_string();
         run_in(
@@ -252,7 +335,64 @@ impl Ctx<'_> {
             settle(&layout.disk)?;
             return Err("The partition table did not change as expected and was restored.".into());
         }
-        self.state = "Windows was made smaller and starts as before. The freed space is unused or holds an unfinished NexusOS.".into();
+        self.state = format!(
+            "{name} was made smaller and starts as before. The freed space is unused or holds an unfinished NexusOS."
+        );
+        Ok(())
+    }
+
+    fn check_charger() -> Result<(), String> {
+        if crate::probe::on_battery(Path::new("/sys/class/power_supply")) {
+            return Err(crate::plan::ON_BATTERY.into());
+        }
+        Ok(())
+    }
+
+    fn shrink_ntfs(&mut self, s: &Shrink) -> Result<(), String> {
+        let size = s.fs_bytes.to_string();
+        self.step("check-windows", 5, "Checking the Windows file system");
+        run(&["ntfsresize", "--info", &s.path])?;
+        self.step("trial-resize", 7, "Trying the resize without writing");
+        run(&["ntfsresize", "--no-action", "--size", &size, &s.path])?;
+        Self::check_charger()?;
+        self.step(
+            "resize-windows",
+            10,
+            "Making Windows smaller. Do not turn the computer off",
+        );
+        self.state = "Resizing the Windows file system was interrupted. Start Windows and let it check the disk. The partition table is unchanged.".into();
+        run_in(&["ntfsresize", "--size", &size, &s.path], b"y\n")?;
+        self.state = "The Windows file system was made smaller; the partition table is unchanged. Windows starts as before and may check its disk once.".into();
+        Ok(())
+    }
+
+    fn shrink_ext4(&mut self, s: &Shrink, name: &str) -> Result<(), String> {
+        let path = &s.path;
+        self.step("check-linux", 5, &format!("Checking the disk of {name}"));
+        if sys::output(&["e2fsck", "-f", "-n", path], None)?.code != 0 {
+            return Err(format!(
+                "The disk of {name} has errors. Start it once and shut it down, then try again."
+            ));
+        }
+        // resize2fs wants a check that is written down. 1 means "repaired".
+        self.state = format!("The check of {name} was interrupted. It starts as before.");
+        if !matches!(
+            sys::output(&["e2fsck", "-f", "-p", path], None)?.code,
+            0 | 1
+        ) {
+            return Err(format!(
+                "The check of {name} failed. It was not made smaller."
+            ));
+        }
+        Self::check_charger()?;
+        self.step(
+            "resize-linux",
+            10,
+            &format!("Making {name} smaller. Do not turn the computer off"),
+        );
+        self.state = format!("Making {name} smaller was interrupted. Before using it, start a live system and run \"e2fsck -f {path}\". The partition table is unchanged.");
+        run(&["resize2fs", path, &format!("{}K", s.fs_bytes / 1024)])?;
+        self.state = format!("The file system of {name} was made smaller; the partition table is unchanged. It starts as before.");
         Ok(())
     }
 
@@ -530,6 +670,12 @@ impl Ctx<'_> {
                 desktop.layout, desktop.variant
             ),
         )?;
+        if a.clock_12h {
+            write(
+                "etc/skel/.config/nexus/settings.toml",
+                "[clock]\nh24 = false\n",
+            )?;
+        }
         write("etc/timezone", &format!("{}\n", a.timezone))?;
         let local = format!("{TARGET}/etc/localtime");
         let _ = fs::remove_file(&local);
@@ -544,8 +690,12 @@ impl Ctx<'_> {
         } else {
             ("hidden", 1)
         };
+        // Never resume from, or switch on, another system's swap.
+        write("etc/initramfs-tools/conf.d/nexus-resume", "RESUME=none\n")?;
+        let skip: Vec<String> = self.others().into_iter().map(|o| o.2).collect();
         write("etc/default/grub", &format!(
-            "GRUB_DEFAULT=0\nGRUB_TIMEOUT_STYLE={style}\nGRUB_TIMEOUT={timeout}\nGRUB_DISTRIBUTOR=\"NexusOS\"\nGRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash loglevel=3 vt.global_cursor_default=0 \\$nexus_vt\"\nGRUB_GFXMODE=auto\nGRUB_GFXPAYLOAD_LINUX=keep\nGRUB_CMDLINE_LINUX=\"\"\nGRUB_EARLY_INITRD_LINUX_CUSTOM=\"nexus-splash.img\"\nGRUB_DISABLE_OS_PROBER=false\n"
+            "GRUB_DEFAULT=0\nGRUB_TIMEOUT_STYLE={style}\nGRUB_TIMEOUT={timeout}\nGRUB_DISTRIBUTOR=\"NexusOS\"\nGRUB_CMDLINE_LINUX_DEFAULT=\"quiet splash loglevel=3 vt.global_cursor_default=0 systemd.gpt_auto=0 \\$nexus_vt\"\nGRUB_GFXMODE=auto\nGRUB_GFXPAYLOAD_LINUX=keep\nGRUB_CMDLINE_LINUX=\"\"\nGRUB_EARLY_INITRD_LINUX_CUSTOM=\"nexus-splash.img\"\nGRUB_DISABLE_OS_PROBER=false\nGRUB_OS_PROBER_SKIP_LIST=\"{}\"\n",
+            skip.join(" ")
         ))
     }
 
@@ -693,16 +843,69 @@ impl Ctx<'_> {
         Ok(())
     }
 
-    fn check_menu(&mut self) {
-        let menu = fs::read_to_string(format!("{TARGET}/boot/grub/grub.cfg")).unwrap_or_default();
-        let windows = self
-            .probe
+    /// Systems that stay, other than on a disk that is erased.
+    fn kept(&self) -> impl Iterator<Item = &System> {
+        let l = &self.plan.layout;
+        self.probe
             .disks
             .iter()
-            .any(|d| d.systems.iter().any(|s| s == "Windows"));
-        if windows && !self.plan.layout.wipe && !menu.contains("Windows") {
+            .filter(move |d| !(l.wipe && d.path == l.disk))
+            .flat_map(|d| &d.systems)
+    }
+
+    fn check_menu(&mut self) {
+        let menu = fs::read_to_string(format!("{TARGET}/boot/grub/grub.cfg")).unwrap_or_default();
+        let windows = self.kept().any(|s| s.kind == "windows");
+        if windows && !menu.contains("Windows") {
             self.warnings.push("Windows was not added to the NexusOS boot menu. Start it from the firmware's boot menu.".into());
         }
+    }
+
+    /// Menu entries for Linux systems that start through systemd-boot: theirs
+    /// is chain-loaded, so their kernels and updates stay their business.
+    fn others(&self) -> Vec<(String, String, String)> {
+        let mut found: Vec<(String, String, String)> = Vec::new();
+        for s in self.kept() {
+            let part = |path: &str| {
+                self.probe
+                    .disks
+                    .iter()
+                    .flat_map(|d| &d.partitions)
+                    .find(|p| p.path == path)
+            };
+            let Some(esp) = s.systemd_boot.as_deref().and_then(part) else {
+                continue;
+            };
+            let linux = part(&s.part).map(|p| p.fs_uuid.clone()).unwrap_or_default();
+            if let Some(entry) = chain_entry(&s.name, &esp.fs_uuid) {
+                if found.iter().all(|f| f.1 != esp.fs_uuid) {
+                    found.push((entry, esp.fs_uuid.clone(), safe_uuid(&linux)));
+                }
+            }
+        }
+        found
+    }
+
+    fn write_others(&mut self) -> Result<(), String> {
+        let others = self.others();
+        if others.is_empty() {
+            return Ok(());
+        }
+        let entries: String = others.iter().map(|o| o.0.as_str()).collect();
+        let script = "etc/grub.d/35_nexus_others";
+        write(
+            script,
+            &format!("#!/bin/sh\n# Other systems with a boot loader of their own.\nexec tail -n +4 \"$0\"\n{entries}"),
+        )?;
+        fs::set_permissions(
+            format!("{TARGET}/{script}"),
+            fs::Permissions::from_mode(0o755),
+        )
+        .map_err(|e| format!("{script}: {e}"))?;
+        if self.probe.secure_boot {
+            self.warnings.push("Secure Boot is on: if the other Linux does not start from the NexusOS boot menu, choose it in the computer's own boot menu.".into());
+        }
+        Ok(())
     }
 
     /// Last, because this is what changes how the computer starts.
@@ -723,7 +926,8 @@ impl Ctx<'_> {
             return Ok(());
         }
         let esp = dev.esp.as_deref().ok_or("no EFI System Partition")?;
-        // Only EFI/debian is written. Debian's signed GRUB looks there.
+        // Debian's signed GRUB only reads EFI/debian, so that is our folder.
+        // It is new: a partition that already had one is not used.
         chroot(&[
             "grub-install",
             "--target=x86_64-efi",
@@ -736,7 +940,8 @@ impl Ctx<'_> {
         self.check_menu();
         let l = &self.plan.layout;
         let efi = format!("{TARGET}/boot/efi/EFI");
-        if !Path::new(&format!("{efi}/BOOT/BOOTX64.EFI")).exists() {
+        // The fallback name only on a partition we made ourselves.
+        if matches!(l.esp, Some(Slot::New { .. })) {
             fs::create_dir_all(format!("{efi}/BOOT")).map_err(|e| e.to_string())?;
             for (from, to) in [
                 ("grubx64.efi", "grubx64.efi"),
@@ -748,22 +953,13 @@ impl Ctx<'_> {
             }
         }
 
-        let number = table(&l.disk)?
+        let part = table(&l.disk)?
             .partitions
-            .iter()
+            .into_iter()
             .find(|p| p.node == esp)
-            .map(|p| parse::number(&p.node).to_string())
             .ok_or("the EFI System Partition is not on this disk")?;
-        let entries = run(&["efibootmgr"]).unwrap_or_default();
-        for line in entries.lines() {
-            let label = line
-                .split_once(' ')
-                .map(|(id, rest)| (id, rest.split('\t').next().unwrap_or("")));
-            if let Some((id, "NexusOS")) = label {
-                let id = id.trim_start_matches("Boot").trim_end_matches('*');
-                let _ = run(&["efibootmgr", "--quiet", "--delete-bootnum", "--bootnum", id]);
-            }
-        }
+        let number = parse::number(&part.node).to_string();
+        let before = boot_entries();
         // A new entry goes first in the boot order; all others stay.
         let added = run(&[
             "efibootmgr",
@@ -778,9 +974,22 @@ impl Ctx<'_> {
             "--label",
             "NexusOS",
         ]);
-        if let Err(e) = added {
-            log(&e);
-            self.warnings.push("The firmware did not accept a NexusOS boot entry. Pick NexusOS (or this disk) in the firmware's boot menu.".into());
+        match added {
+            // Only an older NexusOS of this very partition is taken away.
+            Ok(_) => {
+                for e in &before {
+                    if e.label == "NexusOS"
+                        && !part.uuid.is_empty()
+                        && e.path.to_lowercase().contains(&part.uuid.to_lowercase())
+                    {
+                        delete_entry(&e.id);
+                    }
+                }
+            }
+            Err(e) => {
+                log(&e);
+                self.warnings.push("The firmware did not accept a NexusOS boot entry. Pick NexusOS (or this disk) in the firmware's boot menu.".into());
+            }
         }
         Ok(())
     }
@@ -826,6 +1035,7 @@ impl Ctx<'_> {
 
         self.clean()?;
         self.configure(&dev, &root)?;
+        self.write_others()?;
         self.accounts()?;
         self.extras()?;
         self.initramfs()?;
@@ -842,7 +1052,8 @@ impl Ctx<'_> {
         )?;
         let kept = format!("{TARGET}/var/lib/nexus-installer");
         run(&["mkdir", "-p", "-m", "700", &kept])?;
-        run(&["cp", "-a", &format!("{WORK}/backup/."), &kept])?;
+        run(&["cp", "-r", &format!("{WORK}/backup/."), &kept])?;
+        self.backup_on_esp(false)?;
         if let Some(path) = sys::log_path() {
             run(&[
                 "install",
@@ -855,6 +1066,82 @@ impl Ctx<'_> {
         }
         run(&["sync"]).map(drop)
     }
+}
+
+/// Only characters a UUID has, so it is safe in a shell file.
+fn safe_uuid(id: &str) -> String {
+    id.chars()
+        .filter(|c| c.is_ascii_hexdigit() || *c == '-')
+        .collect()
+}
+
+/// A GRUB entry for another system's systemd-boot. The name comes from that
+/// system's own files, so nothing in it may mean anything to GRUB or a shell.
+pub fn chain_entry(name: &str, esp_uuid: &str) -> Option<String> {
+    let name: String = name
+        .chars()
+        .filter(|c| c.is_alphanumeric() || " ._-!()+".contains(*c))
+        .take(60)
+        .collect();
+    let uuid = safe_uuid(esp_uuid);
+    (!name.trim().is_empty() && !uuid.is_empty()).then(|| {
+        format!(
+            "menuentry \"{name}\" --class os {{\n\tinsmod part_gpt\n\tinsmod fat\n\tinsmod chain\n\tsearch --no-floppy --fs-uuid --set=root {uuid}\n\tchainloader /EFI/systemd/systemd-bootx64.efi\n}}\n"
+        )
+    })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct BootEntry {
+    pub id: String,
+    pub label: String,
+    pub path: String,
+}
+
+/// The entries in the output of `efibootmgr`.
+pub fn parse_entries(out: &str) -> Vec<BootEntry> {
+    out.lines()
+        .filter_map(|line| {
+            let (id, rest) = line.strip_prefix("Boot")?.split_once(' ')?;
+            let id = id.trim_end_matches('*');
+            if id.len() != 4 || !id.chars().all(|c| c.is_ascii_hexdigit()) {
+                return None;
+            }
+            let (label, path) = rest.split_once('\t').unwrap_or((rest, ""));
+            Some(BootEntry {
+                id: id.into(),
+                label: label.trim().into(),
+                path: path.into(),
+            })
+        })
+        .collect()
+}
+
+fn boot_entries() -> Vec<BootEntry> {
+    parse_entries(&run(&["efibootmgr"]).unwrap_or_default())
+}
+
+fn delete_entry(id: &str) {
+    let _ = run(&["efibootmgr", "--quiet", "--delete-bootnum", "--bootnum", id]);
+}
+
+fn boot_order() -> Option<String> {
+    let out = run(&["efibootmgr"]).ok()?;
+    let line = out.lines().find_map(|l| l.strip_prefix("BootOrder:"))?;
+    Some(line.trim().to_string())
+}
+
+/// After a failed install: no entry of ours, and the order as it was.
+fn put_back(order: &str, had: &[BootEntry]) {
+    if boot_order().as_deref() == Some(order) {
+        return;
+    }
+    for e in boot_entries() {
+        if e.label == "NexusOS" && had.iter().all(|h| h.id != e.id) {
+            delete_entry(&e.id);
+        }
+    }
+    let _ = run(&["efibootmgr", "--quiet", "--bootorder", order]);
 }
 
 /// Bytes in use on the file system that holds `path`.
@@ -896,6 +1183,12 @@ pub fn apply(
         state: "Nothing was changed.".into(),
         warnings: plan.warnings.clone(),
     };
+    let order = plan.layout.uefi.then(boot_order).flatten();
+    let had = if order.is_some() {
+        boot_entries()
+    } else {
+        Vec::new()
+    };
     let result = ctx.run();
     match result {
         Ok(()) => {
@@ -903,6 +1196,9 @@ pub fn apply(
             Ok(ctx.warnings)
         }
         Err(message) => {
+            if let Some(order) = &order {
+                put_back(order, &had);
+            }
             let disk_state = ctx.state.clone();
             log(&format!("FAILED: {message}\n{disk_state}"));
             Err(Failure {
@@ -910,5 +1206,36 @@ pub fn apply(
                 disk_state,
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_systems_name_cannot_write_the_menu() {
+        let e = chain_entry("Pop!_OS\" {\n}; $(reboot) 24", "AB12-3F\" x").unwrap();
+        assert!(
+            e.starts_with("menuentry \"Pop!_OS  (reboot) 24\" --class os {"),
+            "{e}"
+        );
+        assert!(e.contains("--set=root AB12-3F\n"));
+        assert!(chain_entry("\"$", "AB").is_none() && chain_entry("x", "").is_none());
+    }
+
+    #[test]
+    fn reads_firmware_entries() {
+        let out = "BootCurrent: 0001\nBootOrder: 0001,0000\nBoot0000* Windows Boot Manager\tHD(1,GPT,ab)/File(x)\nBoot0001  NexusOS\tHD(1,GPT,cd)\n";
+        let e = parse_entries(out);
+        assert_eq!(e.len(), 2);
+        assert_eq!(
+            (e[0].id.as_str(), e[0].label.as_str()),
+            ("0000", "Windows Boot Manager")
+        );
+        assert_eq!(
+            (e[1].label.as_str(), e[1].path.as_str()),
+            ("NexusOS", "HD(1,GPT,cd)")
+        );
     }
 }

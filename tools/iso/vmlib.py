@@ -56,7 +56,7 @@ def untouched(overlay):
 class VM:
     def __init__(self, out, name, firmware, disks, iso=None, vars_file=None, usb_iso=None,
                  payload=None, throttle=None, agent=True,
-                 gpu="virtio-vga"):
+                 gpu="virtio-vga", sector=512, tablet=False):
         os.makedirs(out, exist_ok=True)
         self.out, self.name = out, name
         self.serial = os.path.join(out, f"{name}.serial.log")
@@ -95,7 +95,9 @@ class VM:
         for i, disk in enumerate(disks):
             limit = f",throttling.bps-total={throttle}" if throttle else ""
             cmd += ["-drive", f"if=none,id=d{i},format=qcow2,discard=unmap,detect-zeroes=unmap,file={disk}{limit}",
-                    "-device", f"virtio-blk-pci,drive=d{i}"]
+                    "-device", f"virtio-blk-pci,drive=d{i},logical_block_size={sector},physical_block_size={sector}"]
+        if tablet:
+            cmd += ["-device", "virtio-tablet-pci"]
         if payload:
             cmd += ["-fsdev", f"local,id=p,path={payload},security_model=none,readonly=on",
                     "-device", "virtio-9p-pci,fsdev=p,mount_tag=nxp"]
@@ -172,6 +174,17 @@ class VM:
         ppm = os.path.join(self.run, "s.ppm")
         self.qmp.cmd("screendump", filename=ppm)
         return read_ppm(ppm)
+
+    def click(self, x, y):
+        """A click at a point of the screen (needs `tablet=True`)."""
+        w, h, _ = self.screen()
+        at = [{"type": "abs", "data": {"axis": "x", "value": x * 32767 // w}},
+              {"type": "abs", "data": {"axis": "y", "value": y * 32767 // h}}]
+        self.qmp.cmd("input-send-event", events=at)
+        time.sleep(0.2)
+        for down in (True, False):
+            self.qmp.cmd("input-send-event", events=[{"type": "btn", "data": {"down": down, "button": "left"}}])
+            time.sleep(0.15)
 
     def shot(self, label):
         path = os.path.join(self.out, f"{label}.png")

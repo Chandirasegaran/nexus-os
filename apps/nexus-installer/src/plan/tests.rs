@@ -1,6 +1,7 @@
 use super::*;
 use crate::answers::{Keyboard, Manual};
-use crate::probe::Esp;
+use crate::parse::Ext;
+use crate::probe::{name_systems, Esp};
 
 const MIB: u64 = 2048;
 const GIB_S: u64 = 1024 * MIB;
@@ -61,9 +62,11 @@ fn windows() -> Probe {
         first_lba: 2048,
         last_lba: 56 * GIB_S - 34,
         partitions: vec![esp, msr, win, rec],
-        systems: vec!["Windows".into()],
         ..Disk::default()
     };
+    let mut disks = [disk];
+    name_systems(&mut disks);
+    let [disk] = disks;
     Probe {
         firmware: "uefi".into(),
         ram_mib: 2000,
@@ -76,6 +79,7 @@ fn answers(mode: Mode) -> Answers {
     Answers {
         mode,
         disk: "/dev/vda".into(),
+        from: None,
         size_gib: None,
         manual: Manual::default(),
         encrypt: false,
@@ -89,6 +93,7 @@ fn answers(mode: Mode) -> Answers {
         },
         timezone: "Etc/UTC".into(),
         nvidia: Nvidia::Nouveau,
+        clock_12h: false,
         microsoft_fonts: false,
     }
 }
@@ -114,7 +119,7 @@ fn alongside_shrinks_windows_and_stays_inside_the_freed_space() {
     let win = &probe.disks[0].partitions[2];
     assert_eq!(shrink.number, 3);
     assert_eq!(shrink.new_sectors, 30 * GIB_S);
-    assert_eq!(shrink.ntfs_bytes, shrink.new_sectors * 512);
+    assert_eq!(shrink.fs_bytes, shrink.new_sectors * 512);
     assert_eq!(p.layout.esp, Some(Slot::Existing("/dev/vda1".into())));
     let (start, len) = sectors(&p.layout.root);
     assert_eq!(start, win.start + shrink.new_sectors);
@@ -273,4 +278,134 @@ fn the_token_is_bound_to_disk_and_answers() {
     let mut b = a.clone();
     b.hostname = "other".into();
     assert_ne!(p.token, plan(&windows(), &b).unwrap().token);
+}
+
+/// Windows, then Pop!_OS on 40 GiB of ext4 (2 GiB used) and nothing free.
+fn three() -> Probe {
+    let mut probe = windows();
+    let d = &mut probe.disks[0];
+    d.bytes = 97 * GIB;
+    d.last_lba = 97 * GIB_S - 34;
+    let start = d.partitions[3].start + d.partitions[3].sectors;
+    let mut pop = part(
+        5,
+        start,
+        40 * GIB_S,
+        "0FC63DAF-8483-4772-8E79-3D69D8477DE4",
+        "ext4",
+    );
+    pop.linux = Some("Pop!_OS 24.04 LTS".into());
+    pop.ext = Some(Ext {
+        block: 4096,
+        size: 40 * GIB,
+        min: 2 * GIB,
+        free: 38 * GIB,
+        clean: true,
+    });
+    d.partitions.push(pop);
+    let mut disks = std::mem::take(&mut probe.disks);
+    name_systems(&mut disks);
+    probe.disks = disks;
+    probe
+}
+
+#[test]
+fn room_from_an_ext4_linux() {
+    let mut a = answers(Mode::AlongsideLinux);
+    a.from = Some("/dev/vda5".into());
+    a.size_gib = Some(26);
+    let probe = three();
+    let pop = probe.disks[0].partitions[4].clone();
+    let p = plan(&probe, &a).unwrap();
+    let shrink = p.layout.shrink.as_ref().unwrap();
+    assert!(shrink.linux && shrink.number == 5);
+    let (start, len) = sectors(&p.layout.root);
+    assert_eq!(start, pop.start + shrink.new_sectors);
+    assert!(start + len <= probe.disks[0].last_lba + 1);
+    assert_eq!(shrink.new_sectors * 512, shrink.fs_bytes);
+    // Pop keeps what it holds and 10 GiB more.
+    assert!(shrink.fs_bytes >= 12 * GIB);
+    assert_eq!(p.keeps, ["Windows", "Pop!_OS 24.04 LTS"]);
+    assert!(p
+        .changes
+        .iter()
+        .any(|c| c.contains("Make Pop!_OS 24.04 LTS")));
+    assert!(p
+        .warnings
+        .iter()
+        .any(|w| w.contains("not safe to interrupt")));
+    a.size_gib = Some(32);
+    assert_eq!(code(&probe, &a), "size");
+}
+
+#[test]
+fn a_linux_that_cannot_shrink_is_refused_with_the_way_out() {
+    let mut a = answers(Mode::AlongsideLinux);
+    a.from = Some("/dev/vda5".into());
+    let change = |f: &dyn Fn(&mut Part)| {
+        let mut p = three();
+        f(&mut p.disks[0].partitions[4]);
+        let mut disks = std::mem::take(&mut p.disks);
+        name_systems(&mut disks);
+        p.disks = disks;
+        plan(&p, &a).err().map(|r| (r.code, r.message))
+    };
+    for (fstype, code) in [
+        ("crypto_LUKS", "linux-layout"),
+        ("LVM2_member", "linux-layout"),
+    ] {
+        let (got, words) = change(&|p| {
+            p.linux = None;
+            p.fstype = fstype.into();
+        })
+        .unwrap();
+        assert_eq!(got, code);
+        assert!(words.contains("Free space"), "{words}");
+    }
+    let (got, words) = change(&|p| p.fstype = "btrfs".into()).unwrap();
+    assert!(got == "linux-layout" && words.contains("btrfs"));
+    assert_eq!(
+        change(&|p| p.ext.as_mut().unwrap().clean = false)
+            .unwrap()
+            .0,
+        "linux-damaged"
+    );
+    assert_eq!(
+        change(&|p| p.ext.as_mut().unwrap().min = 20 * GIB)
+            .unwrap()
+            .0,
+        "too-full"
+    );
+}
+
+#[test]
+fn the_choices_of_a_three_system_disk() {
+    let mut probe = three();
+    probe.disks[0].partitions[2].bitlocker = true;
+    let mut disks = std::mem::take(&mut probe.disks);
+    name_systems(&mut disks);
+    probe.disks = disks;
+    add_choices(&mut probe);
+    let c = &probe.disks[0].choices;
+    let find = |m: Mode| c.iter().find(|c| c.mode == m).unwrap();
+    let win = find(Mode::AlongsideWindows).refusal.as_ref().unwrap();
+    assert!(win.code == "bitlocker" && win.message.contains("Disk Management"));
+    let linux = find(Mode::AlongsideLinux);
+    assert!(linux.refusal.is_none(), "{:?}", linux.refusal);
+    assert!(linux.min_gib >= 24 && linux.max_gib >= linux.default_gib);
+    assert_eq!(
+        find(Mode::UseFreeSpace).refusal.as_ref().unwrap().code,
+        "no-space"
+    );
+    assert!(find(Mode::EraseDisk).refusal.is_none());
+}
+
+#[test]
+fn a_low_battery_stops_every_way() {
+    let mut probe = windows();
+    probe.on_battery = true;
+    probe.battery_percent = Some(30);
+    assert_eq!(code(&probe, &answers(Mode::EraseDisk)), "on-battery");
+    probe.battery_percent = Some(80);
+    assert_eq!(code(&probe, &answers(Mode::EraseDisk)), "ok");
 }

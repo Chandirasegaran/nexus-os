@@ -100,6 +100,45 @@ pub fn ntfsresize_info(out: &str, ok: bool) -> Ntfs {
     }
 }
 
+/// What matters of an ext file system before it is made smaller. Sizes in bytes.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
+pub struct Ext {
+    pub block: u64,
+    pub size: u64,
+    /// The smallest size `resize2fs` would accept.
+    pub min: u64,
+    pub free: u64,
+    /// Cleanly unmounted, no errors, no journal to replay.
+    pub clean: bool,
+}
+
+/// Reads `dumpe2fs -h`.
+pub fn dumpe2fs(out: &str) -> Option<Ext> {
+    let value = |key: &str| {
+        out.lines()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))
+            .map(str::trim)
+    };
+    let number = |key: &str| value(key)?.parse::<u64>().ok();
+    let block = number("Block size")?;
+    let features = value("Filesystem features")?;
+    Some(Ext {
+        block,
+        size: number("Block count")? * block,
+        min: 0,
+        free: number("Free blocks")? * block,
+        clean: value("Filesystem state")? == "clean" && !features.contains("needs_recovery"),
+    })
+}
+
+/// The block count in the answer of `resize2fs -P`.
+pub fn resize2fs_min(out: &str) -> Option<u64> {
+    let line = out
+        .lines()
+        .find_map(|l| l.strip_prefix("Estimated minimum size of the filesystem:"))?;
+    line.trim().parse().ok()
+}
+
 /// `blkid -p -o export` lines into a map.
 pub fn blkid(out: &str) -> HashMap<String, String> {
     out.lines()
@@ -152,6 +191,23 @@ mod tests {
             matches!(ntfsresize_info("ERROR(5): bad MFT", false), Ntfs::Broken(m) if m.contains("MFT"))
         );
         assert!(matches!(ntfsresize_info(ok, false), Ntfs::Broken(_)));
+    }
+
+    #[test]
+    fn reads_ext_sizes() {
+        let head = "Filesystem features:      has_journal extent\nFilesystem state:         clean\nBlock count:              1000\nFree blocks:              400\nBlock size:               4096\n";
+        let e = dumpe2fs(head).unwrap();
+        assert_eq!((e.size, e.free, e.clean), (4_096_000, 1_638_400, true));
+        for bad in [
+            head.replace("extent", "extent needs_recovery"),
+            head.replace("clean", "clean with errors"),
+        ] {
+            assert!(!dumpe2fs(&bad).unwrap().clean);
+        }
+        assert_eq!(
+            resize2fs_min("resize2fs 1.47\nEstimated minimum size of the filesystem: 512\n"),
+            Some(512)
+        );
     }
 
     #[test]
