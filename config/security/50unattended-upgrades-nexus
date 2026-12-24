@@ -1,6 +1,9 @@
 #clear Unattended-Upgrade::Origins-Pattern;
 Unattended-Upgrade::Origins-Pattern {
     "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+    // Our kernel and its firmware come from backports, and so do their security
+    // fixes. preferences.d/nexus-kernel keeps everything else off that source.
+    "origin=Debian Backports,codename=${distro_codename}-backports";
 };
 Unattended-Upgrade::AutoFixInterruptedDpkg "true";
 Unattended-Upgrade::Remove-Unused-Dependencies "false";
