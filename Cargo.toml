@@ -39,6 +39,7 @@ members = [
     "apps/nexus-installer",
     "apps/nexus-setup",
     "apps/nexus-apps",
+    "apps/nexus-photos",
 ]
 
 [workspace.package]
