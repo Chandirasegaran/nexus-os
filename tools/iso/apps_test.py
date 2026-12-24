@@ -188,37 +188,24 @@ def undo_boot():
     with boot("before-undo") as vm:
         _, out = upgraded(vm)
         check("an update to take back", "installed 2.0" in out, out)
-        # The top level of the menu, in order.
-        _, menu = vm.sh("grep -E '^\\s*(menuentry|submenu) ' /boot/grub/grub.cfg | grep -E '^(menuentry|submenu) ' ;"
-                        " awk '/^(menuentry|submenu) /{print}' /boot/grub/grub.cfg | grep -n . ")
-        titles = [line for line in menu.split("\n") if line[:1].isdigit()]
-        at = next((i for i, line in enumerate(titles) if "Undo the last update" in line), None)
+        # GRUB's own "start this one next": what choosing it in the menu does,
+        # without keys that have to be timed to a hidden menu.
+        code, out = vm.sh("grep -c '^menuentry \"Undo the last update\"' /boot/grub/grub.cfg && "
+                          "grub-reboot 'Undo the last update' && grub-editenv list")
         off(vm)
-    if not check("the boot menu lists the undo", at is not None, menu):
+    if not check("the boot menu has the undo", code == 0 and "next_entry=Undo" in out, out):
         return
     with VM(str(OUT), "undo-boot", "uefi", [str(DISK)], vars_file=str(VARS), agent=False) as vm:
-        # Esc shows a hidden menu; more of them do no harm before it is drawn.
-        shown = False
-        for _ in range(40):
-            vm.key("esc")
-            time.sleep(0.25)
-            if "GRUB" in vm.log() or "Welcome to GRUB" in vm.log():
-                break
-        time.sleep(2)
-        vm.shot("undo-menu")
-        for _ in range(at):
-            vm.key("down")
-        vm.shot("undo-menu-chosen")
-        vm.key("ret")
         time.sleep(12)
         vm.shot("undo-running")
         # It restarts by itself; with -no-reboot that ends QEMU.
         try:
             vm.proc.wait(240)
-            shown = True
+            restarted = True
         except Exception:  # noqa: BLE001
+            restarted = False
             vm.shot("undo-stuck")
-        check("the undo from the boot menu restarts", shown)
+        check("the undo from the boot menu restarts", restarted)
     with boot("after-undo") as vm:
         _, out = run(vm, "v nx-app; v nx-lib; ls /boot/nexus-undo-available 2>&1")
         check("undo from the boot menu", out.count("installed 1.0") == 2 and "No such file" in out, out)
