@@ -1,7 +1,7 @@
 //! What the screens know, without any drawing.
 
-use nexus_installer::answers::Mode;
-use nexus_installer::plan::{Layout, Slot};
+use nexus_installer::answers::{Mode, Use};
+use nexus_installer::plan::{Layout, Slot, hand};
 use nexus_installer::probe::{Disk, Probe};
 
 /// XKB layouts offered, the common ones first.
@@ -26,6 +26,8 @@ pub enum Look {
     Linux,
     Unknown,
     Data,
+    /// A new partition for files or swap.
+    Home,
     Free,
     Ours,
 }
@@ -187,6 +189,49 @@ pub fn after(disk: &Disk, layout: &Layout) -> Vec<Segment> {
     all.into_iter().map(|p| p.2).collect()
 }
 
+/// The disk as the by-hand wishes leave it.
+pub fn by_hand(disk: &Disk, items: &[hand::Item]) -> Vec<Segment> {
+    let sector = disk.sector.max(512);
+    let old = before(disk);
+    let part = |path: &str| {
+        disk.partitions
+            .iter()
+            .find(|p| p.path == path)
+            .and_then(|p| {
+                pieces(disk)
+                    .into_iter()
+                    .position(|x| x.0 == p.start && x.2.look != Look::Free)
+            })
+    };
+    items
+        .iter()
+        .filter(|i| i.sectors * sector >= 16 << 20)
+        .map(|i| {
+            let bytes = i.sectors * sector;
+            let kept = (!i.new && !i.free)
+                .then(|| part(&i.path))
+                .flatten()
+                .and_then(|n| old.get(n));
+            let (look, name) = match (i.free, i.mount, kept) {
+                (true, ..) => (Look::Free, "Free".into()),
+                (_, Some(Use::Root), _) => (Look::Ours, "NexusOS".into()),
+                (_, Some(Use::Boot), _) => (Look::Ours, "NexusOS start-up".into()),
+                (_, Some(Use::Home), _) => (Look::Home, "Home".into()),
+                (_, Some(Use::Swap), _) => (Look::Home, "Swap".into()),
+                (_, Some(Use::Data), _) => (Look::Home, "Data".into()),
+                (_, None, Some(x)) if i.format.is_none() => (x.look, x.name.clone()),
+                _ => (Look::Data, "Boot files".into()),
+            };
+            Segment {
+                look,
+                name,
+                bytes,
+                free: None,
+            }
+        })
+        .collect()
+}
+
 /// The disks that can be installed to.
 pub fn targets(probe: &Probe) -> Vec<&Disk> {
     probe
@@ -330,6 +375,7 @@ mod tests {
             },
             swap_mib: 0,
             dual_boot: true,
+            hand: None,
         };
         assert_eq!(before(&d).len(), 2);
         let now = after(&d, &layout);
