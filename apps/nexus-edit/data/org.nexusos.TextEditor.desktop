@@ -1,0 +1,25 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Text Editor
+Name[ta]=உரைத் திருத்தி
+GenericName=Text Editor
+GenericName[ta]=உரைத் திருத்தி
+Comment=Write and change plain text files
+Comment[ta]=எளிய உரைக் கோப்புகளை எழுதவும் மாற்றவும்
+Exec=nexus-edit %U
+TryExec=nexus-edit
+Icon=org.nexusos.TextEditor
+Terminal=false
+Categories=Utility;TextEditor;
+MimeType=text/plain;text/markdown;text/x-markdown;text/x-log;text/x-readme;text/x-python;text/x-script.python;text/x-csrc;text/x-chdr;text/x-c++src;text/x-c++hdr;text/x-java;text/x-rust;text/rust;text/x-makefile;text/x-shellscript;application/x-shellscript;text/css;text/javascript;application/javascript;application/json;application/xml;text/xml;application/toml;application/yaml;application/x-yaml;text/x-ini;text/csv;text/tab-separated-values;application/x-desktop;application/x-zerosize;text/x-patch;text/x-tex;text/x-sql;text/x-lua;text/x-ruby;text/x-go;
+Keywords=text;editor;notepad;write;code;
+Keywords[ta]=உரை;எழுது;குறிப்பு;
+StartupNotify=true
+StartupWMClass=org.nexusos.TextEditor
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Name[ta]=புதிய சாளரம்
+Exec=nexus-edit --new-window

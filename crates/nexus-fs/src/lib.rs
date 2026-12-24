@@ -8,6 +8,7 @@ pub mod archive;
 pub mod entry;
 pub mod job;
 pub mod name;
+pub mod save;
 pub mod trash;
 pub mod undo;
 pub mod watch;

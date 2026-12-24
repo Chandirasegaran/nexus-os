@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>NexusOS</vendor>
+  <action id="org.nexusos.admin.write">
+    <description>Save a file as the administrator</description>
+    <message>Administrator password needed to save this file</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/nexusos/nexus-admin-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">write</annotate>
+  </action>
+  <action id="org.nexusos.admin.signal">
+    <description>End or pause a process of the administrator</description>
+    <message>Administrator password needed to end or pause this process</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/nexusos/nexus-admin-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">signal</annotate>
+  </action>
+  <action id="org.nexusos.admin.renice">
+    <description>Change the priority of a process</description>
+    <message>Administrator password needed to change this process's priority</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/nexusos/nexus-admin-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">renice</annotate>
+  </action>
+</policyconfig>
