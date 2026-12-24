@@ -157,8 +157,16 @@ click 1240 645
 sleep 0.6
 first=${kept%% *}
 move 950 157
+sleep 0.3
+move 948 157
+# The shell sleeps meanwhile, as on a busy computer: it gets the press and the
+# movement after it in one go, and must still take the tile that was pressed.
+kill -STOP "$shell_pid"
+move 950 157
 xdotool mousedown 1
 move 1100 157
+kill -CONT "$shell_pid"
+sleep 0.2
 move 1244 157
 sleep 2
 shot tiles-next-page

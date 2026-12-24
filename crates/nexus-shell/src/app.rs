@@ -26,8 +26,8 @@ use iced::{
     window,
 };
 use iced_layershell::{
-    build_pattern::daemon,
     actions::ActionCallback,
+    build_pattern::daemon,
     reexport::{KeyboardInteractivity, NewLayerShellSettings},
     settings::{LayerShellSettings, Settings as LayerSettings, StartMode},
     to_layer_message,
@@ -1931,7 +1931,9 @@ impl Shell {
     /// Programs whose windows are new were just used. The windows that were
     /// there when the shell started were not.
     fn note_used(&mut self, windows: &[WindowInfo]) {
-        let before = self.seen_windows.replace(windows.iter().map(|w| w.id).collect());
+        let before = self
+            .seen_windows
+            .replace(windows.iter().map(|w| w.id).collect());
         let Some(before) = before else { return };
         for w in windows.iter().filter(|w| !before.contains(&w.id)) {
             if let Some(app) = self.data.apps.of_window(&w.app_id) {
@@ -2404,7 +2406,12 @@ impl Shell {
         )
     }
 
+    /// What the window shows. The layer around it keeps clicks where they were made.
     fn view(&self, window: window::Id) -> Element<'_, Message> {
+        nexus_ui::steady(self.parts(window))
+    }
+
+    fn parts(&self, window: window::Id) -> Element<'_, Message> {
         let data = &self.data;
         if let Some(open) = self.flyout.as_ref().filter(|f| f.id == window) {
             return self.panel_view(open);

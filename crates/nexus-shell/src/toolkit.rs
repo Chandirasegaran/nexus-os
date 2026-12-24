@@ -135,7 +135,11 @@ fn sync() {
         }
     }
     // The other toolkits keep a list of recent files too.
-    let keep = nexus_config::load().settings.privacy.keep_recent.to_string();
+    let keep = nexus_config::load()
+        .settings
+        .privacy
+        .keep_recent
+        .to_string();
     let key = "remember-recent-files";
     if written.get(key).map_or(keep == "false", |was| *was != keep) {
         let done = Command::new("gsettings")

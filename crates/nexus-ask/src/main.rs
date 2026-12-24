@@ -71,12 +71,24 @@ fn pack(refused: &HashMap<String, Refused>, now: Instant) -> String {
         .filter(|(_, r)| r.count > 0 || r.blocked)
         .collect();
     // Blocked ones first, then the latest.
-    all.sort_by_key(|(_, r)| (!r.blocked, r.last.map_or(u128::MAX, |t| (now - t).as_millis())));
+    all.sort_by_key(|(_, r)| {
+        (
+            !r.blocked,
+            r.last.map_or(u128::MAX, |t| (now - t).as_millis()),
+        )
+    });
     all.iter()
         .take(KEPT)
         .map(|(program, r)| {
-            let ago = r.last.map_or(u128::from(u64::MAX), |t| (now - t).as_millis());
-            format!("{} {} {ago} {}", r.count, u8::from(r.blocked), plain(program, 500))
+            let ago = r
+                .last
+                .map_or(u128::from(u64::MAX), |t| (now - t).as_millis());
+            format!(
+                "{} {} {ago} {}",
+                r.count,
+                u8::from(r.blocked),
+                plain(program, 500)
+            )
         })
         .collect::<Vec<_>>()
         .join("\u{1f}")
@@ -156,7 +168,11 @@ impl Asker {
     fn begin(&mut self, ask: Ask, reply: Reply) -> Task<Message> {
         let refused = self.refused.entry(program(&ask).0).or_default();
         // Blocked, or asking again straight after a cancel.
-        if refused.blocked || refused.last.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+        if refused.blocked
+            || refused
+                .last
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(1))
+        {
             agent::reply(&reply, false);
             return Task::none();
         }
@@ -179,10 +195,9 @@ impl Asker {
             if !self.typed {
                 return close;
             }
-            let leave = Task::perform(
-                ui::blocking(|| std::thread::sleep(LEAVE_AFTER)),
-                |_| Message::Leave,
-            );
+            let leave = Task::perform(ui::blocking(|| std::thread::sleep(LEAVE_AFTER)), |_| {
+                Message::Leave
+            });
             return Task::batch([close, leave]);
         };
         let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
@@ -201,7 +216,12 @@ impl Asker {
         (self.program, self.claimed) = program(ask);
         self.account = account.clone();
         // The icon that goes with the program's name, where there is one.
-        let name = self.program.rsplit('/').next().unwrap_or_default().to_owned();
+        let name = self
+            .program
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .to_owned();
         self.icons.set_dark(Look::own().dark);
         self.icons.learn(&name, &name);
         self.details = false;
@@ -213,7 +233,11 @@ impl Asker {
             }],
         );
         screen.buttons = vec!["Cancel", "Details"];
-        if self.refused.get(&self.program).is_some_and(|r| r.count >= 3) {
+        if self
+            .refused
+            .get(&self.program)
+            .is_some_and(|r| r.count >= 3)
+        {
             screen.buttons.push("Block for now");
         }
         screen.prompt = format!("Password of {}", self.account);
@@ -284,10 +308,7 @@ impl Asker {
                 });
             }
             Message::Screen(m) => {
-                if let ui::Message::Key {
-                    key, modifiers, ..
-                } = &m
-                {
+                if let ui::Message::Key { key, modifiers, .. } = &m {
                     match key.as_ref() {
                         Key::Named(Named::Escape) => return self.cancel(false),
                         Key::Character("v") if modifiers.control() => {
@@ -349,16 +370,19 @@ impl Asker {
         Task::none()
     }
 
+    /// What the window shows. The layer around it keeps clicks where they were made.
     fn view(&self, _: window::Id) -> Element<'_, Message> {
+        nexus_ui::steady(self.parts())
+    }
+
+    fn parts(&self) -> Element<'_, Message> {
         let (Some(screen), Some((ask, _))) = (&self.screen, self.queue.front()) else {
             return space().into();
         };
         let c = screen.colours();
         let small = |t: String| text(t).size(13).color(c.soft);
         let mut content = column![
-            text("Administrator password")
-                .size(13)
-                .color(c.soft),
+            text("Administrator password").size(13).color(c.soft),
             text(plain(&ask.message, 200))
                 .size(18)
                 .color(c.ink)
@@ -419,12 +443,14 @@ impl Asker {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        let mut all = vec![Subscription::run(|| {
-            NEWS.get()
-                .and_then(|m| m.lock().ok()?.take())
-                .unwrap_or_else(|| iced::futures::channel::mpsc::unbounded().1)
-        })
-        .map(Message::Agent)];
+        let mut all = vec![
+            Subscription::run(|| {
+                NEWS.get()
+                    .and_then(|m| m.lock().ok()?.take())
+                    .unwrap_or_else(|| iced::futures::channel::mpsc::unbounded().1)
+            })
+            .map(Message::Agent),
+        ];
         // Nothing wakes while no window is open.
         if let Some(screen) = &self.screen {
             all.push(iced::event::listen_with(|event, _, _| {

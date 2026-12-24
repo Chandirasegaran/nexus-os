@@ -602,7 +602,12 @@ impl<A: App> Runtime<A> {
         }
     }
 
+    /// What the window shows. The layer around it keeps clicks where they were made.
     fn view(&self, id: window::Id) -> Element<'_, Msg<A::Message>> {
+        nexus_ui::steady(self.parts(id))
+    }
+
+    fn parts(&self, id: window::Id) -> Element<'_, Msg<A::Message>> {
         let Some(w) = self.windows.get(&id) else {
             return iced::widget::Space::new().into();
         };
