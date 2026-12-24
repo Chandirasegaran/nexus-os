@@ -5,7 +5,7 @@
 use iced::{
     Alignment, Element, Length, Size, Task,
     keyboard::{Key, key::Named},
-    widget::{Space, column, container, row, text, text_input},
+    widget::{Space, column, container, operation, row, text, text_input},
 };
 use nexus_app::{App, Cx, Info, Item, KeyPress};
 use nexus_portal::printing::{MAX_IPC_BYTES, PrintAnswer, PrintRequest};
@@ -16,6 +16,9 @@ use std::{
     process::ExitCode,
     sync::OnceLock,
 };
+
+/// The field for page numbers.
+const PAGES_ID: &str = "print-pages";
 
 static REQUEST: OnceLock<PrintRequest> = OnceLock::new();
 
@@ -316,7 +319,12 @@ impl App for Print {
             Msg::Sides(s) => self.sides = s,
             Msg::Fewer => self.copies = self.copies.saturating_sub(1).max(1),
             Msg::More => self.copies = (self.copies + 1).min(99),
-            Msg::AllPages(all) => self.all = all,
+            Msg::AllPages(all) => {
+                self.all = all;
+                if !all {
+                    return operation::focus(PAGES_ID);
+                }
+            }
             Msg::Pages(text) => {
                 self.pages = text
                     .chars()
@@ -341,9 +349,10 @@ impl App for Print {
                 let controls = self.controls();
                 match press.key {
                     Key::Named(Named::Escape) => cx.close(),
-                    // In the pages field Enter prints.
-                    Key::Named(Named::Enter) if press.captured => {
-                        return self.update(Msg::Confirm, cx);
+                    // Leaving the pages field: Enter is for the buttons again.
+                    Key::Named(Named::Tab) => {
+                        self.ring.key(&press.key, press.modifiers, controls.len(), 1);
+                        return operation::focus("print-no-field");
                     }
                     Key::Named(Named::Enter | Named::Space) if !press.captured => {
                         let at = self.ring.at.and_then(|i| controls.get(i).cloned());
@@ -412,6 +421,7 @@ impl App for Print {
                 if !self.all {
                     pages = pages.push(
                         text_input("1-3, 5", &self.pages)
+                            .id(PAGES_ID)
                             .on_input(Msg::Pages)
                             .on_submit(Msg::Confirm)
                             .padding(8)

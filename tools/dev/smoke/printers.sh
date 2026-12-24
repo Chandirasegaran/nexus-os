@@ -156,13 +156,33 @@ to() {
 }
 confirm() { to $(($(pw 'a["controls"]') - 1)); key Return; }
 
-printf '%%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]>>endobj\ntrailer<</Root 1 0 R>>\n%%%%EOF\n' >"$out/report.pdf"
+# Three pages.
+printf '%%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R 4 0 R 5 0 R]/Count 3>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]>>endobj\n4 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]>>endobj\n5 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]>>endobj\ntrailer<</Root 1 0 R>>\n%%%%EOF\n' >"$out/report.pdf"
+# The options CUPS started the newest job with, once there are more than N.
+jobs_started() { grep -c '\] argv\[5\]=' "$out/cupsd.log" || true; }
+job_options() {
+    for _ in $(seq 150); do
+        (($(jobs_started) > $1)) && break
+        sleep 0.1
+    done
+    (($(jobs_started) > $1)) || fail "no job was started"
+    grep '\] argv\[5\]=' "$out/cupsd.log" | tail -n 1
+}
+# Choose "Some" pages and type which: the keyboard goes to the field.
+some_pages() {
+    to 4
+    key Return
+    sleep 0.4
+    text_in "2-3"
+    expect "pages typed" 2-3 pw 'a["pages"]'
+}
 client_run() { # name mode
     python3 "$root/tools/dev/smoke/print_client.py" "$2" "$out/report.pdf" >"$out/$1.log" 2>&1 &
 }
 
-# Two copies to the printer, chosen before the program draws.
+# Two copies and two pages, chosen before the program draws.
 before=$(printed)
+started=$(jobs_started)
 client_run one prepared
 window_up
 expect "the printer is chosen" Test_printer pw 'a["printer"]'
@@ -172,13 +192,29 @@ s=json.loads(s.makefile().read()); print("   print window: first frame", s.get("
 to 2
 key Return
 expect "two copies" 2 pw 'a["copies"]'
+some_pages
 shot print-dark
-confirm
+key Return
 wait_for "$out/one.log" '^printed 0$'
 grep -qx "setting n-copies 2" "$out/one.log" || fail "settings: $(cat "$out/one.log")"
 grep -qx "setting printer Test_printer" "$out/one.log" || fail "no printer in the settings"
+grep -qx "setting page-ranges 1-2" "$out/one.log" || fail "no pages in the settings"
 arrived "$before"
-pass "portal: PreparePrint and Print reach the printer"
+options=$(job_options "$started")
+[[ $options == *copies=2* ]] || fail "copies: $options"
+[[ $options != *page-ranges* ]] || fail "pages picked twice: $options"
+pass "portal: PreparePrint and Print reach the printer, pages left to the program"
+
+# Print alone: the document is drawn already, so CUPS picks the pages.
+started=$(jobs_started)
+client_run alone direct
+window_up
+some_pages
+key Return
+wait_for "$out/alone.log" '^printed 0$'
+options=$(job_options "$started")
+[[ $options == *page-ranges=2-3* ]] || fail "pages not passed on: $options"
+pass "portal: Print alone passes the pages to CUPS"
 
 # Escape cancels, and nothing is printed.
 client_run no prepared

@@ -75,6 +75,14 @@ fn run_window(asking: &Asking, request: &PrintRequest) -> Option<PrintAnswer> {
         .flatten()
 }
 
+/// A choice made at PreparePrint, for the document that now arrives: the
+/// program has drawn only the chosen pages, so CUPS must not pick them again.
+/// Copies stay ours.
+fn after_drawing(mut chosen: Chosen) -> Chosen {
+    chosen.answer.pages.clear();
+    chosen
+}
+
 /// The print window and, for a PDF, where to put it.
 async fn choose(
     asking: &Asking,
@@ -387,7 +395,7 @@ impl Print {
                 .then(|| pending.remove(&t))?
         });
         let chosen = match known {
-            Some((_, chosen)) => Some(chosen),
+            Some((_, chosen)) => Some(after_drawing(chosen)),
             None => {
                 let who = asker::identify(bus, app_id, handle.as_str()).await;
                 let ask = PrintRequest {
@@ -442,6 +450,21 @@ mod tests {
         assert_eq!(s["use-color"], Value::from("false"));
         assert_eq!(s["paper-format"], Value::from("iso_a4"));
         assert_eq!(page["Width"], Value::from(210.0));
+    }
+
+    #[test]
+    fn drawn_pages_are_not_picked_twice() {
+        let chosen = Chosen {
+            answer: PrintAnswer {
+                copies: 2,
+                pages: vec![(2, 3)],
+                ..PrintAnswer::default()
+            },
+            path: None,
+        };
+        let drawn = after_drawing(chosen);
+        assert_eq!(drawn.answer.pages, []);
+        assert_eq!(drawn.answer.copies, 2);
     }
 
     #[test]
