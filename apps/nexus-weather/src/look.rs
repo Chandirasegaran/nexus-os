@@ -200,7 +200,7 @@ fn colours(c: &Conditions, sun_up: f64, cloud: f32) -> (Tones, Rgb) {
 
 /// Where a body is drawn: the words stand on the left, so its path keeps right.
 fn place(at: astro::Position, visible: f32) -> [f32; 3] {
-    let x = (0.68 + at.hour_angle / 180.0 * 0.42).clamp(0.44, 0.93) as f32;
+    let x = (0.74 + at.hour_angle / 180.0 * 0.36).clamp(0.58, 0.93) as f32;
     let y = 0.78 - (at.elevation / 75.0).clamp(-0.1, 1.0) as f32 * 0.64;
     [x, y, visible * smooth(-4.0, 1.0, at.elevation)]
 }

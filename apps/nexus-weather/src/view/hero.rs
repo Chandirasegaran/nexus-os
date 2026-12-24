@@ -15,7 +15,7 @@ use nexus_forecast::{degrees, words};
 
 pub fn view<'a>(look: Look<'a>, places_button: bool) -> Element<'a, Msg> {
     let (ui, app) = (look.ui, look.app);
-    let tall = (look.height * 0.44).clamp(232.0, 320.0).floor();
+    let tall = (look.height * 0.44).clamp(208.0, 320.0).floor();
     let sky = canvas(Sky {
         from: app.from,
         to: app.to,
