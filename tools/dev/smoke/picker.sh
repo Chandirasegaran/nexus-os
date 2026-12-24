@@ -101,13 +101,13 @@ PY
 )
 ask open1 "$req1"
 is "loaded folder" "$t" 'a["dir"]'
-is "hidden off by default" False "'.secret.txt' in a['names']"
+is "hidden off by default" false "'.secret.txt' in a['names']"
 sleep 0.5
 shot open-dark
 echo "   first frame after $(dbg stats | python3 -c 'import json,sys;s=json.load(sys.stdin);print(s["first_draw_ms"],"ms, PSS",s["pss_kb"]//1024,"MB")')"
 
 key ctrl+h
-is "hidden shown" True "'.secret.txt' in a['names']"
+is "hidden shown" true "'.secret.txt' in a['names']"
 key ctrl+h
 
 # Grid view with thumbnails, and back.
@@ -155,7 +155,7 @@ sleep 0.3
 xdotool type --delay 30 "Exported"
 sleep 0.2
 key Return
-is "new folder created" True "'Exported' in a['names']"
+is "new folder created" true "'Exported' in a['names']"
 key Return
 is "entered new folder" "$t/Exported" 'a["dir"]'
 key Return

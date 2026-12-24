@@ -96,10 +96,11 @@ impl FolderMemory {
         if app_key.is_empty() || !dir.is_dir() {
             return;
         }
-        if !self.by_app.contains_key(app_key) && self.by_app.len() >= MAX_REMEMBERED_APPS {
-            if let Some(first) = self.by_app.keys().next().cloned() {
-                self.by_app.remove(&first);
-            }
+        if !self.by_app.contains_key(app_key)
+            && self.by_app.len() >= MAX_REMEMBERED_APPS
+            && let Some(first) = self.by_app.keys().next().cloned()
+        {
+            self.by_app.remove(&first);
         }
         self.by_app
             .insert(app_key.to_owned(), dir.as_os_str().as_bytes().to_vec());

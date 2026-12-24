@@ -443,11 +443,11 @@ impl<M> FileView<'_, M> {
         position: Point,
         body: Rectangle,
         geo: Geo,
-        most: f32,
         cursor: mouse::Cursor,
         shell: &mut Shell<'_, M>,
     ) {
         if let Some(grab) = state.scrollbar_grab {
+            let most = (geo.height - body.height).max(0.0);
             if let Some(bar) = self.scrollbar(body, geo.height) {
                 let part = (position.y - grab - body.y) / (body.height - bar.height).max(1.0);
                 shell.publish((self.on)(ViewEvent::Scroll((part * most).clamp(0.0, most))));
@@ -532,7 +532,7 @@ impl<M> Widget<M, iced::Theme, Renderer> for FileView<'_, M> {
                 shell.capture_event();
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
-                self.handle_cursor_moved(state, *position, body, geo, most, cursor, shell);
+                self.handle_cursor_moved(state, *position, body, geo, cursor, shell);
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 if state.pressed.take().is_some() {
