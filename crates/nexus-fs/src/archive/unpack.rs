@@ -441,7 +441,8 @@ fn tool_entries(u: &mut Unpack<'_, '_>, kind: ToolKind) -> Result<(), Fail> {
         }
         let status = tool.wait()?;
         match done {
-            Ok(()) if status.success() => return Ok(()),
+            // It can leave out everything and still call that a success.
+            Ok(()) if status.success() && u.entries > 0 => return Ok(()),
             // Stopped or full: trying again would be against the wish.
             Err(Fail::Stop) => return Err(Fail::Stop),
             Err(Fail::Io(e)) if e.kind() == io::ErrorKind::StorageFull => return Err(e.into()),

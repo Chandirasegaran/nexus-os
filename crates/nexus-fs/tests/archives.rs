@@ -326,7 +326,8 @@ fn crc(data: &[u8]) -> u32 {
 }
 
 /// A RAR 5 archive with its files stored as they are (all lengths below 128).
-fn rar(files: &[(&str, &[u8])]) -> Vec<u8> {
+/// `plain` says "a file" in the mode, as RAR does; without it bsdtar gives up.
+fn rar(files: &[(&str, &[u8])], plain: bool) -> Vec<u8> {
     fn block(out: &mut Vec<u8>, header: &[u8]) {
         let mut sized = vec![header.len() as u8];
         sized.extend_from_slice(header);
@@ -337,7 +338,8 @@ fn rar(files: &[(&str, &[u8])]) -> Vec<u8> {
     block(&mut out, &[1, 0, 0]);
     for (name, data) in files {
         // File header with data: flags, size, attributes, CRC, method, system.
-        let mut h = vec![2, 2, data.len() as u8, 4, data.len() as u8, 0xa4, 0x03];
+        let mut h = vec![2, 2, data.len() as u8, 4, data.len() as u8];
+        h.extend_from_slice(if plain { &[0xa4, 0x83, 0x02] } else { &[0xa4, 0x03] });
         h.extend_from_slice(&crc(data).to_le_bytes());
         h.extend([0, 1, name.len() as u8]);
         h.extend_from_slice(name.as_bytes());
@@ -369,13 +371,23 @@ fn rar_is_read_in_the_sandbox() {
     let s = Scratch::new();
     let env = s.env();
     let archive = s.path("r.rar");
-    let files: [(&str, &[u8]); 2] = [("a.txt", b"alpha"), ("../evil", b"no")];
-    fs::write(&archive, rar(&files)).unwrap();
-    let all = list(&archive, None, &AtomicBool::new(false)).unwrap();
-    assert_eq!((all.items.len(), all.refused), (1, 1));
-    let out = s.dir("out");
-    let r = run_quiet(&env, extract(&archive, &out), Extra::default());
-    assert_eq!(tree(&out), ["a.txt"]);
-    assert_eq!(read(&out.join("a.txt")), "alpha");
-    assert_eq!(r.errors.len(), 1);
+    let files: [(&str, &[u8]); 3] = [
+        ("a.txt", b"alpha"),
+        ("sub dir/b c.txt", b"bee"),
+        ("../evil", b"no"),
+    ];
+    for plain in [true, false] {
+        fs::write(&archive, rar(&files, plain)).unwrap();
+        let all = list(&archive, None, &AtomicBool::new(false)).unwrap();
+        assert_eq!((all.items.len(), all.refused), (2, 1), "{plain}");
+        assert_eq!(all.items[1].path, std::path::Path::new("sub dir/b c.txt"));
+        assert_eq!(all.items[1].size, 3);
+        let out = s.dir(&format!("out{plain}"));
+        let r = run_quiet(&env, extract(&archive, &out), Extra::default());
+        assert_eq!(read(&out.join("r/a.txt")), "alpha", "{:?}", tree(&out));
+        assert_eq!(read(&out.join("r/sub dir/b c.txt")), "bee");
+        assert!(!there(&s.path("evil")) && !there(&out.join("evil")));
+        // The second helper keeps such a file, but inside the folder.
+        assert_eq!(r.errors.len(), usize::from(plain), "{:?}", r.errors);
+    }
 }

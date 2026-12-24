@@ -18,6 +18,50 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 
+/// Whether `tool` can run in bubblewrap here; a container forbids that, an
+/// installed system must not (tools/iso/archive_test.py).
+fn sandbox(tool: &str) -> bool {
+    let can = std::process::Command::new("bwrap")
+        .args(["--unshare-all", "--ro-bind", "/", "/", "which", tool])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    assert!(can || std::env::var_os("NEXUS_NEED_SANDBOX").is_none(), "{tool} cannot run");
+    if !can {
+        eprintln!("SKIP: no sandbox or {tool} here");
+    }
+    can
+}
+
+#[test]
+fn a_disc_image_through_the_sandbox() {
+    if !sandbox("bsdtar") {
+        return;
+    }
+    let s = Scratch::new();
+    let env = s.env();
+    s.file("in/sub/two.txt", "two");
+    let iso = s.path("disc.iso");
+    let made = std::process::Command::new("bsdtar")
+        .args(["--format", "iso9660", "-cf"])
+        .arg(&iso)
+        .arg("-C")
+        .arg(s.path(""))
+        .arg("in")
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let out = s.dir("out");
+    let op = Op::Extract {
+        archive: iso.clone(),
+        dest: out.clone(),
+    };
+    let r = run_extra(&env, op, Extra::default());
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    assert_eq!(read(&out.join("in/sub/two.txt")), "two");
+    let listed = list(&iso, None, &AtomicBool::new(false)).unwrap();
+    assert!(listed.items.iter().any(|i| i.path.ends_with("two.txt")));
+}
+
 fn run_extra(env: &nexus_fs::Env, op: Op, extra: Extra) -> Report {
     let (tx, rx) = mpsc::channel();
     start_with(env.clone(), op, extra, move |e| {
@@ -104,9 +148,22 @@ fn format_detection_and_filters() {
 fn split_volumes_round_trip() {
     let s = Scratch::new();
     let env = s.env();
-    s.file("in/big.txt", &"hello world ".repeat(1500));
+    // Numbers without a pattern, so that packing leaves enough for volumes.
+    let mut n = 1u64;
+    let mut big = String::new();
+    for _ in 0..1500 {
+        n = n.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        big.push_str(&format!("{n:x}"));
+    }
+    s.file("in/big.txt", &big);
     s.file("in/sub/two.txt", "two");
-    for format in [Format::Zip, Format::TarZst] {
+    // A 7z in volumes is read by 7-Zip in the sandbox.
+    let formats: &[Format] = if sandbox("7z") {
+        &[Format::Zip, Format::TarZst, Format::SevenZ]
+    } else {
+        &[Format::Zip, Format::TarZst]
+    };
+    for &format in formats {
         let out_packs = s.dir(&format!("sp{}", format.ending()));
         let r = run_extra(
             &env,
@@ -143,8 +200,9 @@ fn split_volumes_round_trip() {
             },
             Extra::default(),
         );
-        assert!(x.errors.is_empty());
+        assert!(x.errors.is_empty(), "{:?}", x.errors);
         assert_eq!(read(&extracted.join("in/sub/two.txt")), "two");
+        assert_eq!(read(&extracted.join("in/big.txt")), big);
     }
 }
 
@@ -427,12 +485,7 @@ fn harmful_backslash_zip_and_setuid_dropped() {
 
 #[test]
 fn par2_recovery_when_sandbox_available() {
-    let can = std::process::Command::new("bwrap")
-        .args(["--unshare-all", "--ro-bind", "/", "/", "par2", "--version"])
-        .output()
-        .is_ok_and(|o| o.status.success());
-    if !can {
-        eprintln!("SKIP: no bwrap or par2 here");
+    if !sandbox("par2") {
         return;
     }
     let s = Scratch::new();

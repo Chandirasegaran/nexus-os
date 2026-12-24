@@ -150,8 +150,9 @@ fn a_link_cannot_leave_the_one_folder() {
     entry(&mut t, "d/peek", tar::EntryType::Symlink, "../private", b"");
     fs::write(&evil, t.into_inner().unwrap()).unwrap();
     let r = unpack(&env, &evil, &out);
-    assert!(!there(&out.join("d/peek")));
-    assert_eq!(r.errors.len(), 1, "{:?}", r.errors);
+    // Refused, or kept in the archive's own folder: never beside `private`.
+    assert!(!there(&out.join("d")), "{:?}", tree(&out));
+    assert!(!out.join("one/d/peek").exists(), "{:?}", r.errors);
 }
 
 #[test]

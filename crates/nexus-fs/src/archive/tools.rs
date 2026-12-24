@@ -1,4 +1,4 @@
-//! Sandboxed external helpers (`bsdtar`, `7zz`, `lsar`, `unar`, `xz`, `par2`).
+//! Sandboxed external helpers (`bsdtar`, `7z`, `lsar`, `unar`, `xz`, `par2`).
 //! Every helper runs inside `bubblewrap` without network, with arguments as a
 //! list (never a shell), and passwords are only ever sent via stdin.
 
@@ -141,10 +141,10 @@ fn run_with_password(run: Command, password: Option<&str>) -> io::Result<Output>
 }
 
 /// Whether the 7z helper and its sandbox are installed.
-pub(crate) fn has_7zz() -> bool {
-    Path::new("/usr/bin/7zz").exists()
+pub(crate) fn has_7z() -> bool {
+    Path::new("/usr/bin/7z").exists()
         && bwrap_base()
-            .args(["--", "/usr/bin/7zz"])
+            .args(["--", "/usr/bin/7z"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -164,7 +164,7 @@ pub(crate) fn bsdtar_stream(volumes: &[PathBuf]) -> io::Result<Child> {
         .spawn()
 }
 
-/// Parsed entry from `7zz l -slt`.
+/// Parsed entry from `7z l -slt`.
 #[derive(Debug, Clone)]
 pub(crate) struct ToolEntry {
     pub path: Vec<u8>,
@@ -175,14 +175,14 @@ pub(crate) struct ToolEntry {
     pub encrypted: bool,
 }
 
-/// List entries using `7zz l -slt` inside `bwrap`.
+/// List entries using `7z l -slt` inside `bwrap`.
 pub(crate) fn sevenz_list(
     volumes: &[PathBuf],
     password: Option<&str>,
 ) -> Result<Vec<ToolEntry>, String> {
     let mut run = bwrap_base();
     let entry = bind_inputs(&mut run, volumes).map_err(|e| e.to_string())?;
-    run.arg("--").args(["/usr/bin/7zz", "l", "-slt", &entry]);
+    run.arg("--").args(["/usr/bin/7z", "l", "-slt", &entry]);
     let out =
         run_with_password(run, Some(password.unwrap_or_default())).map_err(|e| e.to_string())?;
     let stdout = String::from_utf8_lossy(&out.stdout);
@@ -196,10 +196,10 @@ pub(crate) fn sevenz_list(
         }
         return Err(stderr.trim().to_owned());
     }
-    Ok(parse_7zz_slt(&stdout))
+    Ok(parse_7z_slt(&stdout))
 }
 
-fn parse_7zz_slt(text: &str) -> Vec<ToolEntry> {
+fn parse_7z_slt(text: &str) -> Vec<ToolEntry> {
     let mut entries = Vec::new();
     let mut cur: Option<ToolEntry> = None;
     let mut in_body = false;
@@ -287,7 +287,7 @@ fn unpacking(volumes: &[PathBuf], staging_dir: &Path) -> io::Result<(Command, St
     Ok((run, entry))
 }
 
-/// Extract into `staging_dir` using `7zz x`.
+/// Extract into `staging_dir` using `7z x`.
 pub(crate) fn sevenz_extract(
     volumes: &[PathBuf],
     staging_dir: &Path,
@@ -297,7 +297,7 @@ pub(crate) fn sevenz_extract(
     unpacked_by(
         unpacking(volumes, staging_dir).and_then(|(mut run, entry)| {
             run.args([
-                "/usr/bin/7zz",
+                "/usr/bin/7z",
                 "x",
                 "-y",
                 "-bso0",
@@ -319,17 +319,17 @@ pub(crate) fn unar_extract(
 ) -> Unpacked {
     unpacked_by(
         unpacking(volumes, staging_dir).and_then(|(mut run, entry)| {
-            run.args(["/usr/bin/unar", "-f", "-q", "-o", "/out", &entry]);
+            run.args(["/usr/bin/unar", "-D", "-f", "-q", "-o", "/out", &entry]);
             run_watched(run, None, go_on)
         }),
     )
 }
 
-/// Test archive integrity with `7zz t` inside `bwrap`.
+/// Test archive integrity with `7z t` inside `bwrap`.
 pub(crate) fn sevenz_test(volumes: &[PathBuf], password: Option<&str>) -> Result<(), String> {
     let mut run = bwrap_base();
     let entry = bind_inputs(&mut run, volumes).map_err(|e| e.to_string())?;
-    run.arg("--").args(["/usr/bin/7zz", "t", &entry]);
+    run.arg("--").args(["/usr/bin/7z", "t", &entry]);
     let out =
         run_with_password(run, Some(password.unwrap_or_default())).map_err(|e| e.to_string())?;
     if out.status.success() {
@@ -369,7 +369,7 @@ fn stage_files(ctx: &Ctx<'_>, files: &[(PathBuf, PathBuf)], into: &Path) -> Resu
 
 fn sevenz_args(opts: &PackOptions) -> Vec<String> {
     let mut args = vec![
-        "/usr/bin/7zz".to_owned(),
+        "/usr/bin/7z".to_owned(),
         "a".to_owned(),
         "-t7z".to_owned(),
         "-bso0".to_owned(),
@@ -387,7 +387,7 @@ fn sevenz_args(opts: &PackOptions) -> Vec<String> {
     args
 }
 
-/// Pack a 7z without a password via `7zz` inside `bwrap`.
+/// Pack a 7z without a password via `7z` inside `bwrap`.
 pub(crate) fn sevenz_pack(
     ctx: &mut Ctx<'_>,
     files: &[(PathBuf, PathBuf)],
@@ -430,7 +430,7 @@ pub(crate) fn lsar_list(
 ) -> Result<Vec<ToolEntry>, String> {
     let mut run = bwrap_base();
     let entry = bind_inputs(&mut run, volumes).map_err(|e| e.to_string())?;
-    run.arg("--").args(["/usr/bin/lsar", "-l", &entry]);
+    run.arg("--").args(["/usr/bin/lsar", "-j", &entry]);
     let out = run_with_password(run, password).map_err(|e| e.to_string())?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -440,54 +440,24 @@ pub(crate) fn lsar_list(
         }
         return Err(stderr.trim().to_owned());
     }
-    Ok(parse_lsar_long(&stdout))
+    parse_lsar(&out.stdout).ok_or_else(String::new)
 }
 
-fn parse_lsar_long(text: &str) -> Vec<ToolEntry> {
-    let mut entries = Vec::new();
-    for line in text.lines().skip(1) {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with("Flags:") {
-            continue;
-        }
-        let cols: Vec<&str> = line.split_whitespace().collect();
-        if cols.len() < 7 {
-            continue;
-        }
-        let flags = cols[0];
-        let dir = flags.starts_with('D');
-        let encrypted = flags.contains('E');
-        let size = cols[2].parse::<u64>().unwrap_or(0);
-        // Path starts after the 6th column in `lsar -l` output.
-        if let Some(pos) = find_nth_col(line, 6) {
-            entries.push(ToolEntry {
-                path: line.as_bytes()[pos..].to_vec(),
-                size,
-                packed: None,
-                crc32: None,
-                dir,
-                encrypted,
-            });
-        }
-    }
-    entries
-}
-
-fn find_nth_col(line: &str, col: usize) -> Option<usize> {
-    let mut in_space = true;
-    let mut seen = 0usize;
-    for (idx, ch) in line.char_indices() {
-        if ch.is_whitespace() {
-            in_space = true;
-        } else if in_space {
-            if seen == col {
-                return Some(idx);
-            }
-            seen += 1;
-            in_space = false;
-        }
-    }
-    None
+/// The entries in `lsar -j`.
+fn parse_lsar(json: &[u8]) -> Option<Vec<ToolEntry>> {
+    let all: serde_json::Value = serde_json::from_slice(json).ok()?;
+    let entry = |e: &serde_json::Value| {
+        let is = |key: &str| e[key].as_u64() == Some(1);
+        Some(ToolEntry {
+            path: e["XADFileName"].as_str()?.as_bytes().to_vec(),
+            size: e["XADFileSize"].as_u64().unwrap_or(0),
+            packed: e["XADCompressedSize"].as_u64(),
+            crc32: e["RAR5CRC32"].as_u64().and_then(|c| u32::try_from(c).ok()),
+            dir: is("XADIsDirectory"),
+            encrypted: is("XADIsEncrypted"),
+        })
+    };
+    Some(all["lsarContents"].as_array()?.iter().filter_map(entry).collect())
 }
 
 /// Compress a raw tar buffer into `.tar.xz` using `/usr/bin/xz` inside `bwrap`.

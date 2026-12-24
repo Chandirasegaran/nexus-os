@@ -455,13 +455,13 @@ fn pack(
     name::check(wanted).map_err(fail)?;
     (ctx.progress.files_done, ctx.progress.bytes_done) = (0, 0);
     let opts = ctx.pack.clone();
-    // 7zz knows solid blocks, dictionary and threads; it gets the password
+    // 7z knows solid blocks, dictionary and threads; it gets the password
     // never, so a locked 7z is written by the library.
-    let used_7zz = format == Format::SevenZ
+    let used_7z = format == Format::SevenZ
         && password.is_none()
-        && tools::has_7zz()
-        && pack_7zz(ctx, all, part, &opts)?;
-    if !used_7zz {
+        && tools::has_7z()
+        && pack_7z(ctx, all, part, &opts)?;
+    if !used_7z {
         let mut packer = Packer::new(format, File::create_new(part)?, part, password, &opts)?;
         for (path, rel, meta) in all {
             ctx.on(path)?;
@@ -512,7 +512,7 @@ fn pack(
 }
 
 /// Pack a 7z with the helper program. Only files and folders can go in.
-fn pack_7zz(
+fn pack_7z(
     ctx: &mut Ctx<'_>,
     all: &[(PathBuf, PathBuf, fs::Metadata)],
     part: &Path,

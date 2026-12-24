@@ -73,8 +73,8 @@ start --compress "$HOME/w/pack"
 is "compress opens Create page" Create 'a["page"]'
 quit
 
-if command -v 7zz >/dev/null 2>&1; then
-    7zz a -t7z -mhe=on "-ppw 1" "$HOME/w/secret.7z" "$HOME/w/pack/inner" >/dev/null 2>&1
+if command -v 7z >/dev/null 2>&1; then
+    7z a -t7z -mhe=on "-ppw 1" "$HOME/w/secret.7z" "$HOME/w/pack/inner" >/dev/null 2>&1
     rm -r "$HOME/w/pack"
     start "$HOME/w/secret.7z"
     is "asks password" password 'a["sheet"]'

@@ -293,7 +293,9 @@ fn list_tool(
             let _ = tool.kill();
         }
         let status = tool.wait()?;
-        if read.is_ok() && (status.success() || all.cut) {
+        // It can leave out everything and still call that a success.
+        let any = all.refused > 0 || !all.items.is_empty();
+        if read.is_ok() && any && (status.success() || all.cut) {
             return Ok(());
         }
         // Reset any partial entries before fallback.

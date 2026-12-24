@@ -175,7 +175,7 @@ fn test_tool(ctx: &mut Ctx<'_>, volumes: &[PathBuf], kind: ToolKind) -> Result<T
             Ok(())
         })();
         let status = tool.wait()?;
-        if ok.is_ok() && status.success() {
+        if ok.is_ok() && status.success() && files > 0 {
             return Ok(TestReport {
                 files_checked: files,
                 bytes_checked: bytes,
