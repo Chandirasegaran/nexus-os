@@ -2006,10 +2006,11 @@ impl Shell {
                 return self.effect(Effect::Exec(vec!["nexus-calc".into()]));
             }
             // The bar opens on the screen with the pointer.
-            "snip" | "snip-screen" | "record-screen" => {
+            "snip" | "snip-screen" | "screenshot-screen" | "record-screen" => {
                 let mut words = vec!["nexus-snip".into()];
                 match name {
                     "snip-screen" => words.push("--full".into()),
+                    "screenshot-screen" => words.push("--now".into()),
                     "record-screen" => words.push("--record".into()),
                     _ => {}
                 }

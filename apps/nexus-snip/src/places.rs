@@ -90,6 +90,16 @@ pub fn runtime() -> PathBuf {
     std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, PathBuf::from)
 }
 
+/// Whether a person just pressed the key for a picture at once.
+pub fn key_pressed() -> bool {
+    nexus_ipc::Client::connect().is_ok_and(|mut c| {
+        matches!(
+            c.request(&nexus_ipc::Request::TakeSnapKey),
+            Ok(nexus_ipc::Reply::Ok)
+        )
+    })
+}
+
 /// Ask the shell to do something, such as play a sound.
 pub fn tell_shell(action: &str) {
     if let Ok(mut c) = nexus_ipc::Client::connect() {

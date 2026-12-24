@@ -154,6 +154,7 @@ pub const GROUPS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("snip", "Snipping tool"),
             ("snip-screen", "Picture of the screen"),
+            ("screenshot-screen", "Save a picture of the screen at once"),
             ("record-screen", "Record the screen"),
         ],
     ),
