@@ -19,10 +19,13 @@ use nexus_ui::glyph;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::sync::mpsc::Sender;
 
 const MINI_SIZE: Size = Size::new(400.0, 192.0);
+const MINI_ARG: &str = "--mini";
+/// Where the full window was, while the small one shows.
+static LEFT: Mutex<Option<(Screen, Section, Option<Detail>)>> = Mutex::new(None);
 
 /// A row of the queue being dragged.
 #[derive(Debug, Clone, Copy)]
@@ -37,7 +40,6 @@ pub struct MusicApp {
     pub detail: Option<Detail>,
     pub side: Option<SidePanel>,
     pub mini: bool,
-    pub normal_size: Size,
     pub lib: Arc<Library>,
     pub now: Arc<Now>,
     pub favourites: BTreeSet<PathBuf>,
@@ -277,15 +279,17 @@ impl MusicApp {
         self.go_top()
     }
 
-    fn toggle_mini(&mut self, cx: &Cx<Msg>) -> Task<Msg> {
-        self.mini = !self.mini;
-        let target = if self.mini {
-            self.normal_size = cx.size;
-            MINI_SIZE
-        } else {
-            self.normal_size
-        };
-        window::resize(cx.window, target)
+    /// A window cannot be resized in place here (the toolkit does not hear of
+    /// it), so the other size is a new window that takes this one's place.
+    fn toggle_mini(&mut self, cx: &mut Cx<Msg>) {
+        if !self.mini {
+            let place = (self.screen, self.section.clone(), self.detail.clone());
+            *LEFT.lock().unwrap_or_else(PoisonError::into_inner) = Some(place);
+        }
+        let args = if self.mini { Vec::new() } else { vec![MINI_ARG.into()] };
+        cx.new_window(args);
+        self.closing = true;
+        cx.close();
     }
 
     fn navigate(&mut self, msg: &Msg, cx: &mut Cx<Msg>) -> Option<Task<Msg>> {
@@ -311,7 +315,10 @@ impl MusicApp {
                 self.drag = None;
                 Task::none()
             }
-            Msg::ToggleMini => self.toggle_mini(cx),
+            Msg::ToggleMini => {
+                self.toggle_mini(cx);
+                Task::none()
+            }
             Msg::Query(q) => {
                 self.query = q.clone();
                 self.screen = Screen::Library;
@@ -389,8 +396,7 @@ impl App for MusicApp {
             section: Section::Songs,
             detail: None,
             side: None,
-            mini: false,
-            normal_size: cx.size,
+            mini: args.iter().any(|a| a == MINI_ARG),
             lib: hub::library(),
             now: hub::now(),
             favourites: kept.favourites,
@@ -422,9 +428,20 @@ impl App for MusicApp {
             listening: None,
             initial_args: args.to_vec(),
         };
+        let left = LEFT.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if let Some((screen, section, detail)) = left.filter(|_| !app.mini) {
+            (app.screen, app.section, app.detail) = (screen, section, detail);
+            if let Section::Playlist(p) = &app.section {
+                app.request_playlist(p.clone());
+            }
+        }
         app.recompute();
         app.sync_track_media();
         app
+    }
+
+    fn window_size(args: &[String]) -> Option<Size> {
+        args.iter().any(|a| a == MINI_ARG).then_some(MINI_SIZE)
     }
 
     fn opened(&mut self, _cx: &mut Cx<Msg>) -> Task<Msg> {

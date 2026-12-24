@@ -100,6 +100,8 @@ struct Window<A: App> {
     overlay: Option<Overlay<A::Message>>,
     toast: Option<(String, u64)>,
     pointer: Point,
+    /// Whether its size is the one to open at next time.
+    keep_size: bool,
 }
 
 struct Runtime<A: App> {
@@ -178,7 +180,10 @@ impl<A: App> Runtime<A> {
 
     fn open(&mut self, args: &[String]) -> Task<Msg<A::Message>> {
         let info = self.info;
-        let size = size::load(info.slug, info.min_size).unwrap_or(info.size);
+        let fixed = A::window_size(args);
+        let size = fixed
+            .or_else(|| size::load(info.slug, info.min_size))
+            .unwrap_or(info.size);
         let (id, task) = window::open(window::Settings {
             size,
             min_size: Some(info.min_size),
@@ -200,6 +205,7 @@ impl<A: App> Runtime<A> {
                 overlay: None,
                 toast: None,
                 pointer: Point::new(8.0, chrome::BAR),
+                keep_size: fixed.is_none(),
             },
         );
         let asks = self.asked(id);
@@ -573,7 +579,7 @@ impl<A: App> Runtime<A> {
             Msg::CloseRequested(id) => return self.request_close(id),
             Msg::Maximized(id, maximized) => {
                 if let Some(w) = self.windows.get(&id) {
-                    if !maximized {
+                    if !maximized && w.keep_size {
                         size::save(self.info.slug, w.cx.size);
                     }
                     self.stay_alive = self.windows.len() == 1 && w.app.keep_alive();

@@ -78,6 +78,9 @@ pub fn load(song: &Path, stamp: i64) -> Option<Cover> {
             let mut png = Vec::new();
             img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
                 .ok()?;
+            // The window and the media controls may both make the same one.
+            static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let _one = WRITING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let _ = nexus_config::write_atomic(&file, &png)
                 .map_err(|e| eprintln!("music: cover cache skipped: {e}"));
             img

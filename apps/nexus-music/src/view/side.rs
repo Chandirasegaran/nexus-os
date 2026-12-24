@@ -90,7 +90,7 @@ fn choices<'a>(ui: Ui, names: &[(String, bool, Msg)]) -> Element<'a, Msg> {
         for (name, on, message) in three {
             let kind = if *on { Kind::Raised } else { Kind::Plain };
             let button = ui.button(name.clone(), kind, Some(message.clone()), false);
-            line = line.push(button.width(Length::FillPortion(1)));
+            line = line.push(button);
         }
         all = all.push(line);
     }

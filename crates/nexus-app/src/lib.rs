@@ -278,6 +278,11 @@ pub trait App: Sized + 'static {
     fn frame(&self, _now: std::time::Instant) -> Option<Self::Message> {
         None
     }
+    /// The size a window made with these arguments opens at, in place of the
+    /// kept one; such a window's size is not kept.
+    fn window_size(_args: &[String]) -> Option<Size> {
+        None
+    }
     /// Stay alive after the last window closes, for background playback.
     fn keep_alive(&self) -> bool {
         false

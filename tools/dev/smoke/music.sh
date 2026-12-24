@@ -117,12 +117,14 @@ drag $((x + w - 200)) $((y + 40 + 49 + 20)) $((x + w - 200)) $((y + 40 + 49 + 10
 is "dragged to the end" 2 'a["queue_at"]'
 key e; is "sound panel" Sound 'a["side"]'; sleep 0.5; shot sound
 read -r x y w _h < <(winrect)
-click $((x + w - 140)) $((y + 40 + 106))
+click $((x + w - 180)) $((y + 40 + 106))
 is "a preset" true 'a["eq"] != [0.0] * 10'
 key Escape; is "panel closed" "" 'a["side"]'
 key ctrl+2; is "now playing" NowPlaying 'a["screen"]'; sleep 1; shot now
-key ctrl+m; is "small window" true 'a["mini"]'; sleep 1; shot mini
-key ctrl+m; is "full again" false 'a["mini"]'; sleep 0.5
+key ctrl+m; is "small window" true 'a["mini"]'
+is "really small" 400 'int(w["width"])'; is "one window" 1 'len(s["windows"])'; sleep 1; shot mini
+key ctrl+m; is "full again" false 'a["mini"]'; is "full size" 1000 'int(w["width"])'
+is "where it was" NowPlaying 'a["screen"]'; sleep 0.5
 key ctrl+1
 # Media keys reach it over MPRIS.
 mpris org.mpris.MediaPlayer2.Player.PlayPause >/dev/null
