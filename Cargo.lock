@@ -3214,6 +3214,7 @@ dependencies = [
  "nexus-config",
  "nexus-fs",
  "nexus-launcher",
+ "nexus-print",
  "nexus-ui",
  "percent-encoding",
  "pipewire",

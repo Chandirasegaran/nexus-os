@@ -6,7 +6,7 @@ out="$(realpath -m "${1:?where to}")"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 programs=(
   admin-helper appd apps ask authd calc comp drivers edit files greeter installer lock msg
-  photos portal portal-chooser portal-files session settings setup shell snip splash
+  photos portal portal-chooser portal-files portal-print session settings setup shell snip splash
   system-helper tasks terminal weather weather-service
 )
 rm -rf "$out.new"

@@ -4,6 +4,7 @@ pub mod asker;
 pub mod capture;
 pub mod inuse;
 pub mod picker;
+pub mod printing;
 
 use serde::{Deserialize, Serialize};
 
