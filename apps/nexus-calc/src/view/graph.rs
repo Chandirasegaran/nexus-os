@@ -178,6 +178,10 @@ impl PlotProgram {
             } else {
                 (size.height - 16.0).max(4.0)
             };
+            // A number that would be cut by the right edge is left out.
+            if p.x > size.width - 24.0 {
+                continue;
+            }
             frame.fill_text(canvas::Text {
                 content: label,
                 position: Point::new(p.x + 4.0, ly),
@@ -191,7 +195,7 @@ impl PlotProgram {
             let p = self.to_px(0.0, vy, size);
             let s = if vy.abs() < 1e-12 { axis } else { grid };
             frame.stroke(&Path::line(Point::new(0.0, p.y), Point::new(size.width, p.y)), s);
-            if vy.abs() >= 1e-12 {
+            if vy.abs() >= 1e-12 && p.y > 16.0 && p.y < size.height - 8.0 {
                 let lx = if self.viewport.x_min <= 0.0 && self.viewport.x_max >= 0.0 {
                     (p.x + 4.0).clamp(4.0, (size.width - 44.0).max(4.0))
                 } else {

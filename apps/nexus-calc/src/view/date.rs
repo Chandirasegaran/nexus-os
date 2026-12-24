@@ -20,27 +20,28 @@ pub fn view<'a>(app: &'a Calculator, ui: Ui) -> Element<'a, Msg> {
     let inputs = inputs(d, ui);
     let answer: Element<'a, Msg> = match app.calc.date_answer() {
         Some((main, below)) => {
-            let size = if main.chars().count() > 24 { 22.0 } else { 30.0 };
+            let size = if main.chars().count() > 24 { 24.0 } else { 36.0 };
             mouse_area(
                 column![
                     text(main).size(size).color(ui.ink()),
                     text(below).size(14).color(ui.mute()),
                 ]
-                .spacing(8),
+                .spacing(8)
+                .align_x(Alignment::Center),
             )
             .on_right_press(Msg::DisplayMenu)
             .into()
         }
         None => ui.muted("Enter a date as day, month, year").size(14).into(),
     };
-    let page = column![
-        tabs,
-        inputs,
-        ui.well(container(answer).width(Length::Fill).padding(16), 12.0),
-    ]
-    .spacing(16)
-    .max_width(520);
-    container(ui.scroll(page))
+    let card = ui.well(
+        container(answer).center(Length::Fill).padding(16),
+        12.0,
+    );
+    let page = column![tabs, inputs, container(card).height(Length::Fill).max_height(320)]
+        .spacing(16)
+        .max_width(520);
+    container(page)
         .width(Length::Fill)
         .align_x(Alignment::Center)
         .padding([8, 16])

@@ -122,7 +122,7 @@ is "currency date" "2026-12-23" 'a["currency_date"]'
 shot currency
 # Date.
 at 379 19; is "date" Date 'a["mode"]'
-at 267 65; at 142 136; run '15-06-1990'
+at 331 65; at 206 136; run '15-06-1990'
 is "age" true 'a["date"][0].startswith("36 years")'
 shot date
 # Money (via More menu and shortcuts).

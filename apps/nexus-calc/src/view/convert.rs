@@ -125,7 +125,7 @@ fn convert_body<'a>(
     let preview = c.preview().map(|p| format!("= {p}")).unwrap_or_default();
     let mut col = column![
         container(from_unit).align_right(Length::Fill),
-        container(app.sum_line(ui, width))
+        container(app.sum_line(ui, width, false))
             .align_right(Length::Fill)
             .clip(true),
         container(

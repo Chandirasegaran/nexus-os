@@ -19,6 +19,8 @@ use shell_core::calc::{Angle, Grouping};
 
 const HISTORY: f32 = 210.0;
 const GAP: f32 = 4.0;
+/// Below this height the programmer page is packed closer.
+const SHORT: f32 = 540.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Look {
@@ -324,7 +326,7 @@ impl Calculator {
             .into()
     }
 
-    pub fn sum_line<'a>(&self, ui: Ui, width: f32) -> Element<'a, Msg> {
+    pub fn sum_line<'a>(&self, ui: Ui, width: f32, short: bool) -> Element<'a, Msg> {
         let c = &self.calc;
         let chars = &c.entry.chars;
         if chars.is_empty() {
@@ -333,6 +335,7 @@ impl Calculator {
                 .into();
         }
         let size: f32 = match chars.len() {
+            0..=13 if c.mode == Mode::Programmer && short => 32.0,
             0..=13 => 44.0,
             14..=20 => 32.0,
             21..=60 => 24.0,
@@ -407,7 +410,7 @@ impl Calculator {
                     .padding(Padding::ZERO.top(rise))
                     .into()
             }
-            None => self.sum_line(ui, width),
+            None => self.sum_line(ui, width, matches!(height, Length::Fixed(_))),
         };
         let shown = column![top, main].spacing(4).align_x(Alignment::End);
         mouse_area(
@@ -420,6 +423,24 @@ impl Calculator {
                 .clip(true),
         )
         .on_right_press(Msg::DisplayMenu)
+        .into()
+    }
+
+    fn programmer_page<'a>(&self, ui: Ui, room: f32, short: bool) -> Element<'a, Msg> {
+        let first = 8 + self.calc.word.0 as usize;
+        let keys = container(self.draw_keys(ui, first, 280.0));
+        let (display, keys) = if short {
+            let keys = keys.height(Length::Fill).align_y(Alignment::End);
+            (Length::Fixed(72.0), keys)
+        } else {
+            (Length::Fill, keys.height(Length::FillPortion(3)))
+        };
+        column![
+            self.display(ui, room - 16.0, display),
+            programmer::view(self, ui, room, short),
+            keys,
+        ]
+        .spacing(if short { 4 } else { 8 })
         .into()
     }
 
@@ -444,14 +465,7 @@ impl Calculator {
                 let beside = self.beside(size.width);
                 let room = if beside { size.width - HISTORY } else { size.width } - 24.0;
                 let main: Element<'a, Msg> = if mode == Mode::Programmer {
-                    let first = 8 + self.calc.word.0 as usize;
-                    column![
-                        self.display(ui, room - 16.0, Length::Fill),
-                        programmer::view(self, ui, room),
-                        container(self.draw_keys(ui, first, 280.0)).height(Length::FillPortion(3)),
-                    ]
-                    .spacing(8)
-                    .into()
+                    self.programmer_page(ui, room, size.height < SHORT)
                 } else {
                     column![
                         self.display(ui, room - 16.0, Length::FillPortion(2)),

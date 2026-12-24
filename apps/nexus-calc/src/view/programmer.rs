@@ -8,7 +8,8 @@ use iced::{
 use nexus_app::Ui;
 use shell_core::calc::prog::Base;
 
-pub fn view<'a>(app: &Calculator, ui: Ui, width: f32) -> Element<'a, Msg> {
+/// `short` windows give the grid only the lines it needs, and slimmer rows.
+pub fn view<'a>(app: &Calculator, ui: Ui, width: f32, short: bool) -> Element<'a, Msg> {
     let c = &app.calc;
     let mut index = 0;
     let mut ring = || {
@@ -19,22 +20,22 @@ pub fn view<'a>(app: &Calculator, ui: Ui, width: f32) -> Element<'a, Msg> {
     for bits in [8, 16, 32, 64] {
         let on = c.word.0 == bits;
         let face = container(text(format!("{bits} bit")).size(12)).center(Length::Fill);
-        words = words.push(
-            ui.tile_button(face, Some(Msg::Word(bits)), on, ring())
-                .width(56)
-                .height(24),
-        );
+        let key = ui
+            .tile_button(face, Some(Msg::Word(bits)), false, ring())
+            .width(56)
+            .height(24);
+        words = words.push(if on { Element::from(ui.well(key, 8.0)) } else { key.into() });
     }
     let value = c.bits().ok();
-    let bases = base_rows(app, ui, value, &mut ring);
+    let bases = base_rows(app, ui, value, if short { 20.0 } else { 23.0 }, &mut ring);
     let grid = bit_grid(c.word.0, value, ui, width, &mut ring);
     column![
         words,
         bases,
-        // Room for 64 bits always, so that nothing above moves.
+        // Tall windows keep room for 64 bits, so that nothing above moves.
         container(grid)
             .width(Length::Fill)
-            .height(4.0 * 21.0)
+            .height(if short { Length::Shrink } else { Length::Fixed(4.0 * 21.0) })
             .align_x(Alignment::Center),
     ]
     .spacing(4)
@@ -45,6 +46,7 @@ fn base_rows<'a>(
     app: &Calculator,
     ui: Ui,
     value: Option<shell_core::calc::prog::Value>,
+    height: f32,
     ring: &mut impl FnMut() -> bool,
 ) -> Element<'a, Msg> {
     let c = &app.calc;
@@ -52,23 +54,23 @@ fn base_rows<'a>(
     for base in Base::ALL {
         let shown = value.map_or_else(String::new, |v| grouped(&c.word.write(v.bits, base), base));
         let on = c.base == base;
-        let color = if on { ui.on_accent() } else { ui.ink() };
+        let color = if on { ui.ink() } else { ui.mute() };
         let size = if shown.len() > 48 { 10.0 } else { 13.0 };
         let line = row![
             text(base.name()).size(11).color(color).width(34),
             text(shown).size(size).font(nexus_ui::mono()).color(color),
         ]
         .align_y(Alignment::Center);
-        bases = bases.push(
-            ui.tile_button(
-                container(line).center_y(Length::Fill).padding([0, 10]),
+        let key = ui
+            .tile_button(
+                container(line).center_y(Length::Fill).padding([0, 8]),
                 Some(Msg::Base(base)),
-                on,
+                false,
                 ring(),
             )
             .width(Length::Fill)
-            .height(23),
-        );
+            .height(height);
+        bases = bases.push(if on { Element::from(ui.well(key, 8.0)) } else { key.into() });
     }
     bases.into()
 }
@@ -108,7 +110,9 @@ fn bit_grid<'a>(
                 cells = cells.push(Space::new().width(10));
             }
         }
-        let label = text(format!("{low}")).size(10).color(ui.mute());
+        // A single line needs no number: it would read as one more bit.
+        let number = if word_bits > 16 { format!("{low}") } else { String::new() };
+        let label = text(number).size(10).color(ui.mute());
         grid = grid.push(
             row![cells, label.width(18)]
                 .spacing(4)

@@ -26,9 +26,8 @@ pub fn view<'a>(app: &'a Calculator, ui: Ui) -> Element<'a, Msg> {
         MoneyTask::Split => split_view(app, ui),
     };
     let page = column![tabs, body].spacing(16).max_width(560);
-    container(ui.scroll(page))
+    container(ui.scroll(container(page).center_x(Length::Fill)))
         .width(Length::Fill)
-        .align_x(Alignment::Center)
         .padding([8, 16])
         .into()
 }
@@ -58,17 +57,13 @@ fn chip_row<'a>(
     let mut line = row![].spacing(8);
     for (label, val) in options {
         let on = current.trim() == *val;
-        let face = container(
-            text(*label)
-                .size(12)
-                .color(if on { ui.on_accent() } else { ui.ink() }),
-        )
-        .center(Length::Fill);
+        let color = if on { ui.ink() } else { ui.mute() };
+        let face = container(text(*label).size(12).color(color)).center(Length::Fill);
         let btn = ui
-            .tile_button(face, Some(Msg::MoneyText(field, (*val).into())), on, false)
+            .tile_button(face, Some(Msg::MoneyText(field, (*val).into())), false, false)
             .width(Length::Fill)
             .height(32);
-        line = line.push(if on { Element::from(btn) } else { ui.well(btn, 8.0).into() });
+        line = line.push(if on { ui.well(btn, 8.0).into() } else { Element::from(btn) });
     }
     line.into()
 }
