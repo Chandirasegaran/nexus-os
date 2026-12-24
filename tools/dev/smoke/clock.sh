@@ -39,6 +39,8 @@ is "starts with the world" World 'a["tab"]'
 key slash; run 'tokyo'; key Return
 is "a city" "['Tokyo']" 'a["places"]'
 shot world
+# Another city could be typed; Escape leaves the field.
+key Escape
 
 key 2; key n; is "new alarm" True 'a["editing"] and "True"'
 key ctrl+a; run '06'; key Tab; key ctrl+a; run '45'; shot alarm-sheet

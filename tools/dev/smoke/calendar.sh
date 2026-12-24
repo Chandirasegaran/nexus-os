@@ -54,6 +54,12 @@ key Return; is "edit" Standup 'a["editor"]["title"]'
 run ' moved'; key Return
 is "asks which" dialog 'w["overlay"]'
 shot ask-which
+# Cancel goes back to the title, still typed in; the question comes again.
+key Escape
+is "back in the editor" "Standup moved" 'a["editor"]["title"]'
+run '!'; is "still typed in" "Standup moved!" 'a["editor"]["title"]'
+key BackSpace; key Return
+is "asks again" dialog 'w["overlay"]'
 key Return
 is "one changed" 1 'sum("Standup moved" in e for e in a["events"])'
 is "others stay" "$((many - 1))" 'sum(e.endswith("Standup") for e in a["events"])'
@@ -106,7 +112,8 @@ kill "$app"; wait "$app" 2>/dev/null || true
 printf '[appearance]\ndark = false\n[calendar]\nweek_numbers = true\n' >"$XDG_CONFIG_HOME/nexus/settings.toml"
 printf '{"width":640,"height":480}' >"$XDG_DATA_HOME/nexus/calendar-window.json"
 start
-expect "small" "640 480" echo "$(field 1 rect.w) $(field 1 rect.h)"
+is "small" 640 'int(w["width"])'
+is "small and low" 480 'int(w["height"])'
 shot small-month
 key 2; sleep 0.5; shot small-week
 key 4; sleep 0.5; shot small-list
