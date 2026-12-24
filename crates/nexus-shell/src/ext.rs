@@ -34,6 +34,8 @@ pub enum Ext {
     OsdTimeout(u64),
     /// The leaving notice has faded away.
     OsdGone(u64),
+    /// A panel that was leaving has left.
+    PanelGone(u64),
     /// A tile has been held this long.
     LongPress(u64),
     /// A tile has been held at the edge of its page.

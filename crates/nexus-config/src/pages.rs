@@ -481,6 +481,18 @@ pub const ENTRIES: &[Entry] = &[
     // Privacy and security
     e(
         "privacy",
+        "recent-keep",
+        "Keep recently used files and programs",
+        "history recent search privacy",
+    ),
+    e(
+        "privacy",
+        "recent-clear",
+        "Clear recently used",
+        "history delete empty recent privacy",
+    ),
+    e(
+        "privacy",
         "camera",
         "Camera",
         "webcam permission privacy apps",

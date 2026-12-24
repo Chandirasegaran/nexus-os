@@ -68,7 +68,7 @@ text_in "zz top"
 key Return
 wait_for "$out/opened.log" 'duckduckgo.com/\?q=zz%20top'
 pass "search offers the web"
-grep -q 'search "report": [1-9]' "$out/shell.log" || fail "no search timing"
+grep -q 'find "report": [1-9]' "$out/shell.log" || fail "no search timing"
 
 msg action power-menu >/dev/null
 sleep 0.8
@@ -100,7 +100,7 @@ key Return
 see 700 600 $PANEL "Win+T then Enter opens Start"
 key Escape
 pass "task bar by keyboard"
-sed -n 's/^search .* in \(.*\) over \(.*\)$/   search took \1 over \2/p' "$out/shell.log" | tail -n 1
+sed -n 's/^find "report": [0-9]* rows in \([^:]*\):.*/   search took \1/p' "$out/shell.log" | tail -n 1
 # Drag the terminal's button past Firefox: the pins change order.
 move 640 300
 drag 718 770 770 770

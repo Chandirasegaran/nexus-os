@@ -3148,6 +3148,7 @@ dependencies = [
  "iced",
  "iced_layershell",
  "image",
+ "md-5",
  "nexus-auth",
  "nexus-config",
  "nexus-ipc",

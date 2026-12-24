@@ -5,7 +5,7 @@ use crate::{
     apps::{self, Catalogue, Click, Task},
     bar::{self, Pointer},
     clipboard::{Content, History},
-    clock,
+    clock, desktop,
     effect::Effect,
     ext::{self, Ext},
     flyouts::{self, Input, Kind, Panel, Press, Room, quick, widgets},
@@ -27,6 +27,7 @@ use iced::{
 };
 use iced_layershell::{
     build_pattern::daemon,
+    actions::ActionCallback,
     reexport::{KeyboardInteractivity, NewLayerShellSettings},
     settings::{LayerShellSettings, Settings as LayerSettings, StartMode},
     to_layer_message,
@@ -37,8 +38,9 @@ use nexus_notifications::{self as notes, Center, Note, Urgency};
 use nexus_system::{Update, audio, media, power, sounds};
 use nexus_ui::{Ui, glyph, icons::Icons, motion::Appear, status::Cell};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
+    sync::atomic::{AtomicU32, Ordering},
     time::{Duration, Instant},
 };
 
@@ -62,6 +64,8 @@ pub struct Data {
     pub marks: marks::Marks,
     pub now: chrono::DateTime<chrono::Local>,
     pub home: PathBuf,
+    /// The output whose search box has its panel open.
+    pub searching: Option<String>,
     pub forecast: Option<widgets::Forecast>,
     index: index::Shared,
 }
@@ -103,6 +107,14 @@ impl Data {
                     .collect(),
             },
         )
+    }
+
+    /// `$XDG_DATA_HOME`.
+    pub fn data_home(&self) -> PathBuf {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| self.home.join(".local/share"))
     }
 
     fn output(&self, name: &str) -> Option<&OutputInfo> {
@@ -191,6 +203,9 @@ pub struct Shell {
     data: Data,
     surfaces: Vec<Surface>,
     flyout: Option<Open>,
+    /// A panel on its way out, and its number.
+    leaving: Option<(Open, u64)>,
+    left: u64,
     toasts: Vec<Toast>,
     toast_surface: Option<(window::Id, u32)>,
     next_toast: u32,
@@ -198,6 +213,8 @@ pub struct Shell {
     preview: Option<Preview>,
     server: Option<notes::Server>,
     wayland: Option<wayland::Handle>,
+    /// The windows last told of; `None` before the first time.
+    seen_windows: Option<HashSet<u64>>,
     hovered: Option<(String, String)>,
     pressed: Option<String>,
     dragged: bool,
@@ -228,6 +245,8 @@ pub enum Message {
     /// Open (or close) a panel from a bar on this output.
     Open(String, Kind),
     CloseFlyout,
+    /// Right click on an empty place of this output's top bar.
+    TopBarMenu(String),
     Pointer(String, Pointer),
     PreviewKeep,
     Key(window::Id, Key, Modifiers),
@@ -250,8 +269,16 @@ pub enum Message {
     Position,
 }
 
+/// Where the pointer last was across any of our surfaces, for menus that open
+/// at it. Kept without a message, so that moving draws nothing.
+static POINTER_X: AtomicU32 = AtomicU32::new(0);
+
 fn listen(event: Event, _: iced::event::Status, id: window::Id) -> Option<Message> {
     match event {
+        Event::Mouse(mouse::Event::CursorMoved { position }) => {
+            POINTER_X.store(position.x.max(0.0) as u32, Ordering::Relaxed);
+            None
+        }
         Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
             Some(Message::Key(id, key, modifiers))
         }
@@ -369,6 +396,7 @@ impl Shell {
             now: chrono::Local::now(),
             forecast: widgets::cached(),
             index: index::start(home.clone(), || ext::send(Ext::IndexChanged)),
+            searching: None,
             home,
             settings,
         };
@@ -392,6 +420,8 @@ impl Shell {
             data,
             surfaces: Vec::new(),
             flyout: None,
+            leaving: None,
+            left: 0,
             toasts: Vec::new(),
             toast_surface: None,
             next_toast: 0,
@@ -399,6 +429,7 @@ impl Shell {
             preview: None,
             server: None,
             wayland,
+            seen_windows: None,
             hovered: None,
             pressed: None,
             dragged: false,
@@ -932,17 +963,43 @@ impl Shell {
 
     fn close_flyout(&mut self) -> Do<Message> {
         match self.flyout.take() {
-            Some(open) => {
+            Some(mut open) => {
+                self.data.searching = None;
                 // Nobody is looking for devices any more.
                 if matches!(open.kind, Kind::Quick) && self.data.sys.bluetooth.discovering {
                     sys::send(Cmd::Bluetooth(nexus_system::bluetooth::Command::Discover {
                         on: false,
                     }));
                 }
-                close_surface(open.id)
+                let gone = self.drop_leaving();
+                let Some(ms) = open.panel.leave() else {
+                    return Do::batch([gone, close_surface(open.id)]);
+                };
+                // Only a picture from here on: keys and clicks pass it by.
+                let id = open.id;
+                self.left += 1;
+                ext::after(ms, Ext::PanelGone(self.left));
+                self.leaving = Some((open, self.left));
+                Do::batch([
+                    gone,
+                    Do::done(Message::KeyboardInteractivityChange {
+                        id,
+                        keyboard_interactivity: KeyboardInteractivity::None,
+                    }),
+                    Do::done(Message::SetInputRegion {
+                        id,
+                        callback: ActionCallback::new(|_| {}),
+                    }),
+                ])
             }
             None => Do::none(),
         }
+    }
+
+    fn drop_leaving(&mut self) -> Do<Message> {
+        self.leaving
+            .take()
+            .map_or_else(Do::none, |(open, _)| close_surface(open.id))
     }
 
     fn open(&mut self, output: String, kind: Kind) -> Do<Message> {
@@ -954,7 +1011,7 @@ impl Shell {
         let closed = self.close_flyout();
         let leave = self.leave_bar();
         let preview = self.close_preview();
-        if matches!(kind, Kind::Start | Kind::Search) {
+        if matches!(kind, Kind::Start | Kind::Search | Kind::Find) {
             self.data.reload_apps();
         }
         if matches!(kind, Kind::Calendar) {
@@ -968,10 +1025,15 @@ impl Shell {
             self.weather_tried = None;
             self.fetch_weather();
         }
+        let gone = self.drop_leaving();
+        if matches!(kind, Kind::Find) {
+            self.data.searching = Some(output.clone());
+        }
         let asked = Instant::now();
         let data = &self.data;
         let Some(panel) = flyouts::guard(|| flyouts::build(&kind, data)) else {
-            return Do::batch([closed, leave, preview]);
+            self.data.searching = None;
+            return Do::batch([closed, gone, leave, preview]);
         };
         let (id, opened) = open_surface(surfaces::overlay(Some(&output)));
         let policy = nexus_ui::motion::policy(self.data.settings.appearance.reduce_motion);
@@ -984,7 +1046,7 @@ impl Shell {
             focusing: 4,
             asked: std::env::var_os("NEXUS_DEBUG_SEARCH").map(|_| asked),
         });
-        Do::batch([closed, leave, preview, opened])
+        Do::batch([closed, gone, leave, preview, opened])
     }
 
     fn refresh_flyout(&mut self) {
@@ -1022,8 +1084,10 @@ impl Shell {
         let searching = self
             .flyout
             .as_ref()
-            .is_some_and(|f| matches!(f.kind, Kind::Search));
-        let closing = if searching || effect.closes_panel() {
+            .is_some_and(|f| matches!(f.kind, Kind::Search | Kind::Find));
+        // Tidying the list is not a choice.
+        let stays = matches!(effect, Effect::Forget(..) | Effect::Pin { .. });
+        let closing = if (searching && !stays) || effect.closes_panel() {
             self.close_flyout()
         } else {
             Do::none()
@@ -1071,11 +1135,32 @@ impl Shell {
                 if on {
                     pins.push(id);
                 }
-                self.change(s)
+                let task = self.change(s);
+                self.refresh_flyout();
+                task
             }
             Effect::Dark(on) => {
                 let mut s = self.data.settings.clone();
                 s.appearance.dark = on;
+                self.change(s)
+            }
+            Effect::Forget(kind, id) => {
+                if let Err(err) = nexus_config::used::remove(kind, &id) {
+                    return self.say("Cannot change the list", &err.to_string());
+                }
+                self.refresh_flyout();
+                Do::none()
+            }
+            Effect::NextWallpaper(output) => {
+                let mut s = self.data.settings.clone();
+                let next = desktop::next_picture(s.wallpaper.for_output(&output));
+                let Some(next) = next else {
+                    return Do::none();
+                };
+                match s.wallpaper.outputs.get_mut(&output) {
+                    Some(own) => *own = next,
+                    None => s.wallpaper.picture = next,
+                }
                 self.change(s)
             }
             Effect::Dnd(on) => {
@@ -1344,6 +1429,9 @@ impl Shell {
         }
         if old.appearance != new.appearance {
             link::send(&Request::ReloadConfig);
+            toolkit::follow();
+        }
+        if old.privacy != new.privacy {
             toolkit::follow();
         }
         if old.weather != new.weather {
@@ -1765,10 +1853,14 @@ impl Shell {
 
     /// A shortcut the window manager passed on.
     fn action(&mut self, name: &str, under: Option<&str>) -> Do<Message> {
+        if let Some(place) = name.strip_prefix("desktop-menu ") {
+            return self.desktop_menu(place, under);
+        }
         let here = self.here();
         let kind = match name {
             "start" => Kind::Start,
-            "search" => Kind::Search,
+            "search" => Kind::Find,
+            "search-centre" => Kind::Search,
             "quick-settings" => Kind::Quick,
             "project-screen" => Kind::Project,
             // For whatever takes screenshots.
@@ -1814,9 +1906,41 @@ impl Shell {
         self.open(here, kind)
     }
 
+    /// `place` is "x y" in the desktop's own coordinates.
+    fn desktop_menu(&mut self, place: &str, under: Option<&str>) -> Do<Message> {
+        let mut at = place.split(' ').map_while(|n| n.parse::<i32>().ok());
+        let (Some(x), Some(y)) = (at.next(), at.next()) else {
+            return Do::none();
+        };
+        let Some(o) = under.and_then(|name| self.data.output(name)) else {
+            return Do::none();
+        };
+        let kind = desktop::menu(
+            &o.name,
+            &self.data.settings.wallpaper,
+            (x - o.work_area.x) as f32,
+            (y - o.work_area.y) as f32,
+        );
+        let output = o.name.clone();
+        self.open(output, kind)
+    }
+
+    /// Programs whose windows are new were just used. The windows that were
+    /// there when the shell started were not.
+    fn note_used(&mut self, windows: &[WindowInfo]) {
+        let before = self.seen_windows.replace(windows.iter().map(|w| w.id).collect());
+        let Some(before) = before else { return };
+        for w in windows.iter().filter(|w| !before.contains(&w.id)) {
+            if let Some(app) = self.data.apps.of_window(&w.app_id) {
+                nexus_config::used::record(nexus_config::used::Kind::App, &app.id);
+            }
+        }
+    }
+
     fn compositor(&mut self, event: Compositor) -> Do<Message> {
         match event {
             Compositor::Windows { windows } => {
+                self.note_used(&windows);
                 if let Some(w) = windows.iter().find(|w| w.focused) {
                     self.data.last_focused = Some(w.id);
                 }
@@ -1885,6 +2009,12 @@ impl Shell {
 
     fn ext(&mut self, event: Ext) -> Do<Message> {
         match event {
+            Ext::PanelGone(serial) => {
+                if self.leaving.as_ref().is_some_and(|l| l.1 == serial) {
+                    return self.drop_leaving();
+                }
+                Do::none()
+            }
             Ext::InUse(uses) => {
                 for u in &uses {
                     let icon = self
@@ -1929,7 +2059,7 @@ impl Shell {
             Ext::IndexChanged => {
                 if matches!(
                     self.flyout.as_ref().map(|f| &f.kind),
-                    Some(Kind::Start | Kind::Search)
+                    Some(Kind::Start | Kind::Search | Kind::Find)
                 ) {
                     self.refresh_flyout();
                 }
@@ -2098,6 +2228,10 @@ impl Shell {
                 task
             }
             Message::Open(output, kind) => self.open(output, kind),
+            Message::TopBarMenu(output) => {
+                let x = POINTER_X.load(Ordering::Relaxed) as f32;
+                self.open(output, desktop::top_bar_menu(x))
+            }
             Message::CloseFlyout => {
                 // Looking away from the question answers it with "no".
                 if matches!(self.flyout.as_ref().map(|f| &f.kind), Some(Kind::Keep)) {
@@ -2129,6 +2263,21 @@ impl Shell {
                 }
                 if self.flyout.as_ref().is_none_or(|f| f.id != id) {
                     return Do::none();
+                }
+                // Typed before the field has been given the keyboard: kept.
+                if let Some(open) = &self.flyout
+                    && open.focusing == 4
+                    && matches!(open.kind, Kind::Search | Kind::Find)
+                    && !(modifiers.control() || modifiers.alt() || modifiers.logo())
+                {
+                    let early = match &key {
+                        Key::Character(c) => Some(c.to_string()),
+                        Key::Named(Named::Space) => Some(" ".into()),
+                        _ => None,
+                    };
+                    if let Some(early) = early {
+                        return self.with_panel(|p, d| p.input(Input::Early(early), d));
+                    }
                 }
                 if key == Key::Named(Named::Escape) {
                     if matches!(self.flyout.as_ref().map(|f| &f.kind), Some(Kind::Keep)) {
@@ -2218,7 +2367,10 @@ impl Shell {
                 {
                     open.focusing -= 1;
                     if let Some(field) = open.panel.field() {
-                        return iced::widget::operation::focus(field);
+                        return Do::batch([
+                            iced::widget::operation::focus(field),
+                            iced::widget::operation::move_cursor_to_end(field),
+                        ]);
                     }
                 }
                 Do::none()
@@ -2227,27 +2379,35 @@ impl Shell {
         }
     }
 
+    fn panel_view<'a>(&'a self, open: &'a Open) -> Element<'a, Message> {
+        let data = &self.data;
+        let area = data.output(&open.output).map(|o| o.work_area);
+        let room = area.map_or(
+            Room {
+                width: 1280.0,
+                height: 720.0,
+            },
+            |a| Room {
+                width: a.w as f32,
+                height: a.h as f32,
+            },
+        );
+        flyouts::overlay(
+            open.panel.as_ref(),
+            open.kind.name(),
+            data,
+            &open.appear,
+            room,
+        )
+    }
+
     fn view(&self, window: window::Id) -> Element<'_, Message> {
         let data = &self.data;
         if let Some(open) = self.flyout.as_ref().filter(|f| f.id == window) {
-            let area = data.output(&open.output).map(|o| o.work_area);
-            let room = area.map_or(
-                Room {
-                    width: 1280.0,
-                    height: 720.0,
-                },
-                |a| Room {
-                    width: a.w as f32,
-                    height: a.h as f32,
-                },
-            );
-            return flyouts::overlay(
-                open.panel.as_ref(),
-                open.kind.name(),
-                data,
-                &open.appear,
-                room,
-            );
+            return self.panel_view(open);
+        }
+        if let Some((open, _)) = self.leaving.as_ref().filter(|f| f.0.id == window) {
+            return self.panel_view(open);
         }
         if data.marks.owns(window) {
             return data.marks.view(data, window);
@@ -2404,6 +2564,7 @@ impl Shell {
             .flyout
             .as_ref()
             .is_some_and(|f| !f.appear.done() || f.focusing > 0 || f.panel.animating())
+            || self.leaving.as_ref().is_some_and(|f| f.0.panel.animating())
             || self.data.maps.appear.is_some_and(|a| !a.done())
             || self.osd.as_ref().is_some_and(Pill::animating)
             || self.data.marks.appear.is_some_and(|a| !a.done())

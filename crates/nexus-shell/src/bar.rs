@@ -48,6 +48,13 @@ pub struct Layout {
     pub tasks: Vec<(f32, f32)>,
 }
 
+impl Layout {
+    /// Left edge of the search box.
+    pub fn search_x(&self) -> f32 {
+        self.start_x + self.button + 2.0 + GAP
+    }
+}
+
 pub fn layout(data: &Data, width: f32, count: usize) -> Layout {
     let s = &data.settings.taskbar;
     let (height, button, icon) = s.size.metrics();
@@ -342,20 +349,29 @@ pub fn view<'a>(data: &'a Data, output: &'a OutputInfo, state: State<'_>) -> Ele
             .interaction(iced::mouse::Interaction::Pointer),
     ));
     if l.search_w > 0.0 {
-        let content = row![
-            glyph::line(glyph::SEARCH, 16.0, ink),
-            text("Search").color(ink)
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center);
+        // While its panel is open the box is where it went: three quiet dots.
+        let open_here = data.searching.as_deref() == Some(output.name.as_str());
+        let content: Element<'a, Message> = if open_here {
+            container(text("\u{2022}\u{2022}\u{2022}").size(14).color(ink))
+                .center_x(Length::Fill)
+                .into()
+        } else {
+            row![
+                glyph::line(glyph::SEARCH, 16.0, ink),
+                text("Search").color(ink)
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center)
+            .into()
+        };
         let search = chip(ui, content, (l.search_w, 36.0), 18.0, 0.14, false)
             .align_x(Alignment::Start)
             .padding([0, 14]);
         layers.push(at(
-            l.start_x + l.button + 2.0 + GAP,
+            l.search_x(),
             (l.height - 36.0) / 2.0,
             mouse_area(search)
-                .on_release(open(Kind::Search))
+                .on_release(open(Kind::Find))
                 .interaction(iced::mouse::Interaction::Pointer),
         ));
     }

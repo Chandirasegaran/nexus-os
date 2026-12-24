@@ -1388,6 +1388,9 @@ fn question(id: u64, q: &Question) -> Sheet {
 
 /// Add `path` to the desktop's list of recent files.
 pub fn add_recent(file: &Path, path: &Path) {
+    if !nexus_config::load().settings.privacy.keep_recent {
+        return;
+    }
     let old = std::fs::read_to_string(file).unwrap_or_default();
     let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let href = uri::of(path);

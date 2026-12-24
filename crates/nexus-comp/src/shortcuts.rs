@@ -127,7 +127,7 @@ const DEFAULTS: &[(&str, &str)] = &[
     // Phase 2 and later: recognised now, handled by the shell.
     ("super+s", "search"),
     ("super+q", "search"),
-    ("alt+space", "search"),
+    ("alt+space", "search-centre"),
     ("super+z", "snap-layouts"),
     ("super+t", "focus-taskbar"),
     ("super+b", "focus-status"),
