@@ -154,6 +154,13 @@ pub enum Request {
     Focus {
         id: u64,
     },
+    /// Bring the asking program's own window forward: the one with this title,
+    /// or else the one used last.
+    Present {
+        title: String,
+    },
+    /// A token that lets the program about to be started come forward once.
+    Pass,
     Close {
         id: u64,
     },
@@ -215,6 +222,7 @@ pub enum Reply {
     Windows { windows: Vec<WindowInfo> },
     Outputs { outputs: Vec<OutputInfo> },
     Stats { stats: Stats },
+    Pass { token: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -283,6 +291,33 @@ impl Client {
             .line()?
             .ok_or_else(|| io::Error::from(io::ErrorKind::UnexpectedEof))?;
         Ok(serde_json::from_str(&line)?)
+    }
+}
+
+/// Bring one of this program's windows forward. A window cannot do that itself
+/// on Wayland. Does not wait.
+pub fn present(title: String) {
+    std::thread::spawn(move || {
+        // Under another window manager there is nobody to ask.
+        let _ = Client::connect().and_then(|mut c| c.request(&Request::Present { title }));
+    });
+}
+
+/// Give `command` leave to bring a window forward: with one already open it
+/// could only wait behind the others.
+pub fn pass_to(command: &mut std::process::Command) {
+    let token = Client::connect().and_then(|mut c| {
+        c.reader
+            .get_ref()
+            .set_read_timeout(Some(std::time::Duration::from_millis(300)))?;
+        c.request(&Request::Pass)
+    });
+    for name in ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"] {
+        match &token {
+            Ok(Reply::Pass { token }) => command.env(name, token),
+            // Not our own one, which is used up.
+            _ => command.env_remove(name),
+        };
     }
 }
 

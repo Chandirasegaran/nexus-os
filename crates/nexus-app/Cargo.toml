@@ -8,6 +8,7 @@ description = "What every NexusOS app window needs: title line, menus, dialogs, 
 [dependencies]
 shell-core = { path = "../shell-core" }
 nexus-config = { path = "../nexus-config" }
+nexus-ipc = { path = "../nexus-ipc" }
 nexus-ui = { path = "../nexus-ui" }
 iced = { version = "0.14", default-features = false, features = [
     "tiny-skia",

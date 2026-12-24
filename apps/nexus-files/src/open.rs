@@ -253,6 +253,7 @@ pub fn spawn(argv: &[std::ffi::OsString], dir: Option<&Path>) -> std::io::Result
     if let Some(dir) = dir {
         c.current_dir(dir);
     }
+    nexus_ipc::pass_to(&mut c);
     let mut child = c.spawn()?;
     std::thread::spawn(move || {
         let _ = child.wait();

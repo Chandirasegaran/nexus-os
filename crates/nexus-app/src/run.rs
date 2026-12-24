@@ -95,6 +95,8 @@ struct Runtime<A: App> {
     info: Info,
     appearance: Appearance,
     windows: BTreeMap<window::Id, Window<A>>,
+    /// The one that had the keyboard last.
+    last: Option<window::Id>,
     toasts: u64,
 }
 
@@ -188,6 +190,12 @@ impl<A: App> Runtime<A> {
         );
         let asks = self.asked(id);
         Task::batch([task.map(Msg::Opened), asks])
+    }
+
+    /// Bring a window that is already open before the others.
+    fn front(&self, id: window::Id) -> Task<Msg<A::Message>> {
+        nexus_ipc::present(self.title(id));
+        window::gain_focus(id)
     }
 
     /// Do what the app asked through its `Cx`.
@@ -418,7 +426,7 @@ impl<A: App> Runtime<A> {
                     if let Some(task) = w.app.reuse(&args, &mut w.cx) {
                         let asks = self.asked(id);
                         return Task::batch([
-                            window::gain_focus(id),
+                            self.front(id),
                             task.map(move |m| Msg::App(id, m)),
                             asks,
                         ]);
@@ -431,11 +439,11 @@ impl<A: App> Runtime<A> {
                     .windows
                     .iter()
                     .rev()
-                    .max_by_key(|(_, w)| w.cx.focused)
+                    .max_by_key(|(id, w)| (w.cx.focused, self.last == Some(**id)))
                     .filter(|_| !new)
                     .and_then(|(&id, w)| Some((id, w.app.adopt(&args)?)));
                 return match taker {
-                    Some((id, m)) => Task::batch([window::gain_focus(id), self.app(id, m)]),
+                    Some((id, m)) => Task::batch([self.front(id), self.app(id, m)]),
                     None => self.open(&args),
                 };
             }
@@ -525,6 +533,9 @@ impl<A: App> Runtime<A> {
             Msg::Focus(id, on) => {
                 if let Some(w) = self.windows.get_mut(&id) {
                     w.cx.focused = on;
+                    if on {
+                        self.last = Some(id);
+                    }
                 }
             }
             Msg::Pointer(id, at) => {
@@ -771,6 +782,7 @@ pub fn run<A: App>(info: Info) -> ExitCode {
             info,
             appearance: nexus_config::load().settings.appearance,
             windows: BTreeMap::new(),
+            last: None,
             toasts: 0,
         };
         let task = runtime.open(&args);

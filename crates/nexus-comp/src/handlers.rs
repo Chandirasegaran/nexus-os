@@ -9,11 +9,10 @@ use smithay::{
     delegate_compositor, delegate_cursor_shape, delegate_data_control, delegate_data_device,
     delegate_dmabuf, delegate_ext_data_control, delegate_foreign_toplevel_list,
     delegate_fractional_scale, delegate_idle_inhibit, delegate_idle_notify,
-    delegate_keyboard_shortcuts_inhibit, delegate_output,
-    delegate_pointer_constraints, delegate_pointer_gestures, delegate_presentation,
-    delegate_primary_selection, delegate_relative_pointer, delegate_seat,
-    delegate_security_context, delegate_session_lock, delegate_shm, delegate_single_pixel_buffer,
-    delegate_text_input_manager, delegate_viewporter,
+    delegate_keyboard_shortcuts_inhibit, delegate_output, delegate_pointer_constraints,
+    delegate_pointer_gestures, delegate_presentation, delegate_primary_selection,
+    delegate_relative_pointer, delegate_seat, delegate_security_context, delegate_session_lock,
+    delegate_shm, delegate_single_pixel_buffer, delegate_text_input_manager, delegate_viewporter,
     delegate_xdg_activation, delegate_xdg_foreign,
     desktop::PopupKind,
     input::{
@@ -23,8 +22,8 @@ use smithay::{
     },
     output::Output,
     reexports::wayland_server::{
-        backend::ClientId,
         Client, Resource,
+        backend::ClientId,
         protocol::{
             wl_buffer::WlBuffer, wl_data_source::WlDataSource, wl_output::WlOutput,
             wl_surface::WlSurface,
@@ -265,16 +264,32 @@ impl XdgActivationHandler for Nexus {
         &mut self.activation_state
     }
 
+    /// Only for the program in use: a key or click from before another window
+    /// got the keyboard is no reason to come forward.
+    fn token_created(&mut self, _: XdgActivationToken, data: XdgActivationTokenData) -> bool {
+        data.serial.is_some_and(|(serial, seat)| {
+            Seat::from_resource(&seat)
+                .and_then(|seat: Seat<Self>| seat.get_keyboard())
+                .is_some_and(|k| {
+                    k.last_enter()
+                        .is_none_or(|last| serial.is_no_older_than(&last))
+                })
+        })
+    }
+
     fn request_activation(
         &mut self,
-        _: XdgActivationToken,
+        token: XdgActivationToken,
         data: XdgActivationTokenData,
         surface: WlSurface,
     ) {
         // Only tokens made from a recent user action may steal focus.
+        self.activation_state.remove_token(&token);
+        // Or those a program gave to one that it started.
+        let passed = data.user_data.get::<crate::ipc::Passed>().is_some();
         let recent = data.timestamp.elapsed() < Duration::from_secs(10);
         if recent
-            && data.serial.is_some()
+            && (data.serial.is_some() || passed)
             && !self.locked
             && let Some(i) = self.index_of_surface(&surface)
         {

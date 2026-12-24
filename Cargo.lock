@@ -2876,6 +2876,7 @@ version = "0.1.0"
 dependencies = [
  "iced",
  "nexus-config",
+ "nexus-ipc",
  "nexus-ui",
  "serde_json",
  "shell-core",
@@ -3037,6 +3038,7 @@ dependencies = [
  "nexus-config",
  "nexus-exchange",
  "nexus-fs",
+ "nexus-ipc",
  "nexus-launcher",
  "nexus-ui",
  "percent-encoding",
@@ -3358,6 +3360,7 @@ dependencies = [
  "harfrust",
  "iced",
  "nexus-config",
+ "nexus-ipc",
  "nexus-motion",
  "nexus-ui",
  "regex",
