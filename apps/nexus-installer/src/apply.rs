@@ -62,11 +62,7 @@ pub fn preflight(a: &Answers) -> Result<(), String> {
     if !Path::new(&zone).is_file() {
         return Err(format!("Unknown time zone {}.", a.timezone));
     }
-    let wanted = format!("{} UTF-8", a.locale);
-    if !read("/usr/share/i18n/SUPPORTED")
-        .lines()
-        .any(|l| l.trim() == wanted)
-    {
+    if supported_locale(&read("/usr/share/i18n/SUPPORTED"), &a.locale).is_none() {
         return Err(format!("Unknown language {}.", a.locale));
     }
     let list = read("/usr/share/X11/xkb/rules/base.lst");
@@ -639,17 +635,18 @@ impl Ctx<'_> {
         write("etc/hosts", &format!("127.0.0.1\tlocalhost\n127.0.1.1\t{}\n::1\t\tlocalhost ip6-localhost ip6-loopback\n", a.hostname))?;
         // Keep the languages the image already offers and add the chosen one.
         let mut gen = fs::read_to_string(format!("{TARGET}/etc/locale.gen")).unwrap_or_default();
-        for locale in ["en_US.UTF-8", &a.locale] {
-            // "ta_IN UTF-8" and "en_US.UTF-8 UTF-8" are both valid spellings.
+        let list =
+            fs::read_to_string(format!("{TARGET}/usr/share/i18n/SUPPORTED")).unwrap_or_default();
+        let language = supported_locale(&list, &a.locale).unwrap_or_else(|| a.locale.clone());
+        for locale in ["en_US.UTF-8", &language] {
             let line = format!("{locale} UTF-8");
-            let short = line.replacen(".UTF-8", "", 1);
-            if !gen.lines().any(|l| l.trim() == line || l.trim() == short) {
+            if !gen.lines().any(|l| l.trim() == line) {
                 gen = format!("{}\n{line}\n", gen.trim_end());
             }
         }
         write("etc/locale.gen", gen.trim_start())?;
         // Debian 13 keeps the language in /etc/locale.conf and links the old name to it.
-        write("etc/locale.conf", &format!("LANG={}\n", a.locale))?;
+        write("etc/locale.conf", &format!("LANG={language}\n"))?;
         let old = format!("{TARGET}/etc/default/locale");
         let _ = fs::remove_file(&old);
         std::os::unix::fs::symlink("../locale.conf", &old).map_err(|e| format!("{old}: {e}"))?;
@@ -1080,6 +1077,18 @@ fn flush(device: &str) -> Result<(), String> {
         .map_err(|e| format!("cannot finish writing {device}: {e}"))
 }
 
+/// The name glibc's own list has for a UTF-8 language: most end in ".UTF-8",
+/// some ("en_IN", "ta_IN") do not.
+fn supported_locale(list: &str, wanted: &str) -> Option<String> {
+    let has = |name: &str| list.lines().any(|l| l.trim() == format!("{name} UTF-8"));
+    let short = wanted.replacen(".UTF-8", "", 1);
+    if has(wanted) {
+        Some(wanted.into())
+    } else {
+        has(&short).then_some(short)
+    }
+}
+
 /// Only characters a UUID has, so it is safe in a shell file.
 fn safe_uuid(id: &str) -> String {
     id.chars()
@@ -1234,6 +1243,15 @@ mod tests {
         );
         assert!(e.contains("--set=root AB12-3F\n"));
         assert!(chain_entry("\"$", "AB").is_none() && chain_entry("x", "").is_none());
+    }
+
+    #[test]
+    fn finds_a_language_under_either_name() {
+        let list = "en_US.UTF-8 UTF-8\nen_IN UTF-8\nde_DE ISO-8859-1\n";
+        let found = |w| supported_locale(list, w);
+        assert_eq!(found("en_US.UTF-8").as_deref(), Some("en_US.UTF-8"));
+        assert_eq!(found("en_IN.UTF-8").as_deref(), Some("en_IN"));
+        assert_eq!(found("de_DE.UTF-8"), None);
     }
 
     #[test]

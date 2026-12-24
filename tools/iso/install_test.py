@@ -969,6 +969,7 @@ def open_setup(vm, scale):
     vm.type("NEXUS_SETUP_DEBUG=$XDG_RUNTIME_DIR/setup.sock setsid -f nexus-setup >/tmp/setup.log 2>&1")
     vm.key("ret")
     time.sleep(3)
+    vm.shot("opened")
 
 
 ASK = """python3 -c 'import socket,json
@@ -1093,6 +1094,8 @@ def window():
             ("dark-1280", "1280x800", "", True),
             ("light-2880", "2880x1800",
              "sed -i '1i [appearance]\\ndark = false\\n[display]\\nscale = 2.0' /home/live/.config/nexus/settings.toml; sleep 3", False)]:
+        if look not in os.environ.get("NEXUS_LOOKS", look):
+            continue
         os.environ["NEXUS_VM_RES"] = res
         disk = qcow2(s.path(f"{look}.qcow2"), backing=image)
         vars_file = s.path(f"{look}.vars")
