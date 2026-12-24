@@ -4,6 +4,7 @@
 mod actions;
 mod decode;
 mod edit;
+mod editview;
 mod folder;
 mod library;
 mod libview;
@@ -17,6 +18,7 @@ mod uri;
 mod view;
 mod viewer;
 
+use editview::{EditMsg, Editing};
 use iced::{Size, Task, Vector, keyboard::Key, keyboard::key::Named, window};
 use libview::{LibMsg, Library, SECTIONS};
 use loader::{Cache, Loaded, Pic, beside};
@@ -72,6 +74,7 @@ pub enum Msg {
     Surface,
     Open(Vec<String>),
     Lib(LibMsg),
+    Edit(EditMsg),
     Favourite,
     AlbumPicker,
     WheelZooms,
@@ -81,13 +84,15 @@ pub enum Msg {
 pub enum Screen {
     View,
     Library,
+    Edit,
 }
 
 pub struct Photos {
     pub list: Vec<PathBuf>,
     pub at: usize,
     pub turn: u8,
-    cache: Cache,
+    pub cache: Cache,
+    pub editing: Option<Editing>,
     pub pic: Option<Arc<Pic>>,
     /// Which file `pic` is.
     shown: Option<loader::Key>,
@@ -99,7 +104,7 @@ pub struct Photos {
     pub tile: Option<actions::Tile>,
     settle: u64,
     pub view_size: Size,
-    scale: f32,
+    pub scale: f32,
     pub info: bool,
     pub full: bool,
     pub show: bool,
@@ -143,8 +148,7 @@ impl Photos {
     }
 
     pub fn is_favourite(&self) -> bool {
-        self.path()
-            .is_some_and(|p| self.lib.store.is_favourite(p))
+        self.path().is_some_and(|p| self.lib.store.is_favourite(p))
     }
 
     fn key_of(&self, at: usize) -> Option<loader::Key> {
@@ -228,8 +232,8 @@ impl Photos {
         let Some(p) = &self.pic else {
             return 1.0;
         };
-        let k = (self.view_size.width / p.full.0 as f32)
-            .min(self.view_size.height / p.full.1 as f32);
+        let k =
+            (self.view_size.width / p.full.0 as f32).min(self.view_size.height / p.full.1 as f32);
         if p.vector { k } else { k.min(1.0 / self.scale) }
     }
 
@@ -357,6 +361,20 @@ impl Photos {
             Key::Character(c) => c.to_lowercase(),
             _ => String::new(),
         };
+        if self.screen == Screen::Edit {
+            let m = match named {
+                Some(Named::Escape) => Some(EditMsg::Cancel),
+                Some(Named::Enter) => Some(EditMsg::SaveCopy),
+                _ if k.modifiers.control() && c == "s" => Some(EditMsg::SaveCopy),
+                _ if k.text.as_deref() == Some("r") => Some(EditMsg::Turn(1)),
+                _ if k.text.as_deref() == Some("R") => Some(EditMsg::Turn(3)),
+                _ => None,
+            };
+            return match m {
+                Some(m) => self.edit_update(m, cx),
+                None => Task::none(),
+            };
+        }
         if self.screen == Screen::Library {
             if k.modifiers.control() && c == "z" {
                 return self.update(Msg::Undo, cx);
@@ -410,6 +428,7 @@ impl Photos {
                     Some("R") => Some(Msg::Turn(3)),
                     Some("i") => Some(Msg::Info),
                     Some("f") => Some(Msg::Favourite),
+                    Some("e") => Some(Msg::Edit(EditMsg::Start)),
                     _ => None,
                 },
             }
@@ -446,12 +465,12 @@ impl Photos {
                 if ctrl || self.lib.store.wheel_zooms {
                     self.zoom_at((by.y / 200.0).exp(), at, cx, false)
                 } else if self.zoom.is_some() {
-                    self.moved(cx, false, |s| s.off = s.off + by)
+                    self.moved(cx, false, |s| s.off += by)
                 } else {
                     Task::none()
                 }
             }
-            Gesture::Pan(by) => self.moved(cx, false, |s| s.off = s.off + by),
+            Gesture::Pan(by) => self.moved(cx, false, |s| s.off += by),
             Gesture::Double(at) => {
                 if self.zoom.is_some() {
                     self.update(Msg::Fit, cx)
@@ -465,7 +484,7 @@ impl Photos {
                 self.near = near;
                 Task::none()
             }
-            Gesture::Crop(_) => Task::none(),
+            Gesture::Crop(c) => self.edit_update(EditMsg::Crop(c), cx),
         }
     }
 }
@@ -479,6 +498,7 @@ impl App for Photos {
             at: 0,
             turn: 0,
             cache: Cache::default(),
+            editing: None,
             pic: None,
             shown: None,
             error: None,
@@ -692,6 +712,7 @@ impl App for Photos {
             Msg::Menu => {
                 if self.path().is_some() {
                     cx.menu(vec![
+                        Item::new("Edit", Msg::Edit(EditMsg::Start)).detail("E"),
                         Item::new("Copy", Msg::Copy).detail("Ctrl+C"),
                         Item::new("Set as wallpaper", Msg::Wallpaper),
                         Item::new("Show in Files", Msg::ShowInFiles),
@@ -718,6 +739,7 @@ impl App for Photos {
             }
             Msg::Surface => {}
             Msg::Lib(m) => return self.lib_update(m, cx),
+            Msg::Edit(m) => return self.edit_update(m, cx),
             Msg::Favourite => {
                 if let Some(path) = self.path().map(Path::to_owned) {
                     return self.lib_update(LibMsg::Favourite(path), cx);
@@ -734,6 +756,7 @@ impl App for Photos {
             }
             Msg::Open(args) => {
                 if let Some(file) = named(&args) {
+                    self.editing = None;
                     return self.open(file, cx);
                 }
             }
@@ -764,8 +787,7 @@ impl App for Photos {
     }
 
     fn modal<'a>(&'a self, cx: &'a Cx<Msg>) -> Option<(iced::Element<'a, Msg>, Msg)> {
-        self.sheet(cx.ui)
-            .map(|s| (s, Msg::Lib(LibMsg::CloseSheet)))
+        self.sheet(cx.ui).map(|s| (s, Msg::Lib(LibMsg::CloseSheet)))
     }
 
     fn claims(&self, _press: &KeyPress) -> bool {
@@ -783,7 +805,12 @@ impl App for Photos {
             message,
         };
         vec![
-            b(glyph::OVERVIEW, "Library (Ctrl+L)", false, Msg::Lib(LibMsg::Show)),
+            b(
+                glyph::OVERVIEW,
+                "Library (Ctrl+L)",
+                false,
+                Msg::Lib(LibMsg::Show),
+            ),
             b(INFO, "Information", self.info, Msg::Info),
             b(FULL, "Full screen", self.full, Msg::Full),
             b(MORE, "More", false, Msg::Menu),
@@ -799,6 +826,10 @@ impl App for Photos {
     }
 
     fn adopt(&self, args: &[String]) -> Option<Msg> {
+        // Unsaved changes are not thrown away: that file gets its own window.
+        if self.screen == Screen::Edit {
+            return None;
+        }
         named(args).map(|_| Msg::Open(args.to_vec()))
     }
 
@@ -829,6 +860,14 @@ impl App for Photos {
             "undo": self.undo.is_some(),
             "ready_ms": READY.get(),
             "screen": format!("{:?}", self.screen),
+            "edit": self.editing.as_ref().map(|e| json!({
+                "size": [e.size.0, e.size.1],
+                "crop": e.edit.crop,
+                "turn": e.edit.turn,
+                "straight": e.edit.straight,
+                "light": e.edit.light,
+                "busy": e.busy,
+            })),
             "library": self.lib.items.len(),
             "grid": self.lib.shown.iter().map(|&i| folder::name(&self.lib.items[i].path)).take(20).collect::<Vec<_>>(),
             "grid_count": self.lib.shown.len(),

@@ -163,10 +163,7 @@ impl Photos {
         }
         l.scroll = to;
         self.want();
-        operation::scroll_to(
-            Id::new(SCROLL),
-            operation::AbsoluteOffset { x: 0.0, y: to },
-        )
+        operation::scroll_to(Id::new(SCROLL), operation::AbsoluteOffset { x: 0.0, y: to })
     }
 
     fn open_tile(&mut self, at: usize, cx: &mut Cx<Msg>) -> Task<Msg> {
@@ -238,7 +235,11 @@ impl Photos {
             }
             LibMsg::Open(at) => return self.open_tile(at, cx),
             LibMsg::Menu(at) => {
-                let Some(path) = self.lib.shown.get(at).map(|&i| self.lib.items[i].path.clone())
+                let Some(path) = self
+                    .lib
+                    .shown
+                    .get(at)
+                    .map(|&i| self.lib.items[i].path.clone())
                 else {
                     return Task::none();
                 };
@@ -518,9 +519,7 @@ impl Photos {
         ui.scroll(container(list).padding([0.0, GAP]).width(Length::Fill))
             .id(Id::new(SCROLL))
             .height(Length::Fill)
-            .on_scroll(|v| {
-                Msg::Lib(LibMsg::Scrolled(v.absolute_offset().y, v.bounds().height))
-            })
+            .on_scroll(|v| Msg::Lib(LibMsg::Scrolled(v.absolute_offset().y, v.bounds().height)))
             .into()
     }
 
@@ -538,7 +537,10 @@ impl Photos {
             );
         }
         if self.lib.store.albums.is_empty() {
-            list = list.push(ui.muted("No albums yet. Make one with “New album”.").size(13));
+            list = list.push(
+                ui.muted("No albums yet. Make one with “New album”.")
+                    .size(13),
+            );
         }
         ui.scroll(list.padding(12)).height(Length::Fill).into()
     }
@@ -587,7 +589,10 @@ impl Photos {
                 false,
             ));
         }
-        let tools = container(tools).height(TOOLS).center_y(TOOLS).padding([0, 8]);
+        let tools = container(tools)
+            .height(TOOLS)
+            .center_y(TOOLS)
+            .padding([0, 8]);
         let body: Element<'a, Msg> = if l.section == 2 && l.album.is_none() {
             self.albums(ui)
         } else if l.shown.is_empty() {
@@ -622,8 +627,18 @@ impl Photos {
                     .on_submit(Msg::Lib(LibMsg::Create)),
                 row![
                     Space::new().width(Length::Fill),
-                    ui.button("Cancel", Kind::Plain, Some(Msg::Lib(LibMsg::CloseSheet)), false),
-                    ui.button("Make album", Kind::Solid, Some(Msg::Lib(LibMsg::Create)), false),
+                    ui.button(
+                        "Cancel",
+                        Kind::Plain,
+                        Some(Msg::Lib(LibMsg::CloseSheet)),
+                        false
+                    ),
+                    ui.button(
+                        "Make album",
+                        Kind::Solid,
+                        Some(Msg::Lib(LibMsg::Create)),
+                        false
+                    ),
                 ]
                 .spacing(8),
             ],
@@ -657,13 +672,27 @@ impl Photos {
                     container(ui.scroll(list)).height(240),
                     row![
                         Space::new().width(Length::Fill),
-                        ui.button("Cancel", Kind::Plain, Some(Msg::Lib(LibMsg::CloseSheet)), false),
-                        ui.button("Add this folder", Kind::Solid, Some(Msg::Lib(LibMsg::Choose)), false),
+                        ui.button(
+                            "Cancel",
+                            Kind::Plain,
+                            Some(Msg::Lib(LibMsg::CloseSheet)),
+                            false
+                        ),
+                        ui.button(
+                            "Add this folder",
+                            Kind::Solid,
+                            Some(Msg::Lib(LibMsg::Choose)),
+                            false
+                        ),
                     ]
                     .spacing(8),
                 ]
             }
         };
-        Some(ui.panel(card.spacing(12).padding(18), 16.0).width(380).into())
+        Some(
+            ui.panel(card.spacing(12).padding(18), 16.0)
+                .width(380)
+                .into(),
+        )
     }
 }

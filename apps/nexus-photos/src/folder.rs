@@ -41,9 +41,7 @@ pub fn around(file: &Path) -> Vec<PathBuf> {
         .flatten()
         .flatten()
         .map(|e| e.path())
-        .filter(|p| {
-            p == file || (is_picture(p) && !name(p).starts_with('.') && p.is_file())
-        })
+        .filter(|p| p == file || (is_picture(p) && !name(p).starts_with('.') && p.is_file()))
         .collect();
     if !all.iter().any(|p| p == file) {
         all.push(file.to_owned());

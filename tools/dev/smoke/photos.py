@@ -41,3 +41,11 @@ convert("-size", "300x200", "xc:#e0a000", "a5.bmp")
 convert("-size", "300x200", "xc:#008080", "a6.tiff")
 convert("-size", "300x200", "xc:#606060", "a7.webp")
 open("z-broken.jpg", "wb").write(b"\xff\xd8\xff\xe0 not really a picture at all")
+# A small file that claims to be enormous.
+import zlib
+
+chunk = lambda name, body: struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+header = struct.pack(">IIBBBBB", 100000, 100000, 8, 2, 0, 0, 0)
+open("../huge.png", "wb").write(
+    b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"\0" * 64)) + chunk(b"IEND", b"")
+)

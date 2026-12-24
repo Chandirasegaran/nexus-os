@@ -1,5 +1,6 @@
 //! How the window is laid out.
 
+use crate::editview::EditMsg;
 use crate::viewer::{self, Place, Scene};
 use crate::{BOTTOM, Msg, Photos, SIDE, Screen, folder};
 use iced::widget::{Space, column, container, row, stack, text};
@@ -9,6 +10,7 @@ use nexus_ui::{Ui, glyph};
 
 const HEART: &str = "M12 20C4 14 3 9 6 6.500c2-1.500 4.500-1 6 1.500 1.500-2.500 4-3 6-1.500 3 2.500 2 7.500-6 13.500z";
 const MINUS: &str = "M5 12h14";
+const PENCIL: &str = "M5 19l1-4 10-10 3 3-10 10zM14 7l3 3";
 
 pub fn tool<'a>(
     ui: Ui,
@@ -17,13 +19,8 @@ pub fn tool<'a>(
     on: bool,
     message: Msg,
 ) -> Element<'a, Msg> {
-    let b = ui.icon_button(
-        glyph::line(path, 18.0, ui.ink()),
-        Some(message),
-        on,
-        false,
-    );
-    ui.tooltip(b, label).into()
+    let b = ui.icon_button(glyph::line(path, 18.0, ui.ink()), Some(message), on, false);
+    ui.tooltip(b, label)
 }
 
 fn sentence<'a>(ui: Ui, title: String, body: String) -> Element<'a, Msg> {
@@ -181,9 +178,22 @@ impl Photos {
 
     fn bottom<'a>(&'a self, ui: Ui, width: f32) -> Element<'a, Msg> {
         let left = row![
-            tool(ui, HEART, "Favourite (F)", self.is_favourite(), Msg::Favourite),
+            tool(
+                ui,
+                HEART,
+                "Favourite (F)",
+                self.is_favourite(),
+                Msg::Favourite
+            ),
             tool(ui, glyph::RESTART, "Turn (R)", false, Msg::Turn(1)),
-            tool(ui, glyph::TRASH, "Move to trash (Delete)", false, Msg::Delete),
+            tool(ui, PENCIL, "Edit (E)", false, Msg::Edit(EditMsg::Start)),
+            tool(
+                ui,
+                glyph::TRASH,
+                "Move to trash (Delete)",
+                false,
+                Msg::Delete
+            ),
         ]
         .spacing(2);
         let count = if self.list.is_empty() {
@@ -231,6 +241,11 @@ impl Photos {
         let ui = cx.ui;
         if self.screen == Screen::Library {
             return self.library_page(cx);
+        }
+        if self.screen == Screen::Edit
+            && let Some(e) = &self.editing
+        {
+            return self.edit_page(e, ui);
         }
         if self.path().is_none() {
             return sentence(

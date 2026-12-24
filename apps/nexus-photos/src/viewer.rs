@@ -67,8 +67,16 @@ pub struct Glide {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Gesture {
     /// Notches, down is positive; `at` from the middle of the view.
-    Wheel { lines: f32, at: Vector, ctrl: bool },
-    Scroll { by: Vector, at: Vector, ctrl: bool },
+    Wheel {
+        lines: f32,
+        at: Vector,
+        ctrl: bool,
+    },
+    Scroll {
+        by: Vector,
+        at: Vector,
+        ctrl: bool,
+    },
     Pan(Vector),
     Double(Vector),
     Menu,
@@ -215,7 +223,8 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for View<'_, M> {
                 if let Some((edges, from, crop)) = s.grip {
                     let p = self.scene.place.on(c);
                     let d = *position - from;
-                    let moved = dragged(crop, edges, d.x / p.width.max(1.0), d.y / p.height.max(1.0));
+                    let moved =
+                        dragged(crop, edges, d.x / p.width.max(1.0), d.y / p.height.max(1.0));
                     send(shell, Gesture::Crop(moved));
                 }
             }
@@ -389,7 +398,10 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for View<'_, M> {
                 for hx in [r.x, r.x + r.width / 2.0, right] {
                     for hy in [r.y, r.y + r.height / 2.0, low] {
                         if hx != r.x + r.width / 2.0 || hy != r.y + r.height / 2.0 {
-                            fill(hx - 5.0, hy - 5.0, 10.0, 10.0, line);
+                            // Inside the frame: seen on a light window too.
+                            let x = (hx - 5.0).clamp(r.x, (right - 10.0).max(r.x));
+                            let y = (hy - 5.0).clamp(r.y, (low - 10.0).max(r.y));
+                            fill(x, y, 10.0, 10.0, line);
                         }
                     }
                 }

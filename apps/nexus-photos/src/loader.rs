@@ -93,7 +93,9 @@ impl Cache {
         let shown = wanted.first()?;
         let small = |got: &Loaded| {
             got.as_ref().is_ok_and(|p| {
-                !p.vector && p.size.0 < p.full.0 && (fit.0 > p.asked.0 * 6 / 5 || fit.1 > p.asked.1 * 6 / 5)
+                !p.vector
+                    && p.size.0 < p.full.0
+                    && (fit.0 > p.asked.0 * 6 / 5 || fit.1 > p.asked.1 * 6 / 5)
             })
         };
         let key = wanted.iter().find(|k| {

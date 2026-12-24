@@ -116,6 +116,56 @@ is "back again" a1.png 'a["shown"]'
 key F11; is "full screen" true 'a["full_screen"]'; sleep 0.8; shot fullscreen; key F11; is "windowed" false 'a["full_screen"]'
 key F5; is "slide show" true 'a["slideshow"]'; expect "it steps by itself" a2.jpg st 'a["shown"]'
 key Escape; is "stopped" false 'a["slideshow"]'
+# A second start hands its file to this window; a huge one is refused.
+env WAYLAND_DISPLAY="$sock" "$photos" "$HOME/huge.png" >>"$out/photos.log" 2>&1
+is "handed over" huge.png 'a["shown"]'
+is "too large" "This picture is too large to open." 'a["error"]'
+env WAYLAND_DISPLAY="$sock" "$photos" "$pics/a5.bmp" >>"$out/photos.log" 2>&1
+is "and the next" a5.bmp 'a["shown"]'
+key ctrl+c; is "copied" Copied 'w["toast"]'
+expect "clipboard has the pixels" 1 sh -c "WAYLAND_DISPLAY=$sock wl-paste --list-types | grep -c '^image/png$'"
+read -r mx my < <(middle)
+move $mx $my; xdotool click 3; sleep 0.4; is "right click menu" menu 'w["overlay"]'
+key Down Down Down Return
+expect "wallpaper set" 1 sh -c "grep -c 'wallpaper-[0-9]*\.jpg' '$XDG_CONFIG_HOME/nexus/settings.toml'"
+kill "$app"; wait "$app" 2>/dev/null || true
+
+# Edit: crop and turn, saved as a copy; then Save, which keeps the original.
+rm -f "$NEXUS_PHOTOS_DEBUG"
+convert -size 200x100 xc:'#c02020' -size 200x100 xc:'#2040c0' +append "$HOME/two.png"
+cp "$HOME/two.png" "$HOME/two.orig"
+launch --standalone "$HOME/two.png"
+is "to edit" two.png 'a["shown"]'
+key e; is "edit" Edit 'a["screen"]'
+sleep 0.4
+# Drag the left edge of the crop frame to the middle of the picture.
+read -r x y w h < <(winrect)
+cx=$((x + (w - 260) / 2)); cy=$((y + 40 + (h - 40) / 2))
+drag $((cx - (w - 292) / 2)) $cy $cx $cy
+is "crop frame" true '0.45 < a["edit"]["crop"][0] < 0.55'
+shot edit
+key Return; is "saved" View 'a["screen"]'
+is "the copy is shown" 'two (edited).png' 'a["shown"]'
+size=$(identify -format '%wx%h' "$HOME/two (edited).png")
+case $size in 1[89]?x100 | 20?x100) ;; *) fail "crop size $size" ;; esac
+expect "only the right half" 2040C0FF convert "$HOME/two (edited).png" -format '%[hex:p{20,50}]' info:
+cmp -s "$HOME/two.png" "$HOME/two.orig" || fail "a copy changed the original"
+# Save: turned, in the original's place.
+key End; is "the original" two.png 'a["shown"]'
+key e; is "edit again" Edit 'a["screen"]'
+key r; is "turned" "[100, 400]" 'a["edit"]["size"]'
+read -r x y w h < <(winrect)
+at $((w - 130)) $((h - 14 - 36 - 6 - 18))
+is "saved in place" View 'a["screen"]'
+expect "turned on disk" 100x400 identify -format '%wx%h' "$HOME/two.png"
+cmp -s "$XDG_DATA_HOME/Trash/files/two.png" "$HOME/two.orig" || fail "the original is not in the trash"
+# A page for the printer.
+kill "$app"; wait "$app" 2>/dev/null || true; rm -f "$NEXUS_PHOTOS_DEBUG"
+export NEXUS_PHOTOS_PRINT_TO=$XDG_RUNTIME_DIR/page.pdf
+launch --standalone "$HOME/two.png"
+is "again" two.png 'a["shown"]'
+key ctrl+p; expect "page made" yes sh -c "head -c4 '$XDG_RUNTIME_DIR/page.pdf' | grep -q PDF && echo yes"
+unset NEXUS_PHOTOS_PRINT_TO
 kill "$app"; wait "$app" 2>/dev/null || true
 
 # The library: everything in Pictures by month, newest first.
@@ -184,5 +234,14 @@ is "scaled for the screen" true 'a["size"][0] <= 1280 and a["full"] == [8660, 57
 sleep 0.5
 echo "   50 MP: picture $(st 'a["ready_ms"]') ms, PSS $(($(stats pss_kb) / 1024)) MB"
 kill "$app"; wait "$app" 2>/dev/null || true
+# The light theme.
+printf '[appearance]\ndark = false\n' >"$XDG_CONFIG_HOME/nexus/settings.toml"
+rm -f "$NEXUS_PHOTOS_DEBUG"
+launch --standalone
+is "light: library" 8 'a["grid_count"]'
+sleep 1.5; shot light-library
+at 84 200; is "light: a picture" View 'a["screen"]'; key i; sleep 0.5; shot light-view
+key e; is "light: edit" Edit 'a["screen"]'; sleep 0.4; shot light-edit
+kill "$app"; wait "$app" 2>/dev/null || true
 stop_comp
-pass "open, step, turn, zoom, delete and undo, broken file, idle"
+pass "open, step, turn, zoom, delete and undo, broken file, idle, library, edit and save, copy, wallpaper, print page, light"

@@ -226,7 +226,15 @@ pub fn load(path: &Path, ask: &Ask) -> Result<Shot, String> {
         let mut c = helper(&real, None)?;
         c.arg("--decode").arg(&real);
         let r = ask.region.unwrap_or_default();
-        for n in [ask.fit.0, ask.fit.1, r[0], r[1], r[2], r[3], ask.turn.into()] {
+        for n in [
+            ask.fit.0,
+            ask.fit.1,
+            r[0],
+            r[1],
+            r[2],
+            r[3],
+            ask.turn.into(),
+        ] {
             c.arg(n.to_string());
         }
         parse(&answer(c)?)
@@ -317,7 +325,10 @@ fn fits(w: u32, h: u32) -> io::Result<()> {
 }
 
 /// The picture and the turn its file asks for.
-fn still(path: &Path, format: Option<image::ImageFormat>) -> io::Result<(DynamicImage, Orientation)> {
+fn still(
+    path: &Path,
+    format: Option<image::ImageFormat>,
+) -> io::Result<(DynamicImage, Orientation)> {
     let mut reader = image::ImageReader::open(path)?.with_guessed_format()?;
     if let Some(f) = format {
         reader.set_format(f);
@@ -340,7 +351,9 @@ fn still(path: &Path, format: Option<image::ImageFormat>) -> io::Result<(Dynamic
 fn heif(path: &Path) -> io::Result<DynamicImage> {
     // A large C library: behind the fence only, but for the tests.
     if std::env::var_os(FENCED).is_none() && std::env::var_os("NEXUS_PHOTOS_TEST").is_none() {
-        return Err(say("HEIC and AVIF need bubblewrap, which is not working here."));
+        return Err(say(
+            "HEIC and AVIF need bubblewrap, which is not working here.",
+        ));
     }
     let dir = std::env::temp_dir().join(format!("nexus-heif-{}", std::process::id()));
     fs::create_dir_all(&dir)?;
@@ -407,10 +420,7 @@ fn exif_of(path: &Path) -> Meta {
             .then(|| format!("{d:.5}° {}", side.display_value()))
     };
     let place = degrees(exif::Tag::GPSLatitude, exif::Tag::GPSLatitudeRef)
-        .zip(degrees(
-            exif::Tag::GPSLongitude,
-            exif::Tag::GPSLongitudeRef,
-        ))
+        .zip(degrees(exif::Tag::GPSLongitude, exif::Tag::GPSLongitudeRef))
         .map(|(a, b)| format!("{a}, {b}"));
     Meta {
         taken: text(exif::Tag::DateTimeOriginal).or_else(|| text(exif::Tag::DateTime)),
@@ -478,7 +488,11 @@ fn shape(mut p: DynamicImage, o: Orientation, ask: &Ask) -> ((u32, u32), RgbaIma
     (full, out)
 }
 
-fn animation(path: &Path, ask: &Ask) -> io::Result<((u32, u32), (u32, u32), Vec<(u32, Vec<u8>)>)> {
+type Frames = Vec<(u32, Vec<u8>)>;
+/// The answer's size, the whole picture's, and the pixels.
+type Drawn<P> = io::Result<((u32, u32), (u32, u32), P)>;
+
+fn animation(path: &Path, ask: &Ask) -> Drawn<Frames> {
     let file = BufReader::new(File::open(path)?);
     let mut decoder = image::codecs::gif::GifDecoder::new(file).map_err(|_| say(BROKEN))?;
     let mut limits = image::Limits::default();
@@ -527,7 +541,7 @@ fn animation(path: &Path, ask: &Ask) -> io::Result<((u32, u32), (u32, u32), Vec<
     Ok((size, full, frames))
 }
 
-fn svg(path: &Path, ask: &Ask) -> io::Result<((u32, u32), (u32, u32), Vec<u8>)> {
+fn svg(path: &Path, ask: &Ask) -> Drawn<Vec<u8>> {
     use resvg::{tiny_skia, usvg};
     if fs::metadata(path)?.len() > 8 << 20 {
         return Err(say(TOO_BIG));

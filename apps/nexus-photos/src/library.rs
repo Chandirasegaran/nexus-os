@@ -82,7 +82,10 @@ pub struct Item {
 /// The camera's date, from the file's header alone.
 fn taken(path: &Path) -> Option<NaiveDateTime> {
     let ending = path.extension()?.to_str()?.to_ascii_lowercase();
-    if !matches!(ending.as_str(), "jpg" | "jpeg" | "tif" | "tiff" | "heic" | "heif") {
+    if !matches!(
+        ending.as_str(),
+        "jpg" | "jpeg" | "tif" | "tiff" | "heic" | "heif"
+    ) {
         return None;
     }
     let mut file = BufReader::new(fs::File::open(path).ok()?);

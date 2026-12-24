@@ -1,9 +1,9 @@
 //! What can be done with the picture shown.
 
 use crate::decode::{self, Ask};
-use crate::uri;
 use crate::edit::Edit;
 use crate::loader::{self, beside};
+use crate::uri;
 use crate::{Msg, Photos};
 use iced::Task;
 use iced::advanced::image::Handle;
@@ -74,7 +74,10 @@ pub fn contents(key: loader::Key) -> Task<Option<Result<nexus_exchange::Contents
         let address = uri::of(&key.0);
         Ok(vec![
             ("image/png".into(), png),
-            ("text/uri-list".into(), format!("{address}\r\n").into_bytes()),
+            (
+                "text/uri-list".into(),
+                format!("{address}\r\n").into_bytes(),
+            ),
             (
                 nexus_exchange::GNOME_FILES.into(),
                 format!("copy\n{address}").into_bytes(),
