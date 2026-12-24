@@ -65,7 +65,7 @@ network, read-only file access), because broken files are common attack ways.
 ## Disks and network
 
 UDisks2: mount on click, unlock LUKS, eject safely ("still writing" is shown),
-format only through the Disks app. Phones (MTP) and cameras, SMB, SFTP, WebDAV,
+format only through GParted (bundled, root through our password window). Phones (MTP) and cameras, SMB, SFTP, WebDAV,
 Google Drive if the packages are there: through GVfs, whose mounts appear as
 folders. A slow or lost network never freezes the window: every file access is
 off the UI thread.
