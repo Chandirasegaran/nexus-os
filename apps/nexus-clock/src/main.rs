@@ -13,7 +13,7 @@ use iced::{
     widget::{Id, operation},
 };
 use nexus_agenda::clock::{self, Alarm, Data, Place, Timer};
-use nexus_app::{App, Cx, Dialog, Info, Item, KeyPress, Tabs};
+use nexus_app::{App, Cx, Info, Item, KeyPress, Tabs};
 use nexus_system::sounds::{Effects, Event, Variant};
 use serde_json::{Value, json};
 use shell_core::icons::IconId;
