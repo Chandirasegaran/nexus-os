@@ -184,6 +184,10 @@ gvfs-fuse
 bubblewrap
 poppler-utils
 ffmpegthumbnailer
+# Photos: HEIC and AVIF pictures.
+libheif-examples
+libheif-plugin-libde265
+libheif-plugin-dav1d
 shared-mime-info
 # brightness of external monitors, and the shared hotspot
 ddcutil

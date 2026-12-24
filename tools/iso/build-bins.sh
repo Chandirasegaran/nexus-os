@@ -5,7 +5,7 @@ set -euo pipefail
 out="$(realpath -m "${1:?where to}")"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 programs=(
-  admin-helper ask authd calc comp drivers edit files greeter installer lock msg portal
+  admin-helper ask authd calc comp drivers edit files greeter installer lock msg photos portal
   portal-chooser session settings setup shell splash system-helper tasks terminal
 )
 rm -rf "$out.new"

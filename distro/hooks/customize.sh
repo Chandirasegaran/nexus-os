@@ -72,6 +72,12 @@ if [ -x "$root/usr/bin/nexus-edit" ]; then
   install -D -m 644 "$data/org.nexusos.TextEditor.desktop" "$root/usr/share/applications/org.nexusos.TextEditor.desktop"
   install -D -m 644 "$data/org.nexusos.TextEditor.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.TextEditor.svg"
 fi
+# Our picture viewer: menu entry and icon.
+if [ -x "$root/usr/bin/nexus-photos" ]; then
+  data="$src/apps/nexus-photos/data"
+  install -D -m 644 "$data/org.nexusos.Photos.desktop" "$root/usr/share/applications/org.nexusos.Photos.desktop"
+  install -D -m 644 "$data/org.nexusos.Photos.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Photos.svg"
+fi
 if [ -x "$root/usr/bin/nexus-tasks" ]; then
   data="$src/apps/nexus-tasks/data"
   install -D -m 644 "$data/org.nexusos.TaskManager.desktop" "$root/usr/share/applications/org.nexusos.TaskManager.desktop"
