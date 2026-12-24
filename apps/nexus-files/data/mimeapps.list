@@ -1,4 +1,22 @@
 [Default Applications]
+application/zip=org.nexusos.Archive.desktop
+application/x-7z-compressed=org.nexusos.Archive.desktop
+application/vnd.rar=org.nexusos.Archive.desktop
+application/x-rar=org.nexusos.Archive.desktop
+application/x-tar=org.nexusos.Archive.desktop
+application/x-compressed-tar=org.nexusos.Archive.desktop
+application/x-xz-compressed-tar=org.nexusos.Archive.desktop
+application/x-zstd-compressed-tar=org.nexusos.Archive.desktop
+application/x-bzip2-compressed-tar=org.nexusos.Archive.desktop
+application/x-bzip-compressed-tar=org.nexusos.Archive.desktop
+application/gzip=org.nexusos.Archive.desktop
+application/x-xz=org.nexusos.Archive.desktop
+application/zstd=org.nexusos.Archive.desktop
+application/x-bzip2=org.nexusos.Archive.desktop
+application/x-cd-image=org.nexusos.Archive.desktop
+application/vnd.ms-cab-interactive=org.nexusos.Archive.desktop
+application/x-lzh-compressed=org.nexusos.Archive.desktop
+application/x-arj=org.nexusos.Archive.desktop
 inode/directory=org.nexusos.Files.desktop
 x-scheme-handler/trash=org.nexusos.Files.desktop
 text/plain=org.nexusos.TextEditor.desktop

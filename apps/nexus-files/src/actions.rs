@@ -934,6 +934,28 @@ impl Files {
             .any(|i| !i.entry.is_dir() && archive::can_extract(&i.entry.name))
     }
 
+    pub fn extract_to(&self, cx: &mut Cx<Msg>) {
+        let Some(archive) = self
+            .tab()
+            .paths()
+            .into_iter()
+            .find(|p| p.file_name().is_some_and(archive::can_extract))
+        else {
+            return;
+        };
+        launch_archive(&["--extract-to".into(), archive.to_string_lossy().into_owned()], cx);
+    }
+
+    pub fn compress_dialog(&self, cx: &mut Cx<Msg>) {
+        let paths = self.tab().paths();
+        if paths.is_empty() {
+            return;
+        }
+        let mut args = vec!["--compress".to_owned()];
+        args.extend(paths.into_iter().map(|p| p.to_string_lossy().into_owned()));
+        launch_archive(&args, cx);
+    }
+
     pub fn context_menu(&mut self, on_item: bool, cx: &mut Cx<Msg>) {
         let t = self.tab();
         let mut m: Vec<Row<Msg>> = Vec::new();
@@ -981,6 +1003,7 @@ impl Files {
                 m.push(Row::new("Make a link", Msg::MakeLink));
                 if self.can_extract() {
                     m.push(Row::new("Extract here", Msg::Extract));
+                    m.push(Row::new("Extract to\u{2026}", Msg::ExtractTo));
                 }
                 m.push(Row::new("Compress to zip", Msg::Compress(Format::Zip)));
                 m.push(Row::new(
@@ -988,6 +1011,7 @@ impl Files {
                     Msg::Compress(Format::TarZst),
                 ));
                 m.push(Row::new("Compress to 7z", Msg::Compress(Format::SevenZ)));
+                m.push(Row::new("Compress\u{2026}", Msg::CompressDialog));
             }
             if dir && one {
                 let p = t.paths().remove(0);
@@ -1153,6 +1177,10 @@ impl Files {
         ];
         if self.can_extract() {
             m.push(Row::new("Extract here", Msg::Extract));
+            m.push(Row::new("Extract to\u{2026}", Msg::ExtractTo));
+        }
+        if self.tab().place.folder().is_some() && !self.tab().selected.is_empty() {
+            m.push(Row::new("Compress\u{2026}", Msg::CompressDialog));
         }
         m.push(Row::new("Properties", Msg::Properties).detail("Alt+Enter"));
         cx.menu(m);
@@ -1422,6 +1450,23 @@ fn with_recent(old: &str, href: &str, now: &str) -> Option<String> {
     }
     out.push_str("</xbel>\n");
     Some(out)
+}
+
+fn launch_archive(args: &[String], cx: &mut Cx<Msg>) {
+    let bin = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("nexus-archive")))
+        .filter(|p| p.is_file())
+        .unwrap_or_else(|| PathBuf::from("nexus-archive"));
+    match std::process::Command::new(bin).args(args).spawn() {
+        Ok(mut child) => {
+            std::thread::spawn(move || {
+                // Reap child process so no zombie remains.
+                let _ = child.wait();
+            });
+        }
+        Err(_) => cx.toast("Archives did not start"),
+    }
 }
 
 #[cfg(test)]

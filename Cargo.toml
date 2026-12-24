@@ -47,6 +47,7 @@ members = [
     "crates/nexus-agenda",
     "apps/nexus-calendar",
     "apps/nexus-clock",
+    "apps/nexus-archive",
 ]
 
 [workspace.package]

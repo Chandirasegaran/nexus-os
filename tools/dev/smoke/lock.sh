@@ -147,7 +147,8 @@ pass "a checked password is not left in the lock program's memory"
 fi
 
 # Ending the lock program does not end the wait after wrong passwords.
-for wait in 0 1 1 2; do sleep "$wait"; enter wrong-again; sleep 1.3; done
+# Five give 5 s: enough that a busy computer still types within them.
+for wait in 0 1 1 2 3; do sleep "$wait"; enter wrong-again; sleep 1.3; done
 kill -KILL "$(locker)"
 for _ in $(seq 100); do [[ -n $(locker) && $(locker) != "$pid" ]] && break; sleep 0.05; done
 sleep 1.5

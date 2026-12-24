@@ -65,6 +65,7 @@ pub(crate) enum Msg<M> {
     Sheet(window::Id),
     Focus(window::Id, bool),
     Pointer(window::Id, Point),
+    FileDropped(window::Id, std::path::PathBuf),
     CloseRequested(window::Id),
     Maximized(window::Id, bool),
     Gone(window::Id),
@@ -150,6 +151,7 @@ fn events<M>(event: iced::Event, status: event::Status, id: window::Id) -> Optio
             window::Event::Resized(size) => Some(Msg::Resized(id, size)),
             window::Event::Focused => Some(Msg::Focus(id, true)),
             window::Event::Unfocused => Some(Msg::Focus(id, false)),
+            window::Event::FileDropped(path) => Some(Msg::FileDropped(id, path)),
             _ => None,
         },
         _ => None,
@@ -595,6 +597,12 @@ impl<A: App> Runtime<A> {
                     && w.overlay.is_none()
                 {
                     w.pointer = at;
+                }
+            }
+            Msg::FileDropped(id, path) => {
+                let msg = self.windows.get(&id).and_then(|w| w.app.file_dropped(path));
+                if let Some(m) = msg {
+                    return self.app(id, m);
                 }
             }
             Msg::CloseRequested(id) => return self.request_close(id),

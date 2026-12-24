@@ -1,10 +1,11 @@
 //! A piece of file work running on its own thread: what it is asked to do,
 //! how it reports, asks, pauses, stops and waits its turn.
 
-use crate::archive::{self, Format};
+use crate::archive::{self, EditOp, Format, Overwrite, PackOptions, Par2Action};
 use crate::trash::{self, Trashed};
 use crate::undo::{self, Record, Step};
 use crate::{Env, sys, transfer};
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::io;
 use std::os::unix::fs::MetadataExt;
@@ -55,6 +56,27 @@ pub enum Op {
     Extract {
         archive: PathBuf,
         dest: PathBuf,
+    },
+    Convert {
+        archive: PathBuf,
+        dest: PathBuf,
+        name: OsString,
+        format: Format,
+    },
+    ModifyArchive {
+        archive: PathBuf,
+        edit: EditOp,
+    },
+    TestArchive {
+        archive: PathBuf,
+    },
+    RepairZip {
+        archive: PathBuf,
+        dest: PathBuf,
+    },
+    Par2 {
+        path: PathBuf,
+        action: Par2Action,
     },
     Undo(Record),
 }
@@ -144,6 +166,8 @@ pub struct Report {
     /// What now exists that did not, to be selected in the window.
     pub made: Vec<PathBuf>,
     pub cancelled: bool,
+    /// Optional human-readable summary from tests, repairs, or PAR2.
+    pub note: Option<String>,
 }
 
 /// Pause and stop a running job.
@@ -250,6 +274,11 @@ pub(crate) struct Ctx<'a> {
     /// Answers given "for all": clashes of files, and of folders.
     for_all: [Option<Clash>; 2],
     skip_errors: bool,
+    /// See [`Extra`].
+    pub only: Option<HashSet<PathBuf>>,
+    pub password: Option<String>,
+    pub overwrite: Overwrite,
+    pub pack: PackOptions,
     pub report: Report,
 }
 
@@ -426,7 +455,12 @@ fn writes_to(op: &Op) -> Option<u64> {
         Op::Copy { dest, .. }
         | Op::Move { dest, .. }
         | Op::Compress { dest, .. }
-        | Op::Extract { dest, .. } => dest,
+        | Op::Extract { dest, .. }
+        | Op::Convert { dest, .. }
+        | Op::RepairZip { dest, .. } => dest,
+        Op::ModifyArchive { archive, .. } | Op::Par2 { path: archive, .. } => {
+            archive.parent().unwrap_or(archive)
+        }
         _ => return None,
     };
     sys::existing(dir).metadata().ok().map(|m| m.dev())
@@ -434,12 +468,35 @@ fn writes_to(op: &Op) -> Option<u64> {
 
 /// Do `op` on a new thread. `events` is called from that thread; the last call
 /// is [`Event::Done`].
-pub fn start(env: Env, op: Op, mut events: impl FnMut(Event) + Send + 'static) -> Arc<Control> {
+pub fn start(env: Env, op: Op, events: impl FnMut(Event) + Send + 'static) -> Arc<Control> {
+    start_with(env, op, Extra::default(), events)
+}
+
+/// What few jobs need beside their [`Op`].
+#[derive(Debug, Clone, Default)]
+pub struct Extra {
+    /// Unpack only these names of the archive, and what is in them.
+    pub only: Option<HashSet<PathBuf>>,
+    /// The archive's password, or the one for a new zip or 7z.
+    pub password: Option<String>,
+    /// Policy when destination entries already exist.
+    pub overwrite: Overwrite,
+    /// Compression and filter options.
+    pub pack: PackOptions,
+}
+
+/// [`start`] with more.
+pub fn start_with(
+    env: Env,
+    op: Op,
+    extra: Extra,
+    mut events: impl FnMut(Event) + Send + 'static,
+) -> Arc<Control> {
     let ctl = Arc::new(Control::default());
     let theirs = ctl.clone();
     let ticket = writes_to(&op).map(Ticket::new);
     std::thread::spawn(move || {
-        let report = run(env, op, theirs, ticket, &mut events);
+        let report = run(env, op, extra, theirs, ticket, &mut events);
         events(Event::Done(report));
     });
     ctl
@@ -448,6 +505,7 @@ pub fn start(env: Env, op: Op, mut events: impl FnMut(Event) + Send + 'static) -
 fn run(
     env: Env,
     op: Op,
+    extra: Extra,
     ctl: Arc<Control>,
     ticket: Option<Ticket>,
     events: &mut dyn FnMut(Event),
@@ -464,6 +522,10 @@ fn run(
         sent: Instant::now(),
         for_all: [None, None],
         skip_errors: false,
+        only: extra.only,
+        password: extra.password,
+        overwrite: extra.overwrite,
+        pack: extra.pack,
         report: Report::default(),
     };
     let done = waited.and_then(|()| work(&mut ctx, op));
@@ -495,6 +557,16 @@ fn work(ctx: &mut Ctx<'_>, op: Op) -> Result<(), Stop> {
             format,
         } => archive::compress(ctx, &sources, &dest, &name, format),
         Op::Extract { archive, dest } => archive::extract(ctx, &archive, &dest),
+        Op::Convert {
+            archive,
+            dest,
+            name,
+            format,
+        } => archive::convert(ctx, &archive, &dest, &name, format),
+        Op::ModifyArchive { archive, edit } => archive::modify_job(ctx, &archive, &edit),
+        Op::TestArchive { archive } => archive::test_job(ctx, &archive),
+        Op::RepairZip { archive, dest } => archive::repair_zip_job(ctx, &archive, &dest),
+        Op::Par2 { path, action } => archive::par2_job(ctx, &path, action),
         Op::Undo(record) => undo::undo(ctx, record),
     }
 }
