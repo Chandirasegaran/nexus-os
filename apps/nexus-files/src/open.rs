@@ -321,7 +321,7 @@ pub fn risk(path: &Path) -> Option<Risk> {
             (!system).then_some(Risk::Shortcut(exec))
         }
         "exe" | "msi" | "bat" => Some(Risk::Windows),
-        "appimage" => Some(Risk::Program),
+        "appimage" => None,
         "sh" | "bash" | "zsh" | "py" | "pl" | "rb" | "run" | "bin" => Some(Risk::Script),
         _ if head.starts_with(b"\x7fELF") => Some(Risk::Program),
         _ if head.starts_with(b"#!") => Some(Risk::Script),

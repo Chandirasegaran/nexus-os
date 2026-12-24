@@ -2882,10 +2882,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-appd"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "async-io",
+ "async-lock",
+ "futures-lite",
+ "rustix 1.1.7",
+ "serde",
+ "serde_json",
+ "zbus",
+]
+
+[[package]]
 name = "nexus-apps"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "flate2",
+ "iced",
+ "image",
+ "nexus-app",
+ "nexus-appd",
+ "nexus-fs",
+ "nexus-launcher",
+ "nexus-ui",
+ "serde",
+ "serde_json",
  "shell-core",
+ "tar",
 ]
 
 [[package]]

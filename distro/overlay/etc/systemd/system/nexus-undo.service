@@ -1,0 +1,13 @@
+[Unit]
+Description=Undo the last update
+ConditionKernelCommandLine=nexus.undo=1
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/nexus-appd undo --boot
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
+TimeoutStartSec=infinity
+# Success or not, back to a normal start.
+ExecStopPost=/usr/bin/systemctl --no-block reboot

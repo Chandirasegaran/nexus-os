@@ -1,0 +1,14 @@
+# After a power cut during an install: finish it.
+[Unit]
+Description=Finish an interrupted install
+ConditionPathExists=/var/lib/nexus/apps/busy
+ConditionKernelCommandLine=!nexus.undo=1
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/nexus-appd repair
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target

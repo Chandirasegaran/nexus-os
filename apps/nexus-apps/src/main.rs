@@ -1,15 +1,33 @@
-use nexus_apps::parse_dpkg_query;
-use shell_core::OS_NAME;
+//! NexusOS Apps: wiring for the app window and sandboxed archive unpacker.
+#![forbid(unsafe_code)]
 
-fn main() {
-    let out = std::process::Command::new("dpkg-query")
-        .args(["-W", "-f=${Package}\t${Version}\t${Installed-Size}\t${binary:Summary}\n"])
-        .output();
-    match out {
-        Ok(o) => {
-            let apps = parse_dpkg_query(&String::from_utf8_lossy(&o.stdout));
-            println!("{OS_NAME} Apps Manager — {} installed .deb packages detected", apps.len());
-        }
-        Err(_) => println!("{OS_NAME} Apps Manager ready (dpkg-query unavailable)"),
+mod app;
+mod view;
+mod worker;
+
+use iced::Size;
+use nexus_app::Info;
+use nexus_apps::unpack;
+use shell_core::icons::IconId;
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    // Inside the sandbox: unpack one archive and leave.
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if let [word, archive, into] = args.as_slice()
+        && word == "--unpack"
+    {
+        return match unpack::unpack_here(archive.as_ref(), into.as_ref()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        };
     }
+    let mut info = Info::new("org.nexusos.Apps", "apps", "Apps");
+    info.icon = Some(IconId::Apps);
+    info.size = Size::new(760.0, 620.0);
+    info.min_size = Size::new(420.0, 420.0);
+    nexus_app::run::<app::Apps>(info)
 }
