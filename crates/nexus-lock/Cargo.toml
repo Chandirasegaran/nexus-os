@@ -9,6 +9,10 @@ description = "NexusOS lock screen; started and trusted by nexus-comp only"
 nexus-auth = { path = "../nexus-auth" }
 nexus-ui = { path = "../nexus-ui" }
 zbus = "5"
+libc = "0.2"
+serde_json = "1"
+toml = "0.9"
+nexus-config = { path = "../nexus-config" }
 iced = { version = "0.14", default-features = false, features = [
     "tiny-skia",
     "svg",

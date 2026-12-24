@@ -1,11 +1,20 @@
-//! How many notices came in since the screen locked. Only their number is
-//! shown: what they say stays unread.
+//! The notices that come in while the screen is locked. Their number and the
+//! programs they come from are shown; what they say only if the user's setting
+//! allows it, and then cut to one plain line.
 
 use iced::{Subscription, futures::StreamExt, stream};
+use nexus_auth::ui::plain;
 use zbus::{Connection, MessageStream, zvariant::Value};
 
-/// The `replaces_id` of a `Notify` call that is a new notice, not an update.
-fn is_new(message: &zbus::Message) -> bool {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    /// The program, as it names itself or its icon.
+    pub from: String,
+    pub line: String,
+}
+
+/// A `Notify` call that is a new notice, not an update of one.
+fn new(message: &zbus::Message) -> Option<Notice> {
     type Notify<'a> = (
         &'a str,
         u32,
@@ -16,10 +25,21 @@ fn is_new(message: &zbus::Message) -> bool {
         std::collections::HashMap<&'a str, Value<'a>>,
         i32,
     );
-    message
-        .body()
-        .deserialize::<Notify<'_>>()
-        .is_ok_and(|n| n.1 == 0)
+    let body = message.body();
+    let (app, replaces, icon, summary, words, ..) = body.deserialize::<Notify<'_>>().ok()?;
+    if replaces != 0 {
+        return None;
+    }
+    let from = if icon.is_empty() || icon.contains('/') { app } else { icon };
+    let line = if words.is_empty() {
+        summary.to_owned()
+    } else {
+        format!("{summary}: {words}")
+    };
+    Some(Notice {
+        from: plain(from),
+        line: plain(&line),
+    })
 }
 
 async fn watch() -> zbus::Result<MessageStream> {
@@ -37,22 +57,14 @@ async fn watch() -> zbus::Result<MessageStream> {
     Ok(MessageStream::from(connection))
 }
 
-pub fn line(count: u32) -> String {
-    match count {
-        0 => String::new(),
-        1 => "1 new message".into(),
-        n => format!("{n} new messages"),
-    }
-}
-
 /// One item for each new notice.
-pub fn arrivals() -> Subscription<()> {
+pub fn arrivals() -> Subscription<Notice> {
     Subscription::run(|| {
         stream::channel(8, async |mut out| {
             if let Ok(mut all) = watch().await {
                 while let Some(Ok(message)) = all.next().await {
-                    if is_new(&message) {
-                        let _ = out.try_send(());
+                    if let Some(notice) = new(&message) {
+                        let _ = out.try_send(notice);
                     }
                 }
             }

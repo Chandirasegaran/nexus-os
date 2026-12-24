@@ -2908,6 +2908,8 @@ dependencies = [
  "serde_json",
  "tiny-skia",
  "toml 0.9.12+spec-1.1.0",
+ "xkbcommon",
+ "zbus",
 ]
 
 [[package]]
@@ -3100,8 +3102,12 @@ version = "0.1.0"
 dependencies = [
  "iced",
  "iced_sessionlock",
+ "libc",
  "nexus-auth",
+ "nexus-config",
  "nexus-ui",
+ "serde_json",
+ "toml 0.9.12+spec-1.1.0",
  "zbus",
 ]
 
