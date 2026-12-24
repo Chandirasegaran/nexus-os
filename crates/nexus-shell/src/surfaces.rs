@@ -15,6 +15,7 @@ pub enum Role {
     Preview,
     Flash,
     Mark,
+    Keyboard,
 }
 
 pub const TOP_BAR: u32 = 40;
@@ -37,6 +38,7 @@ fn base(role: Role, output: Option<&str>) -> NewLayerShellSettings {
         Role::Preview => "nexus-preview",
         Role::Flash => "nexus-flash",
         Role::Mark => "nexus-mark",
+        Role::Keyboard => "nexus-keyboard",
     };
     NewLayerShellSettings {
         size: None,
@@ -140,5 +142,17 @@ pub fn preview(output: &str, left: i32, width: u32, height: u32) -> NewLayerShel
         anchor: Anchor::Bottom | Anchor::Left,
         margin: Some((0, 0, 8, left)),
         ..base(Role::Preview, Some(output))
+    }
+}
+
+/// On-screen keyboard along the bottom of `output`, reserving its height and
+/// never taking keyboard focus.
+pub fn keyboard(output: &str, height: u32) -> NewLayerShellSettings {
+    NewLayerShellSettings {
+        size: Some((0, height)),
+        layer: Layer::Top,
+        anchor: Anchor::Bottom | Anchor::Left | Anchor::Right,
+        exclusive_zone: Some(height as i32),
+        ..base(Role::Keyboard, Some(output))
     }
 }

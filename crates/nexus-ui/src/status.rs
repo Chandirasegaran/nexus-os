@@ -658,6 +658,15 @@ pub fn tile(name: &str, on: bool, t: f32, ink: Color, ground: Color) -> String {
             };
             stroke(keys) + &rays
         }
+        "osk" => {
+            let keys = "M3 5h18a1.5 1.5 0 0 1 1.5 1.5v10A1.5 1.5 0 0 1 21 18H3a1.5 1.5 0 0 1-1.5-1.5v-10A1.5 1.5 0 0 1 3 5z";
+            let dots = "M6 9.5h.01M9.5 9.5h.01M13 9.5h.01M16.5 9.5h.01M8 13.5h8";
+            if on {
+                full(keys) + &line(dots, &g, size::STROKE, 1.0) + &stroke("M9 20.5l3 2 3-2")
+            } else {
+                stroke(keys) + &stroke(dots) + &stroke("M9 20.5l3-2 3 2")
+            }
+        }
         // Filled only as far as the limit while on.
         "limit" => {
             let cell = stroke(

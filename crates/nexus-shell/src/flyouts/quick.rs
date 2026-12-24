@@ -517,6 +517,13 @@ impl Quick {
                 page: None,
             });
         }
+        tiles.push(Tile {
+            id: "osk",
+            state: if data.osk_open { "On" } else { "Off" }.into(),
+            on: data.osk_open,
+            press: toggle(Effect::Osk(!data.osk_open)),
+            page: None,
+        });
         if let Some(mic) = sys.microphone() {
             let on = !mic.muted;
             tiles.push(Tile {

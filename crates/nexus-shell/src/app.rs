@@ -11,7 +11,7 @@ use crate::{
     flyouts::{self, Input, Kind, Panel, Press, Room, quick},
     index, link, marks,
     notice::{self, Notice, Pill},
-    screens, search,
+    osk, screens, search,
     session::{self, Verb},
     status,
     surfaces::{self, Role},
@@ -67,6 +67,9 @@ pub struct Data {
     /// The output whose search box has its panel open.
     pub searching: Option<String>,
     pub forecast: Option<nexus_forecast::Forecast>,
+    pub layout: String,
+    pub osk_open: bool,
+    pub guarded: bool,
     index: index::Shared,
 }
 
@@ -216,6 +219,7 @@ pub struct Shell {
     next_toast: u32,
     osd: Option<Pill>,
     preview: Option<Preview>,
+    osk: Option<osk::DesktopOsk>,
     server: Option<notes::Server>,
     wayland: Option<wayland::Handle>,
     /// The windows last told of; `None` before the first time.
@@ -266,6 +270,7 @@ pub enum Message {
     Map(Option<(String, usize)>),
     Sys(sys::Msg),
     Marks(marks::Msg),
+    Osk(osk::Msg),
     /// A click that must go no further.
     Ignore,
     /// The next picture of a moving status icon.
@@ -402,6 +407,9 @@ impl Shell {
             forecast: nexus_forecast::glance(),
             index: index::start(home.clone(), || ext::send(Ext::IndexChanged)),
             searching: None,
+            layout: String::new(),
+            osk_open: false,
+            guarded: false,
             home,
             settings,
         };
@@ -437,6 +445,7 @@ impl Shell {
             next_toast: 0,
             osd: None,
             preview: None,
+            osk: None,
             server: None,
             wayland,
             seen_windows: None,
@@ -928,6 +937,106 @@ impl Shell {
         Do::batch(tasks)
     }
 
+    fn set_osk(&mut self, on: bool) -> Do<Message> {
+        if !on {
+            let Some(mut osk) = self.osk.take() else {
+                return Do::none();
+            };
+            osk.cleanup(self.wayland.as_ref());
+            self.data.osk_open = false;
+            self.refresh_flyout();
+            return close_surface(osk.surface);
+        }
+        if self.data.guarded || self.osk.is_some() {
+            return Do::none();
+        }
+        let output = self.here();
+        let out_size = self
+            .data
+            .output(&output)
+            .map_or((1280, 800), |o| (o.rect.w.max(1) as u32, o.rect.h.max(1) as u32));
+        let (_, height) = osk::surface_height(self.data.settings.appearance.text_scale, out_size.1);
+        let (surface, opened) = open_surface(surfaces::keyboard(&output, height));
+        self.osk = Some(osk::DesktopOsk::open(
+            surface,
+            output,
+            out_size,
+            &self.data.layout,
+            &self.data,
+            self.wayland.as_ref(),
+        ));
+        self.data.osk_open = true;
+        self.refresh_flyout();
+        opened
+    }
+
+    fn osk_size_task(&self, surface: window::Id, height: Option<u32>) -> Do<Message> {
+        let Some(height) = height else {
+            return Do::none();
+        };
+        Do::batch([
+            Do::done(Message::ExclusiveZoneChange {
+                id: surface,
+                zone_size: height as i32,
+            }),
+            Do::done(Message::SizeChange {
+                id: surface,
+                size: (0, height),
+            }),
+        ])
+    }
+
+    fn resize_osk(&mut self) -> Do<Message> {
+        let Some(osk) = &mut self.osk else {
+            return Do::none();
+        };
+        let out_size = self
+            .data
+            .output(&osk.output)
+            .map_or((1280, 800), |o| (o.rect.w.max(1) as u32, o.rect.h.max(1) as u32));
+        let height = osk.resize(out_size, self.data.settings.appearance.text_scale);
+        let surface = osk.surface;
+        self.osk_size_task(surface, height)
+    }
+
+    fn sync_osk(&mut self) -> Do<Message> {
+        let Some(osk) = &mut self.osk else {
+            return Do::none();
+        };
+        let out_size = self
+            .data
+            .output(&osk.output)
+            .map_or((1280, 800), |o| (o.rect.w.max(1) as u32, o.rect.h.max(1) as u32));
+        let height = osk.sync_settings(
+            &self.data.layout,
+            out_size,
+            self.data.settings.appearance.text_scale,
+            self.wayland.as_ref(),
+        );
+        let surface = osk.surface;
+        self.osk_size_task(surface, height)
+    }
+
+    fn osk_msg(&mut self, msg: osk::Msg) -> Do<Message> {
+        let Some(osk) = &mut self.osk else {
+            return Do::none();
+        };
+        match msg {
+            osk::Msg::Down(id, key) => {
+                if let Some(name) = osk.down(id, key, self.wayland.as_ref()) {
+                    link::send(&Request::Action { name });
+                }
+            }
+            osk::Msg::Up(id, key) => match osk.up(id, key, self.wayland.as_ref()) {
+                osk::UpOutcome::None => {}
+                osk::UpOutcome::Hide => return self.set_osk(false),
+                osk::UpOutcome::Action(name) => link::send(&Request::Action { name }),
+            },
+            osk::Msg::RepeatTick => osk.tick(self.wayland.as_ref()),
+        }
+        Do::none()
+    }
+
     /// Tell the window manager where each app's button is.
     fn announce_icons(&mut self) {
         let Some(output) = self.data.outputs.first() else {
@@ -1385,6 +1494,7 @@ impl Shell {
             }
             Effect::Project(projection) => self.project(projection),
             Effect::Keep(keep) => self.keep(keep),
+            Effect::Osk(on) => self.set_osk(on),
             Effect::Chain(effects) => {
                 let tasks: Vec<_> = effects.into_iter().map(|e| self.effect(e)).collect();
                 Do::batch(tasks)
@@ -1473,7 +1583,8 @@ impl Shell {
         let surfaces = self.sync_surfaces();
         self.announce_icons();
         self.refresh_flyout();
-        Do::batch([theme, surfaces])
+        let osk = self.sync_osk();
+        Do::batch([theme, surfaces, osk])
     }
 
     /// Dark mode by time changes the theme only as its own time comes, so a
@@ -1915,6 +2026,7 @@ impl Shell {
             "focus-taskbar" => return self.focus_bar(Role::TaskBar),
             "in-use" => return self.marks(marks::Msg::Toggle(here)),
             "focus-status" => return self.focus_bar(Role::TopBar),
+            "on-screen-keyboard" => return self.set_osk(self.osk.is_none()),
             "lock" if session::can_lock() => return self.effect(Effect::Session(Verb::Lock)),
             _ => {
                 // A shortcut of the person's own that starts a program.
@@ -1925,6 +2037,10 @@ impl Shell {
                     return done;
                 }
                 if let Some(layout) = name.strip_prefix("layout-changed ") {
+                    self.data.layout = layout.to_owned();
+                    if let Some(osk) = &mut self.osk {
+                        osk.follow_layout(&self.data.layout, self.wayland.as_ref());
+                    }
                     return self.show_notice(Notice::Layout(layout.to_owned()));
                 }
                 if let Some(n) = name
@@ -2027,8 +2143,17 @@ impl Shell {
                     ext::after(1200, Ext::MapsTimeout(self.hover_serial));
                 }
                 self.refresh_flyout();
+                let osk = if self
+                    .osk
+                    .as_ref()
+                    .is_some_and(|o| self.data.output(&o.output).is_none())
+                {
+                    self.set_osk(false)
+                } else {
+                    self.resize_osk()
+                };
                 let ask = self.ask_to_keep();
-                Do::batch([surfaces, ask])
+                Do::batch([surfaces, osk, ask])
             }
             Compositor::Drag { on } => {
                 if on {
@@ -2041,6 +2166,13 @@ impl Shell {
             Compositor::Lock { caps, num } => {
                 let notice = caps.map(Notice::Caps).or(num.map(Notice::Num));
                 notice.map_or_else(Do::none, |n| self.show_notice(n))
+            }
+            Compositor::Guarded { on } => {
+                self.data.guarded = on;
+                if on {
+                    return self.set_osk(false);
+                }
+                Do::none()
             }
         }
     }
@@ -2094,6 +2226,13 @@ impl Shell {
                 self.data.marks.shrink(serial);
                 self.sync_marks()
             }
+            Ext::Layout(layout) => {
+                self.data.layout = layout;
+                if let Some(osk) = &mut self.osk {
+                    osk.follow_layout(&self.data.layout, self.wayland.as_ref());
+                }
+                Do::none()
+            }
             Ext::Compositor(event) => self.compositor(event),
             Ext::Notice(notes::Request::Notify(note)) => self.notify(*note),
             Ext::Notice(notes::Request::Close(id)) => {
@@ -2112,7 +2251,11 @@ impl Shell {
             }
             Ext::SettingsChanged => {
                 let settings = nexus_config::load().settings;
-                self.apply(settings)
+                if settings == self.data.settings {
+                    self.sync_osk()
+                } else {
+                    self.apply(settings)
+                }
             }
             Ext::IndexChanged => {
                 if matches!(
@@ -2263,6 +2406,7 @@ impl Shell {
         match message {
             Message::Ext(event) => self.ext(event),
             Message::Marks(message) => self.marks(message),
+            Message::Osk(message) => self.osk_msg(message),
             Message::Ignore => Do::none(),
             Message::Minute => {
                 self.data.now = chrono::Local::now();
@@ -2508,6 +2652,9 @@ impl Shell {
         if let Some(p) = self.preview.as_ref().filter(|p| p.id == window) {
             return self.preview_view(p);
         }
+        if let Some(osk) = self.osk.as_ref().filter(|o| o.surface == window) {
+            return osk.view(&self.data);
+        }
         Space::new().into()
     }
 
@@ -2605,6 +2752,9 @@ impl Shell {
         if self.data.status.animating() {
             all.push(iced::time::every(status::TICK).map(|_| Message::Animate));
         }
+        if self.osk.as_ref().is_some_and(osk::DesktopOsk::repeating) {
+            all.push(iced::time::every(Duration::from_millis(25)).map(|_| Message::Osk(osk::Msg::RepeatTick)));
+        }
         let playing = self
             .data
             .sys
@@ -2628,6 +2778,7 @@ impl Shell {
             || self.data.maps.appear.is_some_and(|a| !a.done())
             || self.osd.as_ref().is_some_and(Pill::animating)
             || self.data.marks.appear.is_some_and(|a| !a.done())
+            || self.osk.as_ref().is_some_and(|o| !o.appear.done())
         {
             all.push(iced::event::listen_raw(drawn));
         }

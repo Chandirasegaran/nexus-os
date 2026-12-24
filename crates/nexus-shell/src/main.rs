@@ -14,6 +14,7 @@ mod index;
 mod link;
 mod marks;
 mod notice;
+mod osk;
 mod recent;
 mod screens;
 mod search;

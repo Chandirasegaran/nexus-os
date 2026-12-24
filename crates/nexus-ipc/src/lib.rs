@@ -260,6 +260,10 @@ pub enum Event {
         caps: Option<bool>,
         num: Option<bool>,
     },
+    /// The screen was locked or unlocked, or the password window opened or closed.
+    Guarded {
+        on: bool,
+    },
 }
 
 /// A blocking client connection.
@@ -372,6 +376,10 @@ mod tests {
             })
             .unwrap(),
             r#"{"event":"action","name":"start"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&Event::Guarded { on: true }).unwrap(),
+            r#"{"event":"guarded","on":true}"#
         );
         assert!(serde_json::from_str::<Request>(r#"{"cmd":"nope"}"#).is_err());
     }
