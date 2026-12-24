@@ -94,6 +94,27 @@ wipes what was typed. A finger on the reader works on both.
 The login screen after a start begins at the password, with the same corner of
 buttons; it has no weather, music or notices.
 
+**Finger and face, shown.** Our own sign, made from the Power ring, above the
+name; it tells the state in shape, movement and words, never by colour alone:
+
+- *Looking for you* (face): the ring becomes an open eye that glances left and
+  right, 1.2 s a round. *Touch the reader* (finger): the lines of a finger draw
+  themselves inside the ring once, then rest.
+- *Checking:* the ring's gap runs round once.
+- *Yes:* the ring closes, the eye winks or the finger's lines fill, a tick, and
+  "Hello, Asha"; then the screen opens. 350 ms in all, and the unlocking itself
+  never waits for it: the desktop is ready behind the last frames.
+- *No:* a short shake, "Not recognised, try again"; after three, the sign folds
+  into the password field.
+- *Cannot see:* "Too dark", "Come closer", "The camera is off".
+
+It appears only when a reader or camera is set up and working. Searching stops
+after 10 s and starts again with a key, a touch or a wake, so that neither the
+camera nor the drawing runs all night: no frame is drawn while it rests. With
+"reduce motion" the signs change without moving. The same sign is used on the
+login screen, in the password window and when setting up in Settings.
+The result comes from PAM alone; the picture only follows it.
+
 **Power:** sleep, restart, shut down. Restart and shut down ask once more when
 programs are open, because they would lose work.
 
