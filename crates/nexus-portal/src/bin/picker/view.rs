@@ -5,6 +5,7 @@ use crate::app::{Msg, NEW_FOLDER_ID, PATH_ID, PickerApp, SAVE_NAME_ID, SEARCH_ID
 use crate::draw;
 use crate::fileview::FileView;
 use crate::keys::Control;
+use crate::kinds;
 use crate::model::{Crumb, Location};
 use crate::store::{PlaceIcon, PlaceItem, PlaceTarget, ViewMode};
 use iced::widget::{Space, column, container, mouse_area, row, text};
@@ -12,6 +13,9 @@ use iced::{Alignment, Border, Element, Length};
 use nexus_app::Cx;
 use nexus_portal::picker::{Choice, PickerMode};
 use nexus_ui::{Kind, Ui, glyph};
+
+/// Wide enough for "Save as type"; the fields after the labels share an edge.
+const LABEL: f32 = 96.0;
 
 const UP: &str = "M12 19V5M6 11l6-6 6 6";
 const RELOAD: &str = "M19 12a7 7 0 1 1-2.500-5.400M17 3v4h-4";
@@ -295,6 +299,7 @@ fn content_area<'a>(app: &'a PickerApp, cx: &'a Cx<Msg>) -> Element<'a, Msg> {
         view_mode: app.prefs.view,
         scroll: app.scroll,
         thumbs: &app.thumbs,
+        types: app.request.filters.is_empty(),
         list_focused: app.control() == Some(Control::List),
         on: Box::new(Msg::View),
     }
@@ -351,10 +356,16 @@ fn bottom_bar<'a>(app: &'a PickerApp, cx: &'a Cx<Msg>) -> Element<'a, Msg> {
             .size(13)
             .width(Length::Fill);
         col = col.push(
-            row![text("Name").size(13).color(ui.mute()).width(48), name_input,]
-                .spacing(8)
-                .align_y(Alignment::Center),
+            row![
+                text("Name").size(13).color(ui.mute()).width(LABEL),
+                name_input
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
         );
+        if !app.request.filters.is_empty() {
+            col = col.push(type_row(app, ui, "Save as type"));
+        }
     } else if let PickerMode::SaveFiles { files } = &app.request.mode {
         let summary = match files.len() {
             0 => "Choose a folder to save into.".to_owned(),
@@ -366,44 +377,52 @@ fn bottom_bar<'a>(app: &'a PickerApp, cx: &'a Cx<Msg>) -> Element<'a, Msg> {
         };
         col = col.push(text(summary).size(12).color(ui.mute()));
     }
-    let has_extras = !app.request.filters.is_empty() || !app.choices.is_empty();
+    let saving = matches!(app.request.mode, PickerMode::SaveFile { .. });
+    let typed = !saving && !app.request.filters.is_empty();
+    let has_extras = typed || !app.choices.is_empty();
     let narrow = cx.size.width < 720.0;
     if has_extras && narrow {
-        col = col.push(extras_row(app, ui));
-        col = col.push(actions_row(app, ui, false));
+        col = col.push(extras_row(app, ui, typed));
+        col = col.push(actions_row(app, ui, false, typed));
     } else {
-        col = col.push(actions_row(app, ui, has_extras));
+        col = col.push(actions_row(app, ui, has_extras, typed));
     }
     container(col).padding([8, 12]).width(Length::Fill).into()
 }
 
-fn extras_row<'a>(app: &'a PickerApp, ui: Ui) -> Element<'a, Msg> {
+/// The file type menu with its label, on the same edge as the name field.
+fn type_row<'a>(app: &'a PickerApp, ui: Ui, caption: &'static str) -> Element<'a, Msg> {
+    let chosen = app.active_filter.and_then(|i| app.request.filters.get(i));
+    let label = chosen.map_or_else(|| "All files".into(), kinds::label);
+    let content = row![
+        text(draw::fitted(&label, 13.0, 260.0, 1))
+            .size(13)
+            .color(ui.ink()),
+        glyph::line(glyph::CHEVRON_DOWN, 12.0, ui.mute()),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    let menu = ui
+        .tile_button(
+            container(content).center_y(Length::Fill).padding([0, 12]),
+            Some(Msg::PickFilterMenu),
+            false,
+            app.control() == Some(Control::Filter),
+        )
+        .height(36);
+    row![
+        text(caption).size(13).color(ui.mute()).width(LABEL),
+        ui.well(menu, 8.0),
+    ]
+    .spacing(8)
+    .align_y(Alignment::Center)
+    .into()
+}
+
+fn extras_row<'a>(app: &'a PickerApp, ui: Ui, typed: bool) -> Element<'a, Msg> {
     let mut bar = row![].spacing(8).align_y(Alignment::Center);
-    if !app.request.filters.is_empty() {
-        let label = match app.active_filter.and_then(|i| app.request.filters.get(i)) {
-            Some(f) => draw::fitted(&f.name, 13.0, 170.0, 1),
-            None => "All files".into(),
-        };
-        let btn_content = row![
-            text(label).size(13).color(ui.ink()),
-            glyph::line(glyph::CHEVRON_DOWN, 12.0, ui.mute()),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center);
-        bar = bar.push(
-            ui.well(
-                ui.tile_button(
-                    container(btn_content)
-                        .center_y(Length::Fill)
-                        .padding([0, 12]),
-                    Some(Msg::PickFilterMenu),
-                    false,
-                    app.control() == Some(Control::Filter),
-                )
-                .height(36),
-                8.0,
-            ),
-        );
+    if typed {
+        bar = bar.push(type_row(app, ui, "File type"));
     }
     for (i, choice) in app.choices.iter().enumerate() {
         let focused = app.control() == Some(Control::Choice(i));
@@ -449,10 +468,15 @@ fn choice_control<'a>(ui: Ui, idx: usize, choice: &Choice, focused: bool) -> Ele
     .into()
 }
 
-fn actions_row<'a>(app: &'a PickerApp, ui: Ui, include_extras: bool) -> Element<'a, Msg> {
+fn actions_row<'a>(
+    app: &'a PickerApp,
+    ui: Ui,
+    include_extras: bool,
+    typed: bool,
+) -> Element<'a, Msg> {
     let mut bar = row![].spacing(8).align_y(Alignment::Center);
     if include_extras {
-        bar = bar.push(extras_row(app, ui));
+        bar = bar.push(extras_row(app, ui, typed));
     }
     let accept_msg = app.can_accept().then_some(Msg::Confirm);
     bar = bar
@@ -465,7 +489,11 @@ fn actions_row<'a>(app: &'a PickerApp, ui: Ui, include_extras: bool) -> Element<
         ))
         .push(ui.button(
             app.request.accept_label.as_str(),
-            Kind::Solid,
+            if app.can_accept() {
+                Kind::Solid
+            } else {
+                Kind::Plain
+            },
             accept_msg,
             app.control() == Some(Control::Accept),
         ));

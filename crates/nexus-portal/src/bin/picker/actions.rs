@@ -5,6 +5,7 @@ use crate::app::{Msg, PATH_ID, PickerApp};
 use crate::error::PickerError;
 use crate::fileview::{self, ViewEvent};
 use crate::keys::Control;
+use crate::kinds;
 use crate::model::{ConfirmOutcome, Location};
 use crate::store::{ViewMode, load_last_folder, save_last_folder};
 use crate::worker::{WorkCmd, WorkResult, create_folder};
@@ -83,7 +84,11 @@ impl PickerApp {
     }
 
     pub fn confirm(&mut self, cx: &mut Cx<Msg>) -> Task<Msg> {
-        match self.model.resolve_confirm(&self.request, &self.save_name) {
+        let kind = self.active_filter.and_then(|i| self.request.filters.get(i));
+        match self
+            .model
+            .resolve_confirm(&self.request, &self.save_name, kind)
+        {
             ConfirmOutcome::Navigate(dir) => {
                 self.navigate(Location::Folder(dir));
                 Task::none()
@@ -309,7 +314,7 @@ impl PickerApp {
             .iter()
             .enumerate()
             .map(|(i, f)| {
-                Item::new(f.name.clone(), Msg::SelectFilter(Some(i)))
+                Item::new(kinds::label(f), Msg::SelectFilter(Some(i)))
                     .checked(self.active_filter == Some(i))
             })
             .collect();

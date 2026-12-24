@@ -3,12 +3,14 @@
 
 use crate::error::PickerError;
 use crate::filter::matches_filter;
+use crate::kinds;
 use crate::store::SortBy;
 use nexus_fs::Entry;
 use nexus_fs::name::natural;
 use nexus_portal::picker::{Filter, PickerMode, PickerRequest, os_from_bytes};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -341,7 +343,13 @@ impl PickerModel {
         m.crumbs(home)
     }
 
-    pub fn resolve_confirm(&self, req: &PickerRequest, save_name: &str) -> ConfirmOutcome {
+    /// What the accept button means now. `kind` is the chosen file type.
+    pub fn resolve_confirm(
+        &self,
+        req: &PickerRequest,
+        save_name: &str,
+        kind: Option<&Filter>,
+    ) -> ConfirmOutcome {
         match &req.mode {
             PickerMode::OpenFile {
                 multiple,
@@ -351,7 +359,7 @@ impl PickerModel {
                 multiple,
                 directory: false,
             } => self.confirm_open(*multiple),
-            PickerMode::SaveFile { .. } => self.confirm_save(save_name),
+            PickerMode::SaveFile { .. } => self.confirm_save(save_name, kind),
             PickerMode::SaveFiles { files } => self.confirm_save_files(files),
         }
     }
@@ -396,7 +404,7 @@ impl PickerModel {
         }
     }
 
-    fn confirm_save(&self, save_name: &str) -> ConfirmOutcome {
+    fn confirm_save(&self, save_name: &str, kind: Option<&Filter>) -> ConfirmOutcome {
         let Some(dir) = self.location.folder() else {
             return ConfirmOutcome::Error(PickerError::SavePathInvalid);
         };
@@ -411,7 +419,16 @@ impl PickerModel {
                 os
             }
         };
-        let target = dir.join(file_os);
+        let typed = dir.join(&file_os);
+        if typed.is_dir() {
+            return ConfirmOutcome::Navigate(typed);
+        }
+        // The ending comes first, so that the question is about the real file.
+        let full = os_from_bytes(&kinds::completed(file_os.as_bytes(), kind));
+        if let Err(why) = nexus_fs::name::check(&full) {
+            return ConfirmOutcome::Error(PickerError::InvalidName(why));
+        }
+        let target = dir.join(full);
         if target.is_dir() {
             return ConfirmOutcome::Navigate(target);
         }
@@ -490,7 +507,6 @@ mod tests {
     use super::*;
     use nexus_fs::Kind;
     use nexus_portal::picker::{FilterKind, FilterRule};
-    use std::os::unix::ffi::OsStrExt;
 
     fn req(mode: PickerMode) -> PickerRequest {
         PickerRequest {
@@ -559,26 +575,38 @@ mod tests {
             current_name: "report.txt".into(),
         });
         assert_eq!(
-            m.resolve_confirm(&r_save, "report.txt"),
+            m.resolve_confirm(&r_save, "report.txt", None),
             ConfirmOutcome::AskOverwrite(vec![existing.clone()])
         );
         assert_eq!(
-            m.resolve_confirm(&r_save, "fresh.txt"),
+            m.resolve_confirm(&r_save, "fresh.txt", None),
             ConfirmOutcome::Accept(vec![base.join("fresh.txt")])
+        );
+        let png = Filter {
+            name: "PNG".into(),
+            rules: vec![FilterRule {
+                kind: FilterKind::Glob,
+                pattern: "*.png".into(),
+            }],
+        };
+        std::fs::write(base.join("shot.png"), b"x").unwrap();
+        assert_eq!(
+            m.resolve_confirm(&r_save, "shot", Some(&png)),
+            ConfirmOutcome::AskOverwrite(vec![base.join("shot.png")])
         );
         let r_dir = req(PickerMode::OpenFile {
             multiple: false,
             directory: true,
         });
         assert_eq!(
-            m.resolve_confirm(&r_dir, ""),
+            m.resolve_confirm(&r_dir, "", None),
             ConfirmOutcome::Accept(vec![base.clone()])
         );
         let r_many = req(PickerMode::SaveFiles {
             files: vec![b"report.txt".to_vec(), b"new.txt".to_vec()],
         });
         assert_eq!(
-            m.resolve_confirm(&r_many, ""),
+            m.resolve_confirm(&r_many, "", None),
             ConfirmOutcome::AskOverwrite(vec![existing, base.join("new.txt")])
         );
         std::fs::remove_dir_all(&base).unwrap();

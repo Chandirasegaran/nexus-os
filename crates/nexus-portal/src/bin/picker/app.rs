@@ -3,6 +3,7 @@
 use crate::actions::{fallback_request, resolve_start_dir};
 use crate::fileview::ViewEvent;
 use crate::keys::Control;
+use crate::kinds;
 use crate::model::{Location, PickerModel};
 use crate::parent;
 use crate::store::{PickerPrefs, PlaceItem, PlaceTarget, ViewMode, places};
@@ -17,6 +18,8 @@ use nexus_app::{App, BarButton, Cx, KeyPress};
 use nexus_portal::picker::{Choice, PickerMode, PickerRequest};
 use nexus_ui::nav::Ring;
 use serde_json::{Value, json};
+use std::ffi::OsString;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
@@ -194,7 +197,32 @@ impl PickerApp {
         self.rearrange();
     }
 
+    /// The name to save under, byte for byte.
+    fn save_name_bytes(&self) -> Vec<u8> {
+        match &self.model.selected_raw_name {
+            Some((shown, raw)) if *shown == self.save_name => raw.as_bytes().to_vec(),
+            _ => self.save_name.as_bytes().to_vec(),
+        }
+    }
+
+    /// Saving as another type changes the name's ending.
+    fn retype(&mut self, idx: Option<usize>) {
+        if !matches!(self.request.mode, PickerMode::SaveFile { .. }) {
+            return;
+        }
+        let Some(chosen) = idx.and_then(|i| self.request.filters.get(i)) else {
+            return;
+        };
+        let name = self.save_name_bytes();
+        if let Some(new) = kinds::renamed(&name, chosen, &self.request.filters) {
+            let new = OsString::from_vec(new);
+            self.save_name = nexus_fs::name::shown(&new);
+            self.model.selected_raw_name = Some((self.save_name.clone(), new));
+        }
+    }
+
     fn select_filter(&mut self, idx: Option<usize>) {
+        self.retype(idx);
         self.active_filter = idx;
         self.rearrange();
     }

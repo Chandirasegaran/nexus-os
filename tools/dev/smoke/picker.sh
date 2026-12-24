@@ -110,6 +110,19 @@ key ctrl+h
 is "hidden shown" true "'.secret.txt' in a['names']"
 key ctrl+h
 
+for _ in $(seq 20); do
+    [[ $(st 'a["focus"]') == "Some(Filter)" ]] && break
+    key Tab
+done
+key Return
+sleep 0.3
+shot type-menu-open
+key Escape
+for _ in $(seq 20); do
+    [[ $(st 'a["focus"]') == "Some(List)" ]] && break
+    key shift+Tab
+done
+
 # Grid view with thumbnails, and back.
 key ctrl+1
 is "grid view" Grid 'a["view_mode"]'
@@ -219,6 +232,47 @@ wait_closed
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["code"]==1, d' "$out/slash.json"
 pass "a slash in the name is refused; the keyboard reaches Cancel"
 
+# Save as a type: the ending follows, and the question names the real file.
+printf 'old\n' >"$t/shot.jpg"
+req=$(python3 - <<PY
+import json
+print(json.dumps({"method": "SaveFile", "title": "Save picture", "current_folder": "$t",
+    "current_name": "shot.png", "filters": [["PNG image", [[0, "*.png"]]],
+    ["JPG image", [[0, "*.jpg"]]], ["All files", [[0, "*"]]]]}))
+PY
+)
+ask typed "$req"
+for _ in $(seq 20); do
+    [[ $(st 'a["focus"]') == "Some(Filter)" ]] && break
+    key Tab
+done
+key Return
+sleep 0.3
+shot type-menu-save
+key Down
+key Return
+sleep 0.3
+is "ending follows the type" shot.jpg 'a["save_name"]'
+for _ in $(seq 20); do
+    [[ $(st 'a["focus"]') == "Some(Accept)" ]] && break
+    key Tab
+done
+key Return
+sleep 0.4
+shot type-overwrite
+key Tab
+key Return
+wait "$client_pid"
+wait_closed
+result_ok typed
+python3 - <<PY
+import json
+d = json.load(open("$out/typed.json"))
+assert d["results"]["uris"] == ["file://$t/shot.jpg"], d
+assert d["results"]["current_filter"][0] == "JPG image", d
+PY
+pass "saving as a type changes the ending and returns the type"
+
 # 7. SaveFiles + 640x480 layout screenshot.
 printf '{"width":640,"height":480}' >"$XDG_DATA_HOME/nexus/portal-files-window.json"
 req5=$(python3 - <<PY
@@ -271,6 +325,9 @@ sleep 3
 read -r fx fy fw fh < <(msg windows | python3 -c 'import json,sys; r=json.load(sys.stdin)["windows"][0]["rect"]; print(r["x"],r["y"],r["w"],r["h"])')
 move $((fx + fw / 2)) $((fy + fh / 2))
 xdotool click 1
+sleep 3
+shot firefox-clicked
+echo "   windows after the click: $(titles)"
 wait_picker
 sleep 1
 shot firefox-open

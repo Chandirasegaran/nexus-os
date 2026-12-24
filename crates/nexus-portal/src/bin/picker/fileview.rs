@@ -51,6 +51,8 @@ pub struct FileView<'a, M> {
     pub view_mode: ViewMode,
     pub scroll: f32,
     pub thumbs: &'a Thumbs,
+    /// Show each file's type: the program offers no menu of types.
+    pub types: bool,
     pub list_focused: bool,
     pub on: Box<dyn Fn(ViewEvent) -> M + 'a>,
 }
@@ -133,7 +135,7 @@ struct ColSpec {
     right: bool,
 }
 
-fn columns(width: f32, recent_or_search: bool) -> Vec<ColSpec> {
+fn columns(width: f32, recent_or_search: bool, types: bool) -> Vec<ColSpec> {
     let size_w = if width >= 540.0 { 88.0 } else { 72.0 };
     let date_w = if width >= 620.0 { 136.0 } else { 0.0 };
     let note_w = if recent_or_search && width >= 720.0 {
@@ -141,7 +143,8 @@ fn columns(width: f32, recent_or_search: bool) -> Vec<ColSpec> {
     } else {
         0.0
     };
-    let name_w = (width - 2.0 * PAD - size_w - date_w - note_w).max(140.0);
+    let type_w = if types && width >= 560.0 { 136.0 } else { 0.0 };
+    let name_w = (width - 2.0 * PAD - type_w - size_w - date_w - note_w).max(140.0);
     let mut x = PAD;
     let mut out = vec![ColSpec {
         label: "Name",
@@ -160,6 +163,16 @@ fn columns(width: f32, recent_or_search: bool) -> Vec<ColSpec> {
             right: false,
         });
         x += note_w;
+    }
+    if type_w > 0.0 {
+        out.push(ColSpec {
+            label: "Type",
+            sort: Some(SortBy::Type),
+            x,
+            w: type_w,
+            right: false,
+        });
+        x += type_w;
     }
     out.push(ColSpec {
         label: "Size",
@@ -212,7 +225,7 @@ impl<M> FileView<'_, M> {
         let geo = Geo::of(self.view_mode, b.width, self.model.len());
         if self.view_mode == ViewMode::List && p.y < body.y {
             let recent_or_search = !matches!(self.model.location, Location::Folder(_));
-            if let Some(sort) = columns(b.width, recent_or_search)
+            if let Some(sort) = columns(b.width, recent_or_search, self.types)
                 .into_iter()
                 .find(|c| p.x >= b.x + c.x && p.x < b.x + c.x + c.w)
                 .and_then(|c| c.sort)
@@ -254,7 +267,7 @@ impl<M> FileView<'_, M> {
         let ui = self.ui;
         let recent_or_search = !matches!(self.model.location, Location::Folder(_));
         r.with_layer(b, |r| {
-            for col in columns(b.width, recent_or_search) {
+            for col in columns(b.width, recent_or_search, self.types) {
                 let mut title = col.label.to_owned();
                 if col.sort == Some(self.model.sort) {
                     title.push_str(if self.model.descending {
@@ -364,7 +377,7 @@ impl<M> FileView<'_, M> {
         clip: Rectangle,
     ) {
         let recent_or_search = !matches!(self.model.location, Location::Folder(_));
-        for col in columns(clip.width, recent_or_search) {
+        for col in columns(clip.width, recent_or_search, self.types) {
             let mut cell = Rectangle::new(
                 Point::new(clip.x + col.x + 8.0, at.y),
                 Size::new((col.w - 16.0).max(8.0), at.height),
@@ -387,6 +400,10 @@ impl<M> FileView<'_, M> {
                         text::Alignment::Left,
                         clip,
                     );
+                }
+                "Type" => {
+                    let kind = filter::type_of(&item.entry.ending(), item.entry.is_dir()).0;
+                    draw::line(r, &kind, cell, 12.0, mute, text::Alignment::Left, clip);
                 }
                 "Folder" => {
                     draw::line(r, &item.note, cell, 12.0, mute, text::Alignment::Left, clip);

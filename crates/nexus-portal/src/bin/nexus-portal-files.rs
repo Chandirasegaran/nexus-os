@@ -15,6 +15,8 @@ mod fileview;
 mod filter;
 #[path = "picker/keys.rs"]
 mod keys;
+#[path = "picker/kinds.rs"]
+mod kinds;
 #[path = "picker/model.rs"]
 mod model;
 #[path = "picker/parent.rs"]

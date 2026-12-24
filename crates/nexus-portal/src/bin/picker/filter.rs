@@ -15,14 +15,18 @@ pub fn type_of(ending: &str, is_dir: bool) -> (String, IconId) {
     let (words, icon) = match ending {
         "" => ("File", Doc),
         "pdf" => ("PDF document", Doc),
-        "doc" | "docx" | "odt" | "rtf" => ("Document", Doc),
-        "xls" | "xlsx" | "ods" | "csv" => ("Spreadsheet", Doc),
+        "doc" | "docx" => ("Word document", Doc),
+        "odt" | "rtf" => ("Text document", Doc),
+        "xls" | "xlsx" => ("Excel spreadsheet", Doc),
+        "ods" | "csv" => ("Spreadsheet", Doc),
         "ppt" | "pptx" | "odp" => ("Presentation", Doc),
         "txt" | "md" | "log" => ("Text", Doc),
-        "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "heic" => {
-            ("Picture", Image)
-        }
-        "svg" => ("Drawing", Image),
+        "jpg" | "jpeg" => ("JPEG image", Image),
+        "png" => ("PNG image", Image),
+        "gif" => ("GIF image", Image),
+        "webp" => ("WebP image", Image),
+        "bmp" | "tif" | "tiff" | "heic" => ("Picture", Image),
+        "svg" => ("SVG drawing", Image),
         "mp3" | "ogg" | "oga" | "flac" | "wav" | "m4a" | "opus" | "aac" => ("Sound", Media),
         "mp4" | "mkv" | "webm" | "avi" | "mov" | "m4v" => ("Video", Media),
         "zip" | "gz" | "tgz" | "bz2" | "xz" | "zst" | "7z" | "tar" | "rar" | "jar" | "tar.gz"
