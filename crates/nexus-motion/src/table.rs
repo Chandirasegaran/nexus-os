@@ -30,6 +30,8 @@ pub mod motion {
     pub const HOVER: Spec = spec(120, 1.0, 0.0, true);
     /// Start, menus, quick settings.
     pub const MENU: Spec = spec(160, 1.0, 8.0, true);
+    /// The search panel growing out of the task bar; it draws itself.
+    pub const PANEL: Spec = spec(170, 1.0, 0.0, false);
     pub const SEARCH: Spec = spec(160, 0.98, 0.0, true);
     pub const WINDOW_OPEN: Spec = spec(200, 0.96, 0.0, true);
     pub const WINDOW_CLOSE: Spec = spec(140, 0.96, 0.0, true);

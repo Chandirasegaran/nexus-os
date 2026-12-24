@@ -63,6 +63,11 @@ fn asked(args: &[String]) -> (Option<usize>, Option<String>) {
     (page, row)
 }
 
+/// For the search's list of what was used last.
+fn used(page: &str) {
+    nexus_config::used::record(nexus_config::used::Kind::Page, page);
+}
+
 /// The icon of each page, as the prototype draws them.
 fn icon(id: &str) -> &'static str {
     match id {
@@ -214,6 +219,7 @@ impl Settings {
     /// Show a page with the keyboard on one of its rows.
     fn jump(&mut self, page: usize, id: Option<&str>, fx: &mut Fx) {
         self.show(page, fx);
+        used(self.page_id());
         let Some(id) = id else { return };
         if let Some(i) = self.focusable().iter().position(|r| r.id == id) {
             self.focus = Focus::Row(i);
@@ -243,6 +249,7 @@ impl Settings {
             return;
         }
         let page = self.page_id();
+        used(page);
         pages::act(&mut self.state, page, &id, value, fx);
     }
 
@@ -472,6 +479,10 @@ impl App for Settings {
             sheet: None,
         };
         s.state.wanted = row;
+        // Opened at a page that was asked for: it was used.
+        if let Some(page) = page {
+            used(PAGES[page].id);
+        }
         s.groups = s.build();
         s
     }

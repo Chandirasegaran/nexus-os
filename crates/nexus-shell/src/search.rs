@@ -4,12 +4,15 @@
 use crate::{apps::Catalogue, effect::Effect, index::Index, session::Verb};
 use nexus_ui::glyph;
 use shell_core::calc;
+use nexus_config::used::Kind;
 use std::path::Path;
 
 #[derive(Debug, Clone)]
 pub enum Picture {
     App(String),
     Symbol(&'static str),
+    /// A picture of the file itself.
+    Thumb(iced::widget::image::Handle),
 }
 
 #[derive(Debug, Clone)]
@@ -19,6 +22,8 @@ pub struct Hit {
     pub detail: String,
     pub picture: Picture,
     pub effect: Effect,
+    /// What this is on the list of recently used things.
+    pub used: Option<(nexus_config::used::Kind, String)>,
 }
 
 /// A query word matches the start of a word, as in the prototype.
@@ -67,6 +72,7 @@ pub fn results(query: &str, cx: &Context) -> Vec<Hit> {
             detail: "Copy".into(),
             picture: Picture::Symbol(glyph::SUM),
             effect: Effect::Copy(v.copy),
+            used: None,
         });
     }
     out.extend(
@@ -85,6 +91,7 @@ pub fn results(query: &str, cx: &Context) -> Vec<Hit> {
                 },
                 picture: Picture::App(a.id.clone()),
                 effect: Effect::Launch(a.id.clone()),
+                used: Some((Kind::App, a.id.clone())),
             }),
     );
     let actions = [
@@ -122,6 +129,7 @@ pub fn results(query: &str, cx: &Context) -> Vec<Hit> {
                 detail: String::new(),
                 picture: Picture::Symbol(glyph::ACTION),
                 effect,
+                used: None,
             }),
     );
     if cx.settings_app {
@@ -141,6 +149,7 @@ pub fn results(query: &str, cx: &Context) -> Vec<Hit> {
                             .map(String::from)
                             .to_vec(),
                     ),
+                    used: Some((Kind::Page, format!("{}:{}", e.page, e.row))),
                 }),
         );
     }
@@ -161,6 +170,7 @@ pub fn results(query: &str, cx: &Context) -> Vec<Hit> {
                     .unwrap_or_default(),
                 detail,
                 picture: Picture::Symbol(file_glyph(&f.path, f.dir)),
+                used: Some((Kind::File, f.path.to_string_lossy().into_owned())),
                 effect: Effect::OpenPath(f.path),
             }
         }));
@@ -176,6 +186,7 @@ pub fn results(query: &str, cx: &Context) -> Vec<Hit> {
             detail: "Command".into(),
             picture: Picture::Symbol(glyph::ACTION),
             effect: Effect::Run(query.trim().into()),
+            used: None,
         });
     }
     out.push(Hit {
@@ -187,6 +198,7 @@ pub fn results(query: &str, cx: &Context) -> Vec<Hit> {
             "https://duckduckgo.com/?q={}",
             url_encode(query.trim())
         )),
+        used: None,
     });
     out
 }

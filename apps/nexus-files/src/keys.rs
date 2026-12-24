@@ -268,14 +268,27 @@ impl Files {
                 Task::none()
             }
             _ => {
-                if !ctrl
-                    && let Some(text) = &press.text
-                    && !text.chars().any(char::is_control)
-                    && let Some(i) = self.tab_mut().jump(text)
-                {
-                    self.show_item(i);
+                if ctrl || alt || press.modifiers.logo() {
+                    return Task::none();
                 }
-                Task::none()
+                let Some(text) = &press.text else {
+                    return Task::none();
+                };
+                if text.is_empty() || text.chars().any(char::is_control) {
+                    return Task::none();
+                }
+                if let Some(i) = self.tab_mut().jump(text) {
+                    self.show_item(i);
+                    return Task::none();
+                }
+                // Nothing here begins like that: look for it below.
+                let typed = std::mem::take(&mut self.tab_mut().typed.0);
+                let contents = self.search_contents;
+                Task::batch([
+                    self.search(typed, contents, cx),
+                    operation::focus(crate::app::SEARCH_ID),
+                    operation::move_cursor_to_end(crate::app::SEARCH_ID),
+                ])
             }
         }
     }

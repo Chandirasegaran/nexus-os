@@ -230,7 +230,6 @@ git
 
 # --- programs
 # stand-in until nexus-terminal is ready
-foot
 # from packages.mozilla.org, see overlay/etc/apt
 firefox
 

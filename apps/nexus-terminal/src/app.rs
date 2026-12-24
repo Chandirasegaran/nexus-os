@@ -460,7 +460,7 @@ impl App {
                 tabs: Tabs::default(),
                 size,
                 scale: 1.0,
-                zoom: 0,
+                zoom: store::zoom(),
                 fullscreen: request.fullscreen,
                 focused: true,
                 modifiers: Modifiers::empty(),
@@ -1980,10 +1980,11 @@ impl App {
             }
             Action::ZoomIn | Action::ZoomOut | Action::ZoomReset => {
                 win.zoom = match action {
-                    Action::ZoomIn => (win.zoom + 1).min(12),
-                    Action::ZoomOut => (win.zoom - 1).max(-6),
+                    Action::ZoomIn => (win.zoom + 1).min(store::ZOOM.1),
+                    Action::ZoomOut => (win.zoom - 1).max(store::ZOOM.0),
                     _ => 0,
                 };
+                store::save_zoom(win.zoom);
                 self.refresh_window(window);
             }
             Action::Fullscreen => {

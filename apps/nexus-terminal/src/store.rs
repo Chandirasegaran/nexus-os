@@ -59,10 +59,33 @@ impl<'de> Deserialize<'de> for Node<SavedPane> {
 }
 
 fn path() -> Option<PathBuf> {
+    Some(state()?.join("terminal-session.json"))
+}
+
+/// The text size last chosen with the keys or the wheel, in steps from the
+/// size in the preferences.
+pub fn zoom() -> i32 {
+    state()
+        .and_then(|d| std::fs::read_to_string(d.join("terminal-zoom")).ok())
+        .and_then(|t| t.trim().parse().ok())
+        .map_or(0, |z: i32| z.clamp(ZOOM.0, ZOOM.1))
+}
+
+pub fn save_zoom(zoom: i32) {
+    if let Some(dir) = state() {
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = nexus_config::write_atomic(&dir.join("terminal-zoom"), zoom.to_string().as_bytes());
+    }
+}
+
+/// Smallest and largest step of the text size.
+pub const ZOOM: (i32, i32) = (-6, 12);
+
+fn state() -> Option<PathBuf> {
     let state = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".local/state")))?;
-    Some(state.join("nexus/terminal-session.json"))
+    Some(state.join("nexus"))
 }
 
 pub fn load() -> Saved {

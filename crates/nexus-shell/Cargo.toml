@@ -10,6 +10,8 @@ description = "NexusOS desktop shell: bars, Start, search, notifications and the
 wgpu = ["iced/wgpu"]
 
 [dependencies]
+# The names of the shared thumbnails.
+md-5 = "0.10"
 shell-core = { path = "../shell-core" }
 nexus-config = { path = "../nexus-config" }
 # Only to leave the wallpaper for the login screen.

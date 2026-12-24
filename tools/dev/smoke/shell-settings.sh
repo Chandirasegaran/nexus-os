@@ -8,18 +8,18 @@ settings() {
 
 start_comp
 start_shell
-msg action search >/dev/null
+msg action search-centre >/dev/null
 see 700 160 14211C "a new system starts dark"
 key Escape
 settings '[appearance]\ndark = false\n'
 sleep 1
-msg action search >/dev/null
+msg action search-centre >/dev/null
 see 700 160 FBFCFA "light search"
 shot light-search
 key Escape
 settings '[appearance]\ndark = true\n'
 sleep 1
-msg action search >/dev/null
+msg action search-centre >/dev/null
 sleep 0.8
 shot dark-search
 [[ $(colour dark-search 700 160) != FBFCFA ]] || fail "dark mode was not followed"

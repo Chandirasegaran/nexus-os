@@ -46,6 +46,8 @@ pub enum Msg {
     View(ViewEvent),
     Side(SideEvent),
     SetMode(Mode),
+    /// This view for folders without their own, or for every folder.
+    Usual { every: bool },
     Zoom(f32),
     ZoomDone,
     ToggleHidden,
@@ -259,7 +261,7 @@ impl Files {
         let t = &mut self.tabs[self.active];
         t.arrange(hidden);
         if let Some(dir) = t.place.folder() {
-            if t.looks == crate::tab::Looks::default() {
+            if t.looks == self.prefs.usual {
                 self.prefs.views.remove(dir);
             } else {
                 self.prefs.views.insert(dir.to_owned(), t.looks);
@@ -743,6 +745,14 @@ impl Files {
                 self.looks_changed();
                 self.want_thumbs();
             }
+            Msg::Usual { every } => {
+                self.prefs.usual = self.tab().looks;
+                if every {
+                    self.prefs.views.clear();
+                }
+                self.looks_changed();
+                cx.toast("Folders open in this view from now on");
+            }
             Msg::Zoom(z) => {
                 self.prefs.zoom = z.clamp(0.7, 1.8);
                 self.want_thumbs();
@@ -1004,6 +1014,7 @@ impl Files {
             "loading": t.loading,
             "error": t.error,
             "hidden": self.prefs.hidden,
+            "search": self.search_text,
             "details": self.prefs.details,
             "points": points,
             "side": side,

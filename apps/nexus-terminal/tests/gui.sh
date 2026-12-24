@@ -450,7 +450,8 @@ ok "profiles: name and own command"
 sleep 0.3
 shot 13-dracula
 read -r x y _w _h < <(winrect)
-expect "palette background" FFFBEB pixel 13-dracula $((x + 700)) $((y + 500))
+# Dark is the default, so the profile shows the dark half of its palette.
+expect "palette background" 282A36 pixel 13-dracula $((x + 700)) $((y + 500))
 ok "profiles: colour palette"
 conf '[general]' 'default_profile = "Own"' "$KEYS" '[[profile]]' 'name = "Own"' 'palette = "Dracula"' 'on_exit = "hold"' 'opacity = 0.6'
 # A window is see-through only if it was opened while opacity was wanted.
@@ -584,6 +585,7 @@ expect "zoom in" 2 st "w['zoom']"
 [[ $(st "int(p['cell_w'])") -gt ${normal% *} ]] || fail "zoom did not grow"
 key ctrl+minus
 expect "zoom out" 1 st "w['zoom']"
+grep -qx 1 "${XDG_STATE_HOME:-$HOME/.local/state}/nexus/terminal-zoom" || fail "the text size is not kept"
 key ctrl+0
 expect "zoom reset" 0 st "w['zoom']"
 at 300 300
@@ -734,7 +736,7 @@ frames_for() {
     echo $((b - a - 1))
 }
 motion() {
-    printf '[appearance]\nreduce_motion = %s\n' "$1" >"$XDG_CONFIG_HOME/nexus/settings.toml"
+    printf '[appearance]\ndark = false\nreduce_motion = %s\n' "$1" >"$XDG_CONFIG_HOME/nexus/settings.toml"
     sleep 0.8
     at 300 300
     wheel=$(frames_for xdotool click 4)

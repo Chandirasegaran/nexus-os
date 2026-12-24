@@ -22,6 +22,17 @@ pub struct Spot {
     hits: Vec<Hit>,
 }
 
+impl Spot {
+    /// With what was used last before anything is typed.
+    pub fn new(data: &Data) -> Self {
+        Self {
+            hits: crate::recent::rows(data).0,
+            ring: Ring::first(),
+            ..Self::default()
+        }
+    }
+}
+
 impl Panel for Spot {
     fn view<'a>(&'a self, data: &'a Data, ui: Ui, room: Room) -> Element<'a, Message> {
         let field = row![
@@ -82,7 +93,12 @@ impl Panel for Spot {
     }
 
     fn input(&mut self, input: Input, data: &Data) -> Vec<Effect> {
-        if let Input::Text(t) = input {
+        let text = match input {
+            Input::Text(t) => Some(t),
+            Input::Early(t) => Some(format!("{}{t}", self.query)),
+            _ => None,
+        };
+        if let Some(t) = text {
             self.query = t;
             self.refresh(data);
             self.ring = Ring::first();
@@ -92,7 +108,11 @@ impl Panel for Spot {
 
     fn refresh(&mut self, data: &Data) {
         let start = std::time::Instant::now();
-        self.hits = data.search(&self.query);
+        self.hits = if self.query.trim().is_empty() {
+            crate::recent::rows(data).0
+        } else {
+            data.search(&self.query)
+        };
         if std::env::var_os("NEXUS_DEBUG_SEARCH").is_some() {
             eprintln!(
                 "search {:?}: {} hits in {:?} over {} files",

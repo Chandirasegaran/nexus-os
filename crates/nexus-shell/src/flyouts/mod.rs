@@ -7,6 +7,7 @@
 pub mod calendar;
 pub mod clipboard;
 pub mod emoji;
+pub mod find;
 pub mod menus;
 pub mod project;
 pub mod quick;
@@ -31,7 +32,10 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 #[derive(Debug, Clone)]
 pub enum Kind {
     Start,
+    /// The centred search.
     Search,
+    /// Search from the task bar.
+    Find,
     Quick,
     /// Win+P.
     Project,
@@ -63,6 +67,7 @@ impl Kind {
     pub fn spec(&self) -> Spec {
         match self {
             Kind::Search => motion::SEARCH,
+            Kind::Find => motion::PANEL,
             _ => motion::MENU,
         }
     }
@@ -71,6 +76,7 @@ impl Kind {
         match self {
             Kind::Start => "start",
             Kind::Search => "search",
+            Kind::Find => "find",
             Kind::Quick => "quick",
             Kind::Project => "project",
             Kind::Keep => "keep",
@@ -107,6 +113,12 @@ pub enum Input {
     /// A category, month or page button.
     Tab(i32),
     Activate(usize),
+    /// The "more" list of a row.
+    More(usize),
+    /// The button that does what Enter does.
+    Go,
+    /// Typed before the field had the keyboard.
+    Early(String),
     Cities(Result<Vec<nexus_config::City>, String>),
     Quick(quick::Do),
 }
@@ -170,6 +182,10 @@ pub trait Panel {
     fn animating(&self) -> bool {
         false
     }
+    /// It is being closed: start moving away and say for how long, in ms.
+    fn leave(&mut self) -> Option<u64> {
+        None
+    }
     /// Escape was pressed: go back one step, or `None` to close.
     fn back(&mut self, _data: &Data) -> Option<Vec<Effect>> {
         None
@@ -179,7 +195,8 @@ pub trait Panel {
 pub fn build(kind: &Kind, data: &Data) -> Box<dyn Panel> {
     match kind {
         Kind::Start => Box::new(start::Start::new(data)),
-        Kind::Search => Box::new(spot::Spot::default()),
+        Kind::Search => Box::new(spot::Spot::new(data)),
+        Kind::Find => Box::new(find::Find::new(data)),
         Kind::Quick => Box::new(quick::Quick::new(data)),
         Kind::Project => Box::new(project::Project::new(data)),
         Kind::Keep => Box::new(project::Keep::default()),
