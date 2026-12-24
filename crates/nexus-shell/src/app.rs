@@ -418,6 +418,11 @@ impl Shell {
             Ok(server) => ext::send(Ext::NotifyReady(server)),
             Err(err) => eprintln!("nexus-shell: no notifications: {err}"),
         });
+        if let Some(root) = nexus_agenda::store::root()
+            && let Err(err) = nexus_agenda::watch(vec![root], || ext::send(Ext::AgendaChanged))
+        {
+            eprintln!("nexus-shell: cannot watch the calendars: {err}");
+        }
         if let Err(err) = nexus_config::watch(|| ext::send(Ext::SettingsChanged)) {
             eprintln!("nexus-shell: settings changes are not noticed: {err}");
         }
@@ -2038,6 +2043,12 @@ impl Shell {
 
     fn ext(&mut self, event: Ext) -> Do<Message> {
         match event {
+            Ext::AgendaChanged => {
+                if let Some(f) = &mut self.flyout {
+                    f.panel.refresh(&self.data);
+                }
+                Do::none()
+            }
             Ext::PanelGone(serial) => {
                 if self.leaving.as_ref().is_some_and(|l| l.1 == serial) {
                     return self.drop_leaving();

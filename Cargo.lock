@@ -3011,6 +3011,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-clock"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "iced",
+ "nexus-agenda",
+ "nexus-app",
+ "nexus-config",
+ "nexus-system",
+ "nexus-ui",
+ "serde_json",
+ "shell-core",
+]
+
+[[package]]
 name = "nexus-comp"
 version = "0.1.0"
 dependencies = [
@@ -3328,6 +3344,7 @@ dependencies = [
  "iced_layershell",
  "image",
  "md-5",
+ "nexus-agenda",
  "nexus-auth",
  "nexus-config",
  "nexus-forecast",

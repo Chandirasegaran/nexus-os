@@ -14,6 +14,8 @@ pub enum Ext {
     /// Another program put this on the clipboard.
     Copied(Entry),
     SettingsChanged,
+    /// A calendar file was written or removed.
+    AgendaChanged,
     /// The file index changed, or finished its first reading.
     IndexChanged,
     /// A toast's time is up.

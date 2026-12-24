@@ -34,6 +34,9 @@ args=(--rm --init --memory 3g ${NEXUS_CPUS:+--cpus "$NEXUS_CPUS"}
   -v "$root/apps/nexus-photos/data":/src/apps/nexus-photos/data:ro
   -v "$root/apps/nexus-weather/data":/src/apps/nexus-weather/data:ro
   -v "$root/crates/nexus-forecast/data":/src/crates/nexus-forecast/data:ro
+  -v "$root/apps/nexus-calendar/data":/src/apps/nexus-calendar/data:ro
+  -v "$root/apps/nexus-clock/data":/src/apps/nexus-clock/data:ro
+  -v "$root/crates/nexus-agenda/data":/src/crates/nexus-agenda/data:ro
   -v "$root/apps/nexus-tasks/data":/src/apps/nexus-tasks/data:ro
   -v "$root/crates/nexus-admin/data":/src/crates/nexus-admin/data:ro
   -v "$root/apps/nexus-settings/data":/src/apps/nexus-settings/data:ro

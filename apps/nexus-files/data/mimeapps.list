@@ -2,6 +2,7 @@
 inode/directory=org.nexusos.Files.desktop
 x-scheme-handler/trash=org.nexusos.Files.desktop
 text/plain=org.nexusos.TextEditor.desktop
+text/calendar=org.nexusos.Calendar.desktop
 text/markdown=org.nexusos.TextEditor.desktop
 text/x-markdown=org.nexusos.TextEditor.desktop
 text/x-log=org.nexusos.TextEditor.desktop
