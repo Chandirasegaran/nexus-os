@@ -3096,6 +3096,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-setup"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "iced",
+ "nexus-app",
+ "nexus-config",
+ "nexus-installer",
+ "nexus-system",
+ "nexus-ui",
+ "serde",
+ "serde_json",
+ "shell-core",
+]
+
+[[package]]
 name = "nexus-shell"
 version = "0.1.0"
 dependencies = [
