@@ -390,6 +390,10 @@ impl App for Forecasts {
 
     fn settings_changed(&mut self, _: &mut Cx<Msg>) -> Task<Msg> {
         self.read();
+        // Another program may have added a place.
+        if nexus_forecast::stale(&self.settings) {
+            return work::service();
+        }
         Task::none()
     }
 
