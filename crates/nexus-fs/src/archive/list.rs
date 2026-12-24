@@ -4,6 +4,7 @@ use super::formats::{self, Holds, Packed, ToolKind};
 use super::repair;
 use super::safety::{self, SplitReader};
 use super::tools::{self, ToolEntry};
+use super::unpack;
 use crate::job::words;
 use std::fs::File;
 use std::io::{self, BufReader, Read};
@@ -95,7 +96,10 @@ impl Listing {
         for entry in tar.entries()? {
             let entry = entry?;
             let kind = entry.header().entry_type();
-            if stop.load(Ordering::Relaxed) || kind.is_pax_global_extensions() {
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
+            if kind.is_pax_global_extensions() {
                 continue;
             }
             let mtime = entry.header().mtime().ok().map(|t| t as i64);
@@ -225,7 +229,7 @@ fn list_seven(
         Error::MaybeBadPassword(_) => ListError::Password { wrong: false },
         e => ListError::Other(e.to_string()),
     })?;
-    all.locked = password.is_some();
+    all.locked = password.is_some() || is_locked(reader.archive());
     for f in &reader.archive().files {
         if f.is_anti_item {
             continue;
@@ -238,6 +242,13 @@ fn list_seven(
     Ok(())
 }
 
+/// Whether anything in a 7z was written through its cipher.
+pub(crate) fn is_locked(archive: &sevenz_rust2::Archive) -> bool {
+    use sevenz_rust2::EncoderMethod;
+    let mut coders = archive.blocks.iter().flat_map(|b| &b.coders);
+    coders.any(|c| c.encoder_method_id() == EncoderMethod::ID_AES256_SHA256)
+}
+
 const TOOL_BROKEN: &str = "This archive is damaged, protected by a password, or unsupported";
 
 fn list_tool(
@@ -247,7 +258,7 @@ fn list_tool(
     stop: &AtomicBool,
     all: &mut Listing,
 ) -> Result<(), ListError> {
-    if kind != ToolKind::Arj && password.is_none() {
+    if kind.streams() && password.is_none() {
         if let Ok(mut tool) = tools::bsdtar_stream(volumes)
             && let Some(out) = tool.stdout.take()
         {
@@ -272,6 +283,9 @@ fn list_tool(
         Ok(entries) => {
             all.from_tool_entries(entries);
             Ok(())
+        }
+        Err(e) if e == "PASSWORD" && kind == ToolKind::Rar => {
+            Err(ListError::Other(unpack::RAR_LOCKED.into()))
         }
         Err(e) if e == "PASSWORD" => Err(ListError::Password {
             wrong: password.is_some(),

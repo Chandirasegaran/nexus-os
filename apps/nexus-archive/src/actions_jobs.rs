@@ -276,7 +276,7 @@ impl Archives {
                 },
             },
             extra: Extra {
-                password: self.password.clone(),
+                password: opened.password,
                 ..Extra::default()
             },
             open_after: false,
@@ -346,7 +346,12 @@ impl Archives {
             },
             open_after: self.create.split_mb == 0,
             refresh_after: false,
-            par2_after: self.create.par2_pct,
+            // Recovery data covers one file, so split sets get none.
+            par2_after: if self.create.split_mb == 0 {
+                self.create.par2_pct
+            } else {
+                0
+            },
         });
         self.page = Page::Queue;
         task
@@ -375,6 +380,11 @@ impl Archives {
         let Some(archive) = self.tools.target.clone().or_else(|| self.path.clone()) else {
             return Task::none();
         };
+        if let Some(e) = &entry
+            && let Some(ask) = self.locked_first(Msg::ComputeChecksums(Some(e.clone())))
+        {
+            return ask;
+        }
         self.checksum_seq += 1;
         self.tools.checksum_loading = true;
         self.tools.checksum_error = None;
@@ -418,7 +428,8 @@ impl Archives {
             return Task::none();
         };
         let format = Format::ALL[self.tools.convert_format.min(Format::ALL.len() - 1)];
-        let stem = archive.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let stem = nexus_fs::archive::stem(archive.file_name().unwrap_or_default());
+        let stem = stem.to_string_lossy();
         let name = format!("{stem}{}", format.ending());
         let new_password = (!self.tools.convert_password.is_empty() && format.supports_password())
             .then(|| self.tools.convert_password.clone());

@@ -245,7 +245,7 @@ fn a_zip_with_a_password() {
 }
 
 /// Run a job that must ask nothing.
-fn run_with(env: &nexus_fs::Env, op: Op, extra: Extra) -> Report {
+fn run_quiet(env: &nexus_fs::Env, op: Op, extra: Extra) -> Report {
     let (tx, rx) = mpsc::channel();
     start_with(env.clone(), op, extra, move |e| {
         if let nexus_fs::Event::Ask(q, _) = &e {
@@ -269,7 +269,7 @@ fn listing_and_unpacking_a_part() {
     for format in [Format::Zip, Format::TarZst, Format::SevenZ] {
         let packs = s.dir(&format!("p{}", format.ending()));
         let password = (format != Format::TarZst).then(|| "open sesame".to_owned());
-        let r = run_with(
+        let r = run_quiet(
             &env,
             Op::Compress {
                 sources: vec![s.path("in/work"), s.path("in/c.txt")],
@@ -301,12 +301,13 @@ fn listing_and_unpacking_a_part() {
         let want = ["c.txt", "work", "work/a.txt", "work/sub", "work/sub/b.txt"];
         assert_eq!(names, want.map(std::path::PathBuf::from), "{format:?}");
         let out = s.dir(&format!("o{}", format.ending()));
-        let r = run_with(
+        let r = run_quiet(
             &env,
             extract(archive, &out),
             Extra {
                 only: Some(["work/sub".into()].into()),
                 password,
+                ..Extra::default()
             },
         );
         assert!(r.errors.is_empty(), "{format:?} {:?}", r.errors);
@@ -362,7 +363,7 @@ fn rar_is_read_in_the_sandbox() {
     let all = list(&archive, None, &AtomicBool::new(false)).unwrap();
     assert_eq!((all.items.len(), all.refused), (1, 1));
     let out = s.dir("out");
-    let r = run_with(&env, extract(&archive, &out), Extra::default());
+    let r = run_quiet(&env, extract(&archive, &out), Extra::default());
     assert_eq!(tree(&out), ["a.txt"]);
     assert_eq!(read(&out.join("a.txt")), "alpha");
     assert_eq!(r.errors.len(), 1);

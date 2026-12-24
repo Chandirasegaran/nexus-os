@@ -1,6 +1,5 @@
 //! Saved compression profiles (built-in presets + user-saved profiles).
 
-use nexus_fs::archive::{Format, PackOptions};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::Write;
@@ -40,27 +39,6 @@ impl Default for Profile {
             include: String::new(),
             exclude: String::new(),
             builtin: false,
-        }
-    }
-}
-
-impl Profile {
-    pub fn format(&self) -> Format {
-        Format::ALL[self.format_idx.min(Format::ALL.len() - 1)]
-    }
-
-    pub fn to_pack_options(&self, comment: Option<String>) -> PackOptions {
-        PackOptions {
-            level: self.level.min(9),
-            solid: self.solid,
-            dict_mb: self.dict_mb,
-            threads: self.threads,
-            hide_names: self.hide_names,
-            split_bytes: (self.split_mb > 0).then(|| self.split_mb.saturating_mul(1024 * 1024)),
-            include: crate::model::split_patterns(&self.include),
-            exclude: crate::model::split_patterns(&self.exclude),
-            comment: comment.filter(|c| !c.trim().is_empty()),
-            new_password: None,
         }
     }
 }

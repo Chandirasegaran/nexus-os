@@ -12,6 +12,8 @@ const EOCD_SIG: [u8; 4] = [0x50, 0x4b, 0x05, 0x06];
 const DD_SIG: [u8; 4] = [0x50, 0x4b, 0x07, 0x08];
 /// Maximum file size scanned in memory for repair (256 MB cap to prevent OOM).
 const MAX_REPAIR_INPUT: u64 = 256 << 20;
+/// One recovered file is held in memory; larger ones are skipped.
+const MAX_REPAIR_ENTRY: u64 = 256 << 20;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepairReport {
@@ -57,38 +59,41 @@ pub fn read_zip_comment(path: &Path) -> io::Result<Option<String>> {
     Ok((!text.is_empty()).then_some(text))
 }
 
-/// Write or replace the archive comment of a `.zip` file atomically via a hidden partial file.
+/// Write or replace the archive comment of a `.zip` file through a hidden
+/// file beside it, which takes its place when all of it is on the disk.
 pub fn write_zip_comment(path: &Path, comment: &str) -> Result<(), String> {
-    let data = fs::read(path).map_err(|e| crate::job::words(&e))?;
-    let start = data.len().saturating_sub(65_557);
-    let tail = &data[start..];
-    let Some((rel, _)) = find_eocd(tail) else {
-        return Err("This zip file has no central directory end record".into());
-    };
-    let eocd_at = start + rel;
-    let mut bytes = comment.as_bytes();
-    if bytes.len() > u16::MAX as usize {
-        let mut end = u16::MAX as usize;
-        while end > 0 && !comment.is_char_boundary(end) {
-            end -= 1;
-        }
-        bytes = &bytes[..end];
+    let mut bytes = comment.len().min(u16::MAX as usize);
+    while !comment.is_char_boundary(bytes) {
+        bytes -= 1;
     }
     let dir = path.parent().unwrap_or(Path::new("."));
-    let fname = path.file_name().unwrap_or_default();
-    let part = sys::part_path(dir, fname);
-    let res = (|| -> io::Result<()> {
-        let mut out = File::create_new(&part)?;
-        out.write_all(&data[..eocd_at + 20])?;
-        out.write_all(&(bytes.len() as u16).to_le_bytes())?;
-        out.write_all(bytes)?;
-        out.sync_all()?;
-        fs::rename(&part, path)
-    })();
+    let part = sys::part_path(dir, path.file_name().unwrap_or_default());
+    let res = with_comment(path, &part, &comment.as_bytes()[..bytes]);
     if res.is_err() {
+        // The old file is untouched; the partial one may not exist.
         let _ = fs::remove_file(&part);
     }
     res.map_err(|e| crate::job::words(&e))
+}
+
+fn with_comment(path: &Path, part: &Path, comment: &[u8]) -> io::Result<()> {
+    let mut old = File::open(path)?;
+    let meta = old.metadata()?;
+    let start = meta.len().saturating_sub(65_557);
+    old.seek(SeekFrom::Start(start))?;
+    let mut tail = Vec::new();
+    old.read_to_end(&mut tail)?;
+    let (at, _) = find_eocd(&tail).ok_or_else(|| {
+        io::Error::other("This zip file has no central directory end record")
+    })?;
+    old.seek(SeekFrom::Start(0))?;
+    let mut out = File::create_new(part)?;
+    io::copy(&mut old.take(start + at as u64 + 20), &mut out)?;
+    out.write_all(&(comment.len() as u16).to_le_bytes())?;
+    out.write_all(comment)?;
+    out.set_permissions(meta.permissions())?;
+    out.sync_all()?;
+    fs::rename(part, path)
 }
 
 /// Scan a damaged `.zip` for intact Local File Headers and write recovered entries
@@ -243,7 +248,8 @@ fn write_recovered(
         8 => {
             let mut out = Vec::new();
             let mut dec = flate2::read::DeflateDecoder::new(payload);
-            if dec.read_to_end(&mut out).is_err() && out.is_empty() {
+            let read = (&mut dec).take(MAX_REPAIR_ENTRY + 1).read_to_end(&mut out);
+            if out.len() as u64 > MAX_REPAIR_ENTRY || (read.is_err() && out.is_empty()) {
                 return false;
             }
             out

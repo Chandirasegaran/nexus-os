@@ -174,14 +174,17 @@ pub(crate) fn split_write(
     if total == 0 {
         return Err(fail("Cannot split an empty archive"));
     }
+    let count = total.div_ceil(volume_bytes);
+    if count > 999 {
+        return Err(fail("That would make more than 999 volumes; choose larger ones"));
+    }
+    let base_name = free_set(dest, base_name, count as u32)?;
     let mut made = Vec::new();
     let mut buf = vec![0u8; 256 * 1024];
     let mut index = 1u32;
     let mut remaining_total = total;
     while remaining_total > 0 {
-        let mut vol_name = base_name.as_bytes().to_vec();
-        vol_name.extend_from_slice(format!(".{index:03}").as_bytes());
-        let vol_os = OsString::from_vec(vol_name);
+        let vol_os = volume_name(&base_name, index);
         let part = sys::part_path(dest, &vol_os);
         let res = write_one_volume(
             &mut reader,
@@ -193,9 +196,14 @@ pub(crate) fn split_write(
         match res {
             Ok(written) => {
                 remaining_total = remaining_total.saturating_sub(written);
-                let final_name = name::free_in(dest, &vol_os, false);
-                let final_path = dest.join(final_name);
-                sys::rename_new(&part, &final_path)?;
+                let final_path = dest.join(&vol_os);
+                if let Err(e) = sys::rename_new(&part, &final_path) {
+                    for p in made.iter().chain([&part]) {
+                        // Only what this run wrote.
+                        let _ = fs::remove_file(p);
+                    }
+                    return Err(e.into());
+                }
                 made.push(final_path);
                 index += 1;
             }
@@ -210,6 +218,28 @@ pub(crate) fn split_write(
         }
     }
     Ok(made)
+}
+
+fn volume_name(base: &OsStr, index: u32) -> OsString {
+    let mut name = base.as_bytes().to_vec();
+    name.extend_from_slice(format!(".{index:03}").as_bytes());
+    OsString::from_vec(name)
+}
+
+/// A name no file of the set uses yet, so volumes of two sets never mix.
+fn free_set(dest: &Path, wanted: &OsStr, count: u32) -> Result<OsString, Fail> {
+    let mut base = wanted.to_owned();
+    for n in 2..100 {
+        let taken = (1..=count + 1)
+            .any(|i| dest.join(volume_name(&base, i)).symlink_metadata().is_ok());
+        if !taken {
+            return Ok(base);
+        }
+        let text = wanted.to_string_lossy();
+        let (stem, ending) = text.split_at(text.find('.').unwrap_or(text.len()));
+        base = format!("{stem} ({n}){ending}").into();
+    }
+    Err(fail("There are already too many archives of that name"))
 }
 
 fn write_one_volume(

@@ -13,15 +13,17 @@ mod repair;
 mod safety;
 mod tools;
 mod unpack;
+mod verify;
 
 pub use checksum::Checksums;
-pub use formats::{Format, can_extract, glob_match, is_writable, passes_filters};
+pub use formats::{Format, can_extract, glob_match, is_writable, passes_filters, stem};
 pub use list::{ListError, Listed, Listing, list};
-pub use ops::{EditOp, TestReport, modify};
+pub use ops::{EditOp, modify};
 pub use pack::PackOptions;
 pub use place::{Overwrite, extract_one_to};
 pub use repair::{RepairReport, read_zip_comment, repair_zip, write_zip_comment};
 pub use tools::{Par2Report, par2_create, par2_repair, par2_verify};
+pub use verify::TestReport;
 
 use crate::job::{Ctx, Stop, fail};
 use std::ffi::OsStr;
@@ -63,7 +65,7 @@ pub(crate) fn modify_job(ctx: &mut Ctx<'_>, archive: &Path, edit: &EditOp) -> Re
 }
 
 pub(crate) fn test_job(ctx: &mut Ctx<'_>, archive: &Path) -> Result<(), Stop> {
-    ops::test_job(ctx, archive)
+    verify::test_job(ctx, archive)
 }
 
 pub(crate) fn repair_zip_job(

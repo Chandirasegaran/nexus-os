@@ -83,6 +83,8 @@ fn help_sheet<'a>(ui: Ui) -> Element<'a, Msg> {
             "Making .rar archives is not possible because only RAR's own program may write them."
         )
         .size(13),
+        ui.muted("RAR files locked with a password are not opened.")
+            .size(13),
         ui.rule(),
         ui.heading("Keyboard shortcuts"),
         shortcut_row("Ctrl+O", "Open archive", ui),

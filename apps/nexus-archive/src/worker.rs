@@ -4,6 +4,7 @@
 use iced::futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use nexus_fs::archive::{self, Checksums, ListError, Listing};
 use nexus_fs::watch;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,6 +19,8 @@ pub struct OpenedFile {
     pub initial_len: u64,
     pub initial_mtime: Option<std::time::SystemTime>,
     pub writable: bool,
+    /// What opened it, for saving the change back.
+    pub password: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -143,28 +146,39 @@ fn run_request(req: WorkReq) -> WorkResult {
             password,
             writable,
         } => {
-            let res = extract_temp_and_open(&archive, &entry, password.as_deref(), writable);
+            let res = extract_temp_and_open(seq, &archive, &entry, password, writable);
             WorkResult::OpenedInside(seq, res)
         }
     }
 }
 
-fn extract_temp_and_open(
-    archive: &Path,
-    entry: &Path,
-    password: Option<&str>,
-    writable: bool,
-) -> Result<OpenedFile, String> {
+/// A new folder only this user can look into. An existing one is refused.
+fn private_dir(seq: u64) -> std::io::Result<PathBuf> {
     let base = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    let temp_dir = base.join(format!("nexus-archive-open-{}", std::process::id()));
-    std::fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
+    let id = std::process::id();
+    let now = std::time::UNIX_EPOCH
+        .elapsed()
+        .map_or(0, |d| d.as_nanos());
+    let dir = base.join(format!("nexus-archive-open-{id}-{seq}-{now}"));
+    std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+    Ok(dir)
+}
+
+fn extract_temp_and_open(
+    seq: u64,
+    archive: &Path,
+    entry: &Path,
+    password: Option<String>,
+    writable: bool,
+) -> Result<OpenedFile, String> {
+    let temp_dir = private_dir(seq).map_err(|e| e.to_string())?;
     let fname = entry
         .file_name()
         .ok_or_else(|| "Select a file to open".to_owned())?;
     let temp_path = temp_dir.join(fname);
-    archive::extract_one_to(archive, entry, &temp_path, password)?;
+    archive::extract_one_to(archive, entry, &temp_path, password.as_deref())?;
     let meta = std::fs::metadata(&temp_path).map_err(|e| e.to_string())?;
     let initial_len = meta.len();
     let initial_mtime = meta.modified().ok();
@@ -187,5 +201,6 @@ fn extract_temp_and_open(
         initial_len,
         initial_mtime,
         writable,
+        password,
     })
 }

@@ -174,7 +174,7 @@ fn convert_card<'a>(t: &'a crate::app::ToolsState, has: bool, ui: Ui) -> Element
         ui.slider(0..=9, u32::from(t.convert_level), Msg::ConvertLevel),
     ]
     .spacing(8);
-    if fmt.supports_solid() {
+    if fmt.supports_solid() && t.convert_password.is_empty() {
         convert = convert.push(
             row![
                 ui.text("Solid 7z").size(13),
@@ -185,6 +185,7 @@ fn convert_card<'a>(t: &'a crate::app::ToolsState, has: bool, ui: Ui) -> Element
         );
     }
     if fmt.supports_password() {
+        convert = convert.push(ui.muted("Without a new password the copy is not locked.").size(12));
         convert = convert.push(
             ui.text_field("New password (optional)", &t.convert_password)
                 .secure(true)

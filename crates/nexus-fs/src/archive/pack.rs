@@ -11,6 +11,7 @@ use crate::{delete, name, sys};
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Read};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -124,8 +125,19 @@ pub(crate) enum Packer {
     Zip(Box<zip::ZipWriter<File>>, Option<String>, u8),
     TarGz(Box<tar::Builder<flate2::write::GzEncoder<File>>>),
     TarZst(Box<tar::Builder<zstd::stream::write::Encoder<'static, File>>>),
-    TarXz(Box<tar::Builder<File>>, PathBuf, PathBuf, u8, u32),
+    TarXz(Box<tar::Builder<File>>, Scrap, PathBuf, u8, u32),
     Seven(Box<sevenz_rust2::ArchiveWriter<File>>),
+    Tar(Box<tar::Builder<File>>),
+}
+
+/// A working file that is removed when it goes out of use.
+pub(crate) struct Scrap(PathBuf);
+
+impl Drop for Scrap {
+    fn drop(&mut self) {
+        // Best effort: it may never have been made.
+        let _ = fs::remove_file(&self.0);
+    }
 }
 
 impl Packer {
@@ -166,7 +178,7 @@ impl Packer {
                 let tar_file = File::create_new(&tar_part)?;
                 Packer::TarXz(
                     Box::new(tar::Builder::new(tar_file)),
-                    tar_part,
+                    Scrap(tar_part),
                     out_path.to_path_buf(),
                     opts.level,
                     opts.threads,
@@ -189,6 +201,7 @@ impl Packer {
                 } else if opts.level == 0 {
                     writer.set_content_methods(vec![EncoderMethod::COPY.into()]);
                 }
+                writer.set_encrypt_header(opts.hide_names);
                 Packer::Seven(Box::new(writer))
             }
         })
@@ -240,6 +253,7 @@ impl Packer {
             Packer::TarGz(t) => append_tar(t, path, rel, meta, feed)?,
             Packer::TarZst(t) => append_tar(t, path, rel, meta, feed)?,
             Packer::TarXz(t, ..) => append_tar(t, path, rel, meta, feed)?,
+            Packer::Tar(t) => append_tar(t, path, rel, meta, feed)?,
             Packer::Seven(s) => {
                 use sevenz_rust2::{ArchiveEntry, NtTime};
                 if meta.is_symlink() {
@@ -262,6 +276,45 @@ impl Packer {
         Ok(())
     }
 
+    pub(crate) fn plain_tar(out: File) -> Self {
+        Packer::Tar(Box::new(tar::Builder::new(out)))
+    }
+
+    /// Carry an entry of an old tar over under `name`.
+    pub(crate) fn copy_tar<R: Read>(
+        &mut self,
+        name: &Path,
+        link: Option<&[u8]>,
+        entry: &mut tar::Entry<'_, R>,
+    ) -> Result<(), Fail> {
+        match self {
+            Packer::TarGz(t) => copy_entry(t, name, link, entry),
+            Packer::TarZst(t) => copy_entry(t, name, link, entry),
+            Packer::TarXz(t, ..) => copy_entry(t, name, link, entry),
+            Packer::Tar(t) => copy_entry(t, name, link, entry),
+            Packer::Zip(..) | Packer::Seven(_) => Err(fail("This is not a tar archive")),
+        }
+    }
+
+    /// An empty folder in a tar.
+    pub(crate) fn folder(&mut self, name: &Path) -> Result<(), Fail> {
+        let mut h = tar::Header::new_gnu();
+        h.set_entry_type(tar::EntryType::Directory);
+        h.set_mode(0o755);
+        h.set_size(0);
+        h.set_mtime(SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs()));
+        match self {
+            Packer::TarGz(t) => t.append_data(&mut h, name, io::empty())?,
+            Packer::TarZst(t) => t.append_data(&mut h, name, io::empty())?,
+            Packer::TarXz(t, ..) => t.append_data(&mut h, name, io::empty())?,
+            Packer::Tar(t) => t.append_data(&mut h, name, io::empty())?,
+            Packer::Zip(..) | Packer::Seven(_) => return Err(fail("This is not a tar archive")),
+        }
+        Ok(())
+    }
+
     pub(crate) fn finish(self) -> Result<File, Fail> {
         Ok(match self {
             Packer::Zip(z, _, _) => z.finish().map_err(zip_error)?,
@@ -271,14 +324,53 @@ impl Packer {
                 let raw = t.into_inner()?;
                 raw.sync_all()?;
                 drop(raw);
-                let res = tools::xz_compress(&tar_part, &out_path, level, threads);
-                let _ = fs::remove_file(&tar_part);
-                res?;
+                tools::xz_compress(&tar_part.0, &out_path, level, threads)?;
                 File::open(&out_path)?
             }
             Packer::Seven(s) => s.finish()?,
+            Packer::Tar(t) => t.into_inner()?,
         })
     }
+}
+
+fn copy_entry<W: io::Write, R: Read>(
+    t: &mut tar::Builder<W>,
+    name: &Path,
+    link: Option<&[u8]>,
+    entry: &mut tar::Entry<'_, R>,
+) -> Result<(), Fail> {
+    let old = entry.header();
+    let kind = old.entry_type();
+    let mut h = tar::Header::new_gnu();
+    h.set_entry_type(if kind.is_gnu_sparse() {
+        tar::EntryType::Regular
+    } else {
+        kind
+    });
+    h.set_mode(old.mode()?);
+    h.set_mtime(old.mtime()?);
+    h.set_uid(old.uid()?);
+    h.set_gid(old.gid()?);
+    if kind.is_block_special() || kind.is_character_special() {
+        h.set_device_major(old.device_major()?.unwrap_or(0))?;
+        h.set_device_minor(old.device_minor()?.unwrap_or(0))?;
+    }
+    match link.filter(|_| kind.is_symlink() || kind.is_hard_link()) {
+        Some(link) => {
+            h.set_size(0);
+            t.append_link(&mut h, name, OsStr::from_bytes(link))?;
+        }
+        None => {
+            let size = entry.size();
+            h.set_size(size);
+            let mut counted = entry.take(size);
+            t.append_data(&mut h, name, &mut counted)?;
+            if counted.limit() > 0 {
+                return Err(fail("The archive is cut short"));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn append_tar<W: io::Write>(
@@ -354,25 +446,12 @@ fn pack(
     name::check(wanted).map_err(fail)?;
     (ctx.progress.files_done, ctx.progress.bytes_done) = (0, 0);
     let opts = ctx.pack.clone();
-    // Use 7zz in bwrap for unencrypted 7z when custom solid/dict/threads options are set.
-    let use_7zz = format == Format::SevenZ
+    // 7zz knows solid blocks, dictionary and threads; it gets the password
+    // never, so a locked 7z is written by the library.
+    let used_7zz = format == Format::SevenZ
         && password.is_none()
-        && (!opts.solid || opts.dict_mb > 0 || opts.threads > 0);
-    let mut used_7zz = false;
-    if use_7zz {
-        let pairs: Vec<(PathBuf, PathBuf)> = all
-            .iter()
-            .filter(|(_, _, m)| m.is_file() || m.is_dir())
-            .map(|(s, r, _)| (s.clone(), r.clone()))
-            .collect();
-        if tools::sevenz_pack(&pairs, part, opts.level, opts.solid, opts.dict_mb, opts.threads)
-            .is_ok()
-        {
-            used_7zz = true;
-            ctx.progress.files_done = ctx.progress.files;
-            ctx.progress.bytes_done = ctx.progress.bytes;
-        }
-    }
+        && tools::has_7zz()
+        && pack_7zz(ctx, all, part, &opts)?;
     if !used_7zz {
         let mut packer = Packer::new(format, File::create_new(part)?, part, password, &opts)?;
         for (path, rel, meta) in all {
@@ -421,6 +500,30 @@ fn pack(
         ctx.report.made.push(at);
     }
     Ok(())
+}
+
+/// Pack a 7z with the helper program. Only files and folders can go in.
+fn pack_7zz(
+    ctx: &mut Ctx<'_>,
+    all: &[(PathBuf, PathBuf, fs::Metadata)],
+    part: &Path,
+    opts: &PackOptions,
+) -> Result<bool, Fail> {
+    for (path, _, meta) in all {
+        if !meta.is_file() && !meta.is_dir() {
+            let why = "7z cannot keep links, pipes or devices; left out";
+            ctx.report.errors.push((path.clone(), why.into()));
+        }
+    }
+    let pairs: Vec<(PathBuf, PathBuf)> = all
+        .iter()
+        .filter(|(_, _, m)| m.is_file() || m.is_dir())
+        .map(|(s, r, _)| (s.clone(), r.clone()))
+        .collect();
+    tools::sevenz_pack(ctx, &pairs, part, opts)?;
+    ctx.progress.files_done = ctx.progress.files;
+    ctx.progress.bytes_done = ctx.progress.bytes;
+    Ok(true)
 }
 
 /// Convert an existing archive into `format` safely via a hidden staging folder.

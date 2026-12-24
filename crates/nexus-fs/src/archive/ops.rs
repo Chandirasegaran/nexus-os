@@ -1,20 +1,28 @@
-//! Modifying existing archives (add, delete, rename, new folder, replace entry,
-//! comment) and testing archive integrity.
+//! Changing an archive: add, delete, rename, new folder, replace, comment.
+//! The new archive is written beside the old one, synced, and renamed over it;
+//! a failed or stopped change leaves the old one as it was.
 
-use super::formats::{self, Format, Holds, Packed, ToolKind};
+use super::formats::{self, Format, Holds, Packed};
 use super::list::unpacked;
 use super::pack::{self, PackOptions, Packer};
 use super::repair;
-use super::safety::{self, SplitReader, inside, to_zip_time, zip_error};
-use super::tools;
+use super::safety::{inside, to_zip_time, zip_error};
+use super::unpack;
 use crate::job::{Answer, Ctx, Fail, Question, Stop, fail};
 use crate::{delete, sys};
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{self, BufReader, Read};
+use std::io::{self, BufReader};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+
+const UNSAFE_NAME: &str =
+    "It holds a name that points outside; unpack it and make a new archive instead";
+const TAKEN: &str = "There is already something with that name";
+const GONE: &str = "That is no longer in the archive";
 
 /// Mutation inside an existing writable archive.
 #[derive(Debug, Clone)]
@@ -38,12 +46,6 @@ pub enum EditOp {
         file: PathBuf,
     },
     SetComment(String),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TestReport {
-    pub files_checked: u64,
-    pub bytes_checked: u64,
 }
 
 pub(crate) fn modify_job(ctx: &mut Ctx<'_>, archive: &Path, edit: &EditOp) -> Result<(), Stop> {
@@ -94,338 +96,412 @@ pub fn modify(
 }
 
 fn modify_inner(ctx: &mut Ctx<'_>, archive: &Path, edit: &EditOp) -> Result<(), Fail> {
+    // A link to an archive: change the file and keep the link.
+    let archive = &fs::canonicalize(archive)?;
     let fname = archive.file_name().unwrap_or_default();
     let (kind, _) = formats::kind(fname).ok_or_else(|| fail("Unsupported archive format"))?;
-    if !formats::is_writable(fname) {
-        return Err(fail("This archive format is read-only"));
+    if !formats::is_writable(fname) || formats::collect_volumes(archive).len() > 1 {
+        return Err(fail("This archive can only be read"));
     }
+    check_names(edit)?;
     if let EditOp::SetComment(comment) = edit {
         if kind != Holds::Zip {
             return Err(fail("Comments are only saved inside zip archives"));
         }
         repair::write_zip_comment(archive, comment).map_err(fail)?;
-        ctx.report.made.push(archive.to_path_buf());
-        return Ok(());
+    } else {
+        beside(archive, |part| match kind {
+            Holds::Zip => modify_zip(ctx, archive, part, edit),
+            Holds::Tar(how) => modify_tar(ctx, archive, how, part, edit),
+            Holds::SevenZ => modify_seven(ctx, archive, part, edit),
+            _ => Err(fail("This archive can only be read")),
+        })?;
     }
-    match kind {
-        Holds::Zip => modify_zip(ctx, archive, edit),
-        Holds::Tar(how) => modify_tar(ctx, archive, how, edit),
-        Holds::SevenZ => modify_seven(ctx, archive, edit),
-        _ => Err(fail("This archive format is read-only")),
+    ctx.report.made.push(archive.to_path_buf());
+    Ok(())
+}
+
+/// Every name the change brings must stay inside the archive.
+fn check_names(edit: &EditOp) -> Result<(), Fail> {
+    let safe = |p: &Path| {
+        inside(p.as_os_str().as_bytes()).is_some_and(|i| i == p && !i.as_os_str().is_empty())
+    };
+    let good = match edit {
+        EditOp::Rename { from, to } => safe(to) && !to.starts_with(from),
+        EditOp::NewFolder { path } => safe(path),
+        EditOp::Replace { entry, .. } => safe(entry),
+        EditOp::Add { target_dir, .. } => target_dir.as_os_str().is_empty() || safe(target_dir),
+        EditOp::Delete { .. } | EditOp::SetComment(_) => true,
+    };
+    if good {
+        Ok(())
+    } else {
+        Err(fail("That name cannot be used"))
     }
+}
+
+/// Let `write` make a hidden file beside `archive`; take its place only when
+/// all of it worked and is on the disk.
+fn beside(archive: &Path, write: impl FnOnce(&Path) -> Result<(), Fail>) -> Result<(), Fail> {
+    let dir = archive.parent().unwrap_or(Path::new("."));
+    let part = sys::part_path(dir, archive.file_name().unwrap_or_default());
+    let res = write(&part).and_then(|()| {
+        let file = File::open(&part)?;
+        file.set_permissions(fs::metadata(archive)?.permissions())?;
+        file.sync_all()?;
+        fs::rename(&part, archive)?;
+        File::open(dir)?.sync_all()?;
+        Ok(())
+    });
+    if res.is_err() {
+        // Nothing may be there yet; the old archive is untouched either way.
+        let _ = fs::remove_file(&part);
+    }
+    res
 }
 
 fn rewrite_path(path: &Path, edit: &EditOp) -> Option<PathBuf> {
     match edit {
-        EditOp::Delete { entries } => {
-            if entries.iter().any(|e| path == e || path.starts_with(e)) {
-                None
-            } else {
-                Some(path.to_path_buf())
-            }
-        }
-        EditOp::Rename { from, to } => {
-            if path == from {
-                Some(to.clone())
-            } else if let Ok(rest) = path.strip_prefix(from) {
-                Some(to.join(rest))
-            } else {
-                Some(path.to_path_buf())
-            }
-        }
+        EditOp::Delete { entries } => (!entries.iter().any(|e| path.starts_with(e)))
+            .then(|| path.to_path_buf()),
+        EditOp::Rename { from, to } => Some(match path.strip_prefix(from) {
+            Ok(rest) if rest.as_os_str().is_empty() => to.clone(),
+            Ok(rest) => to.join(rest),
+            Err(_) => path.to_path_buf(),
+        }),
         EditOp::Replace { entry, .. } if path == entry => None,
         _ => Some(path.to_path_buf()),
     }
 }
 
-fn modify_zip(ctx: &mut Ctx<'_>, archive: &Path, edit: &EditOp) -> Result<(), Fail> {
-    let comment = repair::read_zip_comment(archive).ok().flatten();
-    let mut zip =
-        zip::ZipArchive::new(BufReader::new(File::open(archive)?)).map_err(zip_error)?;
-    let encrypted = (0..zip.len()).any(|i| zip.by_index_raw(i).is_ok_and(|f| f.encrypted()));
-    let password = if encrypted {
-        let Some(p) = ctx.password.clone() else {
-            return Err(fail("Unlock the zip archive before editing it"));
-        };
-        Some(p)
-    } else {
-        None
-    };
-    let dir = archive.parent().unwrap_or(Path::new("."));
-    let part = sys::part_path(dir, archive.file_name().unwrap_or_default());
-    let res = (|| -> Result<(), Fail> {
-        let mut writer = zip::ZipWriter::new(File::create_new(&part)?);
-        let mut seen = HashSet::new();
-        for i in 0..zip.len() {
-            ctx.point()?;
-            let is_enc = zip.by_index_raw(i).map_err(zip_error)?.encrypted();
-            let mut f = if is_enc {
-                zip.by_index_decrypt(i, password.as_deref().unwrap_or("").as_bytes())
-            } else {
-                zip.by_index(i)
-            }
-            .map_err(zip_error)?;
-            let Some(rel) = inside(f.name().as_bytes()) else {
-                continue;
-            };
-            let Some(next_rel) = rewrite_path(&rel, edit) else {
-                continue;
-            };
-            seen.insert(next_rel.clone());
-            let mut opts = zip::write::SimpleFileOptions::default()
-                .unix_permissions(f.unix_mode().unwrap_or(0o644) & 0o777)
-                .large_file(f.size() >= u64::from(u32::MAX) - 1024);
-            if let Some(dt) = f.last_modified() {
-                opts = opts.last_modified_time(dt);
-            }
-            let name_str = next_rel.to_string_lossy().into_owned();
-            if f.is_dir() {
-                writer.add_directory(name_str, opts).map_err(zip_error)?;
-            } else if f.is_symlink() {
-                let mut target = Vec::new();
-                (&mut f).take(4096).read_to_end(&mut target)?;
-                writer
-                    .add_symlink(name_str, String::from_utf8_lossy(&target), opts)
-                    .map_err(zip_error)?;
-            } else {
-                if let Some(p) = password.as_deref() {
-                    opts = opts.with_aes_encryption(zip::AesMode::Aes256, p);
-                }
-                writer.start_file(name_str, opts).map_err(zip_error)?;
-                io::copy(&mut f, &mut writer)?;
-            }
-        }
-        append_zip_edit(ctx, &mut writer, edit, password.as_deref(), &seen)?;
-        writer.finish().map_err(zip_error)?.sync_all()?;
-        if let Some(c) = comment.as_deref() {
-            repair::write_zip_comment(&part, c).map_err(fail)?;
-        }
-        fs::rename(&part, archive)?;
-        ctx.report.made.push(archive.to_path_buf());
-        Ok(())
-    })();
-    if res.is_err() {
-        let _ = fs::remove_file(&part);
+/// Refuse a change that names nothing, or a name that is taken.
+fn check_against(old: &[(PathBuf, bool)], edit: &EditOp) -> Result<(), Fail> {
+    let has = |p: &Path| old.iter().any(|(o, _)| o.starts_with(p));
+    match edit {
+        EditOp::Delete { entries } if !entries.iter().all(|e| has(e)) => Err(fail(GONE)),
+        EditOp::Rename { from, .. } if !has(from) => Err(fail(GONE)),
+        EditOp::Rename { to, .. } if has(to) => Err(fail(TAKEN)),
+        EditOp::NewFolder { path } if has(path) => Err(fail(TAKEN)),
+        EditOp::Replace { entry, .. } if !has(entry) => Err(fail(GONE)),
+        _ => Ok(()),
     }
-    res
 }
 
-fn append_zip_edit(
-    ctx: &mut Ctx<'_>,
-    writer: &mut zip::ZipWriter<File>,
-    edit: &EditOp,
-    password: Option<&str>,
-    seen: &HashSet<PathBuf>,
-) -> Result<(), Fail> {
+/// One thing the change puts into the archive.
+struct Incoming {
+    from: PathBuf,
+    name: PathBuf,
+    meta: fs::Metadata,
+}
+
+fn incoming(ctx: &mut Ctx<'_>, edit: &EditOp, skip: &Path) -> Result<Vec<Incoming>, Fail> {
+    let mut new = Vec::new();
     match edit {
-        EditOp::Add {
-            sources,
-            target_dir,
-        } => {
-            let mut all = Vec::new();
+        EditOp::Add { sources, target_dir } => {
             for s in sources {
                 let base = s.parent().unwrap_or(Path::new("/"));
-                pack::gather(ctx, s, base, Path::new(""), &mut all)?;
-            }
-            for (src, rel, meta) in all {
-                let dest_rel = if target_dir.as_os_str().is_empty() {
-                    rel
-                } else {
-                    target_dir.join(rel)
-                };
-                if seen.contains(&dest_rel) {
-                    continue;
-                }
-                let mut opts = zip::write::SimpleFileOptions::default()
-                    .unix_permissions(std::os::unix::fs::PermissionsExt::mode(&meta.permissions()) & 0o777);
-                if let Some(dt) = to_zip_time(std::os::unix::fs::MetadataExt::mtime(&meta)) {
-                    opts = opts.last_modified_time(dt);
-                }
-                let name = dest_rel.to_string_lossy().into_owned();
-                if meta.is_dir() {
-                    writer.add_directory(name, opts).map_err(zip_error)?;
-                } else if meta.is_file() {
-                    if let Some(p) = password {
-                        opts = opts.with_aes_encryption(zip::AesMode::Aes256, p);
-                    }
-                    writer.start_file(name, opts).map_err(zip_error)?;
-                    let mut f = File::open(&src)?;
-                    io::copy(&mut f, writer)?;
-                }
+                let mut all = Vec::new();
+                pack::gather(ctx, s, base, skip, &mut all)?;
+                new.extend(all.into_iter().map(|(from, rel, meta)| Incoming {
+                    from,
+                    name: target_dir.join(rel),
+                    meta,
+                }));
             }
         }
-        EditOp::NewFolder { path } => {
-            if !seen.contains(path) {
-                writer
-                    .add_directory(
-                        path.to_string_lossy().into_owned(),
-                        zip::write::SimpleFileOptions::default(),
-                    )
-                    .map_err(zip_error)?;
-            }
-        }
-        EditOp::Replace { entry, file } => {
-            let meta = fs::metadata(file)?;
-            let mut opts = zip::write::SimpleFileOptions::default();
-            if let Some(p) = password {
-                opts = opts.with_aes_encryption(zip::AesMode::Aes256, p);
-            }
-            if let Some(dt) = to_zip_time(std::os::unix::fs::MetadataExt::mtime(&meta)) {
-                opts = opts.last_modified_time(dt);
-            }
-            writer
-                .start_file(entry.to_string_lossy().into_owned(), opts)
-                .map_err(zip_error)?;
-            io::copy(&mut File::open(file)?, writer)?;
-        }
+        EditOp::Replace { entry, file } => new.push(Incoming {
+            from: file.clone(),
+            name: entry.clone(),
+            meta: fs::metadata(file)?,
+        }),
         _ => {}
+    }
+    if new.iter().any(|n| !(n.meta.is_dir() || n.meta.is_file() || n.meta.is_symlink())) {
+        return Err(fail("Pipes and devices cannot be added"));
+    }
+    Ok(new)
+}
+
+/// Whether the old entry at `name` stays. New files take the place of old
+/// ones; folders merge; a file and a folder of one name are refused.
+fn stays(name: &Path, dir: bool, new: &[Incoming]) -> Result<bool, Fail> {
+    match new.iter().find(|n| n.name == name) {
+        None => Ok(true),
+        Some(n) if n.meta.is_dir() == dir => Ok(false),
+        Some(_) => Err(fail(TAKEN)),
+    }
+}
+
+/// The password new entries are locked with, checked against an old one.
+fn zip_password(
+    ctx: &mut Ctx<'_>,
+    archive: &Path,
+    old: &mut zip::ZipArchive<BufReader<File>>,
+) -> Result<Option<String>, Fail> {
+    let mut locked = None;
+    for i in 0..old.len() {
+        if old.by_index_raw(i).map_err(zip_error)?.encrypted() {
+            locked = Some(i);
+            break;
+        }
+    }
+    let Some(i) = locked else { return Ok(None) };
+    let mut given = ctx.password.clone();
+    let mut wrong = false;
+    loop {
+        if let Some(p) = given.take() {
+            match old.by_index_decrypt(i, p.as_bytes()) {
+                Ok(_) => return Ok(Some(p)),
+                Err(zip::result::ZipError::InvalidPassword) => wrong = true,
+                Err(e) => return Err(zip_error(e)),
+            }
+        }
+        let question = Question::Password {
+            archive: archive.to_path_buf(),
+            wrong,
+        };
+        let Answer::Password(p) = ctx.ask(question)? else {
+            ctx.ctl.cancel();
+            return Err(Fail::Stop);
+        };
+        given = Some(p);
+    }
+}
+
+/// Unchanged entries are copied byte for byte, still packed and still locked.
+fn modify_zip(ctx: &mut Ctx<'_>, archive: &Path, part: &Path, edit: &EditOp) -> Result<(), Fail> {
+    let mut old =
+        zip::ZipArchive::new(BufReader::new(File::open(archive)?)).map_err(zip_error)?;
+    let mut names = Vec::with_capacity(old.len());
+    for i in 0..old.len() {
+        let f = old.by_index_raw(i).map_err(zip_error)?;
+        let name = inside(f.name().as_bytes()).ok_or_else(|| fail(UNSAFE_NAME))?;
+        names.push((name, f.is_dir()));
+    }
+    check_against(&names, edit)?;
+    let new = incoming(ctx, edit, archive)?;
+    let password = if new.is_empty() {
+        None
+    } else {
+        zip_password(ctx, archive, &mut old)?
+    };
+    let mut writer = zip::ZipWriter::new(File::create_new(part)?);
+    writer
+        .set_raw_comment(old.comment().into())
+        .map_err(zip_error)?;
+    for (i, (name, dir)) in names.iter().enumerate() {
+        ctx.point()?;
+        let Some(next) = rewrite_path(name, edit) else {
+            continue;
+        };
+        if !stays(&next, *dir, &new)? {
+            continue;
+        }
+        let f = old.by_index_raw(i).map_err(zip_error)?;
+        if next == *name {
+            writer.raw_copy_file(f).map_err(zip_error)?;
+        } else {
+            let mut text = next.to_string_lossy().into_owned();
+            if *dir {
+                text.push('/');
+            }
+            writer.raw_copy_file_rename(f, text).map_err(zip_error)?;
+        }
+    }
+    if let EditOp::NewFolder { path } = edit {
+        let opts = zip::write::SimpleFileOptions::default().unix_permissions(0o755);
+        writer
+            .add_directory(path.to_string_lossy(), opts)
+            .map_err(zip_error)?;
+    }
+    let kept: HashSet<PathBuf> = names.into_iter().filter(|n| n.1).map(|n| n.0).collect();
+    for n in new.iter().filter(|n| !(n.meta.is_dir() && kept.contains(&n.name))) {
+        ctx.point()?;
+        add_zip(&mut writer, n, password.as_deref())?;
+    }
+    writer.finish().map_err(zip_error)?;
+    Ok(())
+}
+
+fn add_zip(
+    writer: &mut zip::ZipWriter<File>,
+    n: &Incoming,
+    password: Option<&str>,
+) -> Result<(), Fail> {
+    let mut opts = zip::write::SimpleFileOptions::default()
+        .unix_permissions(n.meta.permissions().mode() & 0o777)
+        .large_file(n.meta.len() >= u64::from(u32::MAX) - 1024);
+    if let Some(dt) = to_zip_time(n.meta.mtime()) {
+        opts = opts.last_modified_time(dt);
+    }
+    let name = n.name.to_string_lossy().into_owned();
+    if n.meta.is_dir() {
+        writer.add_directory(name, opts).map_err(zip_error)?;
+    } else if n.meta.is_symlink() {
+        let target = fs::read_link(&n.from)?;
+        writer
+            .add_symlink(name, target.to_string_lossy(), opts)
+            .map_err(zip_error)?;
+    } else {
+        if let Some(p) = password {
+            opts = opts.with_aes_encryption(zip::AesMode::Aes256, p);
+        }
+        writer.start_file(name, opts).map_err(zip_error)?;
+        io::copy(&mut File::open(&n.from)?, writer)?;
     }
     Ok(())
 }
 
+fn tar_names(archive: &Path, how: Option<Packed>) -> Result<Vec<(PathBuf, bool)>, Fail> {
+    let mut tar = tar::Archive::new(unpacked(File::open(archive)?, how)?);
+    let mut names = Vec::new();
+    for entry in tar.entries()? {
+        let entry = entry?;
+        let kind = entry.header().entry_type();
+        if kind.is_pax_global_extensions() {
+            continue;
+        }
+        let name = inside(&entry.path_bytes()).ok_or_else(|| fail(UNSAFE_NAME))?;
+        if !name.as_os_str().is_empty() {
+            names.push((name, kind.is_dir()));
+        }
+    }
+    Ok(names)
+}
+
+fn tar_writer(how: Option<Packed>, part: &Path) -> Result<Packer, Fail> {
+    let out = File::create_new(part)?;
+    let format = match how {
+        None => return Ok(Packer::plain_tar(out)),
+        Some(Packed::Gz) => Format::TarGz,
+        Some(Packed::Xz) => Format::TarXz,
+        Some(Packed::Zst) => Format::TarZst,
+        Some(Packed::Bz2) => return Err(fail("This archive can only be read")),
+    };
+    Packer::new(format, out, part, None, &PackOptions::default())
+}
+
+/// Entries go across one by one, so links, rights and times stay.
 fn modify_tar(
     ctx: &mut Ctx<'_>,
     archive: &Path,
     how: Option<Packed>,
+    part: &Path,
     edit: &EditOp,
 ) -> Result<(), Fail> {
-    let dir = archive.parent().unwrap_or(Path::new("."));
-    let part = sys::part_path(dir, archive.file_name().unwrap_or_default());
-    if how == Some(Packed::Bz2) {
-        return Err(fail(
-            "Editing .tar.bz2 in place is not supported; convert to .tar.zst first",
-        ));
-    }
-    let res = (|| -> Result<(), Fail> {
-        let stream = unpacked(File::open(archive)?, how)?;
-        let mut tar = tar::Archive::new(stream);
-        let stage = sys::part_path(dir, OsStr::new("taredit"));
-        fs::create_dir_all(&stage)?;
-        let inner = (|| -> Result<(), Fail> {
-            for entry in tar.entries()? {
-                let mut entry = entry?;
-                let raw = entry.path_bytes().into_owned();
-                let Some(rel) = inside(&raw) else { continue };
-                if rel.as_os_str().is_empty() {
-                    continue;
-                }
-                let Some(next_rel) = rewrite_path(&rel, edit) else {
-                    continue;
-                };
-                let kind = entry.header().entry_type();
-                let target = stage.join(&next_rel);
-                if kind.is_dir() {
-                    fs::create_dir_all(&target)?;
-                } else if kind.is_file() {
-                    if let Some(p) = target.parent() {
-                        fs::create_dir_all(p)?;
-                    }
-                    let mut out = File::create(&target)?;
-                    io::copy(&mut entry, &mut out)?;
-                }
-            }
-            apply_fs_edit(ctx, &stage, edit)?;
-            let mut all = Vec::new();
-            for e in fs::read_dir(&stage)? {
-                pack::gather(ctx, &e?.path(), &stage, &part, &mut all)?;
-            }
-            write_tar_variant(ctx, &all, &part, how)?;
-            fs::rename(&part, archive)?;
-            ctx.report.made.push(archive.to_path_buf());
-            Ok(())
-        })();
-        let _ = delete::tree(&stage);
-        inner
-    })();
-    if res.is_err() {
-        let _ = fs::remove_file(&part);
-    }
-    res
-}
-
-fn write_tar_variant(
-    ctx: &mut Ctx<'_>,
-    all: &[(PathBuf, PathBuf, fs::Metadata)],
-    part: &Path,
-    how: Option<Packed>,
-) -> Result<(), Fail> {
-    if let Some(how) = how {
-        let format = match how {
-            Packed::Gz => Format::TarGz,
-            Packed::Xz => Format::TarXz,
-            Packed::Zst => Format::TarZst,
-            Packed::Bz2 => unreachable!(),
+    let names = tar_names(archive, how)?;
+    check_against(&names, edit)?;
+    let new = incoming(ctx, edit, archive)?;
+    let mut packer = tar_writer(how, part)?;
+    let mut old = tar::Archive::new(unpacked(File::open(archive)?, how)?);
+    for entry in old.entries()? {
+        ctx.point()?;
+        let mut entry = entry?;
+        let kind = entry.header().entry_type();
+        if kind.is_pax_global_extensions() {
+            continue;
+        }
+        let name = inside(&entry.path_bytes()).ok_or_else(|| fail(UNSAFE_NAME))?;
+        if name.as_os_str().is_empty() {
+            continue;
+        }
+        let Some(next) = rewrite_path(&name, edit) else {
+            continue;
         };
-        let mut packer = Packer::new(
-            format,
-            File::create_new(part)?,
-            part,
-            None,
-            &PackOptions::default(),
-        )?;
-        for (src, rel, meta) in all {
-            let f = meta.is_file().then(|| File::open(src)).transpose()?;
-            packer.add(ctx, src, rel, meta, f)?;
+        if !stays(&next, kind.is_dir(), &new)? {
+            continue;
         }
-        packer.finish()?.sync_all()?;
-        return Ok(());
-    }
-    let mut builder = tar::Builder::new(File::create_new(part)?);
-    for (src, rel, meta) in all {
-        let mut header = tar::Header::new_gnu();
-        header.set_metadata(meta);
-        if meta.is_dir() {
-            header.set_size(0);
-            builder.append_data(&mut header, rel, io::empty())?;
-        } else if meta.is_file() {
-            builder.append_data(&mut header, rel, File::open(src)?)?;
+        let mut link = entry.link_name_bytes().map(|l| l.into_owned());
+        if kind.is_hard_link()
+            && let Some(target) = link.as_deref().and_then(inside)
+        {
+            let moved = rewrite_path(&target, edit)
+                .ok_or_else(|| fail("Another item in the archive is a link to it"))?;
+            link = Some(moved.into_os_string().into_encoded_bytes());
         }
+        packer.copy_tar(&next, link.as_deref(), &mut entry)?;
     }
-    builder.into_inner()?.sync_all()?;
+    if let EditOp::NewFolder { path } = edit {
+        packer.folder(path)?;
+    }
+    let kept: HashSet<PathBuf> = names.into_iter().filter(|n| n.1).map(|n| n.0).collect();
+    for n in new.iter().filter(|n| !(n.meta.is_dir() && kept.contains(&n.name))) {
+        let file = n.meta.is_file().then(|| File::open(&n.from)).transpose()?;
+        packer.add(ctx, &n.from, &n.name, &n.meta, file)?;
+    }
+    packer.finish()?;
     Ok(())
 }
 
-fn modify_seven(ctx: &mut Ctx<'_>, archive: &Path, edit: &EditOp) -> Result<(), Fail> {
+/// Whether a 7z needs a password: its names are hidden or its content locked.
+fn seven_locked(archive: &Path) -> bool {
+    use sevenz_rust2::{ArchiveReader, Password};
+    ArchiveReader::open(archive, Password::empty())
+        .map_or(true, |r| super::list::is_locked(r.archive()))
+}
+
+/// 7z cannot be copied entry by entry: unpack into a hidden folder, change
+/// that, and pack it again.
+fn modify_seven(ctx: &mut Ctx<'_>, archive: &Path, part: &Path, edit: &EditOp) -> Result<(), Fail> {
+    // Unpacking asks for the password when it has none, and keeps it.
+    let locked = seven_locked(archive);
     let dir = archive.parent().unwrap_or(Path::new("."));
     let stage = sys::part_path(dir, OsStr::new("7zedit"));
-    let part = sys::part_path(dir, archive.file_name().unwrap_or_default());
     let res = (|| -> Result<(), Fail> {
-        fs::create_dir_all(&stage)?;
-        super::unpack::unpack_raw_to(ctx, archive, &stage)?;
-        apply_fs_edit(ctx, &stage, edit)?;
+        fs::create_dir(&stage)?;
+        let errors = ctx.report.errors.len();
+        unpack::unpack_raw_to(ctx, archive, &stage)?;
+        if ctx.report.errors.len() > errors {
+            return Err(fail("Some of it could not be kept, so it was not changed"));
+        }
+        apply_fs_edit(ctx, &stage, archive, edit)?;
         let mut all = Vec::new();
         for e in fs::read_dir(&stage)? {
-            pack::gather(ctx, &e?.path(), &stage, &part, &mut all)?;
+            pack::gather(ctx, &e?.path(), &stage, part, &mut all)?;
         }
-        let mut packer = Packer::new(
-            Format::SevenZ,
-            File::create_new(&part)?,
-            &part,
-            ctx.password.clone(),
-            &PackOptions::default(),
-        )?;
+        let password = ctx.password.clone().filter(|_| locked);
+        let out = File::create_new(part)?;
+        let mut packer =
+            Packer::new(Format::SevenZ, out, part, password, &PackOptions::default())?;
         for (src, rel, meta) in all {
             let f = meta.is_file().then(|| File::open(&src)).transpose()?;
             packer.add(ctx, &src, &rel, &meta, f)?;
         }
-        packer.finish()?.sync_all()?;
-        fs::rename(&part, archive)?;
-        ctx.report.made.push(archive.to_path_buf());
+        packer.finish()?;
         Ok(())
     })();
+    // Only the hidden copy is removed.
     let _ = delete::tree(&stage);
-    if res.is_err() {
-        let _ = fs::remove_file(&part);
-    }
     res
 }
 
-fn apply_fs_edit(ctx: &mut Ctx<'_>, stage: &Path, edit: &EditOp) -> Result<(), Fail> {
+fn names_under(root: &Path, dir: &Path, out: &mut Vec<(PathBuf, bool)>) -> io::Result<()> {
+    for e in fs::read_dir(dir)? {
+        let e = e?;
+        let is_dir = e.file_type()?.is_dir();
+        let path = e.path();
+        out.push((path.strip_prefix(root).unwrap_or(&path).to_owned(), is_dir));
+        if is_dir {
+            names_under(root, &path, out)?;
+        }
+    }
+    Ok(())
+}
+
+fn apply_fs_edit(
+    ctx: &mut Ctx<'_>,
+    stage: &Path,
+    archive: &Path,
+    edit: &EditOp,
+) -> Result<(), Fail> {
+    let mut old = Vec::new();
+    names_under(stage, stage, &mut old)?;
+    check_against(&old, edit)?;
     match edit {
         EditOp::Delete { entries } => {
             for rel in entries {
                 let p = stage.join(rel);
-                if p.is_dir() {
+                if p.symlink_metadata().is_ok_and(|m| m.is_dir()) {
                     delete::tree(&p)?;
                 } else if p.symlink_metadata().is_ok() {
                     fs::remove_file(&p)?;
@@ -433,40 +509,16 @@ fn apply_fs_edit(ctx: &mut Ctx<'_>, stage: &Path, edit: &EditOp) -> Result<(), F
             }
         }
         EditOp::Rename { from, to } => {
-            let src = stage.join(from);
             let dst = stage.join(to);
             if let Some(p) = dst.parent() {
                 fs::create_dir_all(p)?;
             }
-            sys::rename_new(&src, &dst)?;
+            sys::rename_new(&stage.join(from), &dst)?;
         }
         EditOp::NewFolder { path } => fs::create_dir_all(stage.join(path))?,
-        EditOp::Replace { entry, file } => {
-            let dst = stage.join(entry);
-            if let Some(p) = dst.parent() {
-                fs::create_dir_all(p)?;
-            }
-            fs::copy(file, &dst)?;
-        }
-        EditOp::Add {
-            sources,
-            target_dir,
-        } => {
-            let mut all = Vec::new();
-            for s in sources {
-                let base = s.parent().unwrap_or(Path::new("/"));
-                pack::gather(ctx, s, base, stage, &mut all)?;
-            }
-            for (src, rel, meta) in all {
-                let dst = stage.join(target_dir).join(rel);
-                if meta.is_dir() {
-                    fs::create_dir_all(&dst)?;
-                } else if meta.is_file() {
-                    if let Some(p) = dst.parent() {
-                        fs::create_dir_all(p)?;
-                    }
-                    fs::copy(&src, &dst)?;
-                }
+        EditOp::Add { .. } | EditOp::Replace { .. } => {
+            for n in incoming(ctx, edit, archive)? {
+                put(stage, &n)?;
             }
         }
         EditOp::SetComment(_) => {}
@@ -474,188 +526,28 @@ fn apply_fs_edit(ctx: &mut Ctx<'_>, stage: &Path, edit: &EditOp) -> Result<(), F
     Ok(())
 }
 
-pub(crate) fn test_job(ctx: &mut Ctx<'_>, archive: &Path) -> Result<(), Stop> {
-    ctx.attempt(archive, |ctx| {
-        let rep = test_inner(ctx, archive)?;
-        ctx.report.note = Some(format!(
-            "Checked {} files ({} bytes): no errors found.",
-            rep.files_checked, rep.bytes_checked
-        ));
-        Ok(())
-    })?;
+/// Copy one new thing into the unpacked tree, never through a link.
+fn put(stage: &Path, n: &Incoming) -> Result<(), Fail> {
+    if n.meta.is_symlink() {
+        return Err(fail("7z cannot keep links; use zip or tar.zst"));
+    }
+    let mut at = stage.to_path_buf();
+    for part in n.name.parent().unwrap_or(Path::new("")).components() {
+        at.push(part);
+        if at.symlink_metadata().is_ok_and(|m| !m.is_dir()) {
+            return Err(fail(TAKEN));
+        }
+    }
+    fs::create_dir_all(&at)?;
+    let dst = stage.join(&n.name);
+    if n.meta.is_dir() {
+        fs::create_dir_all(&dst)?;
+        return Ok(());
+    }
+    if dst.symlink_metadata().is_ok() {
+        // A folder here makes this fail, which is what is wanted.
+        fs::remove_file(&dst)?;
+    }
+    fs::copy(&n.from, &dst)?;
     Ok(())
-}
-
-fn test_inner(ctx: &mut Ctx<'_>, archive: &Path) -> Result<TestReport, Fail> {
-    let fname = archive.file_name().unwrap_or_default();
-    let (kind, _) = formats::kind(fname).ok_or_else(|| fail("Unsupported archive format"))?;
-    let volumes = formats::collect_volumes(archive);
-    match kind {
-        Holds::Zip => test_zip(ctx, archive, &volumes),
-        Holds::SevenZ => test_seven(ctx, archive, &volumes),
-        Holds::Tar(how) => test_tar(ctx, &volumes, how),
-        Holds::Single(how) => {
-            let mut r = unpacked(File::open(archive)?, Some(how))?;
-            let bytes = io::copy(&mut r, &mut io::sink())?;
-            Ok(TestReport {
-                files_checked: 1,
-                bytes_checked: bytes,
-            })
-        }
-        Holds::Tool(tk) => test_tool(ctx, &volumes, tk),
-    }
-}
-
-fn test_zip(ctx: &mut Ctx<'_>, archive: &Path, volumes: &[PathBuf]) -> Result<TestReport, Fail> {
-    if volumes.len() > 1
-        && formats::split_part(volumes[0].file_name().unwrap_or_default()).is_none()
-    {
-        tools::sevenz_test(volumes, ctx.password.as_deref()).map_err(fail)?;
-        return Ok(TestReport {
-            files_checked: 0,
-            bytes_checked: 0,
-        });
-    }
-    let mut zip = zip::ZipArchive::new(safety::open_zip_stream(volumes)?).map_err(zip_error)?;
-    ctx.progress.files = zip.len() as u64;
-    let mut bytes_checked = 0u64;
-    let mut pw = ctx.password.clone();
-    for i in 0..zip.len() {
-        ctx.point()?;
-        let enc = zip.by_index_raw(i).map_err(zip_error)?.encrypted();
-        let mut f = if enc {
-            let pass = match &pw {
-                Some(p) => p.clone(),
-                None => ask_pw(ctx, archive, false)?,
-            };
-            pw = Some(pass.clone());
-            zip.by_index_decrypt(i, pass.as_bytes()).map_err(zip_error)?
-        } else {
-            zip.by_index(i).map_err(zip_error)?
-        };
-        bytes_checked += io::copy(&mut f, &mut io::sink())?;
-        ctx.progress.files_done = (i + 1) as u64;
-        ctx.progress.bytes_done = bytes_checked;
-        ctx.tell(false);
-    }
-    Ok(TestReport {
-        files_checked: zip.len() as u64,
-        bytes_checked,
-    })
-}
-
-fn test_seven(ctx: &mut Ctx<'_>, archive: &Path, volumes: &[PathBuf]) -> Result<TestReport, Fail> {
-    if volumes.len() > 1 {
-        tools::sevenz_test(volumes, ctx.password.as_deref()).map_err(fail)?;
-        return Ok(TestReport {
-            files_checked: 0,
-            bytes_checked: 0,
-        });
-    }
-    use sevenz_rust2::{ArchiveReader, Password};
-    let key = ctx
-        .password
-        .as_deref()
-        .map_or_else(Password::empty, Password::new);
-    let mut reader = ArchiveReader::open(archive, key).map_err(|e| fail(e.to_string()))?;
-    let mut files_checked = 0u64;
-    let mut bytes_checked = 0u64;
-    reader
-        .for_each_entries(|e, r| {
-            let n = io::copy(r, &mut io::sink())?;
-            if !e.is_directory() {
-                files_checked += 1;
-                bytes_checked += n;
-            }
-            Ok(true)
-        })
-        .map_err(|e| fail(e.to_string()))?;
-    Ok(TestReport {
-        files_checked,
-        bytes_checked,
-    })
-}
-
-fn test_tar(
-    ctx: &mut Ctx<'_>,
-    volumes: &[PathBuf],
-    how: Option<Packed>,
-) -> Result<TestReport, Fail> {
-    let stream: Box<dyn Read> = if volumes.len() <= 1 {
-        Box::new(File::open(&volumes[0])?)
-    } else {
-        Box::new(SplitReader::open(volumes)?)
-    };
-    let mut tar = tar::Archive::new(unpacked(stream, how)?);
-    let mut files = 0u64;
-    let mut bytes = 0u64;
-    for entry in tar.entries()? {
-        ctx.point()?;
-        let mut entry = entry?;
-        bytes += io::copy(&mut entry, &mut io::sink())?;
-        files += 1;
-        ctx.progress.files_done = files;
-        ctx.progress.bytes_done = bytes;
-        ctx.tell(false);
-    }
-    Ok(TestReport {
-        files_checked: files,
-        bytes_checked: bytes,
-    })
-}
-
-fn test_tool(ctx: &mut Ctx<'_>, volumes: &[PathBuf], kind: ToolKind) -> Result<TestReport, Fail> {
-    if kind != ToolKind::Arj && ctx.password.is_none() {
-        if let Ok(mut tool) = tools::bsdtar_stream(volumes)
-            && let Some(out) = tool.stdout.take()
-        {
-            let mut tar = tar::Archive::new(BufReader::new(out));
-            let (mut files, mut bytes) = (0u64, 0u64);
-            let ok = (|| -> io::Result<()> {
-                for entry in tar.entries()? {
-                    let mut e = entry?;
-                    bytes += io::copy(&mut e, &mut io::sink())?;
-                    files += 1;
-                }
-                Ok(())
-            })();
-            let status = tool.wait()?;
-            if ok.is_ok() && status.success() {
-                return Ok(TestReport {
-                    files_checked: files,
-                    bytes_checked: bytes,
-                });
-            }
-        }
-    }
-    if kind == ToolKind::Rar {
-        let stage = sys::part_path(&std::env::temp_dir(), OsStr::new("rartest"));
-        fs::create_dir_all(&stage)?;
-        let res = tools::unar_extract(volumes, &stage, ctx.password.as_deref());
-        // Best-effort cleanup of temporary test extraction directory.
-        let _ = delete::tree(&stage);
-        res.map_err(fail)?;
-        return Ok(TestReport {
-            files_checked: 0,
-            bytes_checked: 0,
-        });
-    }
-    tools::sevenz_test(volumes, ctx.password.as_deref()).map_err(fail)?;
-    Ok(TestReport {
-        files_checked: 0,
-        bytes_checked: 0,
-    })
-}
-
-fn ask_pw(ctx: &mut Ctx<'_>, archive: &Path, wrong: bool) -> Result<String, Fail> {
-    match ctx.ask(Question::Password {
-        archive: archive.to_path_buf(),
-        wrong,
-    })? {
-        Answer::Password(p) => Ok(p),
-        _ => {
-            ctx.ctl.cancel();
-            Err(Fail::Stop)
-        }
-    }
 }

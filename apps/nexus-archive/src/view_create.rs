@@ -145,10 +145,11 @@ fn options_section<'a>(app: &'a Archives, ui: Ui, col_w: f32) -> Element<'a, Msg
         ui.slider(0..=9, u32::from(c.level), Msg::CreateLevel),
     ]
     .spacing(12);
-    if format.supports_solid() {
+    // A locked 7z is written by the library, which has none of these.
+    if format.supports_solid() && c.password.is_empty() {
         col = col.push(seven_options(c, ui));
     }
-    if matches!(format, Format::TarXz | Format::TarZst) {
+    if format == Format::TarXz {
         col = col.push(threads_row(c.threads, ui));
     }
     if format.supports_password() {
@@ -288,7 +289,7 @@ fn split_and_par2<'a>(c: &crate::app::CreateState, ui: Ui) -> Element<'a, Msg> {
         PAR2_OPTIONS[2].0,
         PAR2_OPTIONS[3].0,
     ];
-    column![
+    let mut col = column![
         ui.muted("Split volumes").size(12),
         ui.segmented(
             &split_labels,
@@ -296,11 +297,14 @@ fn split_and_par2<'a>(c: &crate::app::CreateState, ui: Ui) -> Element<'a, Msg> {
             |i| Msg::CreateSplit(SPLIT_OPTIONS[i].1),
             None,
         ),
-        ui.muted("PAR2 recovery data").size(12),
-        ui.segmented(&par_labels, par_sel, |i| Msg::CreatePar2(PAR2_OPTIONS[i].1), None),
     ]
-    .spacing(8)
-    .into()
+    .spacing(8);
+    if c.split_mb == 0 {
+        col = col
+            .push(ui.muted("PAR2 recovery data").size(12))
+            .push(ui.segmented(&par_labels, par_sel, |i| Msg::CreatePar2(PAR2_OPTIONS[i].1), None));
+    }
+    col.into()
 }
 
 fn level_name(level: u8) -> &'static str {

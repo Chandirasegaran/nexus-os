@@ -7,7 +7,7 @@ use crate::worker::{WorkReq, WorkResult};
 use iced::Task;
 use iced::clipboard;
 use iced::widget::{Id, operation};
-use nexus_app::Cx;
+use nexus_app::{Cx, Dialog};
 use nexus_fs::archive::{Format, ListError, Listing, Par2Action};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -82,9 +82,9 @@ impl Archives {
 
     pub fn load_compress_sources(&mut self, sources: Vec<PathBuf>) {
         self.page = Page::Create;
-        let Some(first) = sources.first() else {
+        if sources.is_empty() {
             return;
-        };
+        }
         let abs: Vec<PathBuf> = sources
             .into_iter()
             .map(|p| std::path::absolute(&p).unwrap_or(p))
@@ -92,14 +92,13 @@ impl Archives {
         if let Some(parent) = abs.first().and_then(|p| p.parent()) {
             self.create.dest = parent.to_path_buf();
         }
-        self.create.name = match abs.len() {
-            1 => first
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned(),
-            _ => "Archive".into(),
-        };
+        self.create.name = match &abs[..] {
+            // A folder keeps its whole name, dots and all.
+            [one] if one.is_dir() => one.file_name(),
+            [one] => one.file_stem(),
+            _ => None,
+        }
+        .map_or_else(|| "Archive".into(), |n| n.to_string_lossy().into_owned());
         self.create.sources = abs;
     }
 
@@ -119,6 +118,7 @@ impl Archives {
             | Msg::GlobFilter(_)
             | Msg::Overwrite(_)
             | Msg::Click(_)
+            | Msg::Activate(_)
             | Msg::Choose(_)
             | Msg::SelectAll
             | Msg::ClearChosen
@@ -146,6 +146,7 @@ impl Archives {
             | Msg::DismissSheet
             | Msg::Help
             | Msg::CloseAfter
+            | Msg::StopAndClose
             | Msg::ShowMade(_)
             | Msg::Surface(_)
             | Msg::Drag(_)
@@ -174,7 +175,8 @@ impl Archives {
                 self.show();
             }
             Msg::Overwrite(o) => self.overwrite = o,
-            Msg::Click(i) => return self.click_row(i, cx),
+            Msg::Click(i) => self.at = i.min(self.rows.len().saturating_sub(1)),
+            Msg::Activate(i) => return self.activate_row(i, cx),
             Msg::Choose(i) => {
                 if let Some(row) = self.rows.get(i) {
                     self.at = i;
@@ -192,7 +194,7 @@ impl Archives {
                 self.show();
                 return self.step(0);
             }
-            Msg::OpenInside(entry) => self.open_entry_inside(entry, cx),
+            Msg::OpenInside(entry) => return self.open_entry_inside(entry, cx),
             Msg::Up => self.up(),
             Msg::Scrolled(y, height) => (self.scroll, self.view_height) = (y, height),
             Msg::Unpack(chosen) => return self.unpack_beside(chosen),
@@ -214,25 +216,36 @@ impl Archives {
         Task::none()
     }
 
-    fn click_row(&mut self, i: usize, cx: &mut Cx<Msg>) -> Task<Msg> {
+    pub fn activate_row(&mut self, i: usize, cx: &mut Cx<Msg>) -> Task<Msg> {
         let Some(row) = self.rows.get(i).cloned() else {
             return Task::none();
         };
-        if self.at == i {
-            return if row.dir {
-                self.handle(Msg::Enter(row.path), cx)
-            } else {
-                self.handle(Msg::OpenInside(row.path), cx)
-            };
-        }
         self.at = i;
-        Task::none()
+        if row.dir {
+            self.handle(Msg::Enter(row.path), cx)
+        } else {
+            self.handle(Msg::OpenInside(row.path), cx)
+        }
     }
 
-    fn open_entry_inside(&mut self, entry: PathBuf, cx: &mut Cx<Msg>) {
+    /// Ask for the password first when the archive is locked and none is in.
+    pub fn locked_first(&mut self, then: Msg) -> Option<Task<Msg>> {
+        (self.listing.locked && self.password.is_none()).then(|| {
+            self.open_input_sheet(Sheet::Password {
+                value: String::new(),
+                wrong: false,
+                then: Then::Again(Box::new(then)),
+            })
+        })
+    }
+
+    fn open_entry_inside(&mut self, entry: PathBuf, cx: &mut Cx<Msg>) -> Task<Msg> {
         let Some(archive) = self.path.clone() else {
-            return;
+            return Task::none();
         };
+        if let Some(ask) = self.locked_first(Msg::OpenInside(entry.clone())) {
+            return ask;
+        }
         self.open_seq += 1;
         if !self.worker.send(WorkReq::OpenInside {
             seq: self.open_seq,
@@ -243,6 +256,7 @@ impl Archives {
         }) {
             cx.toast("Background worker is busy; try again");
         }
+        Task::none()
     }
 
     fn unpack_beside(&mut self, chosen: bool) -> Task<Msg> {
@@ -279,14 +293,20 @@ impl Archives {
             Msg::AcceptSheet => return self.accept_sheet(cx),
             Msg::DismissSheet => self.dismiss_sheet(),
             Msg::Help => self.sheet = Some(Sheet::Help),
-            Msg::CloseAfter => {
+            Msg::CloseAfter => cx.dialog(Dialog {
+                title: "A job is still running".into(),
+                body: "Closing stops it. The archive you started from stays as it was.".into(),
+                actions: vec![
+                    ("Keep working", None),
+                    ("Stop and close", Some(Msg::StopAndClose)),
+                ],
+            }),
+            Msg::StopAndClose => {
                 self.closing = true;
-                if let Some(active) = self.queue.active()
-                    && let Some(ctl) = &active.ctl
-                {
-                    ctl.cancel();
-                } else {
-                    cx.close();
+                self.queue.drop_queued();
+                match self.queue.active().and_then(|a| a.ctl.clone()) {
+                    Some(ctl) => ctl.cancel(),
+                    None => cx.close(),
                 }
             }
             Msg::ShowMade(path) => return self.show_in_folder(path, cx),
@@ -449,7 +469,9 @@ impl Archives {
                 self.tools.target = Some(p.clone());
                 self.tools.checksums = None;
                 self.tools.note = None;
-                self.open(p)
+                let read = self.open(p);
+                self.page = Page::Tools;
+                read
             }
             Pick::ConvertDest => self.run_convert_to(paths.remove(0)),
             Pick::RepairTarget => {

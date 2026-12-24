@@ -3,7 +3,7 @@
 use super::formats::{self, Holds, Packed, ToolKind};
 use super::list::unpacked;
 use super::place;
-use super::safety::{self, SplitReader, inside, link_stays, safe_file_mode, zip_error, zip_time};
+use super::safety::{self, ReadSeek, SplitReader, inside, link_stays, safe_file_mode, zip_error, zip_time};
 use super::tools;
 use crate::job::{Answer, Ctx, Fail, Question, Stop, fail, words};
 use crate::{delete, name, sys};
@@ -14,11 +14,13 @@ use std::io::{self, BufReader, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 const CHUNK: usize = 1 << 20;
 const MOST_ENTRIES: u64 = 1_000_000;
 const RESERVE: u64 = 64 << 20;
+pub(crate) const RAR_LOCKED: &str = "This RAR is locked with a password. The free RAR tool \
+     would show the password to other programs, so it is not opened here.";
 
 pub(crate) struct Unpack<'c, 'a> {
     pub ctx: &'c mut Ctx<'a>,
@@ -82,13 +84,14 @@ impl Unpack<'_, '_> {
         from: &mut dyn Read,
         mode: Option<u32>,
         mtime: Option<i64>,
-    ) -> Result<(), Fail> {
+    ) -> Result<u64, Fail> {
         let parent = self.folder(rel.parent().unwrap_or(Path::new("")))?;
         let wanted = rel.file_name().unwrap_or_default();
         let to = parent.join(name::free_in(&parent, wanted, false));
         let mut out = File::create_new(&to)?;
         self.ctx.on(&to)?;
         let mut buf = vec![0; CHUNK];
+        let mut size = 0u64;
         loop {
             self.ctx.point()?;
             let n = from.read(&mut buf)?;
@@ -96,6 +99,7 @@ impl Unpack<'_, '_> {
                 break;
             }
             self.written += n as u64;
+            size += n as u64;
             if self.written > self.most {
                 return Err(io::Error::from(io::ErrorKind::StorageFull).into());
             }
@@ -124,14 +128,34 @@ impl Unpack<'_, '_> {
             let _ = out.set_modified(UNIX_EPOCH + Duration::from_secs(t as u64));
         }
         self.ctx.progress.files_done += 1;
-        Ok(())
+        Ok(size)
+    }
+
+    /// The one folder everything is in, when there is one: it becomes the
+    /// result, so links may not climb out of it.
+    fn single_top(&self) -> Option<PathBuf> {
+        let mut names = HashSet::new();
+        for e in fs::read_dir(&self.into).ok()? {
+            let e = e.ok()?;
+            if !e.file_type().ok()?.is_dir() {
+                return None;
+            }
+            names.insert(e.file_name());
+        }
+        for (rel, ..) in &self.links {
+            names.insert(rel.components().next()?.as_os_str().to_owned());
+        }
+        let one = names.len() == 1;
+        names.into_iter().next().filter(|_| one).map(PathBuf::from)
     }
 
     fn links(&mut self) -> Result<(), Fail> {
+        let top = self.single_top();
         for (rel, target, hard) in std::mem::take(&mut self.links) {
             let raw = rel.as_os_str().as_bytes().to_vec();
             let parent = self.folder(rel.parent().unwrap_or(Path::new("")))?;
             let at = parent.join(rel.file_name().unwrap_or_default());
+            let seen_from = top.as_ref().and_then(|t| rel.strip_prefix(t).ok());
             let made = if hard {
                 match inside(&target).map(|t| self.into.join(t)) {
                     Some(t)
@@ -146,7 +170,7 @@ impl Unpack<'_, '_> {
                         continue;
                     }
                 }
-            } else if link_stays(&rel, &target) {
+            } else if link_stays(seen_from.unwrap_or(&rel), &target) {
                 symlink(OsStr::from_bytes(&target), &at)
             } else {
                 self.refuse(&raw, "A link that leads outside; left out");
@@ -208,7 +232,10 @@ fn tar_from(
         } else if kind.is_file() || kind.is_contiguous() || kind.is_gnu_sparse() {
             let mode = entry.header().mode().ok();
             let mtime = entry.header().mtime().ok().map(|t| t as i64);
-            u.file(&rel, &mut entry, mode, mtime)?;
+            let size = entry.size();
+            if u.file(&rel, &mut entry, mode, mtime)? < size {
+                return Err(fail("The archive is cut short"));
+            }
         } else if !kind.is_pax_global_extensions() {
             u.refuse(&raw, "Pipes and devices are left out");
         }
@@ -218,7 +245,7 @@ fn tar_from(
 
 fn open_zip_reader(
     volumes: &[PathBuf],
-) -> Result<zip::ZipArchive<Box<dyn safety::ReadSeek>>, Fail> {
+) -> Result<zip::ZipArchive<Box<dyn ReadSeek>>, Fail> {
     zip::ZipArchive::new(safety::open_zip_stream(volumes)?).map_err(zip_error)
 }
 
@@ -226,7 +253,7 @@ fn zip_entries(u: &mut Unpack<'_, '_>) -> Result<(), Fail> {
     if u.volumes.len() > 1
         && formats::split_part(u.volumes[0].file_name().unwrap_or_default()).is_none()
     {
-        return tool_entries(u, ToolKind::Cab);
+        return tool_entries(u, ToolKind::Split);
     }
     let mut zip = open_zip_reader(&u.volumes)?;
     let (mut total, mut secret) = (0u64, None);
@@ -301,7 +328,7 @@ fn ask_zip_password(
 
 fn seven_entries(u: &mut Unpack<'_, '_>) -> Result<(), Fail> {
     if u.volumes.len() > 1 {
-        return tool_entries(u, ToolKind::Arj);
+        return tool_entries(u, ToolKind::Split);
     }
     use sevenz_rust2::{ArchiveReader, Error, Password};
     let mut password = u.ctx.password.as_deref().map_or_else(Password::empty, Password::new);
@@ -328,7 +355,12 @@ fn seven_entries(u: &mut Unpack<'_, '_>) -> Result<(), Fail> {
                                 u.folder(&rel)?;
                             }
                             Some(rel) if !e.is_anti_item() => {
-                                u.file(&rel, from, None, None)?;
+                                let when = e.has_last_modified_date.then(|| {
+                                    std::time::SystemTime::from(e.last_modified_date)
+                                        .duration_since(UNIX_EPOCH)
+                                        .map_or(0, |d| d.as_secs() as i64)
+                                });
+                                u.file(&rel, from, None, when)?;
                             }
                             _ => {}
                         }
@@ -363,7 +395,11 @@ fn seven_entries(u: &mut Unpack<'_, '_>) -> Result<(), Fail> {
             wrong,
         };
         match u.ctx.ask(q)? {
-            Answer::Password(p) => password = Password::new(&p),
+            Answer::Password(p) => {
+                password = Password::new(&p);
+                // Kept, so that a changed archive is locked again.
+                u.ctx.password = Some(p);
+            }
             _ => {
                 u.ctx.ctl.cancel();
                 return Err(Fail::Stop);
@@ -376,81 +412,161 @@ fn seven_entries(u: &mut Unpack<'_, '_>) -> Result<(), Fail> {
     }
 }
 
-fn tool_entries(u: &mut Unpack<'_, '_>, kind: ToolKind) -> Result<(), Fail> {
-    if kind != ToolKind::Arj && u.ctx.password.is_none() {
-        if let Ok(mut tool) = tools::bsdtar_stream(&u.volumes)
-            && let Some(out) = tool.stdout.take()
-        {
-            u.ctx.progress.bytes = 0;
-            u.count_written = true;
-            let done = tar_from(u, Box::new(BufReader::new(out)), None);
-            if done.is_err() {
-                let _ = tool.kill();
-            }
-            let status = tool.wait()?;
-            if done.is_ok() && status.success() {
-                return Ok(());
-            }
-            let _ = delete::tree(&u.into);
-            fs::create_dir(&u.into)?;
-            u.links.clear();
-            u.written = 0;
-        }
-    }
-    tool_stage_extract(u, kind)
+/// Start over after a helper failed half way.
+fn start_over(u: &mut Unpack<'_, '_>) -> Result<(), Fail> {
+    // Only the hidden partial folder is emptied.
+    let _ = delete::tree(&u.into);
+    fs::create_dir(&u.into)?;
+    u.links.clear();
+    u.written = 0;
+    Ok(())
 }
 
-fn tool_stage_extract(u: &mut Unpack<'_, '_>, kind: ToolKind) -> Result<(), Fail> {
-    let stage = sys::part_path(u.into.parent().unwrap_or(&u.into), OsStr::new("stage"));
-    fs::create_dir_all(&stage)?;
-    let mut pw = u.ctx.password.clone();
-    let mut wrong = false;
-    let res = loop {
-        let out = match kind {
-            ToolKind::Rar => tools::unar_extract(&u.volumes, &stage, pw.as_deref()),
-            _ => tools::sevenz_extract(&u.volumes, &stage, pw.as_deref()),
-        };
-        match out {
-            Ok(()) => break ingest_staged(u, &stage, &stage),
-            Err(e) if e == "PASSWORD" => {
-                let q = Question::Password {
-                    archive: u.archive.clone(),
-                    wrong,
-                };
-                match u.ctx.ask(q)? {
-                    Answer::Password(p) => {
-                        pw = Some(p);
-                        wrong = true;
-                        let _ = delete::tree(&stage);
-                        fs::create_dir_all(&stage)?;
-                    }
-                    _ => {
-                        u.ctx.ctl.cancel();
-                        break Err(Fail::Stop);
-                    }
-                }
-            }
-            Err(e) => break Err(fail(if e.is_empty() { "Unpacking failed".into() } else { e })),
+fn tool_entries(u: &mut Unpack<'_, '_>, kind: ToolKind) -> Result<(), Fail> {
+    if kind.streams()
+        && u.ctx.password.is_none()
+        && let Ok(mut tool) = tools::bsdtar_stream(&u.volumes)
+        && let Some(out) = tool.stdout.take()
+    {
+        u.ctx.progress.bytes = 0;
+        u.count_written = true;
+        let done = tar_from(u, Box::new(BufReader::new(out)), None);
+        if done.is_err() {
+            // It may have ended already.
+            let _ = tool.kill();
         }
-    };
+        let status = tool.wait()?;
+        match done {
+            Ok(()) if status.success() => return Ok(()),
+            // Stopped or full: trying again would be against the wish.
+            Err(Fail::Stop) => return Err(Fail::Stop),
+            Err(Fail::Io(e)) if e.kind() == io::ErrorKind::StorageFull => return Err(e.into()),
+            _ => start_over(u)?,
+        }
+    }
+    let stage = sys::part_path(u.into.parent().unwrap_or(&u.into), OsStr::new("stage"));
+    let res = tool_stage_extract(u, kind, &stage);
+    // Only the hidden staging folder is removed.
     let _ = delete::tree(&stage);
     res
 }
 
+/// Why a helper's run into a staging folder did not end well.
+pub(crate) enum Helper {
+    Locked,
+    TooBig,
+    Failed(Fail),
+}
+
+fn size_of(dir: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|e| match e.path().symlink_metadata() {
+            Ok(m) if m.is_dir() => size_of(&e.path()),
+            Ok(m) => m.len(),
+            Err(_) => 0,
+        })
+        .fold(0, u64::saturating_add)
+}
+
+/// Run a helper that writes into `stage`, stopping it when the job is
+/// stopped, the disk runs full or more than `allow` bytes come out.
+pub(crate) fn watched(
+    ctx: &mut Ctx<'_>,
+    stage: &Path,
+    allow: u64,
+    run: impl FnOnce(&mut dyn FnMut() -> bool) -> tools::Unpacked,
+) -> Result<(), Helper> {
+    let mut over = false;
+    let mut looked = Instant::now();
+    let done = run(&mut || {
+        if ctx.point().is_err() {
+            return false;
+        }
+        if looked.elapsed() >= Duration::from_millis(500) {
+            looked = Instant::now();
+            let full = sys::free_space(stage).is_some_and(|f| f < RESERVE);
+            over = full || size_of(stage) > allow;
+        }
+        !over
+    });
+    match done {
+        tools::Unpacked::Done => Ok(()),
+        tools::Unpacked::Stopped if over => Err(Helper::TooBig),
+        tools::Unpacked::Stopped => Err(Helper::Failed(Fail::Stop)),
+        tools::Unpacked::Locked => Err(Helper::Locked),
+        tools::Unpacked::Failed(e) => Err(Helper::Failed(fail(e))),
+    }
+}
+
+fn tool_stage_extract(u: &mut Unpack<'_, '_>, kind: ToolKind, stage: &Path) -> Result<(), Fail> {
+    let mut wrong = false;
+    loop {
+        // Only the hidden staging folder is emptied.
+        let _ = delete::tree(stage);
+        fs::create_dir(stage)?;
+        let allow = u.ask_over.min(u.most);
+        let password = u.ctx.password.clone();
+        let volumes = u.volumes.clone();
+        let out = watched(u.ctx, stage, allow, |watch| match kind {
+            ToolKind::Rar => tools::unar_extract(&volumes, stage, watch),
+            _ => tools::sevenz_extract(&volumes, stage, password.as_deref(), watch),
+        });
+        match out {
+            Ok(()) => return ingest_staged(u, stage, stage),
+            Err(Helper::Failed(e)) => return Err(e),
+            Err(Helper::Locked) if kind == ToolKind::Rar => return Err(fail(RAR_LOCKED)),
+            Err(Helper::Locked) => {
+                let q = Question::Password {
+                    archive: u.archive.clone(),
+                    wrong,
+                };
+                let Answer::Password(p) = u.ctx.ask(q)? else {
+                    u.ctx.ctl.cancel();
+                    return Err(Fail::Stop);
+                };
+                u.ctx.password = Some(p);
+                wrong = true;
+            }
+            Err(Helper::TooBig) if u.ask_over < u.most => {
+                let q = Question::TooBig {
+                    archive: u.archive.clone(),
+                    bytes: u.ask_over,
+                };
+                if u.ctx.ask(q)? != Answer::Continue {
+                    u.ctx.ctl.cancel();
+                    return Err(Fail::Stop);
+                }
+                u.ask_over = u64::MAX;
+            }
+            Err(Helper::TooBig) => return Err(io::Error::from(io::ErrorKind::StorageFull).into()),
+        }
+    }
+}
+
 fn ingest_staged(u: &mut Unpack<'_, '_>, root: &Path, dir: &Path) -> Result<(), Fail> {
     for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let p = entry.path();
+        let p = entry?.path();
         let meta = p.symlink_metadata()?;
         let rel = p.strip_prefix(root).unwrap_or(&p);
         let raw = rel.as_os_str().as_bytes().to_vec();
-        let Some(safe) = u.entry(&raw)? else { continue };
+        let safe = u.entry(&raw)?;
+        if meta.is_dir() {
+            // Looked into even when left out itself: what is wanted may be below.
+            if let Some(safe) = safe {
+                u.folder(&safe)?;
+            }
+            ingest_staged(u, root, &p)?;
+            continue;
+        }
+        let Some(safe) = safe else { continue };
         if meta.is_symlink() {
             let target = fs::read_link(&p)?;
-            u.links.push((safe, target.as_os_str().as_bytes().to_vec(), false));
-        } else if meta.is_dir() {
-            u.folder(&safe)?;
-            ingest_staged(u, root, &p)?;
+            u.links
+                .push((safe, target.as_os_str().as_bytes().to_vec(), false));
         } else if meta.is_file() {
             let mut f = File::open(&p)?;
             u.file(&safe, &mut f, Some(meta.mode()), Some(meta.mtime()))?;
@@ -520,10 +636,10 @@ fn unpack(
         Holds::Zip => zip_entries(&mut u),
         Holds::SevenZ => seven_entries(&mut u),
         Holds::Tool(tk) => tool_entries(&mut u, tk),
-        Holds::Single(how) => File::open(archive)
-            .and_then(|f| unpacked(f, Some(how)))
+        Holds::Single(how) => open_counted(&u.volumes)
+            .and_then(|(f, _)| unpacked(f, Some(how)))
             .map_err(Fail::from)
-            .and_then(|mut r| u.file(Path::new(&stem), &mut r, None, None)),
+            .and_then(|mut r| u.file(Path::new(&stem), &mut r, None, None).map(drop)),
     }
     .and_then(|()| u.links());
     let done = if finalize_to_dest {

@@ -3,7 +3,7 @@
 
 use crate::actions::{list_id, search_id};
 use crate::app::{Archives, Msg, Pick, ROW};
-use crate::model::{self, FilterKind, Page, Row};
+use crate::model::{self, FilterKind, Row};
 use crate::view::ellipsize;
 use iced::widget::{Space, column, container, mouse_area, row, scrollable, text};
 use iced::{Alignment, Border, Element, Length};
@@ -53,6 +53,8 @@ fn toolbar<'a>(app: &'a Archives, ui: Ui, width: f32) -> Element<'a, Msg> {
     let chosen = !app.chosen.is_empty();
     let unpack_label = if chosen {
         format!("Unpack {}", app.chosen.len())
+    } else if !app.glob_filter.trim().is_empty() {
+        "Unpack matching".into()
     } else {
         "Unpack all".into()
     };
@@ -146,13 +148,6 @@ fn status_line<'a>(app: &'a Archives, ui: Ui, width: f32) -> Element<'a, Msg> {
         let summary = build_summary(app);
         let text = ellipsize(&summary, 13.0, nexus_ui::ui_font(), (width - 140.0).max(140.0));
         line = line.push(ui.muted(text).size(13));
-    }
-    line = line.push(Space::new().width(Length::Fill));
-    if app.listing.writable && width >= 640.0 {
-        line = line.push(
-            ui.button("Tools", Kind::Plain, Some(Msg::Page(Page::Tools)), false)
-                .height(28),
-        );
     }
     container(line).padding([4, 16]).into()
 }
@@ -288,6 +283,7 @@ fn table_row<'a>(
     let line = row_columns(ui, r, name_room, show_crc, show_date);
     let body = mouse_area(container(line).center_y(ROW).padding([0, 4]))
         .on_press(Msg::Click(i))
+        .on_double_click(Msg::Activate(i))
         .on_right_press(Msg::RowMenu(i));
     let accent = ui.accent();
     let fill = focused.then(|| ui.panel_fill());

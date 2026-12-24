@@ -78,6 +78,15 @@ pub(crate) enum ToolKind {
     Cab,
     Lzh,
     Arj,
+    /// A split zip or 7z, which only the 7z helper reads.
+    Split,
+}
+
+impl ToolKind {
+    /// Whether `bsdtar` reads it.
+    pub(crate) fn streams(self) -> bool {
+        !matches!(self, ToolKind::Arj | ToolKind::Split)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +101,7 @@ pub(crate) enum Holds {
 impl Holds {
     pub(crate) fn is_writable(self) -> bool {
         matches!(self, Holds::Zip | Holds::SevenZ | Holds::Tar(_))
+            && self != Holds::Tar(Some(Packed::Bz2))
     }
 }
 
@@ -185,6 +195,11 @@ fn kind_inner(file_name: &OsStr) -> Option<(Holds, OsString)> {
     })
 }
 
+/// The name without its archive ending.
+pub fn stem(file_name: &OsStr) -> OsString {
+    kind(file_name).map_or_else(|| file_name.to_owned(), |k| k.1)
+}
+
 /// Whether "Extract" is offered for this name.
 pub fn can_extract(file_name: &OsStr) -> bool {
     kind(file_name).is_some()
@@ -261,7 +276,8 @@ pub(crate) fn collect_volumes(archive: &Path) -> Vec<PathBuf> {
             }
         }
         if !vols.is_empty() {
-            vols.push(archive.to_path_buf());
+            // The .zip comes first: it is what the helper is given.
+            vols.insert(0, archive.to_path_buf());
             return vols;
         }
     }

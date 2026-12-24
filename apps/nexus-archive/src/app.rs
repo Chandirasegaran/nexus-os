@@ -7,7 +7,7 @@ use crate::worker::{OpenedFile, WorkResult, Worker};
 use iced::futures::channel::mpsc::unbounded;
 use iced::futures::channel::oneshot;
 use iced::{Task, window};
-use nexus_app::{App, BarButton, Cx, Info, KeyPress, Tabs};
+use nexus_app::{App, BarButton, Cx, KeyPress, Tabs};
 use nexus_exchange::{Drag, Exchange};
 use nexus_fs::archive::{Checksums, Format, Listing, Overwrite};
 use nexus_fs::{Answer, Event};
@@ -71,6 +71,7 @@ pub enum Msg {
     GlobFilter(String),
     Overwrite(Overwrite),
     Click(usize),
+    Activate(usize),
     Choose(usize),
     SelectAll,
     ClearChosen,
@@ -138,6 +139,7 @@ pub enum Msg {
     DismissSheet,
     Help,
     CloseAfter,
+    StopAndClose,
     ShowMade(Option<PathBuf>),
     Surface(Option<u64>),
     Drag(Drag),
@@ -171,6 +173,8 @@ pub enum Then {
     List,
     Unpack(bool, PathBuf),
     Job(Sender<Answer>),
+    /// Do this once the password is in.
+    Again(Box<Msg>),
 }
 
 pub enum First {

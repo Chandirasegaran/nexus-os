@@ -94,6 +94,10 @@ impl Archives {
                 self.password = Some(value);
                 self.unpack(chosen, dest)
             }
+            Then::Again(then) => {
+                self.password = Some(value);
+                Task::done(*then)
+            }
             Then::Job(reply) => {
                 self.password = Some(value.clone());
                 let _ = reply.send(Answer::Password(value));
@@ -245,7 +249,7 @@ impl Archives {
         {
             return self.open(paths[0].clone());
         }
-        if self.path.is_some() && self.listing.writable {
+        if self.page == Page::Browse && self.path.is_some() && self.listing.writable {
             cx.toast(format!("Adding {} items to archive", paths.len()));
             return self.add_to_archive(paths);
         }
@@ -370,14 +374,7 @@ impl Archives {
             Some(Named::End) if !captured => self.step(usize::MAX),
             Some(Named::Space) if !captured => self.handle(Msg::Choose(self.at), cx),
             Some(Named::Enter) if !captured => {
-                if let Some(row) = self.rows.get(self.at).cloned() {
-                    return if row.dir {
-                        self.handle(Msg::Enter(row.path), cx)
-                    } else {
-                        self.handle(Msg::OpenInside(row.path), cx)
-                    };
-                }
-                Task::none()
+                self.activate_row(self.at, cx)
             }
             Some(Named::Backspace) if !captured => {
                 self.up();

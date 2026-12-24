@@ -109,6 +109,11 @@ fn resolve_clash(
         }
         return Ok(());
     }
+    // A file never takes the place of a folder, nor a folder of a file: both
+    // stay, so nothing of the user's is lost.
+    if src_m.is_dir() != dst_m.is_dir() {
+        return place_with_policy(ctx, from, dest_dir, wanted, Overwrite::Rename);
+    }
     match policy {
         Overwrite::All => replace_entry(ctx, from, to),
         Overwrite::Newer => {
@@ -142,13 +147,6 @@ fn resolve_clash(
 }
 
 fn replace_entry(ctx: &mut Ctx<'_>, from: &Path, to: &Path) -> Result<(), Fail> {
-    let dst_is_dir = to.symlink_metadata()?.is_dir();
-    let src_is_dir = from.symlink_metadata()?.is_dir();
-    if dst_is_dir && !src_is_dir {
-        delete::tree(to)?;
-    } else if !dst_is_dir && src_is_dir {
-        fs::remove_file(to)?;
-    }
     fs::rename(from, to)?;
     ctx.report.made.push(to.to_path_buf());
     Ok(())

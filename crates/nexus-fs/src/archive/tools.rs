@@ -2,14 +2,17 @@
 //! Every helper runs inside `bubblewrap` without network, with arguments as a
 //! list (never a shell), and passwords are only ever sent via stdin.
 
-use crate::job::fail;
-use crate::{name, sys};
+use super::pack::PackOptions;
+use crate::job::{Ctx, Fail, fail};
+use crate::sys;
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
+use std::thread;
+use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Par2Report {
@@ -72,27 +75,78 @@ pub(crate) fn bind_inputs(run: &mut Command, files: &[PathBuf]) -> io::Result<St
     Ok(first_in)
 }
 
-pub(crate) fn run_with_password(
+/// Most of a helper's words that are kept.
+const MOST_SAID: u64 = 64 << 20;
+
+fn drain(from: Option<impl Read + Send + 'static>) -> thread::JoinHandle<Vec<u8>> {
+    thread::spawn(move || {
+        let mut all = Vec::new();
+        if let Some(mut from) = from {
+            // A broken pipe only cuts the message short.
+            let _ = (&mut from).take(MOST_SAID).read_to_end(&mut all);
+            let _ = io::copy(&mut from, &mut io::sink());
+        }
+        all
+    })
+}
+
+/// Run a helper, asking `go_on` while it works; `None` when it was stopped.
+/// The password goes through the pipe, never on the command line.
+pub(crate) fn run_watched(
     mut run: Command,
     password: Option<&str>,
-) -> io::Result<Output> {
-    if let Some(pw) = password {
-        run.stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = run.spawn()?;
-        if let Some(mut stdin) = child.stdin.take() {
-            // Send the password over the pipe, never via argv.
-            let _ = stdin.write_all(pw.as_bytes());
-            let _ = stdin.write_all(b"\n");
-        }
-        child.wait_with_output()
+    go_on: &mut dyn FnMut() -> bool,
+) -> io::Result<Option<Output>> {
+    run.stdin(if password.is_some() {
+        Stdio::piped()
     } else {
-        run.stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .output()
+        Stdio::null()
+    })
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    let mut child = run.spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let pw = password.unwrap_or_default();
+        // A helper that needs no password closes the pipe; that is fine.
+        let _ = stdin.write_all(pw.as_bytes());
+        let _ = stdin.write_all(b"\n");
     }
+    let out = drain(child.stdout.take());
+    let err = drain(child.stderr.take());
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break Some(status);
+        }
+        if !go_on() {
+            // It may have just ended by itself.
+            let _ = child.kill();
+            child.wait()?;
+            break None;
+        }
+        thread::sleep(Duration::from_millis(50));
+    };
+    let (stdout, stderr) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+    Ok(status.map(|status| Output {
+        status,
+        stdout,
+        stderr,
+    }))
+}
+
+fn run_with_password(run: Command, password: Option<&str>) -> io::Result<Output> {
+    run_watched(run, password, &mut || true)?.ok_or_else(|| io::Error::other("Stopped"))
+}
+
+/// Whether the 7z helper and its sandbox are installed.
+pub(crate) fn has_7zz() -> bool {
+    Path::new("/usr/bin/7zz").exists()
+        && bwrap_base()
+            .args(["--", "/usr/bin/7zz"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
 }
 
 /// Stream any `bsdtar`-readable archive as a tar stream on stdout.
@@ -126,7 +180,7 @@ pub(crate) fn sevenz_list(
     let mut run = bwrap_base();
     let entry = bind_inputs(&mut run, volumes).map_err(|e| e.to_string())?;
     run.arg("--").args(["/usr/bin/7zz", "l", "-slt", &entry]);
-    let out = run_with_password(run, password).map_err(|e| e.to_string())?;
+    let out = run_with_password(run, Some(password.unwrap_or_default())).map_err(|e| e.to_string())?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     if !out.status.success() {
@@ -191,27 +245,68 @@ fn parse_7zz_slt(text: &str) -> Vec<ToolEntry> {
     entries
 }
 
-/// Extract archive into `staging_dir` using `7zz x` inside `bwrap`.
+/// Why a helper did not unpack.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Unpacked {
+    Done,
+    Stopped,
+    Locked,
+    Failed(String),
+}
+
+fn unpacked_by(out: io::Result<Option<Output>>) -> Unpacked {
+    match out {
+        Err(e) => Unpacked::Failed(crate::job::words(&e)),
+        Ok(None) => Unpacked::Stopped,
+        Ok(Some(o)) if o.status.success() => Unpacked::Done,
+        Ok(Some(o)) => {
+            let err = String::from_utf8_lossy(&o.stderr);
+            if err.contains("password") {
+                Unpacked::Locked
+            } else if err.trim().is_empty() {
+                Unpacked::Failed("Unpacking failed".into())
+            } else {
+                Unpacked::Failed(err.trim().to_owned())
+            }
+        }
+    }
+}
+
+/// A sandbox that sees the archive and may write only into `staging_dir`.
+fn unpacking(volumes: &[PathBuf], staging_dir: &Path) -> io::Result<(Command, String)> {
+    let mut run = bwrap_base();
+    let entry = bind_inputs(&mut run, volumes)?;
+    run.arg("--bind")
+        .arg(fs::canonicalize(staging_dir)?)
+        .arg("/out")
+        .arg("--");
+    Ok((run, entry))
+}
+
+/// Extract into `staging_dir` using `7zz x`.
 pub(crate) fn sevenz_extract(
     volumes: &[PathBuf],
     staging_dir: &Path,
     password: Option<&str>,
-) -> Result<(), String> {
-    let mut run = bwrap_base();
-    let entry = bind_inputs(&mut run, volumes).map_err(|e| e.to_string())?;
-    let real_out = fs::canonicalize(staging_dir).map_err(|e| e.to_string())?;
-    run.arg("--bind").arg(real_out).arg("/out");
-    run.arg("--")
-        .args(["/usr/bin/7zz", "x", "-y", "-o/out", &entry]);
-    let out = run_with_password(run, password).map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        if err.contains("Wrong password") || err.contains("password") {
-            return Err("PASSWORD".into());
-        }
-        return Err(err.trim().to_owned());
-    }
-    Ok(())
+    go_on: &mut dyn FnMut() -> bool,
+) -> Unpacked {
+    unpacked_by(unpacking(volumes, staging_dir).and_then(|(mut run, entry)| {
+        run.args(["/usr/bin/7zz", "x", "-y", "-bso0", "-bsp0", "-o/out", &entry]);
+        run_watched(run, Some(password.unwrap_or_default()), go_on)
+    }))
+}
+
+/// Extract into `staging_dir` using `unar`. It only takes a password on the
+/// command line, where other users can read it, so it never gets one.
+pub(crate) fn unar_extract(
+    volumes: &[PathBuf],
+    staging_dir: &Path,
+    go_on: &mut dyn FnMut() -> bool,
+) -> Unpacked {
+    unpacked_by(unpacking(volumes, staging_dir).and_then(|(mut run, entry)| {
+        run.args(["/usr/bin/unar", "-f", "-q", "-o", "/out", &entry]);
+        run_watched(run, None, go_on)
+    }))
 }
 
 /// Test archive integrity with `7zz t` inside `bwrap`.
@@ -219,7 +314,7 @@ pub(crate) fn sevenz_test(volumes: &[PathBuf], password: Option<&str>) -> Result
     let mut run = bwrap_base();
     let entry = bind_inputs(&mut run, volumes).map_err(|e| e.to_string())?;
     run.arg("--").args(["/usr/bin/7zz", "t", &entry]);
-    let out = run_with_password(run, password).map_err(|e| e.to_string())?;
+    let out = run_with_password(run, Some(password.unwrap_or_default())).map_err(|e| e.to_string())?;
     if out.status.success() {
         Ok(())
     } else {
@@ -235,64 +330,74 @@ pub(crate) fn sevenz_test(volumes: &[PathBuf], password: Option<&str>) -> Result
     }
 }
 
-/// Pack unencrypted 7z with custom options via `7zz` inside `bwrap`.
+/// A tree of the chosen files under the names they get, as hard links where
+/// the disk allows it.
+fn stage_files(ctx: &Ctx<'_>, files: &[(PathBuf, PathBuf)], into: &Path) -> Result<(), Fail> {
+    for (src, rel) in files {
+        ctx.point()?;
+        let dst = into.join(rel);
+        if src.symlink_metadata()?.is_dir() {
+            fs::create_dir_all(&dst)?;
+            continue;
+        }
+        if let Some(p) = dst.parent() {
+            fs::create_dir_all(p)?;
+        }
+        if fs::hard_link(src, &dst).is_err() {
+            fs::copy(src, &dst)?;
+        }
+    }
+    Ok(())
+}
+
+fn sevenz_args(opts: &PackOptions) -> Vec<String> {
+    let mut args = vec![
+        "/usr/bin/7zz".to_owned(),
+        "a".to_owned(),
+        "-t7z".to_owned(),
+        "-bso0".to_owned(),
+        "-bsp0".to_owned(),
+        format!("-mx={}", opts.level.min(9)),
+        format!("-ms={}", if opts.solid { "on" } else { "off" }),
+    ];
+    if opts.dict_mb > 0 {
+        args.push(format!("-md={}m", opts.dict_mb));
+    }
+    if opts.threads > 0 {
+        args.push(format!("-mmt={}", opts.threads));
+    }
+    args.extend(["/out/pack.7z".to_owned(), ".".to_owned()]);
+    args
+}
+
+/// Pack a 7z without a password via `7zz` inside `bwrap`.
 pub(crate) fn sevenz_pack(
+    ctx: &mut Ctx<'_>,
     files: &[(PathBuf, PathBuf)],
     out_part: &Path,
-    level: u8,
-    solid: bool,
-    dict_mb: u32,
-    threads: u32,
-) -> Result<(), crate::job::Fail> {
-    let staging = sys::part_path(
-        out_part.parent().unwrap_or(Path::new("/tmp")),
-        OsStr::new("7zstage"),
-    );
-    fs::create_dir_all(&staging)?;
-    let res = (|| -> Result<(), crate::job::Fail> {
-        let stage_in = staging.join("in");
+    opts: &PackOptions,
+) -> Result<(), Fail> {
+    let beside = out_part.parent().unwrap_or(Path::new("."));
+    let staging = sys::part_path(beside, OsStr::new("7zstage"));
+    let res = (|| -> Result<(), Fail> {
+        let (stage_in, stage_out) = (staging.join("in"), staging.join("out"));
         fs::create_dir_all(&stage_in)?;
-        for (src, rel) in files {
-            let dst = stage_in.join(rel);
-            if src.symlink_metadata()?.is_dir() {
-                fs::create_dir_all(&dst)?;
-            } else {
-                if let Some(p) = dst.parent() {
-                    fs::create_dir_all(p)?;
-                }
-                fs::copy(src, &dst)?;
-            }
-        }
-        let stage_out = staging.join("out");
-        fs::create_dir_all(&stage_out)?;
+        fs::create_dir(&stage_out)?;
+        stage_files(ctx, files, &stage_in)?;
         let mut run = bwrap_base();
-        run.arg("--ro-bind").arg(&stage_in).arg("/src");
-        run.arg("--bind").arg(&stage_out).arg("/out");
-        run.args(["--chdir", "/src"]);
-        let mut args = vec![
-            "/usr/bin/7zz".to_owned(),
-            "a".to_owned(),
-            "-t7z".to_owned(),
-            format!("-mx={}", level.min(9)),
-            format!("-ms={}", if solid { "on" } else { "off" }),
-        ];
-        if dict_mb > 0 {
-            args.push(format!("-md={dict_mb}m"));
-        }
-        if threads > 0 {
-            args.push(format!("-mmt={threads}"));
-        }
-        args.push("/out/pack.7z".to_owned());
-        args.push(".".to_owned());
-        run.arg("--").args(args);
-        let out = run_with_password(run, None)?;
+        run.arg("--ro-bind").arg(fs::canonicalize(&stage_in)?).arg("/src");
+        run.arg("--bind").arg(fs::canonicalize(&stage_out)?).arg("/out");
+        run.args(["--chdir", "/src", "--"]).args(sevenz_args(opts));
+        let out = run_watched(run, None, &mut || ctx.point().is_ok())?;
+        let out = out.ok_or(Fail::Stop)?;
         if !out.status.success() {
-            let msg = String::from_utf8_lossy(&out.stderr);
-            return Err(fail(msg.trim()));
+            return Err(fail(String::from_utf8_lossy(&out.stderr).trim()));
         }
+        File::open(stage_out.join("pack.7z"))?.sync_all()?;
         fs::rename(stage_out.join("pack.7z"), out_part)?;
         Ok(())
     })();
+    // Removes only the hidden links and copies.
     let _ = crate::delete::tree(&staging);
     res
 }
@@ -364,37 +469,13 @@ fn find_nth_col(line: &str, col: usize) -> Option<usize> {
     None
 }
 
-/// Extract via `unar` inside `bwrap` into `staging_dir`.
-pub(crate) fn unar_extract(
-    volumes: &[PathBuf],
-    staging_dir: &Path,
-    password: Option<&str>,
-) -> Result<(), String> {
-    let mut run = bwrap_base();
-    let entry = bind_inputs(&mut run, volumes).map_err(|e| e.to_string())?;
-    let real_out = fs::canonicalize(staging_dir).map_err(|e| e.to_string())?;
-    run.arg("--bind").arg(real_out).arg("/out");
-    run.arg("--")
-        .args(["/usr/bin/unar", "-f", "-o", "/out", &entry]);
-    let out = run_with_password(run, password).map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok(())
-    } else {
-        let err = String::from_utf8_lossy(&out.stderr);
-        if err.contains("password") {
-            return Err("PASSWORD".into());
-        }
-        Err(err.trim().to_owned())
-    }
-}
-
 /// Compress a raw tar buffer into `.tar.xz` using `/usr/bin/xz` inside `bwrap`.
 pub(crate) fn xz_compress(
     tar_path: &Path,
     out_path: &Path,
     level: u8,
     threads: u32,
-) -> Result<(), crate::job::Fail> {
+) -> Result<(), Fail> {
     let mut run = bwrap_base();
     let real_in = fs::canonicalize(tar_path)?;
     run.arg("--ro-bind").arg(real_in).arg("/in.tar");
@@ -423,6 +504,11 @@ pub fn par2_create(archive: &Path, redundancy_pct: u8) -> Result<Par2Report, Str
     let fname = archive
         .file_name()
         .ok_or_else(|| "Invalid archive name".to_owned())?;
+    let mut index = archive.as_os_str().to_owned();
+    index.push(".par2");
+    if Path::new(&index).exists() {
+        return Err("Recovery data for this archive is already there".into());
+    }
     let stage = sys::part_path(dir, OsStr::new("par2"));
     fs::create_dir_all(&stage).map_err(|e| crate::job::words(&e))?;
     let res = (|| -> Result<Par2Report, String> {
@@ -432,8 +518,10 @@ pub fn par2_create(archive: &Path, redundancy_pct: u8) -> Result<Par2Report, Str
         run.arg("--bind").arg(&stage).arg("/work");
         run.args(["--chdir", "/work", "--"]);
         let pct = redundancy_pct.clamp(1, 50);
-        let name_str = String::from_utf8_lossy(fname.as_bytes()).into_owned();
-        run.args(["/usr/bin/par2", "create", "-q", &format!("-r{pct}"), &name_str]);
+        // "./" keeps a name that starts with a dash from being read as an option.
+        let name_str = Path::new(".").join(fname);
+        run.args(["/usr/bin/par2", "create", "-q", &format!("-r{pct}")]);
+        run.arg(&name_str);
         let out = run_with_password(run, None).map_err(|e| e.to_string())?;
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr);
@@ -446,7 +534,8 @@ pub fn par2_create(archive: &Path, redundancy_pct: u8) -> Result<Par2Report, Str
             if ename == fname {
                 continue;
             }
-            let target = dir.join(name::free_in(dir, &ename, false));
+            // par2 finds its files by name, so they are never renamed.
+            let target = dir.join(&ename);
             sys::rename_new(&entry.path(), &target).map_err(|e| crate::job::words(&e))?;
             made.push(target);
         }

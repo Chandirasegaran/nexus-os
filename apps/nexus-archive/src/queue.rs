@@ -141,6 +141,11 @@ impl JobQueue {
             .retain(|e| !(e.id == id && e.status == JobStatus::Queued));
     }
 
+    /// Forget what has not started.
+    pub fn drop_queued(&mut self) {
+        self.entries.retain(|e| e.status != JobStatus::Queued);
+    }
+
     pub fn clear_finished(&mut self) {
         self.entries
             .retain(|e| e.status == JobStatus::Queued || e.status.active());
@@ -176,7 +181,7 @@ impl JobQueue {
 
 fn build_summary(report: &Report, made: Option<&PathBuf>) -> String {
     if report.cancelled {
-        return "Stopped. Nothing was left behind.".into();
+        return "Stopped.".into();
     }
     let mut base = if let Some(note) = &report.note {
         note.clone()
