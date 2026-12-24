@@ -407,6 +407,20 @@ impl<A: App> Runtime<A> {
     fn update(&mut self, msg: Msg<A::Message>) -> Task<Msg<A::Message>> {
         match msg {
             Msg::Outside(Outside::Open(mut args)) => {
+                let ids: Vec<_> = self.windows.keys().copied().collect();
+                for id in ids {
+                    let Some(w) = self.windows.get_mut(&id) else {
+                        continue;
+                    };
+                    if let Some(task) = w.app.reuse(&args, &mut w.cx) {
+                        let asks = self.asked(id);
+                        return Task::batch([
+                            window::gain_focus(id),
+                            task.map(move |m| Msg::App(id, m)),
+                            asks,
+                        ]);
+                    }
+                }
                 let new = args.iter().any(|a| a == "--new-window");
                 args.retain(|a| a != "--new-window");
                 // The window in use, or else the newest, may take it.
@@ -425,10 +439,19 @@ impl<A: App> Runtime<A> {
             Msg::Outside(Outside::Config) => {
                 self.appearance = nexus_config::load().settings.appearance;
                 let ui = self.ui();
-                for w in self.windows.values_mut() {
+                let mut tasks = Vec::new();
+                let ids: Vec<_> = self.windows.keys().copied().collect();
+                for id in ids {
+                    let Some(w) = self.windows.get_mut(&id) else {
+                        continue;
+                    };
                     w.cx.ui = ui;
                     w.cx.reduce_motion = self.appearance.reduce_motion;
+                    let task = w.app.settings_changed(&mut w.cx);
+                    tasks.push(task.map(move |m| Msg::App(id, m)));
+                    tasks.push(self.asked(id));
                 }
+                return Task::batch(tasks);
             }
             Msg::Outside(Outside::Debug(command, reply)) => {
                 let _ = reply.send(self.debug(&command));
@@ -721,6 +744,7 @@ pub fn run<A: App>(info: Info) -> ExitCode {
     let result = iced::daemon(boot, Runtime::update, Runtime::view)
         .title(Runtime::title)
         .subscription(Runtime::subscription)
+        .scale_factor(|runtime: &Runtime<A>, _| runtime.appearance.text_factor() as f32)
         .font(nexus_ui::FONT_UI)
         .font(nexus_ui::FONT_MONO)
         .default_font(nexus_ui::ui_font())

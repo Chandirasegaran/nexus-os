@@ -219,6 +219,19 @@ pub trait App: Sized + 'static {
     fn opened(&mut self, _cx: &mut Cx<Self::Message>) -> Task<Self::Message> {
         Task::none()
     }
+    /// The settings file was written; `cx.ui` already shows the new look.
+    fn settings_changed(&mut self, _cx: &mut Cx<Self::Message>) -> Task<Self::Message> {
+        Task::none()
+    }
+    /// The program was started again with `args`. An app with one window
+    /// takes them and returns `Some`; otherwise a new window opens.
+    fn reuse(
+        &mut self,
+        _args: &[String],
+        _cx: &mut Cx<Self::Message>,
+    ) -> Option<Task<Self::Message>> {
+        None
+    }
     /// The app's own content for the title line, in place of title and tabs.
     /// The window buttons and room to drag by stay.
     fn title_content<'a>(

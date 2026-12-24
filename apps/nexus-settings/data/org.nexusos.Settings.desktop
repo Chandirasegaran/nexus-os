@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Settings
+Name[ta]=அமைப்புகள்
+GenericName=Settings
+GenericName[ta]=அமைப்புகள்
+Comment=Network, display, sound, personalize and the rest of this computer
+Comment[ta]=பிணையம், திரை, ஒலி, தோற்றம் மற்றும் இந்தக் கணினியின் பிற அமைப்புகள்
+Exec=nexus-settings
+TryExec=nexus-settings
+Icon=org.nexusos.Settings
+Terminal=false
+Categories=Settings;
+Keywords=preferences;control;wifi;bluetooth;display;sound;wallpaper;dark;
+Keywords[ta]=அமைப்பு;பிணையம்;திரை;ஒலி;
+StartupNotify=true
+StartupWMClass=org.nexusos.Settings

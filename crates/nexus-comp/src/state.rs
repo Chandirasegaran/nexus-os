@@ -231,6 +231,8 @@ pub struct Nexus {
     pub dnd_icon: Option<smithay::reexports::wayland_server::protocol::wl_surface::WlSurface>,
 
     pub locked: bool,
+    /// Idle for a while: a shade lies over the desktop until the next input.
+    pub dimmed: bool,
     pub locker: Option<SessionLocker>,
     pub guard: crate::lockdown::Guard,
     /// Running the login screen and nothing else.
@@ -310,9 +312,10 @@ impl Nexus {
             options: config.keyboard.options.clone(),
             ..Default::default()
         };
-        if let Err(err) = seat.add_keyboard(xkb, 300, 30) {
+        let (delay, rate) = config.keyboard.repeat();
+        if let Err(err) = seat.add_keyboard(xkb, delay, rate) {
             tracing::warn!("bad keyboard settings, using defaults: {err}");
-            seat.add_keyboard(Default::default(), 300, 30)?;
+            seat.add_keyboard(Default::default(), delay, rate)?;
         }
         seat.add_pointer();
 
@@ -370,7 +373,7 @@ impl Nexus {
         let ipc = Ipc::new(&handle, &socket_name)?;
 
         Ok(Self {
-            cursor: Cursor::load(),
+            cursor: Cursor::load(config.pointer.size),
             loop_signal: event_loop.get_signal(),
             socket_name,
             started: Instant::now(),
@@ -424,6 +427,7 @@ impl Nexus {
             last_click: None,
             dnd_icon: None,
             locked: false,
+            dimmed: false,
             locker: None,
             guard: Default::default(),
             greeter: false,
@@ -724,33 +728,27 @@ impl Nexus {
         }
     }
 
-    /// Turn the screens off when nothing has happened for a while.
+    /// Dim, lock and turn the screens off when nothing has happened for a while.
     pub fn watch_idle(&mut self, wait: Duration) {
         let inserted =
             self.handle
                 .insert_source(Timer::from_duration(wait), |_, _, state: &mut Nexus| {
-                    let off = Duration::from_secs(state.config.power.screen_off_after_s);
-                    let lock = Duration::from_secs(state.config.power.lock_after_s);
                     let idle = state.now().saturating_sub(state.last_input);
                     state.idle_inhibitors.retain(smithay::utils::IsAlive::alive);
-                    let inhibited = !state.idle_inhibitors.is_empty();
-                    // Look again later when both are off.
-                    let mut next = Duration::from_secs(60);
-                    if !lock.is_zero() {
-                        if idle < lock {
-                            next = next.min(lock - idle);
-                        } else if !inhibited && !state.locked {
+                    let now = state.config.power.after(idle);
+                    if state.idle_inhibitors.is_empty() {
+                        if now.dim && !state.dimmed {
+                            state.dimmed = true;
+                            state.schedule_redraw();
+                        }
+                        if now.lock && !state.locked {
                             state.lock_now();
                         }
-                    }
-                    if !off.is_zero() {
-                        if idle < off {
-                            next = next.min(off - idle);
-                        } else if !inhibited {
+                        if now.off {
                             crate::backend::drm::set_screens(state, false);
                         }
                     }
-                    TimeoutAction::ToDuration(next.max(Duration::from_secs(1)))
+                    TimeoutAction::ToDuration(now.next)
                 });
         if let Err(err) = inserted {
             tracing::warn!("cannot watch for idle time: {err}");
@@ -845,6 +843,9 @@ impl Nexus {
     pub fn activity(&mut self) {
         self.last_input = self.now();
         crate::backend::drm::set_screens(self, true);
+        if std::mem::take(&mut self.dimmed) {
+            self.schedule_redraw();
+        }
         let seat = self.seat.clone();
         self.idle_notifier_state.notify_activity(&seat);
     }
@@ -861,6 +862,12 @@ impl Nexus {
             if let Err(err) = keyboard.set_xkb_config(self, xkb) {
                 tracing::warn!("bad keyboard settings, keeping the old ones: {err}");
             }
+            let (delay, rate) = config.keyboard.repeat();
+            keyboard.change_repeat_info(rate, delay);
+        }
+        if config.pointer.size != self.config.pointer.size {
+            self.cursor = Cursor::load(config.pointer.size);
+            self.schedule_redraw();
         }
         // The environment switches and output layout are fixed at start.
         self.config.dark = config.dark;
@@ -871,6 +878,8 @@ impl Nexus {
         self.config.pointer = config.pointer;
         self.config.touchpad = config.touchpad;
         self.config.power = config.power;
+        self.config.windows = config.windows;
+        self.config.gestures = config.gestures;
         self.config.scale = config.scale;
         crate::backend::drm::reload(self);
         tracing::info!("configuration reloaded");

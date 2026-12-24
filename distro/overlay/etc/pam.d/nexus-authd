@@ -1,0 +1,3 @@
+# nexus-authd checks the password before it changes anything about a PIN.
+@include common-auth
+@include common-account

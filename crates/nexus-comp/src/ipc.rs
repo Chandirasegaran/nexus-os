@@ -205,7 +205,7 @@ impl Nexus {
             message: format!("no window {id}"),
         };
         // While locked, only what a lock screen may need: looking, the screens'
-        // power, night light and the settings file.
+        // power and layout, night light and the settings file.
         if self.guarded()
             && !matches!(
                 request,
@@ -215,6 +215,9 @@ impl Nexus {
                     | Request::Subscribe
                     | Request::Screens { .. }
                     | Request::NightLight { .. }
+                    // A change of screens nobody confirmed goes back; the lock
+                    // covers whatever screens there are.
+                    | Request::ConfigureOutputs { .. }
                     | Request::ReloadConfig
             )
         {

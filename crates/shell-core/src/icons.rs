@@ -79,7 +79,7 @@ impl IconId {
             | "nexus-edit"
             | "nexus-editor"
             | "accessories-text-editor" => Self::Editor,
-            "nexus-settings" | "preferences-system" => Self::Settings,
+            "org.nexusos.Settings" | "nexus-settings" | "preferences-system" => Self::Settings,
             "foot"
             | "footclient"
             | "foot-server"

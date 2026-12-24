@@ -8,6 +8,8 @@ members = [
     "crates/nexus-auth",
     "crates/nexus-lock",
     "crates/nexus-ask",
+    "crates/nexus-authd",
+    "crates/nexus-pam-pin",
     "crates/nexus-app",
     "crates/nexus-admin",
     "crates/nexus-fs",
@@ -55,3 +57,5 @@ strip = true
 softbuffer = { path = "crates/vendor/softbuffer" }
 # Clipped shadows; see crates/vendor/iced_tiny_skia/NEXUS.md.
 iced_tiny_skia = { path = "crates/vendor/iced_tiny_skia" }
+# The clipboard can be refused while locked; see crates/vendor/smithay/NEXUS.md.
+smithay = { path = "crates/vendor/smithay" }

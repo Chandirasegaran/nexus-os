@@ -1,0 +1,61 @@
+name: Check
+
+# The whole check of one branch, on GitHub's free 4 CPU machines (free because
+# this repository is public; never use a larger runner here). It starts only
+# when a branch named ci/... is pushed, which build/run.sh does by hand.
+on:
+  push:
+    branches: ["ci/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [code, desktop]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Room on the disk, and enough file watchers for the tests
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo sysctl -q fs.inotify.max_user_instances=1024
+          df -h / | tail -1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/target
+            ~/registry
+          key: ${{ matrix.part }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ matrix.part }}-${{ hashFiles('Cargo.lock') }}-
+            ${{ matrix.part }}-
+      - name: Test image
+        run: |
+          docker build -q -t nexusos-dev tools/dev
+          docker build -q -t nexusos-ci -f tools/ci/test.Dockerfile tools/ci
+      - name: ${{ matrix.part }}
+        run: |
+          mkdir -p ~/target ~/registry
+          docker run --rm --init --cap-add SYS_PTRACE -v "$PWD:/src" -v ~/target:/target -v ~/registry:/opt/cargo/registry \
+            -e CARGO_TARGET_DIR=/target -e SMOKE_JOBS=4 -w /src nexusos-ci bash tools/ci/check.sh ${{ matrix.part }}
+      - name: Files of this branch belong to the runner again, for the cache
+        if: always()
+        run: sudo chown -R "$USER" ~/target ~/registry
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure() && matrix.part == 'desktop'
+        with:
+          name: smoke
+          path: .scratch/smoke
+          include-hidden-files: true
+          retention-days: 3

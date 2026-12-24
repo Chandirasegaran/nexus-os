@@ -1,0 +1,5 @@
+# The fingerprint reader, beside the password field and never instead of it.
+# Three misses end it; the password keeps working.
+auth    requisite    pam_nexus_pin.so boot
+auth    required     pam_fprintd.so max-tries=3 timeout=-1
+@include common-account

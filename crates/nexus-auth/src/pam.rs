@@ -14,9 +14,12 @@ use std::{
 };
 
 pub const HELPER_FLAG: &str = "--pam-helper";
+/// The helper for a fingerprint reader: no password, PAM asks the reader.
+const TOUCH_FLAG: &str = "--pam-touch";
 const YES: &str = "NEXUS-PAM YES\n";
 const EXPIRED: &str = "NEXUS-PAM EXPIRED\n";
 const NO: &str = "NEXUS-PAM NO\n";
+const GONE: &str = "NEXUS-PAM GONE\n";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
@@ -24,6 +27,9 @@ pub enum Answer {
     /// The password is right but has to be changed.
     Expired,
     No,
+    /// The reader cannot be used now: none, no finger enrolled, or it went
+    /// away, as over a sleep.
+    Gone,
 }
 
 /// Ask PAM, through `program` run as the helper for `service`.
@@ -37,6 +43,14 @@ pub fn check(
     let mut command = Command::new(program);
     command.args([HELPER_FLAG, service, user]);
     ask(command, password.as_bytes(), limit)
+}
+
+/// Wait for a finger. It ends with this process: the reader is then free.
+pub fn touch(program: &Path, service: &str, user: &str) -> Answer {
+    let mut command = Command::new(program);
+    command.args([TOUCH_FLAG, service, user]);
+    // A day: PAM's own limits end it long before.
+    ask(command, &[], Duration::from_secs(86_400))
 }
 
 fn ask(mut command: Command, password: &[u8], limit: Duration) -> Answer {
@@ -89,6 +103,7 @@ fn ask(mut command: Command, password: &[u8], limit: Duration) -> Answer {
     match text.as_deref() {
         Some(YES) => Answer::Yes,
         Some(EXPIRED) => Answer::Expired,
+        Some(GONE) => Answer::Gone,
         _ => Answer::No,
     }
 }
@@ -97,33 +112,42 @@ fn ask(mut command: Command, password: &[u8], limit: Duration) -> Answer {
 /// thing in `main`.
 pub fn serve_if_helper() {
     let mut args = std::env::args().skip(1);
-    if args.next().as_deref() != Some(HELPER_FLAG) {
-        return;
-    }
+    let touch = match args.next().as_deref() {
+        Some(HELPER_FLAG) => false,
+        Some(TOUCH_FLAG) => true,
+        _ => return,
+    };
     crate::private_memory();
     let (Some(service), Some(user)) = (args.next(), args.next()) else {
         std::process::exit(2);
     };
-    let mut password = Secret::default();
-    // Read straight into the locked buffer, past std's own buffering.
-    // SAFETY: the pointer and length are those of the slice.
-    let complete = password
-        .read_from(|buf| unsafe { libc::read(0, buf.as_mut_ptr().cast(), buf.len()) });
-    let answer = if complete {
-        authenticate(&service, &user, &password)
+    let answer = if touch {
+        // SAFETY: a plain number. The reader is let go when the screen unlocks
+        // by password and the program that asked ends.
+        unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) };
+        authenticate(&service, &user, None)
     } else {
-        Answer::No
-    };
-    drop(password);
-    print!(
-        "{}",
-        match answer {
-            Answer::Yes => YES,
-            Answer::Expired => EXPIRED,
-            Answer::No => NO,
+        let mut password = Secret::default();
+        // Read straight into the locked buffer, past std's own buffering.
+        // SAFETY: the pointer and length are those of the slice.
+        let complete = password
+            .read_from(|buf| unsafe { libc::read(0, buf.as_mut_ptr().cast(), buf.len()) });
+        // A NUL would silently shorten the password.
+        if complete && !password.is_empty() && !password.as_bytes().contains(&0) {
+            authenticate(&service, &user, Some(&password))
+        } else {
+            Answer::No
         }
-    );
-    let _ = std::io::stdout().flush();
+    };
+    let line = match answer {
+        Answer::Yes => YES,
+        Answer::Expired => EXPIRED,
+        Answer::No => NO,
+        Answer::Gone => GONE,
+    };
+    // The program that asked may be gone; then nobody needs the answer.
+    let mut out = std::io::stdout();
+    let _ = out.write_all(line.as_bytes()).and_then(|()| out.flush());
     std::process::exit(0);
 }
 
@@ -147,6 +171,7 @@ struct Conversation {
 
 const SUCCESS: c_int = 0;
 const BUF_ERR: c_int = 5;
+const AUTHINFO_UNAVAIL: c_int = 9;
 const NEW_AUTHTOK_REQD: c_int = 12;
 const CONV_ERR: c_int = 19;
 const PROMPT_ECHO_OFF: c_int = 1;
@@ -185,10 +210,14 @@ extern "C" fn converse(
         if replies.is_null() {
             return BUF_ERR;
         }
-        let password = &*data.cast::<Secret>();
+        // Null when a finger is waited for: then no question can be answered.
+        let password = data.cast::<Secret>().as_ref();
         for i in 0..count {
             match (**messages.add(i)).style {
                 PROMPT_ECHO_OFF => {
+                    let Some(password) = password else {
+                        return CONV_ERR;
+                    };
                     let bytes = password.as_bytes();
                     let copy = libc::calloc(bytes.len() + 1, 1).cast::<u8>();
                     if copy.is_null() {
@@ -207,17 +236,15 @@ extern "C" fn converse(
     SUCCESS
 }
 
-fn authenticate(service: &str, user: &str, password: &Secret) -> Answer {
+fn authenticate(service: &str, user: &str, password: Option<&Secret>) -> Answer {
     let (Ok(service), Ok(user)) = (CString::new(service), CString::new(user)) else {
         return Answer::No;
     };
-    // A NUL would silently shorten the password.
-    if password.is_empty() || password.as_bytes().contains(&0) {
-        return Answer::No;
-    }
     let conversation = Conversation {
         call: converse,
-        data: std::ptr::from_ref(password).cast_mut().cast(),
+        data: password.map_or(std::ptr::null_mut(), |p| {
+            std::ptr::from_ref(p).cast_mut().cast()
+        }),
     };
     let mut handle = std::ptr::null_mut();
     // SAFETY: the strings and the conversation outlive the handle.
@@ -231,15 +258,22 @@ fn authenticate(service: &str, user: &str, password: &Secret) -> Answer {
         if start != SUCCESS || handle.is_null() {
             return Answer::No;
         }
-        let mut status = pam_authenticate(handle, DISALLOW_NULL_AUTHTOK);
+        let flags = if password.is_some() {
+            DISALLOW_NULL_AUTHTOK
+        } else {
+            0
+        };
+        let mut status = pam_authenticate(handle, flags);
         let mut answer = Answer::No;
         if status == SUCCESS {
-            status = pam_acct_mgmt(handle, DISALLOW_NULL_AUTHTOK);
+            status = pam_acct_mgmt(handle, flags);
             answer = match status {
                 SUCCESS => Answer::Yes,
                 NEW_AUTHTOK_REQD => Answer::Expired,
                 _ => Answer::No,
             };
+        } else if status == AUTHINFO_UNAVAIL && password.is_none() {
+            answer = Answer::Gone;
         }
         pam_end(handle, status);
         answer

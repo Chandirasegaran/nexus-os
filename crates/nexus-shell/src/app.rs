@@ -1,5 +1,6 @@
 //! The state of the shell and what happens to it.
 
+use crate::toolkit;
 use crate::{
     apps::{self, Catalogue, Click, Task},
     bar::{self, Pointer},
@@ -208,6 +209,8 @@ pub struct Shell {
     weather_tried: Option<std::time::Instant>,
     /// The night light was turned off by hand during its scheduled time.
     night_skip: bool,
+    /// What dark mode by time last asked for.
+    theme_time: Option<bool>,
     /// The flash in place of a sound.
     flash: Option<(window::Id, u64)>,
     countdown: u64,
@@ -273,6 +276,28 @@ fn open_surface(settings: NewLayerShellSettings) -> (window::Id, Do<Message>) {
 
 fn close_surface(id: window::Id) -> Do<Message> {
     Do::done(Message::RemoveWindow(id))
+}
+
+/// Note who sends messages, so that Settings can offer to quiet each.
+fn remember_sender(app: &str) {
+    const MOST: usize = 60;
+    if app.is_empty() || app == "NexusOS" || app.len() > 100 {
+        return;
+    }
+    let Some(path) = nexus_config::data_dir().map(|d| d.join("notification-apps.json")) else {
+        return;
+    };
+    let mut all: Vec<String> = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    if all.len() >= MOST || all.iter().any(|a| a == app) {
+        return;
+    }
+    all.push(app.to_owned());
+    if let Ok(text) = serde_json::to_string(&all) {
+        let _ = nexus_config::write_atomic(&path, text.as_bytes());
+    }
 }
 
 fn save(settings: &Settings) {
@@ -383,6 +408,7 @@ impl Shell {
             icon_rects: HashMap::new(),
             weather_tried: None,
             night_skip: false,
+            theme_time: None,
             flash: None,
             countdown: 0,
             quiet: None,
@@ -390,12 +416,15 @@ impl Shell {
         shell.outputs_changed(link::outputs());
         shell.data.sys.hotspot_settings();
         shell.start_sounds();
+        toolkit::follow();
         shell.night();
+        // Before the first picture, so that it is drawn in the right colours.
+        let theme = shell.theme_by_time();
         // Before the first frame: the intro grows out of the Start button.
         shell.announce_icons();
         shell.fetch_weather();
         marks::Marks::watch();
-        let task = shell.sync_surfaces();
+        let task = Do::batch([theme, shell.sync_surfaces()]);
         (shell, task)
     }
 
@@ -583,6 +612,11 @@ impl Shell {
             }
             Some(sys::Msg::Power(Update::Event(power::Event::Failed { message }))) => {
                 eprintln!("nexus-shell: power: {message}");
+            }
+            Some(sys::Msg::Privacy(Update::Event(nexus_system::privacy::Event::Failed {
+                message,
+            }))) => {
+                tasks.push(self.say("Privacy switch", &message));
             }
             _ => {}
         }
@@ -1310,11 +1344,13 @@ impl Shell {
         }
         if old.appearance != new.appearance {
             link::send(&Request::ReloadConfig);
+            toolkit::follow();
         }
         if old.weather != new.weather {
             self.weather_tried = None;
             self.fetch_weather();
         }
+        let theme = self.theme_by_time();
         self.data.learn_icons();
         self.night();
         self.sound_context();
@@ -1322,7 +1358,25 @@ impl Shell {
         let surfaces = self.sync_surfaces();
         self.announce_icons();
         self.refresh_flyout();
-        surfaces
+        Do::batch([theme, surfaces])
+    }
+
+    /// Dark mode by time changes the theme only as its own time comes, so a
+    /// choice by hand lasts until then.
+    fn theme_by_time(&mut self) -> Do<Message> {
+        let now = chrono::Local::now();
+        let minutes = chrono::Timelike::hour(&now) * 60 + chrono::Timelike::minute(&now);
+        let wanted = self.data.settings.appearance.dark_by_time(minutes);
+        if wanted == self.theme_time {
+            return Do::none();
+        }
+        self.theme_time = wanted;
+        let Some(dark) = wanted else {
+            return Do::none();
+        };
+        let mut settings = self.data.settings.clone();
+        settings.appearance.dark = dark;
+        self.change(settings)
     }
 
     fn dismiss(&mut self, id: u32, reason: u32) {
@@ -1336,9 +1390,14 @@ impl Shell {
 
     fn notify(&mut self, note: Note) -> Do<Message> {
         let id = note.id;
-        let dnd = self.data.settings.notifications.do_not_disturb;
-        let show =
-            note.urgency == Urgency::Critical || (!dnd && self.data.settings.notifications.toasts);
+        let rules = &self.data.settings.notifications;
+        let now = chrono::Local::now();
+        let minutes = chrono::Timelike::hour(&now) * 60 + chrono::Timelike::minute(&now);
+        let muted = rules.muted.contains(&note.app);
+        let show = note.urgency == Urgency::Critical
+            || (!rules.quiet_at(minutes) && rules.toasts && !muted);
+        let seconds = rules.seconds.clamp(1, 600);
+        remember_sender(&note.app);
         if show {
             // The sound rules keep it quiet when they should.
             let app = note.desktop_entry.clone();
@@ -1348,7 +1407,14 @@ impl Shell {
         }
         let timeout = note
             .timeout_ms
-            .filter(|_| note.urgency != Urgency::Critical);
+            .filter(|_| note.urgency != Urgency::Critical)
+            .map(|t| {
+                if t == nexus_notifications::USERS_TIMEOUT {
+                    seconds * 1000
+                } else {
+                    t
+                }
+            });
         self.data.notes.push(note);
         if matches!(self.flyout.as_ref().map(|f| &f.kind), Some(Kind::Calendar)) {
             self.data.notes.mark_read();
@@ -1722,6 +1788,7 @@ impl Shell {
             "task-manager" => {
                 return self.effect(Effect::Exec(vec!["nexus-tasks".into()]));
             }
+            "settings" => return self.effect(Effect::Exec(vec!["nexus-settings".into()])),
             "power-menu" | "secure-menu" => Kind::Power,
             "snap-layouts" => Kind::Snap,
             "focus-taskbar" => return self.focus_bar(Role::TaskBar),
@@ -2020,7 +2087,7 @@ impl Shell {
                 self.fetch_weather();
                 self.night();
                 self.sound_context();
-                Do::none()
+                self.theme_by_time()
             }
             Message::Do(effect) => self.effect(effect),
             Message::Input(input) => {

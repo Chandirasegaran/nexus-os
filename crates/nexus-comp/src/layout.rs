@@ -2,11 +2,24 @@
 //! Everything here is plain arithmetic on outer rectangles.
 
 use smithay::utils::{Logical, Point, Rectangle, Size};
+use std::sync::atomic::{AtomicI32, Ordering};
 
 pub type Rect = Rectangle<i32, Logical>;
 
 /// Space around and between snapped windows.
 pub const GAP: i32 = 12;
+
+static GAP_NOW: AtomicI32 = AtomicI32::new(GAP);
+
+/// The space between snapped windows, as the settings have it.
+pub fn gap() -> i32 {
+    GAP_NOW.load(Ordering::Relaxed)
+}
+
+pub fn set_gap(gap: i32) {
+    GAP_NOW.store(gap.clamp(0, 48), Ordering::Relaxed);
+}
+
 /// How close to a screen edge a dragged pointer must be to snap.
 const EDGE: f64 = 14.0;
 /// How close to the top or bottom a side snap turns into a quarter.
@@ -87,7 +100,7 @@ impl Split {
 
 /// The x of the middle of the vertical gap, and the y of the horizontal one.
 fn middle(work: Rect, split: Split) -> (i32, i32) {
-    let inner = |len: i32, f: f64| GAP + (f64::from(len - 2 * GAP) * f).round() as i32;
+    let inner = |len: i32, f: f64| gap() + (f64::from(len - 2 * gap()) * f).round() as i32;
     (
         work.loc.x + inner(work.size.w, split.x),
         work.loc.y + inner(work.size.h, split.y),
@@ -96,18 +109,18 @@ fn middle(work: Rect, split: Split) -> (i32, i32) {
 
 pub fn zone_rect(zone: Zone, work: Rect, split: Split) -> Rect {
     let (cx, cy) = middle(work, split);
-    let h = GAP / 2;
+    let h = gap() / 2;
     let (x0, x1) = if zone.is_left() {
-        (work.loc.x + GAP, cx - h)
+        (work.loc.x + gap(), cx - h)
     } else {
-        (cx + h, work.loc.x + work.size.w - GAP)
+        (cx + h, work.loc.x + work.size.w - gap())
     };
     let (y0, y1) = if zone.is_top() {
-        (work.loc.y + GAP, cy - h)
+        (work.loc.y + gap(), cy - h)
     } else if zone.is_bottom() {
-        (cy + h, work.loc.y + work.size.h - GAP)
+        (cy + h, work.loc.y + work.size.h - gap())
     } else {
-        (work.loc.y + GAP, work.loc.y + work.size.h - GAP)
+        (work.loc.y + gap(), work.loc.y + work.size.h - gap())
     };
     Rectangle::new((x0, y0).into(), ((x1 - x0).max(1), (y1 - y0).max(1)).into())
 }
@@ -209,7 +222,7 @@ pub fn seam_at(pos: Point<f64, Logical>, zones: &[Zone], work: Rect, split: Spli
         return None;
     }
     let (cx, cy) = middle(work, split);
-    let reach = f64::from(GAP) / 2.0 + 1.0;
+    let reach = f64::from(gap()) / 2.0 + 1.0;
     let near_x = (pos.x - f64::from(cx)).abs() <= reach;
     let near_y = (pos.y - f64::from(cy)).abs() <= reach;
     let left = zones.iter().any(|z| z.is_left());
@@ -228,7 +241,7 @@ pub fn seam_at(pos: Point<f64, Logical>, zones: &[Zone], work: Rect, split: Spli
 /// The split that puts the seam at `pos`.
 pub fn split_at(pos: Point<f64, Logical>, seam: Seam, work: Rect, old: Split) -> Split {
     let frac = |p: f64, start: i32, len: i32| {
-        (p - f64::from(start + GAP)) / f64::from((len - 2 * GAP).max(1))
+        (p - f64::from(start + gap())) / f64::from((len - 2 * gap()).max(1))
     };
     Split {
         x: if seam.x {

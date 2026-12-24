@@ -1,0 +1,14 @@
+# Takes camera and microphone away again after a start, and when a camera
+# that udev cannot switch off by itself appears.
+[Unit]
+Description=NexusOS camera and microphone switches
+ConditionDirectoryNotEmpty=/var/lib/nexus/privacy
+After=local-fs.target systemd-udev-trigger.service
+Before=greetd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/nexus-system-helper apply
+
+[Install]
+WantedBy=multi-user.target

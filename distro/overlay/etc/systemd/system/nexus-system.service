@@ -1,0 +1,36 @@
+# The root helper of the hotspot, the charge limit and the privacy switches.
+# D-Bus starts it; it leaves by itself. See docs/system-helper.md.
+[Unit]
+Description=NexusOS system helper
+After=dbus.service
+
+[Service]
+Type=dbus
+BusName=org.nexusos.System1
+ExecStart=/usr/libexec/nexus-system-helper
+# However it ended, killed included: no rule of ours stays.
+ExecStopPost=/usr/libexec/nexus-system-helper clean
+StateDirectory=nexus/privacy
+StateDirectoryMode=0755
+RuntimeDirectory=nexus-system
+RuntimeDirectoryPreserve=yes
+UMask=0022
+# Network settings; closing programs that hold a switched-off device.
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_KILL CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service

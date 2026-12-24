@@ -1,0 +1,14 @@
+nexus-system, nexus-system-helper and the NexusOS system sounds
+(/usr/share/sounds/nexusos, made by assets/sounds/*.py): part of NexusOS, MIT.
+
+Rust libraries built into them, from crates.io, unchanged:
+  symphonia and its codecs   MPL-2.0 (source: https://crates.io/crates/symphonia)
+  pulseaudio                 MIT
+  zbus, zvariant             MIT
+  async-io, async-executor, async-lock, async-channel, futures-lite
+                             MIT or Apache-2.0
+  serde, serde_json, toml    MIT or Apache-2.0
+  libc                       MIT or Apache-2.0
+
+Programs they call come from Debian and keep their own licence files under
+/usr/share/doc: dnsmasq-base, ddcutil, nftables, NetworkManager, polkit, udev.

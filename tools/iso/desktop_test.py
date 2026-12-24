@@ -140,6 +140,14 @@ def classify(picture):
     return "other"
 
 
+def ring_seen(picture):
+    """The light ring in the middle of the screen, as the opening begins."""
+    w, h, _ = picture
+    light = sum(min(pixel(picture, x, y)) > 200
+                for x in range(w // 2 - 120, w // 2 + 120, 3) for y in range(h // 2 - 120, h // 2 + 120, 3))
+    return light > 60
+
+
 def bar_button(app, w, h):
     n = len(PINNED)
     start = BUTTON + 2
@@ -176,6 +184,7 @@ class Report:
 def watch_boot(vm, report):
     """Screen dumps as fast as QEMU gives them, from power-on to the desktop."""
     seen, saved, last_kind, desktop_since = [], {}, None, None
+    ring = None
     ppm = os.path.join(vm.run, "boot.ppm")
     end = time.monotonic() + 120
     while time.monotonic() < end and vm.proc.poll() is None:
@@ -191,6 +200,8 @@ def watch_boot(vm, report):
             label = f"{kind}-{sum(1 for k in saved if k.startswith(kind)):02d}"
             write_png(os.path.join(vm.out, f"boot-{label}.png"), *picture)
             saved[label] = now
+        if kind == "intro" and ring is None:
+            ring = ring_seen(picture)
         last_kind = kind
         if kind == "desktop":
             desktop_since = desktop_since or now
@@ -214,6 +225,7 @@ def watch_boot(vm, report):
         report.check("no black or foreign frame between splash and desktop", not bad, bad[:6] if bad else
                      f"{len(between)} dumps checked")
         report.check("the boot animation is seen", "intro" in kinds, f"{kinds.count('intro')} dumps")
+        report.check("the ring is there as the desktop opens", ring is True)
     else:
         report.check("the boot splash is seen", "splash" in kinds)
 

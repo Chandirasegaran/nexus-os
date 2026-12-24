@@ -41,13 +41,19 @@ fingerprint and face states go.
   keyring. A setting allows PIN or finger there; the keyring then asks once when
   first needed.
 - Wrong passwords: a growing wait (0, 0, 1, 2, 5, 10, then 30 s) shown as a
-  countdown. Never a permanent lockout, which others could abuse.
+  countdown. Never a permanent lockout, which others could abuse. `nexus-comp`
+  keeps the count, so ending the lock program does not reset it.
+- As built: the fingerprint reader is used on the lock screen only (greetd holds
+  one conversation at a time), not yet at login or in the password window, and
+  never by `sudo`. The longest password Debian can set is 511 bytes.
 - Live system: signs in by itself and never locks by itself; Win+L says why.
 
 ## Lock screen
 
 - Locks on Win+L, the menu, after a set idle time (default 5 minutes after the
-  screen dims), on lid close and before sleep.
+  screen dims), on lid close and before sleep. In `settings.toml`, `[power]`:
+  `dim_after_s = 300`, `lock_after_s = 300` (counted from the dimming),
+  `screen_off_after_s = 600`; 0 means never.
 - **Sleep:** we hold logind's delay inhibitor, lock, wait until every screen has
   shown the lock picture, then release it. Waking never shows the desktop.
 - `nexus-comp` owns the locked state. If `nexus-lock` dies, screens stay covered
@@ -60,6 +66,83 @@ fingerprint and face states go.
 - New screens are covered before their first picture.
 - Notices show "3 new messages" without content; a setting shows the content.
 - Emergency text console (Ctrl+Alt+F-keys) asks for a login as always.
+
+### Two steps: the cover, then the password
+
+Asked for on 24 December 2026.
+
+**Cover.** The wallpaper, unblurred, and on it:
+
+- the time, large, and the date; the weather beside the date;
+- a card for the music that plays: picture, title, artist, previous, play or
+  pause, next. No card when nothing plays;
+- a bell with the number of notices since the screen locked, with the icons of
+  the programs they came from; what they say only if the setting allows it;
+- at the bottom right, always at the same place: network, battery,
+  **accessibility**, **power**.
+
+A click, a swipe up, or any key goes on. **A letter typed on the cover is
+already the first letter of the password.** Buttons of the cover do their own
+work and do not go on.
+
+**Password.** The wallpaper blurs and dims, the clock moves up and gets smaller,
+picture, name and field come up from below (220 ms, in step with the screen;
+nothing moves with "reduce motion"). Field, PIN, fingerprint, eye, layout and
+Caps Lock as before. Esc, or 30 s without a key, goes back to the cover and
+wipes what was typed. A finger on the reader works on both.
+
+The login screen after a start begins at the password, with the same corner of
+buttons; it has no weather, music or notices.
+
+**Finger and face, shown.** Our own sign, made from the Power ring, above the
+name; it tells the state in shape, movement and words, never by colour alone:
+
+- *Looking for you* (face): the ring becomes an open eye that glances left and
+  right, 1.2 s a round. *Touch the reader* (finger): the lines of a finger draw
+  themselves inside the ring once, then rest.
+- *Checking:* the ring's gap runs round once.
+- *Yes:* the ring closes, the eye winks or the finger's lines fill, a tick, and
+  "Hello, Asha"; then the screen opens. 350 ms in all, and the unlocking itself
+  never waits for it: the desktop is ready behind the last frames.
+- *No:* a short shake, "Not recognised, try again"; after three, the sign folds
+  into the password field.
+- *Cannot see:* "Too dark", "Come closer", "The camera is off".
+
+It appears only when a reader or camera is set up and working. Searching stops
+after 10 s and starts again with a key, a touch or a wake, so that neither the
+camera nor the drawing runs all night: no frame is drawn while it rests. With
+"reduce motion" the signs change without moving. The same sign is used on the
+login screen, in the password window and when setting up in Settings.
+The result comes from PAM alone; the picture only follows it.
+
+**Power:** sleep, restart, shut down. Restart and shut down ask once more when
+programs are open, because they would lose work.
+
+**Accessibility:** on-screen keyboard, larger text, high contrast, less motion,
+sticky keys. Only what works is listed. What is chosen here also holds in the
+desktop of that person; on the login screen it holds for that screen.
+
+**On-screen keyboard:** drawn by the lock program itself, inside its own window,
+and typed straight into the locked buffer: no virtual-keyboard protocol, so no
+other program can type or listen. It shows the current layout (Tamil too), has
+Shift, symbols, backspace and Enter, keys of at least 44 px, works by mouse and
+touch, and does not light up keys when "hide pressed keys" is on. The keyboard
+for the whole desktop is a program of its own, later, with the same drawing.
+
+**Safety.** The lock program stays off the network and opens no foreign picture:
+
+- weather is what the shell stored last, with its age, none when older than 3 h;
+- the shell reads the music's picture and leaves 256 x 256 raw pixels in the
+  runtime directory (0600); the lock program checks the size and draws them;
+- titles are cut at 80 characters, without line breaks or direction marks;
+- the music buttons send play, pause, next and previous, nothing else;
+- each of weather, music and notices has a switch in Settings, Privacy.
+
+The rules of the locked state above stay as they are. Tests: every way from the
+cover to the password with no key lost; all of the kill and screenshot tests on
+both steps; a player with hostile titles and pictures; the on-screen keyboard
+types a password with capitals and signs and the text is in no log; idle on the
+cover draws one frame a minute, and none for the music's position.
 
 ## Password window
 

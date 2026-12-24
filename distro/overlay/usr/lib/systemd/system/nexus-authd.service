@@ -1,0 +1,32 @@
+[Unit]
+Description=NexusOS PIN keeper
+Requires=nexus-authd.socket
+
+[Service]
+# The host secret that systemd-creds needs, made once, outside the fence.
+ExecStartPre=-+/usr/bin/systemd-creds setup
+ExecStart=/usr/bin/nexus-authd
+StateDirectory=nexus-authd
+StateDirectoryMode=0700
+# Which accounts gave their password since the computer started.
+RuntimeDirectory=nexus-authd
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+UMask=0077
+CapabilityBoundingSet=CAP_AUDIT_WRITE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+DevicePolicy=closed
+DeviceAllow=/dev/tpmrm0 rw
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+MemoryDenyWriteExecute=yes
+LockPersonality=yes
+LimitCORE=0
+LimitMEMLOCK=1M

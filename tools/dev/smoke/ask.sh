@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # The secure prompt against programs that try to get over, under or past it.
+# accounts
 source "$(dirname "$0")/lib.sh"
 
 printf '#!/bin/sh\nexec env NEXUS_ASK_DEMO=1 %q\n' "$bin/nexus-ask" >"$out/ask.sh"
@@ -42,9 +43,21 @@ if kill -0 "$overlay" 2>/dev/null; then
     kill "$overlay"
 fi
 
+# Nothing of the clipboard passes the prompt either.
+! WAYLAND_DISPLAY=$sock timeout 3 wl-copy intruder >/dev/null 2>&1 || true
+[[ -z $(WAYLAND_DISPLAY=$sock timeout 3 wl-paste -n 2>/dev/null || true) ]] || fail "the clipboard is open at the prompt"
+
+# Something was typed, so after Esc the program is replaced: nothing of it stays.
+asker() { pgrep -n -x nexus-ask; }
+first=$(asker)
 key Escape
 wait_for "$log" 'secure prompt closed'
-sleep 0.7
+for _ in $(seq 50); do [[ $(asker || true) != "$first" && -n $(asker || true) ]] && break; sleep 0.1; done
+[[ $(asker) != "$first" ]] || fail "the password window program lived on after typing"
+sleep 1
+# The new one knows of the cancel: asked again at once, it says no.
+[[ $(grep -c 'secure prompt open' "$log") == 1 ]] || fail "the cancel was forgotten over the restart"
+pass "after a prompt the program is replaced and remembers the cancel"
 shot closed
 [[ $(magenta closed) -gt 100000 ]] || fail "still dimmed after Esc: $(magenta closed)"
 xdotool type "after"
@@ -53,3 +66,11 @@ sleep 0.5
 grep -q after "$out/typed" || fail "the window did not get the keyboard back"
 pass "Esc cancels and the window gets the keyboard back"
 stop_comp
+
+# A password window program that fails is tried again and again, without end.
+printf '#!/bin/sh\necho try >>%q\nexit 1\n' "$out/tries" >"$out/bad.sh"
+chmod +x "$out/bad.sh"
+start_comp bad NEXUS_ASK="$out/bad.sh" NEXUS_LOCKER=/bin/false NEXUS_XWAYLAND=0
+expect "still tried after many failures" yes sh -c "sleep 1; [ \$(wc -l <'$out/tries') -gt 12 ] && echo yes"
+stop_comp
+pass "a password window that keeps failing is still tried"

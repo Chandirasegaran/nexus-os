@@ -1,3 +1,7 @@
-# The lock screen: the same check as at login, nothing added.
+# The lock screen: one field for the PIN or the password. A PIN is tried first
+# and asks nexus-authd; anything it does not accept goes on to the usual check.
+auth    [success=done default=ignore]    pam_nexus_pin.so
 @include common-auth
+# The password was right: forget wrong PINs.
+auth    optional    pam_nexus_pin.so reset
 @include common-account

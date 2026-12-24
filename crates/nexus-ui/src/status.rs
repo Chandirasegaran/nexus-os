@@ -630,6 +630,20 @@ pub fn tile(name: &str, on: bool, t: f32, ink: Color, ground: Color) -> String {
             let head = "M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0z";
             crossed(filled(head) + &stroke("M6 11a6 6 0 0 0 12 0M12 17v4"))
         }
+        // The off switches for all programs.
+        "camera" => crossed(
+            filled("M3 8a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z")
+                + &filled("M16.5 10.5L21 7.5v9l-4.5-3z"),
+        ),
+        "micaccess" => crossed(
+            filled("M10 8a2 2 0 0 1 4 0v3.5a2 2 0 0 1-4 0z")
+                + &stroke("M8.5 11.5a3.5 3.5 0 0 0 7 0M12 15v2")
+                + &stroke("M12 2.5a9.500 9.500 0 1 0 .01 0z"),
+        ),
+        "location" => crossed(
+            stroke("M12 21s-6.5-6-6.5-11a6.500 6.500 0 0 1 13 0c0 5-6.500 11-6.500 11z")
+                + &filled("M12 7.5a2.500 2.500 0 1 0 .01 0z"),
+        ),
         "keyboard" => {
             let keys = "M3 10h18v10H3zM6.5 13.5h.01M10 13.5h.01M14 13.5h.01M17.5 13.5h.01M8 17h8";
             let rays = if on {

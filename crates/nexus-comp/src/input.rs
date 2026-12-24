@@ -376,7 +376,11 @@ impl Nexus {
 
     fn gesture_step(&mut self, step: Step) {
         let si = self.current_screen();
+        let allowed = &self.config.gestures;
         match step {
+            Step::WorkspaceDrag(_) | Step::WorkspaceEnd(_) if !allowed.workspaces => return,
+            Step::OverviewDrag(_) | Step::OverviewEnd(_) if !allowed.overview => return,
+            Step::ShowDesktop if !allowed.desktop => return,
             Step::None => return,
             Step::WorkspaceDrag(offset) => {
                 if let Some(s) = self.screens.get_mut(si) {

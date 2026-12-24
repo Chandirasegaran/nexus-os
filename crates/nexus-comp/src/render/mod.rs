@@ -727,6 +727,13 @@ pub fn elements(
             prompt_elements(state, renderer, &pass, si, &mut out);
         }
     }
+    if state.dimmed && state.guard.secure.is_none() {
+        for &si in &screens {
+            let screen = &state.screens[si];
+            let (rect, name) = (screen.rect(), screen.name());
+            out.push(shade(state, &pass, format!("idle-{name}"), rect, 0.5));
+        }
+    }
     switcher_elements(state, renderer, &pass, &screens, &mut out);
     for &si in &screens {
         screen_elements(state, renderer, &pass, si, &mut out);
@@ -1329,16 +1336,23 @@ fn prompt_elements(
             }
         }
     }
+    out.push(shade(state, pass, format!("dim-{name}"), rect, 0.6));
+}
+
+/// A screen darkened by `alpha`.
+fn shade(
+    state: &mut Nexus,
+    pass: &Pass,
+    key: String,
+    rect: Rectangle<i32, Logical>,
+    alpha: f32,
+) -> Element {
     let phys = Rectangle::new(
         pass.phys(rect.loc),
         rect.size.to_f64().to_physical(pass.s).to_i32_round(),
     );
-    let part = state.gfx.solid(
-        format!("dim-{name}-{}x{}", phys.size.w, phys.size.h),
-        phys,
-        [0.0, 0.0, 0.0, 0.6],
-    );
-    out.push(Element::Flat(part));
+    let key = format!("{key}-{}x{}", phys.size.w, phys.size.h);
+    Element::Flat(state.gfx.solid(key, phys, [0.0, 0.0, 0.0, alpha]))
 }
 
 fn lock_elements(

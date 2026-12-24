@@ -5,12 +5,26 @@
 
 pub mod look;
 pub mod pam;
+pub mod pin;
 pub mod secret;
 pub mod user;
 pub mod wait;
 
 #[cfg(feature = "ui")]
 pub mod ui;
+
+/// What `nexus-comp` kept for us from before a restart.
+pub fn kept() -> String {
+    std::env::var("NEXUS_KEPT").unwrap_or_default()
+}
+
+/// Ask `nexus-comp` to keep one line over restarts of this program.
+pub fn keep(line: &str) {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "NEXUS-KEEP {line}");
+    let _ = out.flush();
+}
 
 /// Keep this process's memory out of core files and away from debuggers.
 pub fn private_memory() {

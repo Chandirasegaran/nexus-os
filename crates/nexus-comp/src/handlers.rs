@@ -23,6 +23,7 @@ use smithay::{
     },
     output::Output,
     reexports::wayland_server::{
+        backend::ClientId,
         Client, Resource,
         protocol::{
             wl_buffer::WlBuffer, wl_data_source::WlDataSource, wl_output::WlOutput,
@@ -175,6 +176,10 @@ impl TabletSeatHandler for Nexus {}
 
 impl SelectionHandler for Nexus {
     type SelectionUserData = ();
+
+    fn selection_allowed(&mut self, client: &ClientId) -> bool {
+        self.clipboard_open_to(client)
+    }
 
     fn new_selection(
         &mut self,

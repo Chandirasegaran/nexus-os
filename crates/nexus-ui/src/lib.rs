@@ -39,6 +39,7 @@ pub mod nav;
 pub mod status;
 pub mod tabs;
 pub mod tokens;
+pub mod wall;
 mod widgets;
 
 use iced::{Color, Font, font};
@@ -102,6 +103,12 @@ impl Ui {
         } else {
             Theme::LIGHT.surface
         };
+        if appearance.contrast {
+            // Quiet words and lines come most of the way to the ink.
+            let ink = tokens.ink;
+            tokens.mute = tokens.mute.toward(ink, 0.6);
+            tokens.line = tokens.line.toward(ink, 0.55);
+        }
         Self {
             tokens,
             dark: appearance.dark,

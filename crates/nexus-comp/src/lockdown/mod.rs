@@ -25,8 +25,9 @@ use smithay::{
 use std::{
     io,
     os::fd::{AsRawFd, BorrowedFd},
+    io::{BufRead, Read},
     os::unix::{net::UnixStream, process::CommandExt},
-    process::Command,
+    process::{Command, Stdio},
     sync::{Arc, mpsc},
     time::{Duration, Instant},
 };
@@ -73,6 +74,11 @@ pub struct Guard {
     /// The password window, while the secure prompt is open.
     pub secure: Option<WlSurface>,
     failures: u32,
+    /// What the lock program and the password window asked to have kept over a
+    /// restart, such as the wrong passwords so far. Here, because either may be
+    /// ended and started again at any time.
+    kept_lock: String,
+    kept_prompt: String,
     /// Waiting for the lock picture before the computer sleeps.
     sleeper: Option<mpsc::Sender<()>>,
 }
@@ -88,6 +94,45 @@ pub fn own_program(nested: bool, variable: &str, name: &str) -> String {
         .ok()
         .and_then(|exe| Some(exe.parent()?.join(name).to_str()?.to_owned()))
         .unwrap_or_else(|| format!("/usr/bin/{name}"))
+}
+
+/// What a program of ours prints to have something kept.
+const KEEP: &str = "NEXUS-KEEP ";
+/// The longest line taken from one.
+const KEEP_LIMIT: u64 = 16 << 10;
+
+/// News from a program started with a private connection.
+enum Child {
+    Keep(String),
+    Ended(bool),
+}
+
+/// Waits before the password window is started again: at once, then longer, and
+/// after six quick ends once a minute, for as long as the session lasts.
+pub fn prompter_delay(failures: u32) -> Duration {
+    if failures < 6 {
+        restart_delay(failures)
+    } else {
+        Duration::from_secs(60)
+    }
+}
+
+/// Pass on what `out` says: lines to keep, and anything else to our own log.
+fn hear(out: impl io::Read, mut keep: impl FnMut(String)) {
+    let mut out = io::BufReader::new(out);
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match (&mut out).take(KEEP_LIMIT).read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+        let text = String::from_utf8_lossy(&line);
+        match text.strip_prefix(KEEP) {
+            Some(kept) => keep(kept.trim_end_matches('\n').to_owned()),
+            None => eprint!("{text}"),
+        }
+    }
 }
 
 /// Waits before the lock program is started again.
@@ -115,6 +160,11 @@ impl Nexus {
         done: impl FnOnce(&mut Nexus, Duration, bool) + 'static,
     ) -> io::Result<u32> {
         let (ours, theirs) = UnixStream::pair()?;
+        let kept = match role {
+            Role::Locker => self.guard.kept_lock.clone(),
+            Role::Prompt => self.guard.kept_prompt.clone(),
+            Role::Normal => String::new(),
+        };
         self.display.insert_client(
             ours,
             Arc::new(ClientState {
@@ -126,6 +176,8 @@ impl Nexus {
         let mut cmd = Command::new(program);
         cmd.env("WAYLAND_SOCKET", fd.to_string())
             .env("WAYLAND_DISPLAY", &self.socket_name)
+            .env("NEXUS_KEPT", kept)
+            .stdout(Stdio::piped())
             .env(nexus_ipc::SOCKET_ENV, self.ipc.path())
             .env_remove(crate::NOTIFY_ENV)
             .env_remove("LD_PRELOAD")
@@ -140,24 +192,42 @@ impl Nexus {
                 rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::empty()).map_err(Into::into)
             });
         }
-        let child = cmd.spawn()?;
+        let mut child = cmd.spawn()?;
         let id = child.id();
-        let (send, receive) = channel::channel::<bool>();
+        let (send, receive) = channel::channel::<Child>();
         let started = Instant::now();
         let mut done = Some(done);
         self.handle
-            .insert_source(receive, move |event, _, state: &mut Nexus| {
-                if let channel::Event::Msg(success) = event
-                    && let Some(done) = done.take()
-                {
-                    done(state, started.elapsed(), success);
+            .insert_source(receive, move |event, _, state: &mut Nexus| match event {
+                channel::Event::Msg(Child::Keep(kept)) => match role {
+                    Role::Locker => state.guard.kept_lock = kept,
+                    Role::Prompt => state.guard.kept_prompt = kept,
+                    Role::Normal => {}
+                },
+                channel::Event::Msg(Child::Ended(success)) => {
+                    if let Some(done) = done.take() {
+                        done(state, started.elapsed(), success);
+                    }
                 }
+                channel::Event::Closed => {}
             })
             .map_err(|e| io::Error::other(e.to_string()))?;
+        let (heard, all_heard) = mpsc::channel::<()>();
+        if let Some(out) = child.stdout.take() {
+            let send = send.clone();
+            std::thread::spawn(move || {
+                hear(out, |kept| {
+                    let _ = send.send(Child::Keep(kept));
+                });
+                drop(heard);
+            });
+        }
         std::thread::spawn(move || {
             let success = wait_or_kill(id);
             drop(child);
-            let _ = send.send(success);
+            // Its last words come before its end.
+            let _ = all_heard.recv_timeout(Duration::from_millis(500));
+            let _ = send.send(Child::Ended(success));
         });
         Ok(id)
     }
@@ -237,6 +307,7 @@ impl Nexus {
         }
         tracing::info!("unlocked");
         self.locked = false;
+        self.guard.kept_lock.clear();
         self.guard.confirmed = false;
         self.guard.failures = 0;
         self.guard.sleeper = None;
@@ -389,6 +460,23 @@ mod tests {
         assert_eq!(restart_delay(1), Duration::from_millis(500));
         assert_eq!(restart_delay(3), Duration::from_secs(2));
         assert_eq!(restart_delay(u32::MAX), Duration::from_secs(10));
+    }
+
+    #[test]
+    fn the_password_window_is_tried_for_ever() {
+        assert_eq!(prompter_delay(0), Duration::ZERO);
+        assert_eq!(prompter_delay(5), restart_delay(5));
+        for n in [6, 7, 1000, u32::MAX] {
+            assert_eq!(prompter_delay(n), Duration::from_secs(60));
+        }
+    }
+
+    #[test]
+    fn only_marked_lines_are_kept() {
+        let mut kept = Vec::new();
+        let long = "x".repeat(40_000);
+        hear(format!("hello\nNEXUS-KEEP 3\n{long}\nNEXUS-KEEP 4").as_bytes(), |k| kept.push(k));
+        assert_eq!(kept, ["3", "4"]);
     }
 
     #[test]

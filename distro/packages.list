@@ -103,6 +103,7 @@ libfontconfig1
 
 # --- network
 network-manager
+network-manager-openvpn
 wpasupplicant
 wireless-regdb
 rfkill
@@ -155,6 +156,7 @@ libpam-fprintd
 
 # --- printing and scanning
 cups
+cups-client
 cups-filters
 cups-browsed
 ipp-usb
@@ -190,6 +192,10 @@ xdg-user-dirs
 xdg-utils
 libglib2.0-bin
 gsettings-desktop-schemas
+# dark mode and fonts for GTK programs
+dconf-gsettings-backend
+dconf-service
+gnome-themes-extra
 fontconfig
 fonts-noto-core
 fonts-noto-mono
