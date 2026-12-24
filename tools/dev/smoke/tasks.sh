@@ -38,7 +38,7 @@ echo "   first frame after $(dbg stats | python3 -c 'import json,sys;s=json.load
 is "read" true 'a["samples"] >= 2 and a["processes"] > 5 and a["memory_total"] > 0'
 shot processes-dark
 
-run nxpolite; is "searched" 1 'a["rows"]'
+run nxpolite; echo "   typed: $(st 'a["search"]')"; is "searched" 1 'a["rows"]'
 key Down; is "selected" nxpolite 'a["selected"]'
 key shift+F10; sleep 0.4; shot menu-dark
 key Escape

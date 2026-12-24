@@ -662,8 +662,7 @@ impl Tasks {
         match page {
             Page::Startup => Self::load_startup(),
             Page::Services => self.load_services(),
-            Page::Processes => operation::focus(Id::new(SEARCH_ID)),
-            Page::Performance => Task::none(),
+            Page::Processes | Page::Performance => Task::none(),
         }
     }
 
@@ -703,6 +702,18 @@ impl Tasks {
             self.build();
             self.select(None);
             return Task::none();
+        }
+        // Typing on the list searches it.
+        if self.page == Page::Processes && !k.captured && !k.modifiers.alt() {
+            if !ch.is_empty() && !ch.chars().any(char::is_control) {
+                let words = format!("{}{ch}", self.search);
+                return self.handle(Msg::Search(words), cx);
+            }
+            if named == Some(Named::Backspace) {
+                let mut words = self.search.clone();
+                words.pop();
+                return self.handle(Msg::Search(words), cx);
+            }
         }
         let menu_key =
             named == Some(Named::ContextMenu) || (named == Some(Named::F10) && k.modifiers.shift());
@@ -1123,10 +1134,9 @@ impl App for Tasks {
     }
 
     fn opened(&mut self, _: &mut Cx<Msg>) -> Task<Msg> {
-        Task::batch([
-            sample::start(self.control.clone()).map(|s| Msg::Sample(Box::new(s))),
-            operation::focus(Id::new(SEARCH_ID)),
-        ])
+        // The search box is not focused: a blinking cursor would redraw the
+        // window all the time. Typing searches all the same.
+        sample::start(self.control.clone()).map(|s| Msg::Sample(Box::new(s)))
     }
 
     fn update(&mut self, message: Msg, cx: &mut Cx<Msg>) -> Task<Msg> {
@@ -1158,6 +1168,7 @@ impl App for Tasks {
             "view": self.view.name(),
             "samples": self.samples,
             "processes": procs.len(),
+            "search": self.search,
             "rows": self.rows.len(),
             "top": self.rows.iter().take(40).map(|r| json!([r.name, r.count, r.cpu, r.memory])).collect::<Vec<_>>(),
             "selected": self.row().map(|r| r.name.clone()),
