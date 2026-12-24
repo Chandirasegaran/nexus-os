@@ -156,9 +156,12 @@ impl Packer {
         }
         Ok(match format {
             Format::Zip => Packer::Zip(Box::new(zip::ZipWriter::new(out)), password, opts.level),
-            Format::TarGz => Packer::TarGz(Box::new(tar::Builder::new(
-                flate2::write::GzEncoder::new(out, flate2::Compression::new(u32::from(opts.level.min(9)))),
-            ))),
+            Format::TarGz => {
+                Packer::TarGz(Box::new(tar::Builder::new(flate2::write::GzEncoder::new(
+                    out,
+                    flate2::Compression::new(u32::from(opts.level.min(9))),
+                ))))
+            }
             Format::TarZst => {
                 let z_level = match opts.level {
                     0 => 1,
@@ -269,6 +272,10 @@ impl Packer {
                     entry.has_last_modified_date = true;
                     entry.last_modified_date = t;
                 }
+                // sevenz-rust2 0.20 writes this flag inverted: left unset, every
+                // folder and empty file would be a "delete this" marker. Set,
+                // the marker table is not written at all.
+                entry.is_anti_item = true;
                 s.push_archive_entry(entry, feed)
                     .map_err(|e| fail(e.to_string()))?;
             }
@@ -302,9 +309,11 @@ impl Packer {
         h.set_entry_type(tar::EntryType::Directory);
         h.set_mode(0o755);
         h.set_size(0);
-        h.set_mtime(SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs()));
+        h.set_mtime(
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
+        );
         match self {
             Packer::TarGz(t) => t.append_data(&mut h, name, io::empty())?,
             Packer::TarZst(t) => t.append_data(&mut h, name, io::empty())?,

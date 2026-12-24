@@ -3,7 +3,9 @@
 use super::formats::{self, Holds, Packed, ToolKind};
 use super::list::unpacked;
 use super::place;
-use super::safety::{self, ReadSeek, SplitReader, inside, link_stays, safe_file_mode, zip_error, zip_time};
+use super::safety::{
+    self, ReadSeek, SplitReader, inside, link_stays, safe_file_mode, zip_error, zip_time,
+};
 use super::tools;
 use crate::job::{Answer, Ctx, Fail, Question, Stop, fail, words};
 use crate::{delete, name, sys};
@@ -58,9 +60,7 @@ impl Unpack<'_, '_> {
                 let only = self.only.as_ref();
                 only.is_none_or(|o| p.ancestors().any(|a| o.contains(a)))
             })
-            .filter(|p| {
-                formats::passes_filters(p, &self.ctx.pack.include, &self.ctx.pack.exclude)
-            }))
+            .filter(|p| formats::passes_filters(p, &self.ctx.pack.include, &self.ctx.pack.exclude)))
     }
 
     fn folder(&mut self, rel: &Path) -> Result<PathBuf, Fail> {
@@ -131,25 +131,24 @@ impl Unpack<'_, '_> {
         Ok(size)
     }
 
-    /// The one folder everything is in, when there is one: it becomes the
-    /// result, so links may not climb out of it.
+    /// The one thing everything is in, when there is one and it is there
+    /// already: only it is lifted out, and links may not climb out of it.
     fn single_top(&self) -> Option<PathBuf> {
-        let mut names = HashSet::new();
+        let mut there = HashSet::new();
         for e in fs::read_dir(&self.into).ok()? {
-            let e = e.ok()?;
-            if !e.file_type().ok()?.is_dir() {
-                return None;
-            }
-            names.insert(e.file_name());
+            there.insert(e.ok()?.file_name());
         }
+        let mut names = there.clone();
         for (rel, ..) in &self.links {
             names.insert(rel.components().next()?.as_os_str().to_owned());
         }
-        let one = names.len() == 1;
-        names.into_iter().next().filter(|_| one).map(PathBuf::from)
+        let one = names.len() == 1 && there.len() == 1;
+        there.into_iter().next().filter(|_| one).map(PathBuf::from)
     }
 
-    fn links(&mut self) -> Result<(), Fail> {
+    /// Make the links. `true` when the result may be lifted out of its
+    /// folder: decided before, as refused links would change the answer.
+    fn links(&mut self) -> Result<bool, Fail> {
         let top = self.single_top();
         for (rel, target, hard) in std::mem::take(&mut self.links) {
             let raw = rel.as_os_str().as_bytes().to_vec();
@@ -180,7 +179,7 @@ impl Unpack<'_, '_> {
                 self.refuse(&raw, &words(&e));
             }
         }
-        Ok(())
+        Ok(top.is_some())
     }
 }
 
@@ -194,7 +193,10 @@ impl Read for Counted {
     }
 }
 
-fn open_counted(volumes: &[PathBuf]) -> io::Result<(Box<dyn Read>, std::rc::Rc<std::cell::Cell<u64>>)> {
+/// A stream and how much has been read of it.
+type CountedStream = (Box<dyn Read>, std::rc::Rc<std::cell::Cell<u64>>);
+
+fn open_counted(volumes: &[PathBuf]) -> io::Result<CountedStream> {
     let seen = std::rc::Rc::new(std::cell::Cell::new(0));
     let stream: Box<dyn Read> = if volumes.len() <= 1 {
         Box::new(File::open(&volumes[0])?)
@@ -243,9 +245,7 @@ fn tar_from(
     Ok(())
 }
 
-fn open_zip_reader(
-    volumes: &[PathBuf],
-) -> Result<zip::ZipArchive<Box<dyn ReadSeek>>, Fail> {
+fn open_zip_reader(volumes: &[PathBuf]) -> Result<zip::ZipArchive<Box<dyn ReadSeek>>, Fail> {
     zip::ZipArchive::new(safety::open_zip_stream(volumes)?).map_err(zip_error)
 }
 
@@ -331,7 +331,11 @@ fn seven_entries(u: &mut Unpack<'_, '_>) -> Result<(), Fail> {
         return tool_entries(u, ToolKind::Split);
     }
     use sevenz_rust2::{ArchiveReader, Error, Password};
-    let mut password = u.ctx.password.as_deref().map_or_else(Password::empty, Password::new);
+    let mut password = u
+        .ctx
+        .password
+        .as_deref()
+        .map_or_else(Password::empty, Password::new);
     let mut tried = u.ctx.password.is_some();
     let mut wrong = false;
     loop {
@@ -598,8 +602,8 @@ fn unpack(
     finalize_to_dest: bool,
 ) -> Result<(), Fail> {
     let file_name = archive.file_name().unwrap_or_default();
-    let (kind, stem) = formats::kind(file_name)
-        .ok_or_else(|| fail("This is not an archive it knows"))?;
+    let (kind, stem) =
+        formats::kind(file_name).ok_or_else(|| fail("This is not an archive it knows"))?;
     let volumes = formats::collect_volumes(archive);
     let size: u64 = volumes
         .iter()
@@ -643,9 +647,9 @@ fn unpack(
     }
     .and_then(|()| u.links());
     let done = if finalize_to_dest {
-        done.and_then(|()| place::finish(ctx, &part, dest, &stem))
+        done.and_then(|lift| place::finish(ctx, &part, dest, &stem, lift))
     } else {
-        done
+        done.map(drop)
     };
     if finalize_to_dest {
         let _ = delete::tree(&part);

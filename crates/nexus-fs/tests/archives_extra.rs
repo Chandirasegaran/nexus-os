@@ -61,8 +61,21 @@ fn run_extra_with(
 #[test]
 fn format_detection_and_filters() {
     for name in [
-        "a.zip", "a.7z", "a.rar", "a.part1.rar", "a.tar.gz", "a.tar.xz", "a.tar.zst",
-        "a.tar.bz2", "a.iso", "a.deb", "a.rpm", "a.cab", "a.lzh", "a.arj", "a.zip.001",
+        "a.zip",
+        "a.7z",
+        "a.rar",
+        "a.part1.rar",
+        "a.tar.gz",
+        "a.tar.xz",
+        "a.tar.zst",
+        "a.tar.bz2",
+        "a.iso",
+        "a.deb",
+        "a.rpm",
+        "a.cab",
+        "a.lzh",
+        "a.arj",
+        "a.zip.001",
     ] {
         assert!(can_extract(OsStr::new(name)), "{name}");
     }
@@ -112,7 +125,11 @@ fn split_volumes_round_trip() {
             },
         );
         assert!(r.errors.is_empty(), "{:?}", r.errors);
-        assert!(r.made.len() >= 2, "expected multiple split volumes: {:?}", r.made);
+        assert!(
+            r.made.len() >= 2,
+            "expected multiple split volumes: {:?}",
+            r.made
+        );
         let first_vol = &r.made[0];
         assert!(first_vol.to_string_lossy().ends_with(".001"));
         let listed = list(first_vol, None, &AtomicBool::new(false)).unwrap();
@@ -156,7 +173,10 @@ fn modify_entries_and_zip_comment() {
         },
     );
     assert!(r.errors.is_empty());
-    assert_eq!(read_zip_comment(&archive).unwrap().as_deref(), Some("initial comment"));
+    assert_eq!(
+        read_zip_comment(&archive).unwrap().as_deref(),
+        Some("initial comment")
+    );
 
     let stop = AtomicBool::new(false);
     modify(
@@ -268,13 +288,15 @@ fn overwrite_policies_behave_properly() {
 
     // Overwrite::Newer keeps destination when destination is far in the future.
     let future = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(4_000_000_000);
-    File::options().write(true).open(&target).unwrap().set_modified(future).unwrap();
+    File::options()
+        .write(true)
+        .open(&target)
+        .unwrap()
+        .set_modified(future)
+        .unwrap();
     run_extra(
         &env,
-        Op::Extract {
-            archive,
-            dest: out,
-        },
+        Op::Extract { archive, dest: out },
         Extra {
             overwrite: Overwrite::Newer,
             ..Extra::default()
@@ -393,7 +415,12 @@ fn harmful_backslash_zip_and_setuid_dropped() {
     );
     assert!(!there(&s.path("outside.txt")));
     assert_eq!(read(&out.join("safe.txt")), "yes");
-    let mode = out.join("safe.txt").metadata().unwrap().permissions().mode();
+    let mode = out
+        .join("safe.txt")
+        .metadata()
+        .unwrap()
+        .permissions()
+        .mode();
     assert_eq!(mode & 0o7022, 0);
     assert!(!r.errors.is_empty());
 }

@@ -97,7 +97,10 @@ impl JobQueue {
     }
 
     pub fn toggle_pause(&mut self, id: u64) {
-        if let Some(entry) = self.entries.iter_mut().find(|e| e.id == id && e.status.active())
+        if let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|e| e.id == id && e.status.active())
             && let Some(ctl) = &entry.ctl
         {
             let pause = !ctl.paused();
@@ -131,7 +134,10 @@ impl JobQueue {
         let Some(pos) = self.entries.iter().position(|e| e.id == id) else {
             return;
         };
-        if pos > 0 && self.entries[pos].status == JobStatus::Queued && self.entries[pos - 1].status == JobStatus::Queued {
+        if pos > 0
+            && self.entries[pos].status == JobStatus::Queued
+            && self.entries[pos - 1].status == JobStatus::Queued
+        {
             self.entries.swap(pos, pos - 1);
         }
     }
@@ -151,7 +157,11 @@ impl JobQueue {
             .retain(|e| e.status == JobStatus::Queued || e.status.active());
     }
 
-    pub fn finish(&mut self, id: u64, report: &Report) -> Option<(String, Option<PathBuf>, bool, bool, u8)> {
+    pub fn finish(
+        &mut self,
+        id: u64,
+        report: &Report,
+    ) -> Option<(String, Option<PathBuf>, bool, bool, u8)> {
         let entry = self.entries.iter_mut().find(|e| e.id == id)?;
         entry.ctl = None;
         let made = report.made.first().cloned();
@@ -165,10 +175,10 @@ impl JobQueue {
         };
         entry.summary = summary.clone();
         entry.made = made.clone();
-        let (open_after, refresh_after, par2_after) = entry
-            .spec
-            .as_ref()
-            .map_or((false, false, 0), |s| (s.open_after, s.refresh_after, s.par2_after));
+        let (open_after, refresh_after, par2_after) =
+            entry.spec.as_ref().map_or((false, false, 0), |s| {
+                (s.open_after, s.refresh_after, s.par2_after)
+            });
         Some((summary, made, open_after, refresh_after, par2_after))
     }
 

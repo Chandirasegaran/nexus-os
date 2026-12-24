@@ -97,8 +97,13 @@ fn status_bar<'a>(app: &'a Archives, ui: Ui, width: f32) -> Option<Element<'a, M
         let line = row![
             ui.text(label).size(13),
             Space::new().width(Length::Fill),
-            ui.button(pause_lbl, Kind::Plain, Some(Msg::PauseJob(active.id)), false)
-                .height(28),
+            ui.button(
+                pause_lbl,
+                Kind::Plain,
+                Some(Msg::PauseJob(active.id)),
+                false
+            )
+            .height(28),
             ui.button("Stop", Kind::Plain, Some(Msg::CancelJob(active.id)), false)
                 .height(28),
             ui.button("Queue", Kind::Plain, Some(Msg::Page(Page::Queue)), false)
@@ -106,20 +111,36 @@ fn status_bar<'a>(app: &'a Archives, ui: Ui, width: f32) -> Option<Element<'a, M
         ]
         .spacing(8)
         .align_y(Alignment::Center);
-        return Some(ui.well(line.padding([8, 16]), 0.0).width(Length::Fill).into());
+        return Some(
+            ui.well(line.padding([8, 16]), 0.0)
+                .width(Length::Fill)
+                .into(),
+        );
     }
-    if let Some((said, made)) = &app.done {
+    // The queue lists what was done itself.
+    if let Some((said, made)) = &app.done
+        && app.page != Page::Queue
+    {
         let label = ellipsize(said, 13.0, nexus_ui::ui_font(), (width - 140.0).max(120.0));
         let mut line = row![ui.text(label).size(13), Space::new().width(Length::Fill)]
             .spacing(8)
             .align_y(Alignment::Center);
         if let Some(p) = made {
             line = line.push(
-                ui.button("Show", Kind::Plain, Some(Msg::ShowMade(Some(p.clone()))), false)
-                    .height(28),
+                ui.button(
+                    "Show",
+                    Kind::Plain,
+                    Some(Msg::ShowMade(Some(p.clone()))),
+                    false,
+                )
+                .height(28),
             );
         }
-        return Some(ui.well(line.padding([8, 16]), 0.0).width(Length::Fill).into());
+        return Some(
+            ui.well(line.padding([8, 16]), 0.0)
+                .width(Length::Fill)
+                .into(),
+        );
     }
     None
 }

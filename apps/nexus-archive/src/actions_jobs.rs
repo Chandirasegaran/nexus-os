@@ -60,7 +60,10 @@ impl Archives {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         self.enqueue(JobSpec {
             title: format!("Unpacking {name}"),
-            op: Op::Extract { archive: path, dest },
+            op: Op::Extract {
+                archive: path,
+                dest,
+            },
             extra,
             open_after: false,
             refresh_after: false,
@@ -121,7 +124,10 @@ impl Archives {
                 par2_after: 0,
             }));
         }
-        if open_after && !report.cancelled && let Some(p) = made {
+        if open_after
+            && !report.cancelled
+            && let Some(p) = made
+        {
             let done = self.done.take();
             tasks.push(self.open(p));
             self.done = done;
@@ -147,7 +153,10 @@ impl Archives {
                     "It is already past {} and far larger than the archive.",
                     model::size(*bytes)
                 ),
-                vec![("Go on", say(Answer::Continue)), ("Stop", say(Answer::Cancel))],
+                vec![
+                    ("Go on", say(Answer::Continue)),
+                    ("Stop", say(Answer::Cancel)),
+                ],
             ),
             Question::Password { wrong, .. } => {
                 self.sheet = Some(Sheet::Password {
@@ -157,7 +166,11 @@ impl Archives {
                 });
                 return operation::focus(field_id());
             }
-            Question::Clash { source, dest, can_replace } => {
+            Question::Clash {
+                source,
+                dest,
+                can_replace,
+            } => {
                 let mut acts = vec![
                     ("Skip", say(Answer::Skip(false))),
                     ("Keep both", say(Answer::KeepBoth(false))),
@@ -165,7 +178,11 @@ impl Archives {
                 if *can_replace {
                     acts.push(("Replace", say(Answer::Replace(false))));
                 }
-                let name = source.path.file_name().unwrap_or_default().to_string_lossy();
+                let name = source
+                    .path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy();
                 (
                     "File already exists".to_owned(),
                     format!(
@@ -192,7 +209,11 @@ impl Archives {
         };
         self.sheet = None;
         self.pending = Some(reply);
-        cx.dialog(Dialog { title, body, actions });
+        cx.dialog(Dialog {
+            title,
+            body,
+            actions,
+        });
         Task::none()
     }
 
@@ -266,7 +287,11 @@ impl Archives {
         self.enqueue(JobSpec {
             title: format!(
                 "Saving {} back",
-                opened.entry.file_name().unwrap_or_default().to_string_lossy()
+                opened
+                    .entry
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
             ),
             op: Op::ModifyArchive {
                 archive: opened.archive,
@@ -479,7 +504,10 @@ impl Archives {
             .map(Path::to_path_buf)
             .unwrap_or_else(|| self.create.dest.clone());
         self.enqueue(JobSpec {
-            title: format!("Repairing {}", archive.file_name().unwrap_or_default().to_string_lossy()),
+            title: format!(
+                "Repairing {}",
+                archive.file_name().unwrap_or_default().to_string_lossy()
+            ),
             op: Op::RepairZip { archive, dest },
             extra: Extra::default(),
             open_after: true,

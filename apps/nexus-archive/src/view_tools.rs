@@ -52,7 +52,12 @@ fn target_bar<'a>(app: &'a Archives, ui: Ui, width: f32) -> Element<'a, Msg> {
     };
     let bar = row![
         ui.text(label).size(13).width(Length::Fill),
-        ui.button("Choose archive…", Kind::Plain, Some(Msg::Ask(Pick::ToolsTarget)), false),
+        ui.button(
+            "Choose archive…",
+            Kind::Plain,
+            Some(Msg::Ask(Pick::ToolsTarget)),
+            false
+        ),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
@@ -90,23 +95,34 @@ fn integrity_and_checksums<'a>(app: &'a Archives, ui: Ui, col_w: f32) -> Element
         col = col.push(ui.muted(err.as_str()).size(13));
     } else if let Some((label, sums)) = &t.checksums {
         col = col
-            .push(ui.muted(format!("{label} ({})", model::size(sums.bytes))).size(12))
+            .push(
+                ui.muted(format!("{label} ({})", model::size(sums.bytes)))
+                    .size(12),
+            )
             .push(hash_row("CRC32", &sums.crc32, ui, col_w))
             .push(hash_row("MD5", &sums.md5, ui, col_w))
             .push(hash_row("SHA-256", &sums.sha256, ui, col_w))
             .push(hash_row("SHA-512", &sums.sha512, ui, col_w))
             .push(verify_row(t, sums, ui));
     }
-    ui.well(col.padding(16), 12.0).into()
+    col.into()
 }
 
 fn hash_row<'a>(name: &'a str, val: &str, ui: Ui, col_w: f32) -> Element<'a, Msg> {
     let shown = ellipsize(val, 12.0, nexus_ui::mono(), (col_w - 170.0).max(100.0));
     row![
         ui.muted(name).size(12).width(64),
-        ui.text(shown).font(nexus_ui::mono()).size(12).width(Length::Fill),
-        ui.button("Copy", Kind::Plain, Some(Msg::CopyHash(val.to_owned())), false)
-            .height(26),
+        ui.text(shown)
+            .font(nexus_ui::mono())
+            .size(12)
+            .width(Length::Fill),
+        ui.button(
+            "Copy",
+            Kind::Plain,
+            Some(Msg::CopyHash(val.to_owned())),
+            false
+        )
+        .height(26),
     ]
     .spacing(8)
     .align_y(Alignment::Center)
@@ -122,13 +138,22 @@ fn verify_row<'a>(
     let verdict: Element<'a, Msg> = if t.verify_hash.trim().is_empty() {
         ui.muted("Paste a hash to verify").size(12).into()
     } else if sums.matches(&t.verify_hash) {
-        iced::widget::text("Matches").size(12).color(states.charge).into()
+        iced::widget::text("Matches")
+            .size(12)
+            .color(states.charge)
+            .into()
     } else {
-        iced::widget::text("Does not match").size(12).color(states.low).into()
+        iced::widget::text("Does not match")
+            .size(12)
+            .color(states.low)
+            .into()
     };
     column![
-        ui.text_field("Paste expected CRC32, MD5, SHA-256 or SHA-512", &t.verify_hash)
-            .on_input(Msg::VerifyHash),
+        ui.text_field(
+            "Paste expected CRC32, MD5, SHA-256 or SHA-512",
+            &t.verify_hash
+        )
+        .on_input(Msg::VerifyHash),
         verdict,
     ]
     .spacing(4)
@@ -144,6 +169,7 @@ fn convert_and_repair<'a>(app: &'a Archives, ui: Ui, _col_w: f32) -> Element<'a,
         .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
     column![
         convert_card(&app.tools, has, ui),
+        ui.rule(),
         repair_card(&app.tools, has, is_zip, ui),
     ]
     .spacing(16)
@@ -179,13 +205,20 @@ fn convert_card<'a>(t: &'a crate::app::ToolsState, has: bool, ui: Ui) -> Element
             row![
                 ui.text("Solid 7z").size(13),
                 Space::new().width(Length::Fill),
-                ui.toggle(t.convert_solid, Some(Msg::ConvertSolid(!t.convert_solid)), false),
+                ui.toggle(
+                    t.convert_solid,
+                    Some(Msg::ConvertSolid(!t.convert_solid)),
+                    false
+                ),
             ]
             .align_y(Alignment::Center),
         );
     }
     if fmt.supports_password() {
-        convert = convert.push(ui.muted("Without a new password the copy is not locked.").size(12));
+        convert = convert.push(
+            ui.muted("Without a new password the copy is not locked.")
+                .size(12),
+        );
         convert = convert.push(
             ui.text_field("New password (optional)", &t.convert_password)
                 .secure(true)
@@ -194,7 +227,12 @@ fn convert_card<'a>(t: &'a crate::app::ToolsState, has: bool, ui: Ui) -> Element
     }
     convert = convert.push(
         row![
-            ui.button("Convert", Kind::Plain, has.then_some(Msg::StartConvert), false),
+            ui.button(
+                "Convert",
+                Kind::Plain,
+                has.then_some(Msg::StartConvert),
+                false
+            ),
             ui.button(
                 "Convert to…",
                 Kind::Plain,
@@ -204,7 +242,7 @@ fn convert_card<'a>(t: &'a crate::app::ToolsState, has: bool, ui: Ui) -> Element
         ]
         .spacing(8),
     );
-    ui.well(convert.padding(16), 12.0).into()
+    convert.into()
 }
 
 fn repair_card<'a>(
@@ -217,7 +255,12 @@ fn repair_card<'a>(
     let repair = column![
         ui.heading("Repair and PAR2 recovery"),
         row![
-            ui.button("Repair zip", Kind::Plain, is_zip.then_some(Msg::RepairZip), false),
+            ui.button(
+                "Repair zip",
+                Kind::Plain,
+                is_zip.then_some(Msg::RepairZip),
+                false
+            ),
             ui.button(
                 "Pick damaged zip…",
                 Kind::Plain,
@@ -244,13 +287,36 @@ fn repair_card<'a>(
         ]
         .align_y(Alignment::Center),
         row![
-            ui.button("Create PAR2", Kind::Plain, has.then_some(Msg::Par2Create), false),
-            ui.button("Verify PAR2", Kind::Plain, has.then_some(Msg::Par2Verify), false),
-            ui.button("Repair PAR2", Kind::Plain, has.then_some(Msg::Par2Repair), false),
-            ui.button("Pick .par2…", Kind::Plain, Some(Msg::Ask(Pick::Par2Target)), false),
+            ui.button(
+                "Create PAR2",
+                Kind::Plain,
+                has.then_some(Msg::Par2Create),
+                false
+            ),
+            ui.button(
+                "Verify PAR2",
+                Kind::Plain,
+                has.then_some(Msg::Par2Verify),
+                false
+            ),
+        ]
+        .spacing(8),
+        row![
+            ui.button(
+                "Repair PAR2",
+                Kind::Plain,
+                has.then_some(Msg::Par2Repair),
+                false
+            ),
+            ui.button(
+                "Pick .par2…",
+                Kind::Plain,
+                Some(Msg::Ask(Pick::Par2Target)),
+                false
+            ),
         ]
         .spacing(8),
     ]
     .spacing(8);
-    ui.well(repair.padding(16), 12.0).into()
+    repair.into()
 }

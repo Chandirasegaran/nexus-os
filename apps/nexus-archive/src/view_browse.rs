@@ -32,16 +32,33 @@ pub fn browse_page<'a>(app: &'a Archives, cx: &'a Cx<Msg>) -> Element<'a, Msg> {
 
 fn empty_browse<'a>(ui: Ui) -> Element<'a, Msg> {
     let buttons = row![
-        ui.button("Open archive", Kind::Solid, Some(Msg::Ask(Pick::Open)), false),
-        ui.button("Pack files", Kind::Plain, Some(Msg::Ask(Pick::CreateFiles)), false),
-        ui.button("Pack folder", Kind::Plain, Some(Msg::Ask(Pick::CreateFolder)), false),
+        ui.button(
+            "Open archive",
+            Kind::Solid,
+            Some(Msg::Ask(Pick::Open)),
+            false
+        ),
+        ui.button(
+            "Pack files",
+            Kind::Plain,
+            Some(Msg::Ask(Pick::CreateFiles)),
+            false
+        ),
+        ui.button(
+            "Pack folder",
+            Kind::Plain,
+            Some(Msg::Ask(Pick::CreateFolder)),
+            false
+        ),
     ]
     .spacing(8);
     let body = column![
         ui.heading("Archives"),
-        ui.muted("Open an archive to inspect or unpack, or pack files into a new one.").size(13),
+        ui.muted("Open an archive to inspect or unpack, or pack files into a new one.")
+            .size(13),
         buttons,
-        ui.muted("You can also drop files or archives into this window.").size(12),
+        ui.muted("You can also drop files or archives into this window.")
+            .size(12),
     ]
     .spacing(12)
     .align_x(Alignment::Center);
@@ -106,7 +123,11 @@ fn filter_bar<'a>(app: &'a Archives, ui: Ui, width: f32) -> Element<'a, Msg> {
         .position(|f| *f == app.filter)
         .unwrap_or(0);
     let filters = ui.segmented(
-        if width >= 740.0 { &labels } else { &labels[..4] },
+        if width >= 740.0 {
+            &labels
+        } else {
+            &labels[..4]
+        },
         sel_filter.min(if width >= 740.0 { 6 } else { 3 }),
         |i| Msg::Filter(FilterKind::ALL[i]),
         None,
@@ -119,7 +140,7 @@ fn filter_bar<'a>(app: &'a Archives, ui: Ui, width: f32) -> Element<'a, Msg> {
     let mut line = row![filters].spacing(8).align_y(Alignment::Center);
     if width >= 880.0 {
         line = line.push(
-            ui.text_field("Glob (*.rs)", &app.glob_filter)
+            ui.text_field("Names (*.rs)", &app.glob_filter)
                 .on_input(Msg::GlobFilter)
                 .width(120),
         );
@@ -128,7 +149,12 @@ fn filter_bar<'a>(app: &'a Archives, ui: Ui, width: f32) -> Element<'a, Msg> {
     if width >= 660.0 {
         line = line.push(ui.muted("On clash:").size(12));
     }
-    line = line.push(ui.segmented(&ow_labels, ow_sel, |i| Msg::Overwrite(Overwrite::ALL[i]), None));
+    line = line.push(ui.segmented(
+        &ow_labels,
+        ow_sel,
+        |i| Msg::Overwrite(Overwrite::ALL[i]),
+        None,
+    ));
     container(line).padding([0, 16]).into()
 }
 
@@ -142,11 +168,19 @@ fn status_line<'a>(app: &'a Archives, ui: Ui, width: f32) -> Element<'a, Msg> {
             (width - 140.0).max(120.0),
         );
         line = line
-            .push(ui.button("Up", Kind::Plain, Some(Msg::Up), false).height(28))
+            .push(
+                ui.button("Up", Kind::Plain, Some(Msg::Up), false)
+                    .height(28),
+            )
             .push(ui.muted(crumb).size(13));
     } else {
         let summary = build_summary(app);
-        let text = ellipsize(&summary, 13.0, nexus_ui::ui_font(), (width - 140.0).max(140.0));
+        let text = ellipsize(
+            &summary,
+            13.0,
+            nexus_ui::ui_font(),
+            (width - 140.0).max(140.0),
+        );
         line = line.push(ui.muted(text).size(13));
     }
     container(line).padding([4, 16]).into()
@@ -169,7 +203,12 @@ fn build_summary(app: &Archives) -> String {
         parts.push("read-only".into());
     }
     if app.listing.refused > 0 {
-        parts.push(format!("{} unsafe names refused", app.listing.refused));
+        let names = if app.listing.refused == 1 {
+            "name"
+        } else {
+            "names"
+        };
+        parts.push(format!("{} unsafe {names} refused", app.listing.refused));
     }
     if app.listing.cut {
         parts.push("list truncated; unpack all for rest".into());
@@ -182,7 +221,11 @@ fn save_back_banner<'a>(
     opened: &crate::worker::OpenedFile,
     width: f32,
 ) -> Element<'a, Msg> {
-    let name = opened.entry.file_name().unwrap_or_default().to_string_lossy();
+    let name = opened
+        .entry
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy();
     let msg = ellipsize(
         &format!("{name} was changed outside. Save it back into the archive?"),
         13.0,
@@ -199,7 +242,9 @@ fn save_back_banner<'a>(
     ]
     .spacing(8)
     .align_y(Alignment::Center);
-    ui.well(bar.padding([8, 16]), 0.0).width(Length::Fill).into()
+    ui.well(bar.padding([8, 16]), 0.0)
+        .width(Length::Fill)
+        .into()
 }
 
 fn file_list<'a>(app: &'a Archives, ui: Ui, width: f32) -> Element<'a, Msg> {
@@ -210,7 +255,10 @@ fn file_list<'a>(app: &'a Archives, ui: Ui, width: f32) -> Element<'a, Msg> {
         return centered_note(ui, why.as_str());
     }
     if app.rows.is_empty() {
-        let msg = if app.query.is_empty() && app.filter == FilterKind::All && app.glob_filter.is_empty() {
+        let msg = if app.query.is_empty()
+            && app.filter == FilterKind::All
+            && app.glob_filter.is_empty()
+        {
             "This folder is empty."
         } else {
             "No matching entries found."
@@ -219,10 +267,8 @@ fn file_list<'a>(app: &'a Archives, ui: Ui, width: f32) -> Element<'a, Msg> {
     }
     let show_crc = width >= 780.0;
     let show_date = width >= 600.0;
-    let meta_width = 84.0
-        + if show_crc { 92.0 } else { 0.0 }
-        + if show_date { 100.0 } else { 0.0 }
-        + 96.0;
+    let meta_width =
+        84.0 + if show_crc { 92.0 } else { 0.0 } + if show_date { 100.0 } else { 0.0 } + 96.0;
     let name_room = (width - meta_width).max(120.0);
     let header = table_header(ui, show_crc, show_date);
     let first = ((app.scroll / ROW) as usize).saturating_sub(SPARE);
@@ -254,7 +300,12 @@ fn table_header<'a>(ui: Ui, show_crc: bool, show_date: bool) -> Element<'a, Msg>
         head = head.push(ui.muted("CRC32").size(12).width(80).align_x(Alignment::End));
     }
     if show_date {
-        head = head.push(ui.muted("Modified").size(12).width(92).align_x(Alignment::End));
+        head = head.push(
+            ui.muted("Modified")
+                .size(12)
+                .width(92)
+                .align_x(Alignment::End),
+        );
     }
     head = head.push(ui.muted("Size").size(12).width(80).align_x(Alignment::End));
     container(head).padding([0, 16]).into()
@@ -271,15 +322,7 @@ fn table_row<'a>(
 ) -> Element<'a, Msg> {
     let chosen = app.chosen.contains(&r.path);
     let focused = i == app.at;
-    let tick = ui
-        .button(
-            if chosen { "✓" } else { " " },
-            if chosen { Kind::Solid } else { Kind::Plain },
-            Some(Msg::Choose(i)),
-            false,
-        )
-        .width(32)
-        .height(24);
+    let tick = tick_box(ui, i, chosen);
     let line = row_columns(ui, r, name_room, show_crc, show_date);
     let body = mouse_area(container(line).center_y(ROW).padding([0, 4]))
         .on_press(Msg::Click(i))
@@ -302,6 +345,33 @@ fn table_row<'a>(
         .into()
 }
 
+/// A small square that shows whether the row is chosen, on any row colour.
+fn tick_box<'a>(ui: Ui, i: usize, chosen: bool) -> Element<'a, Msg> {
+    let (accent, mute) = (ui.accent(), ui.mute());
+    let mark = chosen.then(|| glyph::line(glyph::CHECK, 14.0, accent));
+    let square = container(match mark {
+        Some(mark) => Element::from(mark),
+        None => Space::new().into(),
+    })
+    .center_x(18)
+    .center_y(18)
+    .style(move |_| container::Style {
+        border: Border {
+            radius: 4.0.into(),
+            width: 1.0,
+            color: if chosen {
+                accent
+            } else {
+                mute.scale_alpha(0.6)
+            },
+        },
+        ..container::Style::default()
+    });
+    mouse_area(container(square).center_x(32).center_y(ROW))
+        .on_press(Msg::Choose(i))
+        .into()
+}
+
 fn row_columns<'a>(
     ui: Ui,
     r: &'a Row,
@@ -309,7 +379,11 @@ fn row_columns<'a>(
     show_crc: bool,
     show_date: bool,
 ) -> Element<'a, Msg> {
-    let icon = glyph::line(row_glyph(r), 16.0, if r.dir { ui.accent() } else { ui.mute() });
+    let icon = glyph::line(
+        row_glyph(r),
+        16.0,
+        if r.dir { ui.accent() } else { ui.mute() },
+    );
     let display = if r.dir {
         format!("{}/", r.name)
     } else {
@@ -342,7 +416,11 @@ fn row_columns<'a>(
         let when = r
             .mtime
             .and_then(|t| chrono::DateTime::from_timestamp(t, 0))
-            .map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
+            .map(|d| {
+                d.with_timezone(&chrono::Local)
+                    .format("%Y-%m-%d")
+                    .to_string()
+            })
             .unwrap_or_default();
         line = line.push(ui.muted(when).size(12).width(92).align_x(Alignment::End));
     }
@@ -351,8 +429,13 @@ fn row_columns<'a>(
     } else {
         String::new()
     };
-    line.push(ui.muted(size_text).size(12).width(80).align_x(Alignment::End))
-        .into()
+    line.push(
+        ui.muted(size_text)
+            .size(12)
+            .width(80)
+            .align_x(Alignment::End),
+    )
+    .into()
 }
 
 fn row_glyph(r: &Row) -> &'static str {

@@ -76,16 +76,64 @@ impl FilterKind {
             FilterKind::Files => !dir,
             FilterKind::Folders => dir,
             FilterKind::Documents => {
-                !dir && matches!(ext.as_str(), "txt" | "md" | "pdf" | "doc" | "docx" | "odt" | "csv" | "rtf")
+                !dir && matches!(
+                    ext.as_str(),
+                    "txt" | "md" | "pdf" | "doc" | "docx" | "odt" | "csv" | "rtf"
+                )
             }
             FilterKind::Images => {
-                !dir && matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" | "bmp" | "tiff" | "avif" | "heic")
+                !dir && matches!(
+                    ext.as_str(),
+                    "png"
+                        | "jpg"
+                        | "jpeg"
+                        | "webp"
+                        | "gif"
+                        | "svg"
+                        | "bmp"
+                        | "tiff"
+                        | "avif"
+                        | "heic"
+                )
             }
             FilterKind::Code => {
-                !dir && matches!(ext.as_str(), "rs" | "py" | "js" | "ts" | "c" | "h" | "cpp" | "go" | "java" | "sh" | "toml" | "json" | "yaml" | "yml" | "html" | "css")
+                !dir && matches!(
+                    ext.as_str(),
+                    "rs" | "py"
+                        | "js"
+                        | "ts"
+                        | "c"
+                        | "h"
+                        | "cpp"
+                        | "go"
+                        | "java"
+                        | "sh"
+                        | "toml"
+                        | "json"
+                        | "yaml"
+                        | "yml"
+                        | "html"
+                        | "css"
+                )
             }
             FilterKind::Archives => {
-                !dir && matches!(ext.as_str(), "zip" | "7z" | "rar" | "tar" | "gz" | "xz" | "zst" | "bz2" | "iso" | "deb" | "rpm" | "cab" | "lzh" | "arj")
+                !dir && matches!(
+                    ext.as_str(),
+                    "zip"
+                        | "7z"
+                        | "rar"
+                        | "tar"
+                        | "gz"
+                        | "xz"
+                        | "zst"
+                        | "bz2"
+                        | "iso"
+                        | "deb"
+                        | "rpm"
+                        | "cab"
+                        | "lzh"
+                        | "arj"
+                )
             }
         }
     }
@@ -264,7 +312,10 @@ mod tests {
         ];
         let top = rows(&all, Path::new(""), "", FilterKind::All, "");
         assert_eq!(top.len(), 3);
-        assert_eq!((top[0].name.as_str(), top[0].dir, top[0].size), ("a", true, 5));
+        assert_eq!(
+            (top[0].name.as_str(), top[0].dir, top[0].size),
+            ("a", true, 5)
+        );
         // Natural order puts b2.txt before b10.txt.
         assert_eq!(top[1].name, "b2.txt");
         assert_eq!(top[2].name, "b10.txt");

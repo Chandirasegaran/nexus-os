@@ -47,12 +47,13 @@ pub(crate) fn finish(
     part: &Path,
     dest: &Path,
     stem: &OsStr,
+    lift: bool,
 ) -> Result<(), Fail> {
     let mut inside = fs::read_dir(part)?;
     let (first, second) = (inside.next().transpose()?, inside.next().transpose()?);
     let (from, wanted) = match (first, second) {
         (None, _) => return Err(fail("There is nothing in it to unpack")),
-        (Some(one), None) => (one.path(), one.file_name()),
+        (Some(one), None) if lift => (one.path(), one.file_name()),
         _ => (part.to_owned(), stem.to_owned()),
     };
     place_with_policy(ctx, &from, dest, &wanted, ctx.overwrite)
@@ -138,7 +139,9 @@ fn resolve_clash(
             };
             match ctx.clash(s, d)? {
                 Clash::Replace => replace_entry(ctx, from, to),
-                Clash::KeepBoth => place_with_policy(ctx, from, dest_dir, wanted, Overwrite::Rename),
+                Clash::KeepBoth => {
+                    place_with_policy(ctx, from, dest_dir, wanted, Overwrite::Rename)
+                }
                 Clash::Skip => Ok(()),
             }
         }
@@ -214,23 +217,25 @@ fn copy_extracted(
 }
 
 fn find_extracted_file(stage: &Path, entry: &Path) -> Option<PathBuf> {
+    // Links are never followed: a link to "." would be walked without end.
+    let is_file = |p: &Path| p.symlink_metadata().is_ok_and(|m| m.is_file());
     let exact = stage.join(entry);
-    if exact.is_file() {
+    if is_file(&exact) {
         return Some(exact);
     }
     let name = entry.file_name()?;
     let direct = stage.join(name);
-    if direct.is_file() {
+    if is_file(&direct) {
         return Some(direct);
     }
     let mut stack = vec![stage.to_path_buf()];
     while let Some(dir) = stack.pop() {
         for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                stack.push(p);
-            } else if p.file_name() == Some(name) {
-                return Some(p);
+            let Ok(kind) = e.file_type() else { continue };
+            if kind.is_dir() {
+                stack.push(e.path());
+            } else if kind.is_file() && e.file_name() == name {
+                return Some(e.path());
             }
         }
     }

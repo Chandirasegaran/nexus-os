@@ -69,7 +69,7 @@ pub fn builtins() -> Vec<Profile> {
             ..Profile::default()
         },
         Profile {
-            name: "Clean backup (no git/tmp)".into(),
+            name: "Clean backup".into(),
             format_idx: 4,
             level: 6,
             exclude: ".git, *.tmp, target".into(),

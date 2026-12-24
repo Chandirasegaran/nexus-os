@@ -200,9 +200,17 @@ impl Archives {
             Msg::Unpack(chosen) => return self.unpack_beside(chosen),
             Msg::BrowseMenu => self.open_browse_menu(cx),
             Msg::RowMenu(i) => self.open_row_menu(i, cx),
-            Msg::AskNewFolder => return self.open_input_sheet(Sheet::NewFolder { value: String::new() }),
+            Msg::AskNewFolder => {
+                return self.open_input_sheet(Sheet::NewFolder {
+                    value: String::new(),
+                });
+            }
             Msg::AskRename(path) => {
-                let value = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                let value = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
                 return self.open_input_sheet(Sheet::Rename { from: path, value });
             }
             Msg::DeleteChosen => return self.delete_chosen(),
@@ -260,7 +268,11 @@ impl Archives {
     }
 
     fn unpack_beside(&mut self, chosen: bool) -> Task<Msg> {
-        if let Some(dest) = self.path.as_deref().and_then(Path::parent).map(Path::to_owned)
+        if let Some(dest) = self
+            .path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_owned)
             && (!chosen || !self.chosen.is_empty())
         {
             return self.unpack(chosen, dest);
@@ -341,7 +353,11 @@ impl Archives {
                 }
             }
             Msg::PickProfile(i) => self.apply_profile(i),
-            Msg::AskSaveProfile => return self.open_input_sheet(Sheet::SaveProfile { value: String::new() }),
+            Msg::AskSaveProfile => {
+                return self.open_input_sheet(Sheet::SaveProfile {
+                    value: String::new(),
+                });
+            }
             Msg::DeleteProfile(i) => {
                 if self.profiles.delete_custom(i).unwrap_or(false) {
                     self.create.profile_idx = 0;
@@ -404,7 +420,8 @@ impl Archives {
             }
             WorkResult::OpenedInside(seq, res) if seq == self.open_seq => match res {
                 Ok(opened) => {
-                    self.worker.watch_temp(&opened.temp_dir, opened.temp_path.clone());
+                    self.worker
+                        .watch_temp(&opened.temp_dir, opened.temp_path.clone());
                     self.opened_file = Some(opened);
                     cx.toast("Opened file");
                 }

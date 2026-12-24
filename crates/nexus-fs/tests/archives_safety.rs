@@ -41,7 +41,13 @@ fn unpack(env: &nexus_fs::Env, archive: &Path, dest: &Path) -> Report {
     job(env, op, Extra::default(), Answer::Skip(false))
 }
 
-fn pack(env: &nexus_fs::Env, sources: Vec<PathBuf>, dest: &Path, name: &str, format: Format) -> PathBuf {
+fn pack(
+    env: &nexus_fs::Env,
+    sources: Vec<PathBuf>,
+    dest: &Path,
+    name: &str,
+    format: Format,
+) -> PathBuf {
     let op = Op::Compress {
         sources,
         dest: dest.into(),
@@ -146,6 +152,39 @@ fn a_link_cannot_leave_the_one_folder() {
     let r = unpack(&env, &evil, &out);
     assert!(!there(&out.join("d/peek")));
     assert_eq!(r.errors.len(), 1, "{:?}", r.errors);
+}
+
+#[test]
+fn a_refused_link_does_not_lift_the_folder() {
+    let s = Scratch::new();
+    let env = s.env();
+    let out = s.dir("out");
+    s.file("out/private", "mine");
+    let evil = s.path("two.tar");
+    let mut t = tar::Builder::new(Vec::new());
+    entry(&mut t, "d/peek", tar::EntryType::Symlink, "../private", b"");
+    entry(&mut t, "d/file", tar::EntryType::Regular, "", b"x");
+    // Refused, but it made a second top when the first link was judged.
+    entry(&mut t, "x", tar::EntryType::Symlink, "/etc", b"");
+    fs::write(&evil, t.into_inner().unwrap()).unwrap();
+    let r = unpack(&env, &evil, &out);
+    // The stem folder stays, so the link points at nothing of the user's.
+    assert_eq!(r.made, [out.join("two")], "{:?}", r.errors);
+    assert!(!there(&out.join("d")));
+    assert!(!out.join("two/d/peek").exists());
+}
+
+#[test]
+fn looking_for_a_file_follows_no_links() {
+    let s = Scratch::new();
+    let env = s.env();
+    s.file("in/d/sub/wanted", "found");
+    symlink(".", s.path("in/d/a")).unwrap();
+    symlink(".", s.path("in/d/b")).unwrap();
+    let archive = pack(&env, vec![s.path("in/d")], &s.0, "w.tar.zst", Format::TarZst);
+    let to = s.path("got");
+    nexus_fs::archive::extract_one_to(&archive, Path::new("d/sub/wanted"), &to, None).unwrap();
+    assert_eq!(read(&to), "found");
 }
 
 #[test]
@@ -258,7 +297,10 @@ fn a_change_that_fails_leaves_the_archive_as_it_was() {
                 entries: vec!["none".into()],
             },
         ] {
-            assert!(modify(&archive, None, edit, &AtomicBool::new(false)).is_err(), "{name}");
+            assert!(
+                modify(&archive, None, edit, &AtomicBool::new(false)).is_err(),
+                "{name}"
+            );
         }
         assert_eq!(fs::read(&archive).unwrap(), before, "{name}");
         // Nothing half made is left beside it.
@@ -316,7 +358,10 @@ fn a_locked_archive_stays_locked() {
         };
         let stop = AtomicBool::new(false);
         assert!(modify(&archive, None, add(), &stop).is_err(), "{format:?}");
-        assert!(modify(&archive, Some("wrong"), add(), &stop).is_err(), "{format:?}");
+        assert!(
+            modify(&archive, Some("wrong"), add(), &stop).is_err(),
+            "{format:?}"
+        );
         assert_eq!(fs::read(&archive).unwrap(), before);
         modify(&archive, Some("word"), add(), &stop).unwrap();
         let listed = list(&archive, Some("word"), &stop).unwrap();

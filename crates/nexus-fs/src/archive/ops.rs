@@ -162,8 +162,9 @@ fn beside(archive: &Path, write: impl FnOnce(&Path) -> Result<(), Fail>) -> Resu
 
 fn rewrite_path(path: &Path, edit: &EditOp) -> Option<PathBuf> {
     match edit {
-        EditOp::Delete { entries } => (!entries.iter().any(|e| path.starts_with(e)))
-            .then(|| path.to_path_buf()),
+        EditOp::Delete { entries } => {
+            (!entries.iter().any(|e| path.starts_with(e))).then(|| path.to_path_buf())
+        }
         EditOp::Rename { from, to } => Some(match path.strip_prefix(from) {
             Ok(rest) if rest.as_os_str().is_empty() => to.clone(),
             Ok(rest) => to.join(rest),
@@ -197,7 +198,10 @@ struct Incoming {
 fn incoming(ctx: &mut Ctx<'_>, edit: &EditOp, skip: &Path) -> Result<Vec<Incoming>, Fail> {
     let mut new = Vec::new();
     match edit {
-        EditOp::Add { sources, target_dir } => {
+        EditOp::Add {
+            sources,
+            target_dir,
+        } => {
             for s in sources {
                 let base = s.parent().unwrap_or(Path::new("/"));
                 let mut all = Vec::new();
@@ -216,7 +220,10 @@ fn incoming(ctx: &mut Ctx<'_>, edit: &EditOp, skip: &Path) -> Result<Vec<Incomin
         }),
         _ => {}
     }
-    if new.iter().any(|n| !(n.meta.is_dir() || n.meta.is_file() || n.meta.is_symlink())) {
+    if new
+        .iter()
+        .any(|n| !(n.meta.is_dir() || n.meta.is_file() || n.meta.is_symlink()))
+    {
         return Err(fail("Pipes and devices cannot be added"));
     }
     Ok(new)
@@ -270,8 +277,7 @@ fn zip_password(
 
 /// Unchanged entries are copied byte for byte, still packed and still locked.
 fn modify_zip(ctx: &mut Ctx<'_>, archive: &Path, part: &Path, edit: &EditOp) -> Result<(), Fail> {
-    let mut old =
-        zip::ZipArchive::new(BufReader::new(File::open(archive)?)).map_err(zip_error)?;
+    let mut old = zip::ZipArchive::new(BufReader::new(File::open(archive)?)).map_err(zip_error)?;
     let mut names = Vec::with_capacity(old.len());
     for i in 0..old.len() {
         let f = old.by_index_raw(i).map_err(zip_error)?;
@@ -314,16 +320,26 @@ fn modify_zip(ctx: &mut Ctx<'_>, archive: &Path, part: &Path, edit: &EditOp) -> 
             .add_directory(path.to_string_lossy(), opts)
             .map_err(zip_error)?;
     }
+    ctx.progress.bytes_done = 0;
+    ctx.progress.bytes = new
+        .iter()
+        .filter(|n| n.meta.is_file())
+        .map(|n| n.meta.len())
+        .sum();
     let kept: HashSet<PathBuf> = names.into_iter().filter(|n| n.1).map(|n| n.0).collect();
-    for n in new.iter().filter(|n| !(n.meta.is_dir() && kept.contains(&n.name))) {
+    for n in new
+        .iter()
+        .filter(|n| !(n.meta.is_dir() && kept.contains(&n.name)))
+    {
         ctx.point()?;
-        add_zip(&mut writer, n, password.as_deref())?;
+        add_zip(ctx, &mut writer, n, password.as_deref())?;
     }
     writer.finish().map_err(zip_error)?;
     Ok(())
 }
 
 fn add_zip(
+    ctx: &mut Ctx<'_>,
     writer: &mut zip::ZipWriter<File>,
     n: &Incoming,
     password: Option<&str>,
@@ -347,7 +363,15 @@ fn add_zip(
             opts = opts.with_aes_encryption(zip::AesMode::Aes256, p);
         }
         writer.start_file(name, opts).map_err(zip_error)?;
-        io::copy(&mut File::open(&n.from)?, writer)?;
+        let mut feed = pack::Feed {
+            from: File::open(&n.from)?,
+            left: n.meta.len(),
+            ctx,
+        };
+        let copied = io::copy(&mut feed, writer);
+        // A stopped job shows as stopped, not as a broken copy.
+        feed.ctx.point()?;
+        copied?;
     }
     Ok(())
 }
@@ -425,7 +449,10 @@ fn modify_tar(
         packer.folder(path)?;
     }
     let kept: HashSet<PathBuf> = names.into_iter().filter(|n| n.1).map(|n| n.0).collect();
-    for n in new.iter().filter(|n| !(n.meta.is_dir() && kept.contains(&n.name))) {
+    for n in new
+        .iter()
+        .filter(|n| !(n.meta.is_dir() && kept.contains(&n.name)))
+    {
         let file = n.meta.is_file().then(|| File::open(&n.from)).transpose()?;
         packer.add(ctx, &n.from, &n.name, &n.meta, file)?;
     }
@@ -461,8 +488,7 @@ fn modify_seven(ctx: &mut Ctx<'_>, archive: &Path, part: &Path, edit: &EditOp) -
         }
         let password = ctx.password.clone().filter(|_| locked);
         let out = File::create_new(part)?;
-        let mut packer =
-            Packer::new(Format::SevenZ, out, part, password, &PackOptions::default())?;
+        let mut packer = Packer::new(Format::SevenZ, out, part, password, &PackOptions::default())?;
         for (src, rel, meta) in all {
             let f = meta.is_file().then(|| File::open(&src)).transpose()?;
             packer.add(ctx, &src, &rel, &meta, f)?;

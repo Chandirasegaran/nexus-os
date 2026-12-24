@@ -19,7 +19,8 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 pub const ROW: f32 = 34.0;
-const HELP_GLYPH: &str = "M12 3a9 9 0 1 0 .01 0zM9.5 9.5a2.5 2.5 0 1 1 3.8 2.1c-.8.5-1.3 1-1.3 1.9v.5M12 17.5v.01";
+const HELP_GLYPH: &str =
+    "M12 3a9 9 0 1 0 .01 0zM9.5 9.5a2.5 2.5 0 1 1 3.8 2.1c-.8.5-1.3 1-1.3 1.9v.5M12 17.5v.01";
 const OPEN_GLYPH: &str = "M3 7h6l2 2h10v10H3z";
 
 type DragListeners = Mutex<Vec<(u64, iced::futures::channel::mpsc::UnboundedSender<Drag>)>>;
@@ -377,7 +378,10 @@ impl App for Archives {
                 let ex = EXCHANGE.get_or_init(|| Exchange::new(w, route_drag));
                 let key = ex.as_ref().and_then(|e| e.register(w));
                 if let Some(k) = key {
-                    LISTENERS.lock().unwrap_or_else(PoisonError::into_inner).push((k, dtx));
+                    LISTENERS
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push((k, dtx));
                 }
                 key
             })

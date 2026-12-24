@@ -48,8 +48,18 @@ pub fn create_page<'a>(app: &'a Archives, cx: &'a Cx<Msg>) -> Element<'a, Msg> {
 fn sources_section<'a>(app: &'a Archives, ui: Ui, col_w: f32) -> Element<'a, Msg> {
     let c = &app.create;
     let btns = row![
-        ui.button("Add files…", Kind::Plain, Some(Msg::Ask(Pick::CreateFiles)), false),
-        ui.button("Add folder…", Kind::Plain, Some(Msg::Ask(Pick::CreateFolder)), false),
+        ui.button(
+            "Add files…",
+            Kind::Plain,
+            Some(Msg::Ask(Pick::CreateFiles)),
+            false
+        ),
+        ui.button(
+            "Add folder…",
+            Kind::Plain,
+            Some(Msg::Ask(Pick::CreateFolder)),
+            false
+        ),
         ui.button(
             "Clear",
             Kind::Plain,
@@ -68,8 +78,13 @@ fn sources_section<'a>(app: &'a Archives, ui: Ui, col_w: f32) -> Element<'a, Msg
     let dest_row = row![
         ui.muted("Save in:").size(13),
         ui.text(dest_label).size(13).width(Length::Fill),
-        ui.button("Choose…", Kind::Plain, Some(Msg::Ask(Pick::CreateDest)), false)
-            .height(30),
+        ui.button(
+            "Choose…",
+            Kind::Plain,
+            Some(Msg::Ask(Pick::CreateDest)),
+            false
+        )
+        .height(30),
     ]
     .spacing(8)
     .align_y(Alignment::Center);
@@ -80,22 +95,22 @@ fn sources_section<'a>(app: &'a Archives, ui: Ui, col_w: f32) -> Element<'a, Msg
         can_create.then_some(Msg::StartCreate),
         false,
     );
-    ui.well(
+    container(
         column![
             ui.heading("Sources and output"),
             btns,
             list,
             ui.rule(),
             ui.muted("Name").size(12),
-            ui.text_field("Archive name", &c.name).id(field_id()).on_input(Msg::CreateName),
+            ui.text_field("Archive name", &c.name)
+                .id(field_id())
+                .on_input(Msg::CreateName),
             ui.muted("Format").size(12),
             ui.segmented(&FORMAT_LABELS, c.format_idx, Msg::CreateFormat, None),
             dest_row,
             row![Space::new().width(Length::Fill), create_btn],
         ]
-        .spacing(12)
-        .padding(16),
-        12.0,
+        .spacing(12),
     )
     .into()
 }
@@ -138,7 +153,8 @@ fn options_section<'a>(app: &'a Archives, ui: Ui, col_w: f32) -> Element<'a, Msg
         profiles_row(app, ui, col_w),
         ui.rule(),
         row![
-            ui.muted(format!("Compression level: {}", level_name(c.level))).size(13),
+            ui.muted(format!("Compression level: {}", level_name(c.level)))
+                .size(13),
             Space::new().width(Length::Fill),
             ui.muted(format!("{}", c.level)).size(13),
         ],
@@ -164,30 +180,32 @@ fn options_section<'a>(app: &'a Archives, ui: Ui, col_w: f32) -> Element<'a, Msg
                 row![
                     ui.text("Hide file names in 7z header").size(13),
                     Space::new().width(Length::Fill),
-                    ui.toggle(c.hide_names, Some(Msg::CreateHideNames(!c.hide_names)), false),
+                    ui.toggle(
+                        c.hide_names,
+                        Some(Msg::CreateHideNames(!c.hide_names)),
+                        false
+                    ),
                 ]
                 .align_y(Alignment::Center),
             );
         }
     }
-    col = col
-        .push(split_and_par2(c, ui))
-        .push(
-            row![
-                ui.text_field("Include globs (e.g. *.rs)", &c.include)
-                    .on_input(Msg::CreateInclude),
-                ui.text_field("Exclude globs (e.g. *.tmp)", &c.exclude)
-                    .on_input(Msg::CreateExclude),
-            ]
-            .spacing(8),
-        );
+    col = col.push(split_and_par2(c, ui)).push(
+        row![
+            ui.text_field("Include globs (e.g. *.rs)", &c.include)
+                .on_input(Msg::CreateInclude),
+            ui.text_field("Exclude globs (e.g. *.tmp)", &c.exclude)
+                .on_input(Msg::CreateExclude),
+        ]
+        .spacing(8),
+    );
     if format.supports_comment() {
         col = col.push(
             ui.text_field("Archive comment (optional)", &c.comment)
                 .on_input(Msg::CreateComment),
         );
     }
-    ui.well(col.padding(16), 12.0).into()
+    col.into()
 }
 
 fn profiles_row<'a>(app: &'a Archives, ui: Ui, col_w: f32) -> Element<'a, Msg> {
@@ -212,8 +230,13 @@ fn profiles_row<'a>(app: &'a Archives, ui: Ui, col_w: f32) -> Element<'a, Msg> {
         .get(app.create.profile_idx)
         .is_some_and(|p| !p.builtin);
     let actions = row![
-        ui.button("Save profile…", Kind::Plain, Some(Msg::AskSaveProfile), false)
-            .height(28),
+        ui.button(
+            "Save profile…",
+            Kind::Plain,
+            Some(Msg::AskSaveProfile),
+            false
+        )
+        .height(28),
         ui.button(
             "Delete",
             Kind::Plain,
@@ -257,7 +280,12 @@ fn seven_options<'a>(c: &crate::app::CreateState, ui: Ui) -> Element<'a, Msg> {
 fn threads_row<'a>(threads: u32, ui: Ui) -> Element<'a, Msg> {
     let vals = [0u32, 1, 2, 4, 8];
     let sel = vals.iter().position(|t| *t == threads).unwrap_or(0);
-    let bar = ui.segmented(&["Auto", "1", "2", "4", "8"], sel, move |i| Msg::CreateThreads(vals[i]), None);
+    let bar = ui.segmented(
+        &["Auto", "1", "2", "4", "8"],
+        sel,
+        move |i| Msg::CreateThreads(vals[i]),
+        None,
+    );
     row![
         ui.muted("Threads").size(12),
         Space::new().width(Length::Fill),
@@ -302,7 +330,12 @@ fn split_and_par2<'a>(c: &crate::app::CreateState, ui: Ui) -> Element<'a, Msg> {
     if c.split_mb == 0 {
         col = col
             .push(ui.muted("PAR2 recovery data").size(12))
-            .push(ui.segmented(&par_labels, par_sel, |i| Msg::CreatePar2(PAR2_OPTIONS[i].1), None));
+            .push(ui.segmented(
+                &par_labels,
+                par_sel,
+                |i| Msg::CreatePar2(PAR2_OPTIONS[i].1),
+                None,
+            ));
     }
     col.into()
 }

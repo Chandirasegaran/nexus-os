@@ -26,7 +26,11 @@ pub fn sheet_view<'a>(app: &'a Archives, cx: &'a Cx<Msg>) -> Option<Element<'a, 
             } else {
                 "This archive is protected."
             };
-            ("Password", column![ui.muted(why).size(13), field].spacing(12).into(), "Open")
+            (
+                "Password",
+                column![ui.muted(why).size(13), field].spacing(12).into(),
+                "Open",
+            )
         }
         Sheet::NewFolder { value } => {
             let field = ui

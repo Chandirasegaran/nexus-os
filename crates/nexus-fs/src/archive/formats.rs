@@ -186,12 +186,8 @@ fn kind_inner(file_name: &OsStr) -> Option<(Holds, OsString)> {
     ];
     all.iter().find_map(|(end, kind)| {
         let n = lower.len().checked_sub(end.len())?;
-        (n > 0 && lower.ends_with(end.as_bytes())).then(|| {
-            (
-                *kind,
-                OsString::from_vec(bytes[..n].to_vec()),
-            )
-        })
+        (n > 0 && lower.ends_with(end.as_bytes()))
+            .then(|| (*kind, OsString::from_vec(bytes[..n].to_vec())))
     })
 }
 
@@ -250,7 +246,8 @@ pub(crate) fn collect_volumes(archive: &Path) -> Vec<PathBuf> {
                 if l.starts_with(&prefix) && l.ends_with(b".rar") {
                     let rest = &l[prefix.len()..l.len() - 4];
                     let num = rest.strip_prefix(b".part")?.iter().fold(0u32, |a, b| {
-                        a.saturating_mul(10).saturating_add(u32::from(b.saturating_sub(b'0')))
+                        a.saturating_mul(10)
+                            .saturating_add(u32::from(b.saturating_sub(b'0')))
                     });
                     return Some((num, p));
                 }
@@ -326,7 +323,8 @@ pub fn passes_filters(rel: &Path, include: &[String], exclude: &[String]) -> boo
             }
         })
     };
-    if !include.is_empty() && include.iter().any(|p| !p.trim().is_empty()) && !matches_any(include) {
+    if !include.is_empty() && include.iter().any(|p| !p.trim().is_empty()) && !matches_any(include)
+    {
         return false;
     }
     !matches_any(exclude)

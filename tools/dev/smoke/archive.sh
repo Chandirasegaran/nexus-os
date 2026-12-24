@@ -103,7 +103,8 @@ shot queue-light
 quit
 
 # 640x480 layout check.
-printf '{"width":640,"height":480}\n' >"$XDG_DATA_HOME/archive-window.json"
+mkdir -p "$XDG_DATA_HOME/nexus"
+printf '{"width":640,"height":480}\n' >"$XDG_DATA_HOME/nexus/archive-window.json"
 start "$HOME/w/test.zip"
 is "640x480 width" 640 'int(w["width"])'
 is "640x480 height" 480 'int(w["height"])'

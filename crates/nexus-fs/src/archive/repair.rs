@@ -83,9 +83,8 @@ fn with_comment(path: &Path, part: &Path, comment: &[u8]) -> io::Result<()> {
     old.seek(SeekFrom::Start(start))?;
     let mut tail = Vec::new();
     old.read_to_end(&mut tail)?;
-    let (at, _) = find_eocd(&tail).ok_or_else(|| {
-        io::Error::other("This zip file has no central directory end record")
-    })?;
+    let (at, _) = find_eocd(&tail)
+        .ok_or_else(|| io::Error::other("This zip file has no central directory end record"))?;
     old.seek(SeekFrom::Start(0))?;
     let mut out = File::create_new(part)?;
     io::copy(&mut old.take(start + at as u64 + 20), &mut out)?;
@@ -178,9 +177,17 @@ fn recover_entries(data: &[u8], out_part: &Path) -> Result<(usize, usize), Strin
             continue;
         }
         let is_dir = raw_name.ends_with(b"/");
-        let (payload, next_pos, expected_crc) =
-            slice_payload(data, data_start, flags, comp, crc);
-        if write_recovered(&mut writer, &safe_path, is_dir, method, mtime, mdate, payload, expected_crc) {
+        let (payload, next_pos, expected_crc) = slice_payload(data, data_start, flags, comp, crc);
+        if write_recovered(
+            &mut writer,
+            &safe_path,
+            is_dir,
+            method,
+            mtime,
+            mdate,
+            payload,
+            expected_crc,
+        ) {
             recovered += 1;
         } else {
             skipped += 1;
@@ -199,15 +206,23 @@ fn slice_payload(
     comp: usize,
     crc: u32,
 ) -> (&[u8], usize, Option<u32>) {
-    if (flags & 0x0008) == 0 && comp > 0 && comp != u32::MAX as usize && data_start + comp <= data.len()
+    if (flags & 0x0008) == 0
+        && comp > 0
+        && comp != u32::MAX as usize
+        && data_start + comp <= data.len()
     {
-        return (&data[data_start..data_start + comp], data_start + comp, Some(crc));
+        return (
+            &data[data_start..data_start + comp],
+            data_start + comp,
+            Some(crc),
+        );
     }
     let mut end = data_start;
     while end + 4 <= data.len() {
         let sig = &data[end..end + 4];
         if sig == DD_SIG && end + 16 <= data.len() {
-            let dd_crc = u32::from_le_bytes([data[end + 4], data[end + 5], data[end + 6], data[end + 7]]);
+            let dd_crc =
+                u32::from_le_bytes([data[end + 4], data[end + 5], data[end + 6], data[end + 7]]);
             return (&data[data_start..end], end + 16, Some(dd_crc));
         }
         if sig == LFH_SIG || sig == CD_SIG || sig == EOCD_SIG {

@@ -81,7 +81,8 @@ fn test_zip(ctx: &mut Ctx<'_>, archive: &Path, volumes: &[PathBuf]) -> Result<Te
                 None => ask_pw(ctx, archive, false)?,
             };
             pw = Some(pass.clone());
-            zip.by_index_decrypt(i, pass.as_bytes()).map_err(zip_error)?
+            zip.by_index_decrypt(i, pass.as_bytes())
+                .map_err(zip_error)?
         } else {
             zip.by_index(i).map_err(zip_error)?
         };
@@ -158,27 +159,27 @@ fn test_tar(
 }
 
 fn test_tool(ctx: &mut Ctx<'_>, volumes: &[PathBuf], kind: ToolKind) -> Result<TestReport, Fail> {
-    if kind.streams() && ctx.password.is_none() {
-        if let Ok(mut tool) = tools::bsdtar_stream(volumes)
-            && let Some(out) = tool.stdout.take()
-        {
-            let mut tar = tar::Archive::new(BufReader::new(out));
-            let (mut files, mut bytes) = (0u64, 0u64);
-            let ok = (|| -> io::Result<()> {
-                for entry in tar.entries()? {
-                    let mut e = entry?;
-                    bytes += io::copy(&mut e, &mut io::sink())?;
-                    files += 1;
-                }
-                Ok(())
-            })();
-            let status = tool.wait()?;
-            if ok.is_ok() && status.success() {
-                return Ok(TestReport {
-                    files_checked: files,
-                    bytes_checked: bytes,
-                });
+    if kind.streams()
+        && ctx.password.is_none()
+        && let Ok(mut tool) = tools::bsdtar_stream(volumes)
+        && let Some(out) = tool.stdout.take()
+    {
+        let mut tar = tar::Archive::new(BufReader::new(out));
+        let (mut files, mut bytes) = (0u64, 0u64);
+        let ok = (|| -> io::Result<()> {
+            for entry in tar.entries()? {
+                let mut e = entry?;
+                bytes += io::copy(&mut e, &mut io::sink())?;
+                files += 1;
             }
+            Ok(())
+        })();
+        let status = tool.wait()?;
+        if ok.is_ok() && status.success() {
+            return Ok(TestReport {
+                files_checked: files,
+                bytes_checked: bytes,
+            });
         }
     }
     if kind == ToolKind::Rar {

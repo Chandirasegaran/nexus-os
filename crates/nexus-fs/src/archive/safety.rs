@@ -176,7 +176,9 @@ pub(crate) fn split_write(
     }
     let count = total.div_ceil(volume_bytes);
     if count > 999 {
-        return Err(fail("That would make more than 999 volumes; choose larger ones"));
+        return Err(fail(
+            "That would make more than 999 volumes; choose larger ones",
+        ));
     }
     let base_name = free_set(dest, base_name, count as u32)?;
     let mut made = Vec::new();
@@ -230,8 +232,8 @@ fn volume_name(base: &OsStr, index: u32) -> OsString {
 fn free_set(dest: &Path, wanted: &OsStr, count: u32) -> Result<OsString, Fail> {
     let mut base = wanted.to_owned();
     for n in 2..100 {
-        let taken = (1..=count + 1)
-            .any(|i| dest.join(volume_name(&base, i)).symlink_metadata().is_ok());
+        let taken =
+            (1..=count + 1).any(|i| dest.join(volume_name(&base, i)).symlink_metadata().is_ok());
         if !taken {
             return Ok(base);
         }

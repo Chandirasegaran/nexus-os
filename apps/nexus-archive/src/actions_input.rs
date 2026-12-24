@@ -36,7 +36,10 @@ impl Archives {
             items.push(Item::new("Clear selection", Msg::ClearChosen));
         }
         items.push(Item::new("Pack files\u{2026}", Msg::Ask(Pick::CreateFiles)));
-        items.push(Item::new("Pack folder\u{2026}", Msg::Ask(Pick::CreateFolder)));
+        items.push(Item::new(
+            "Pack folder\u{2026}",
+            Msg::Ask(Pick::CreateFolder),
+        ));
         cx.menu(items);
     }
 
@@ -356,7 +359,12 @@ impl Archives {
         }
     }
 
-    fn typed_browse(&mut self, named: Option<Named>, captured: bool, cx: &mut Cx<Msg>) -> Task<Msg> {
+    fn typed_browse(
+        &mut self,
+        named: Option<Named>,
+        captured: bool,
+        cx: &mut Cx<Msg>,
+    ) -> Task<Msg> {
         match named {
             Some(Named::F1) => self.handle(Msg::Help, cx),
             Some(Named::F2) if !captured && self.listing.writable => {
@@ -373,9 +381,7 @@ impl Archives {
             Some(Named::Home) if !captured => self.step(0),
             Some(Named::End) if !captured => self.step(usize::MAX),
             Some(Named::Space) if !captured => self.handle(Msg::Choose(self.at), cx),
-            Some(Named::Enter) if !captured => {
-                self.activate_row(self.at, cx)
-            }
+            Some(Named::Enter) if !captured => self.activate_row(self.at, cx),
             Some(Named::Backspace) if !captured => {
                 self.up();
                 Task::none()

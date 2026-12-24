@@ -311,7 +311,11 @@ fn listing_and_unpacking_a_part() {
             },
         );
         assert!(r.errors.is_empty(), "{format:?} {:?}", r.errors);
-        assert_eq!(tree(&out), ["work/", "work/sub/", "work/sub/b.txt"], "{format:?}");
+        assert_eq!(
+            tree(&out),
+            ["work/", "work/sub/", "work/sub/b.txt"],
+            "{format:?}"
+        );
     }
 }
 
@@ -348,7 +352,14 @@ fn rar(files: &[(&str, &[u8])]) -> Vec<u8> {
 fn rar_is_read_in_the_sandbox() {
     // Containers without user namespaces cannot run the sandbox.
     let can = std::process::Command::new("bwrap")
-        .args(["--unshare-all", "--ro-bind", "/", "/", "bsdtar", "--version"])
+        .args([
+            "--unshare-all",
+            "--ro-bind",
+            "/",
+            "/",
+            "bsdtar",
+            "--version",
+        ])
         .output()
         .is_ok_and(|o| o.status.success());
     if !can {

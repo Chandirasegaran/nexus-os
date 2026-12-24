@@ -158,9 +158,7 @@ fn private_dir(seq: u64) -> std::io::Result<PathBuf> {
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
     let id = std::process::id();
-    let now = std::time::UNIX_EPOCH
-        .elapsed()
-        .map_or(0, |d| d.as_nanos());
+    let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_nanos());
     let dir = base.join(format!("nexus-archive-open-{id}-{seq}-{now}"));
     std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
     Ok(dir)

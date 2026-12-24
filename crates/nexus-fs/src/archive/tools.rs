@@ -125,7 +125,10 @@ pub(crate) fn run_watched(
         }
         thread::sleep(Duration::from_millis(50));
     };
-    let (stdout, stderr) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+    let (stdout, stderr) = (
+        out.join().unwrap_or_default(),
+        err.join().unwrap_or_default(),
+    );
     Ok(status.map(|status| Output {
         status,
         stdout,
@@ -180,7 +183,8 @@ pub(crate) fn sevenz_list(
     let mut run = bwrap_base();
     let entry = bind_inputs(&mut run, volumes).map_err(|e| e.to_string())?;
     run.arg("--").args(["/usr/bin/7zz", "l", "-slt", &entry]);
-    let out = run_with_password(run, Some(password.unwrap_or_default())).map_err(|e| e.to_string())?;
+    let out =
+        run_with_password(run, Some(password.unwrap_or_default())).map_err(|e| e.to_string())?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     if !out.status.success() {
@@ -290,10 +294,20 @@ pub(crate) fn sevenz_extract(
     password: Option<&str>,
     go_on: &mut dyn FnMut() -> bool,
 ) -> Unpacked {
-    unpacked_by(unpacking(volumes, staging_dir).and_then(|(mut run, entry)| {
-        run.args(["/usr/bin/7zz", "x", "-y", "-bso0", "-bsp0", "-o/out", &entry]);
-        run_watched(run, Some(password.unwrap_or_default()), go_on)
-    }))
+    unpacked_by(
+        unpacking(volumes, staging_dir).and_then(|(mut run, entry)| {
+            run.args([
+                "/usr/bin/7zz",
+                "x",
+                "-y",
+                "-bso0",
+                "-bsp0",
+                "-o/out",
+                &entry,
+            ]);
+            run_watched(run, Some(password.unwrap_or_default()), go_on)
+        }),
+    )
 }
 
 /// Extract into `staging_dir` using `unar`. It only takes a password on the
@@ -303,10 +317,12 @@ pub(crate) fn unar_extract(
     staging_dir: &Path,
     go_on: &mut dyn FnMut() -> bool,
 ) -> Unpacked {
-    unpacked_by(unpacking(volumes, staging_dir).and_then(|(mut run, entry)| {
-        run.args(["/usr/bin/unar", "-f", "-q", "-o", "/out", &entry]);
-        run_watched(run, None, go_on)
-    }))
+    unpacked_by(
+        unpacking(volumes, staging_dir).and_then(|(mut run, entry)| {
+            run.args(["/usr/bin/unar", "-f", "-q", "-o", "/out", &entry]);
+            run_watched(run, None, go_on)
+        }),
+    )
 }
 
 /// Test archive integrity with `7zz t` inside `bwrap`.
@@ -314,7 +330,8 @@ pub(crate) fn sevenz_test(volumes: &[PathBuf], password: Option<&str>) -> Result
     let mut run = bwrap_base();
     let entry = bind_inputs(&mut run, volumes).map_err(|e| e.to_string())?;
     run.arg("--").args(["/usr/bin/7zz", "t", &entry]);
-    let out = run_with_password(run, Some(password.unwrap_or_default())).map_err(|e| e.to_string())?;
+    let out =
+        run_with_password(run, Some(password.unwrap_or_default())).map_err(|e| e.to_string())?;
     if out.status.success() {
         Ok(())
     } else {
@@ -385,8 +402,12 @@ pub(crate) fn sevenz_pack(
         fs::create_dir(&stage_out)?;
         stage_files(ctx, files, &stage_in)?;
         let mut run = bwrap_base();
-        run.arg("--ro-bind").arg(fs::canonicalize(&stage_in)?).arg("/src");
-        run.arg("--bind").arg(fs::canonicalize(&stage_out)?).arg("/out");
+        run.arg("--ro-bind")
+            .arg(fs::canonicalize(&stage_in)?)
+            .arg("/src");
+        run.arg("--bind")
+            .arg(fs::canonicalize(&stage_out)?)
+            .arg("/out");
         run.args(["--chdir", "/src", "--"]).args(sevenz_args(opts));
         let out = run_watched(run, None, &mut || ctx.point().is_ok())?;
         let out = out.ok_or(Fail::Stop)?;
@@ -440,7 +461,7 @@ fn parse_lsar_long(text: &str) -> Vec<ToolEntry> {
         // Path starts after the 6th column in `lsar -l` output.
         if let Some(pos) = find_nth_col(line, 6) {
             entries.push(ToolEntry {
-                path: line[pos..].as_bytes().to_vec(),
+                path: line.as_bytes()[pos..].to_vec(),
                 size,
                 packed: None,
                 crc32: None,
@@ -540,7 +561,10 @@ pub fn par2_create(archive: &Path, redundancy_pct: u8) -> Result<Par2Report, Str
             made.push(target);
         }
         Ok(Par2Report {
-            message: format!("Created {} PAR2 recovery files ({pct}% redundancy)", made.len()),
+            message: format!(
+                "Created {} PAR2 recovery files ({pct}% redundancy)",
+                made.len()
+            ),
             files_made: made,
         })
     })();
@@ -554,7 +578,15 @@ pub fn par2_verify(target: &Path) -> Result<Par2Report, String> {
     let files = collect_par2_set(&par2)?;
     let mut run = bwrap_base();
     let entry = bind_inputs(&mut run, &files).map_err(|e| e.to_string())?;
-    run.args(["--chdir", "/in", "--", "/usr/bin/par2", "verify", "-q", &entry]);
+    run.args([
+        "--chdir",
+        "/in",
+        "--",
+        "/usr/bin/par2",
+        "verify",
+        "-q",
+        &entry,
+    ]);
     let out = run_with_password(run, None).map_err(|e| e.to_string())?;
     if out.status.success() {
         Ok(Par2Report {
@@ -564,7 +596,11 @@ pub fn par2_verify(target: &Path) -> Result<Par2Report, String> {
     } else {
         let msg = String::from_utf8_lossy(&out.stdout);
         let err = String::from_utf8_lossy(&out.stderr);
-        Err(format!("Verification found damage: {} {}", msg.trim(), err.trim()))
+        Err(format!(
+            "Verification found damage: {} {}",
+            msg.trim(),
+            err.trim()
+        ))
     }
 }
 
@@ -581,14 +617,19 @@ pub fn par2_repair(target: &Path) -> Result<Par2Report, String> {
                 fs::copy(f, stage.join(n)).map_err(|e| crate::job::words(&e))?;
             }
         }
-        let par2_name = par2
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
+        // "./" keeps a name that starts with a dash from being read as an option.
+        let par2_name = Path::new(".").join(par2.file_name().unwrap_or_default());
         let mut run = bwrap_base();
         run.arg("--bind").arg(&stage).arg("/work");
-        run.args(["--chdir", "/work", "--", "/usr/bin/par2", "repair", "-q", &par2_name]);
+        run.args([
+            "--chdir",
+            "/work",
+            "--",
+            "/usr/bin/par2",
+            "repair",
+            "-q",
+        ]);
+        run.arg(&par2_name);
         let out = run_with_password(run, None).map_err(|e| e.to_string())?;
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr);
@@ -604,7 +645,10 @@ pub fn par2_repair(target: &Path) -> Result<Par2Report, String> {
             if src.is_file() {
                 let part = sys::part_path(dir, n);
                 fs::copy(&src, &part).map_err(|e| crate::job::words(&e))?;
-                fs::rename(&part, f).map_err(|e| crate::job::words(&e))?;
+                File::open(&part)
+                    .and_then(|file| file.sync_all())
+                    .and_then(|()| fs::rename(&part, f))
+                    .map_err(|e| crate::job::words(&e))?;
                 updated.push(f.clone());
             }
         }

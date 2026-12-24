@@ -13,9 +13,16 @@ pub fn queue_page<'a>(app: &'a Archives, cx: &'a Cx<Msg>) -> Element<'a, Msg> {
     if app.queue.entries.is_empty() {
         let empty = column![
             ui.heading("Job queue"),
-            ui.muted("No jobs yet. Extract, pack, test, or convert an archive to manage jobs here.")
-                .size(13),
-            ui.button("Go to Browse", Kind::Solid, Some(Msg::Page(Page::Browse)), false),
+            ui.muted(
+                "No jobs yet. Extract, pack, test, or convert an archive to manage jobs here."
+            )
+            .size(13),
+            ui.button(
+                "Go to Browse",
+                Kind::Solid,
+                Some(Msg::Page(Page::Browse)),
+                false
+            ),
         ]
         .spacing(12)
         .align_x(Alignment::Center);
@@ -134,8 +141,13 @@ fn job_actions<'a>(entry: &'a QueueEntry, ui: Ui) -> Element<'a, Msg> {
         JobStatus::Queued => {
             btns = btns
                 .push(
-                    ui.button("Move up", Kind::Plain, Some(Msg::MoveJobUp(entry.id)), false)
-                        .height(28),
+                    ui.button(
+                        "Move up",
+                        Kind::Plain,
+                        Some(Msg::MoveJobUp(entry.id)),
+                        false,
+                    )
+                    .height(28),
                 )
                 .push(
                     ui.button("Remove", Kind::Plain, Some(Msg::RemoveJob(entry.id)), false)
@@ -145,8 +157,13 @@ fn job_actions<'a>(entry: &'a QueueEntry, ui: Ui) -> Element<'a, Msg> {
         JobStatus::Done => {
             if let Some(p) = &entry.made {
                 btns = btns.push(
-                    ui.button("Show", Kind::Plain, Some(Msg::ShowMade(Some(p.clone()))), false)
-                        .height(28),
+                    ui.button(
+                        "Show",
+                        Kind::Plain,
+                        Some(Msg::ShowMade(Some(p.clone()))),
+                        false,
+                    )
+                    .height(28),
                 );
             }
         }

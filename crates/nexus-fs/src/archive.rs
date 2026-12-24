@@ -68,11 +68,7 @@ pub(crate) fn test_job(ctx: &mut Ctx<'_>, archive: &Path) -> Result<(), Stop> {
     verify::test_job(ctx, archive)
 }
 
-pub(crate) fn repair_zip_job(
-    ctx: &mut Ctx<'_>,
-    archive: &Path,
-    dest: &Path,
-) -> Result<(), Stop> {
+pub(crate) fn repair_zip_job(ctx: &mut Ctx<'_>, archive: &Path, dest: &Path) -> Result<(), Stop> {
     ctx.attempt(archive, |ctx| {
         let rep = repair_zip(archive, dest).map_err(fail)?;
         ctx.report.made.push(rep.output);

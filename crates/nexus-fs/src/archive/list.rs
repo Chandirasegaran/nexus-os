@@ -48,7 +48,9 @@ pub struct Listing {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ListError {
     /// The names themselves are encrypted.
-    Password { wrong: bool },
+    Password {
+        wrong: bool,
+    },
     Other(String),
 }
 
@@ -59,34 +61,17 @@ impl From<io::Error> for ListError {
 }
 
 impl Listing {
-    /// `false` when no more fits.
-    fn add(
-        &mut self,
-        raw: &[u8],
-        size: u64,
-        packed: Option<u64>,
-        crc32: Option<u32>,
-        mtime: Option<i64>,
-        dir: bool,
-        encrypted: bool,
-    ) -> bool {
+    /// Take `item` under the name it unpacks to; `false` when no more fits.
+    fn add(&mut self, raw: &[u8], item: Listed) -> bool {
         if self.items.len() >= MOST_LISTED {
             self.cut = true;
             return false;
         }
-        self.locked |= encrypted;
+        self.locked |= item.encrypted;
         match safety::inside(raw) {
             None => self.refused += 1,
             Some(path) if path.as_os_str().is_empty() => {}
-            Some(path) => self.items.push(Listed {
-                path,
-                size,
-                packed,
-                crc32,
-                mtime,
-                dir,
-                encrypted,
-            }),
+            Some(path) => self.items.push(Listed { path, ..item }),
         }
         true
     }
@@ -103,31 +88,44 @@ impl Listing {
                 continue;
             }
             let mtime = entry.header().mtime().ok().map(|t| t as i64);
-            if !self.add(
-                &entry.path_bytes(),
-                entry.size(),
-                None,
-                None,
+            let item = Listed {
+                path: PathBuf::new(),
+                size: entry.size(),
+                packed: None,
+                crc32: None,
                 mtime,
-                kind.is_dir(),
-                false,
-            ) {
+                dir: kind.is_dir(),
+                encrypted: false,
+            };
+            if !self.add(&entry.path_bytes(), item) {
                 break;
             }
         }
         Ok(())
     }
 
-    fn from_tool_entries(&mut self, entries: Vec<ToolEntry>) {
+    fn take_tool_entries(&mut self, entries: Vec<ToolEntry>) {
         for e in entries {
-            if !self.add(&e.path, e.size, e.packed, e.crc32, None, e.dir, e.encrypted) {
+            let item = Listed {
+                path: PathBuf::new(),
+                size: e.size,
+                packed: e.packed,
+                crc32: e.crc32,
+                mtime: None,
+                dir: e.dir,
+                encrypted: e.encrypted,
+            };
+            if !self.add(&e.path, item) {
                 break;
             }
         }
     }
 }
 
-pub(crate) fn unpacked(file: impl Read + 'static, how: Option<Packed>) -> io::Result<Box<dyn Read>> {
+pub(crate) fn unpacked(
+    file: impl Read + 'static,
+    how: Option<Packed>,
+) -> io::Result<Box<dyn Read>> {
     let file = BufReader::new(file);
     Ok(match how {
         None => Box::new(file),
@@ -165,7 +163,16 @@ pub fn list(
         Holds::Tar(how) => all.tar(unpacked(open_stream(&volumes)?, how)?, stop)?,
         Holds::Single(_) => {
             let meta = archive.metadata()?;
-            all.add(stem.as_bytes(), 0, Some(meta.len()), None, Some(meta.mtime()), false, false);
+            let item = Listed {
+                path: PathBuf::new(),
+                size: 0,
+                packed: Some(meta.len()),
+                crc32: None,
+                mtime: Some(meta.mtime()),
+                dir: false,
+                encrypted: false,
+            };
+            all.add(stem.as_bytes(), item);
         }
         Holds::Zip => list_zip(&volumes, &mut all)?,
         Holds::SevenZ => list_seven(&volumes, password, &mut all)?,
@@ -186,7 +193,7 @@ fn list_zip(volumes: &[PathBuf], all: &mut Listing) -> Result<(), ListError> {
         && formats::split_part(volumes[0].file_name().unwrap_or_default()).is_none()
     {
         let entries = tools::sevenz_list(volumes, None).map_err(other)?;
-        all.from_tool_entries(entries);
+        all.take_tool_entries(entries);
         return Ok(());
     } else {
         zip::ZipArchive::new(safety::open_zip_stream(volumes)?).map_err(|e| other(e.to_string()))?
@@ -197,7 +204,16 @@ fn list_zip(volumes: &[PathBuf], all: &mut Listing) -> Result<(), ListError> {
         let encrypted = f.encrypted();
         let packed = Some(f.compressed_size());
         let crc = Some(f.crc32());
-        if !all.add(f.name().as_bytes(), f.size(), packed, crc, mtime, f.is_dir(), encrypted) {
+        let item = Listed {
+            path: PathBuf::new(),
+            size: f.size(),
+            packed,
+            crc32: crc,
+            mtime,
+            dir: f.is_dir(),
+            encrypted,
+        };
+        if !all.add(f.name().as_bytes(), item) {
             break;
         }
     }
@@ -212,7 +228,7 @@ fn list_seven(
     if volumes.len() > 1 {
         return match tools::sevenz_list(volumes, password) {
             Ok(entries) => {
-                all.from_tool_entries(entries);
+                all.take_tool_entries(entries);
                 Ok(())
             }
             Err(e) if e == "PASSWORD" => Err(ListError::Password {
@@ -235,7 +251,16 @@ fn list_seven(
             continue;
         }
         let crc = f.has_crc.then_some(f.crc as u32);
-        if !all.add(f.name.as_bytes(), f.size, None, crc, None, f.is_directory, false) {
+        let item = Listed {
+            path: PathBuf::new(),
+            size: f.size,
+            packed: None,
+            crc32: crc,
+            mtime: None,
+            dir: f.is_directory,
+            encrypted: false,
+        };
+        if !all.add(f.name.as_bytes(), item) {
             break;
         }
     }
@@ -258,22 +283,22 @@ fn list_tool(
     stop: &AtomicBool,
     all: &mut Listing,
 ) -> Result<(), ListError> {
-    if kind.streams() && password.is_none() {
-        if let Ok(mut tool) = tools::bsdtar_stream(volumes)
-            && let Some(out) = tool.stdout.take()
-        {
-            let read = all.tar(Box::new(BufReader::new(out)), stop);
-            if read.is_err() || all.cut {
-                let _ = tool.kill();
-            }
-            let status = tool.wait()?;
-            if read.is_ok() && (status.success() || all.cut) {
-                return Ok(());
-            }
-            // Reset any partial entries before fallback.
-            all.items.clear();
-            all.refused = 0;
+    if kind.streams()
+        && password.is_none()
+        && let Ok(mut tool) = tools::bsdtar_stream(volumes)
+        && let Some(out) = tool.stdout.take()
+    {
+        let read = all.tar(Box::new(BufReader::new(out)), stop);
+        if read.is_err() || all.cut {
+            let _ = tool.kill();
         }
+        let status = tool.wait()?;
+        if read.is_ok() && (status.success() || all.cut) {
+            return Ok(());
+        }
+        // Reset any partial entries before fallback.
+        all.items.clear();
+        all.refused = 0;
     }
     let res = match kind {
         ToolKind::Rar => tools::lsar_list(volumes, password),
@@ -281,7 +306,7 @@ fn list_tool(
     };
     match res {
         Ok(entries) => {
-            all.from_tool_entries(entries);
+            all.take_tool_entries(entries);
             Ok(())
         }
         Err(e) if e == "PASSWORD" && kind == ToolKind::Rar => {
