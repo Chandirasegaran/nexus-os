@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # The lock screen with the real lock program and real PAM.
+# accounts
 source "$(dirname "$0")/lib.sh"
 # Changes an account's password: only inside a throw-away container.
 [[ -f /.dockerenv && $(id -u) == 0 ]] || { echo "SKIP [$name]: needs root in a container"; exit 0; }
@@ -34,7 +35,13 @@ passwd -u root >/dev/null
 chage -d 0 root
 [[ $(helper "$pw") == "NEXUS-PAM EXPIRED" ]] || fail "expired password: $(helper "$pw")"
 chage -d "$(date +%F)" root
-pass "PAM: right, wrong, empty, too long, expired and locked"
+long=$(printf 'n%.0s' $(seq 511))
+echo "root:$long" | chpasswd || fail "cannot set a password of 511 bytes"
+[[ $(helper "$long") == "NEXUS-PAM YES" ]] || fail "a password of 511 bytes"
+# 512: libxcrypt takes at most 511, so no account can have such a password.
+! echo "root:${long}n" | chpasswd 2>/dev/null || fail "the system now takes 512 bytes: test them"
+echo "root:$pw" | chpasswd
+pass "PAM: right, wrong, empty, too long, expired, locked and 511 bytes"
 
 start_comp "" NEXUS_LOCKER="$bin/nexus-lock" NEXUS_XWAYLAND=0
 open_foot 1 -o colors.background=ff00ff --maximized
@@ -57,6 +64,15 @@ hidden noticed "after a notice"
 (($(differ_in 400x160+440+150 locked noticed) > 100)) || fail "the notices are not counted"
 ! WAYLAND_DISPLAY=$sock timeout 5 grim "$out/grim.png" 2>/dev/null || fail "screen capture works while locked"
 [[ $(msg close 1 2>&1 || true) == *"screen is locked"* ]] || fail "a window can be closed while locked"
+# A change of screens nobody confirmed must still go back.
+python3 - <<'PY' || fail "the screens cannot be set back while locked"
+import json, os, socket, sys
+s = socket.socket(socket.AF_UNIX)
+s.connect(os.environ["NEXUS_SOCKET"])
+s.sendall((json.dumps({"cmd": "configure-outputs", "outputs": [
+    dict(name="winit", enabled=True, x=0, y=0, scale=1.0)]}) + "\n").encode())
+sys.exit(json.loads(s.recv(400))["reply"] != "ok")
+PY
 key alt+F4
 key alt+Tab
 key super+d
@@ -110,6 +126,52 @@ enter "$pw"
 expect "unlock after the restarts" false stat_of locked
 pass "$ended times killed, stopped or crashed: never a desktop pixel, and it still unlocks"
 
+# A typed password is gone from the lock program's memory once it was checked.
+lock
+marker=wrong-marker-7391
+xdotool type --delay 20 "$marker"
+sleep 0.5
+pid=$(locker)
+# The program is not dumpable: only a debugger's own right reads it.
+if ! head -c0 "/proc/$pid/mem" 2>/dev/null; then
+    echo "NOTE [$name]: memory not searched; run with --cap-add SYS_PTRACE"
+    key Return
+    sleep 1.3
+else
+(($(python3 -I "$root/tools/dev/smoke/findmem.py" "$pid" "$marker") >= 1)) || fail "the search finds nothing while it is typed"
+key Return
+sleep 3
+left=$(python3 -I "$root/tools/dev/smoke/findmem.py" "$pid" "$marker")
+((left == 0)) || fail "a checked password is still in memory $left times"
+pass "a checked password is not left in the lock program's memory"
+fi
+
+# Ending the lock program does not end the wait after wrong passwords.
+for wait in 0 1 1 2; do sleep "$wait"; enter wrong-again; sleep 1.3; done
+kill -KILL "$(locker)"
+for _ in $(seq 100); do [[ -n $(locker) && $(locker) != "$pid" ]] && break; sleep 0.05; done
+sleep 1.5
+enter "$pw"
+sleep 1.5
+expect "the wait is kept over a restart" true stat_of locked
+sleep 6
+for _ in $(seq 20); do key BackSpace; done
+enter "$pw"
+expect "after the wait it unlocks" false stat_of locked
+pass "the wait after wrong passwords outlives the lock program"
+
 ! grep -qF "$pw" "$log" || fail "the password is in the log"
 stop_comp
 pass "the password is in no log"
+
+# A Tamil layout on the lock screen: the keys k and l give two Tamil letters.
+tamil=கதகதகதகத
+echo "root:$tamil" | chpasswd
+start_comp tamil NEXUS_LOCKER="$bin/nexus-lock" NEXUS_XWAYLAND=0 XKB_DEFAULT_LAYOUT=in XKB_DEFAULT_VARIANT=tam
+lock
+xdotool type --delay 40 klklklkl
+key Return
+expect "a Tamil password unlocks" false stat_of locked
+stop_comp
+echo "root:$pw" | chpasswd
+pass "a Tamil password, typed with the Tamil layout, unlocks"

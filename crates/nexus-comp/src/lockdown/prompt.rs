@@ -10,7 +10,7 @@ use crate::{
 use smithay::{
     backend::renderer::utils::with_renderer_surface_state,
     input::pointer::CursorImageStatus,
-    reexports::wayland_server::{Resource, protocol::wl_surface::WlSurface},
+    reexports::wayland_server::{Resource, backend::ClientId, protocol::wl_surface::WlSurface},
     utils::SERIAL_COUNTER,
     wayland::shell::wlr_layer::Layer,
 };
@@ -28,25 +28,47 @@ impl Nexus {
         self.locked || self.guard.secure.is_some()
     }
 
-    /// Start the password window, and again if it ends, a few times.
+    /// Whether `client` may read or set the clipboard now: anyone on an open
+    /// screen; while locked nobody; at the secure prompt only its window.
+    pub fn clipboard_open_to(&self, client: &ClientId) -> bool {
+        if !self.guarded() {
+            return true;
+        }
+        !self.locked
+            && self
+                .display
+                .backend_handle()
+                .get_client_data(client.clone())
+                .ok()
+                .and_then(|data| data.downcast_arc::<ClientState>().ok())
+                .is_some_and(|data| data.role == Role::Prompt)
+    }
+
+    /// Start the password window, and again whenever it ends: at once when it
+    /// left on its own after a prompt, which clears what was typed into it.
     pub fn start_prompter(&mut self, failures: u32) {
         let program = super::own_program(self.nested, "NEXUS_ASK", "nexus-ask");
-        let started = self.spawn_private(&program, Role::Prompt, move |state, ran, _| {
-            tracing::warn!("the password window program ended");
-            let failures = if ran > Duration::from_secs(60) {
-                0
-            } else {
-                failures + 1
-            };
-            if failures < 6 {
-                state.after(super::restart_delay(failures), move |state| {
-                    state.start_prompter(failures);
-                });
+        let started = self.spawn_private(&program, Role::Prompt, move |state, ran, success| {
+            let fine = ran > Duration::from_secs(60) || (success && ran > Duration::from_secs(1));
+            if !fine {
+                tracing::warn!("the password window program ended");
             }
+            let failures = if fine { 0 } else { failures.saturating_add(1) };
+            state.prompter_later(failures);
         });
         if let Err(err) = started {
             tracing::warn!("no password window: cannot start {program}: {err}");
+            self.prompter_later(failures.saturating_add(1));
         }
+    }
+
+    fn prompter_later(&mut self, failures: u32) {
+        let mut wait = super::prompter_delay(failures);
+        // The tests do not wait a minute.
+        if self.config.test_input {
+            wait = wait.min(Duration::from_millis(200));
+        }
+        self.after(wait, move |state| state.start_prompter(failures));
     }
 
     /// A panel surface was committed: it may open or close the secure prompt.

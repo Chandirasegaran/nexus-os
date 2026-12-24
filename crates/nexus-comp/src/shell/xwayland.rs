@@ -246,8 +246,8 @@ impl XwmHandler for Nexus {
     }
 
     fn allow_selection_access(&mut self, xwm: XwmId, _: SelectionTarget) -> bool {
-        // Only while an X11 window holds the keyboard.
-        matches!(
+        // Only while an X11 window holds the keyboard, and never past the lock.
+        !self.guarded() && matches!(
             self.keyboard_focus(),
             Some(crate::focus::Focus::X11(x, _)) if x.xwm_id() == Some(xwm)
         )
@@ -274,6 +274,9 @@ impl XwmHandler for Nexus {
     }
 
     fn new_selection(&mut self, _: XwmId, target: SelectionTarget, mime_types: Vec<String>) {
+        if self.guarded() {
+            return;
+        }
         match target {
             SelectionTarget::Clipboard => {
                 set_data_device_selection(&self.display, &self.seat, mime_types, ());

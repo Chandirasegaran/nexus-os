@@ -41,13 +41,19 @@ fingerprint and face states go.
   keyring. A setting allows PIN or finger there; the keyring then asks once when
   first needed.
 - Wrong passwords: a growing wait (0, 0, 1, 2, 5, 10, then 30 s) shown as a
-  countdown. Never a permanent lockout, which others could abuse.
+  countdown. Never a permanent lockout, which others could abuse. `nexus-comp`
+  keeps the count, so ending the lock program does not reset it.
+- As built: the fingerprint reader is used on the lock screen only (greetd holds
+  one conversation at a time), not yet at login or in the password window, and
+  never by `sudo`. The longest password Debian can set is 511 bytes.
 - Live system: signs in by itself and never locks by itself; Win+L says why.
 
 ## Lock screen
 
 - Locks on Win+L, the menu, after a set idle time (default 5 minutes after the
-  screen dims), on lid close and before sleep.
+  screen dims), on lid close and before sleep. In `settings.toml`, `[power]`:
+  `dim_after_s = 300`, `lock_after_s = 300` (counted from the dimming),
+  `screen_off_after_s = 600`; 0 means never.
 - **Sleep:** we hold logind's delay inhibitor, lock, wait until every screen has
   shown the lock picture, then release it. Waking never shows the desktop.
 - `nexus-comp` owns the locked state. If `nexus-lock` dies, screens stay covered

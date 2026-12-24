@@ -90,7 +90,7 @@ fn typed(text: &str) -> impl Iterator<Item = char> {
 }
 
 /// Zeroes that the compiler may not remove.
-fn wipe(bytes: &mut [u8]) {
+pub fn wipe(bytes: &mut [u8]) {
     for b in bytes {
         // SAFETY: a valid, aligned byte of the slice.
         unsafe { std::ptr::write_volatile(b, 0) };

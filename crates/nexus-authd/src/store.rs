@@ -1,0 +1,241 @@
+//! One root-only file per account: how many wrong PINs in a row, and the hash.
+
+use argon2::{
+    Algorithm, Argon2, Params, Version,
+    password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+};
+use nexus_auth::pin::Reply;
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, Write},
+    os::unix::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
+};
+
+/// Wrong PINs in a row that switch it off.
+pub const TRIES: u32 = 5;
+
+pub struct Store {
+    /// Root-only, kept over restarts.
+    pub state: PathBuf,
+    /// Root-only, emptied when the computer starts.
+    pub run: PathBuf,
+    /// A secret bound to this computer, mixed into every hash, so that a copy
+    /// of the files alone cannot be searched. None where it cannot be made.
+    pub pepper: Option<Vec<u8>>,
+}
+
+struct Record {
+    fails: u32,
+    peppered: bool,
+    hash: String,
+}
+
+/// Replace `path` so that a power cut leaves the old file or the new one.
+pub fn replace(path: &Path, text: &[u8]) -> io::Result<()> {
+    let new = path.with_extension("new");
+    let _ = fs::remove_file(&new);
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&new)?;
+    file.write_all(text)?;
+    file.sync_all()?;
+    fs::rename(&new, path)?;
+    File::open(path.parent().unwrap_or(Path::new(".")))?.sync_all()
+}
+
+impl Store {
+    fn record(&self, uid: u32) -> PathBuf {
+        self.state.join(uid.to_string())
+    }
+
+    fn at_start_file(&self, uid: u32) -> PathBuf {
+        self.state.join(format!("{uid}.start"))
+    }
+
+    fn used_file(&self, uid: u32) -> PathBuf {
+        self.run.join(uid.to_string())
+    }
+
+    fn read(&self, uid: u32) -> Option<Record> {
+        let text = fs::read_to_string(self.record(uid)).ok()?;
+        let mut lines = text.lines();
+        Some(Record {
+            fails: lines.next()?.parse().ok()?,
+            peppered: lines.next()? == "p",
+            hash: lines.next()?.to_owned(),
+        })
+    }
+
+    fn write(&self, uid: u32, r: &Record) -> io::Result<()> {
+        let kind = if r.peppered { "p" } else { "-" };
+        let text = format!("{}\n{kind}\n{}\n", r.fails, r.hash);
+        replace(&self.record(uid), text.as_bytes())
+    }
+
+    fn hasher(&self, peppered: bool) -> Option<Argon2<'_>> {
+        match (peppered, &self.pepper) {
+            (false, _) => Some(Argon2::default()),
+            (true, Some(pepper)) => Argon2::new_with_secret(
+                pepper,
+                Algorithm::Argon2id,
+                Version::V0x13,
+                Params::default(),
+            )
+            .ok(),
+            (true, None) => None,
+        }
+    }
+
+    pub fn set(&self, uid: u32, pin: &[u8], salt: &[u8; 16]) -> io::Result<()> {
+        let peppered = self.pepper.is_some();
+        let failed = || io::Error::other("cannot hash the PIN");
+        let salt = SaltString::encode_b64(salt).map_err(|_| failed())?;
+        let hash = self
+            .hasher(peppered)
+            .ok_or_else(failed)?
+            .hash_password(pin, &salt)
+            .map_err(|_| failed())?
+            .to_string();
+        self.write(uid, &Record { fails: 0, peppered, hash })
+    }
+
+    pub fn remove(&self, uid: u32) {
+        let _ = fs::remove_file(self.record(uid));
+        let _ = fs::remove_file(self.at_start_file(uid));
+    }
+
+    pub fn status(&self, uid: u32) -> Reply {
+        let at_start = self.at_start_file(uid).exists();
+        match self.read(uid) {
+            None => Reply::None,
+            Some(r) if r.fails >= TRIES => Reply::Off { at_start },
+            Some(_) => Reply::Set { at_start },
+        }
+    }
+
+    pub fn allow_at_start(&self, uid: u32, on: bool) -> io::Result<()> {
+        if on {
+            replace(&self.at_start_file(uid), b"")
+        } else {
+            match fs::remove_file(self.at_start_file(uid)) {
+                Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
+                _ => Ok(()),
+            }
+        }
+    }
+
+    /// The password was just right: the wrong PINs are forgiven.
+    pub fn password_used(&self, uid: u32) -> io::Result<()> {
+        replace(&self.used_file(uid), b"")?;
+        match self.read(uid) {
+            Some(mut r) if r.fails > 0 => {
+                r.fails = 0;
+                self.write(uid, &r)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether another way than the password may sign this account in yet.
+    pub fn used_since_start(&self, uid: u32) -> bool {
+        self.used_file(uid).exists() || self.at_start_file(uid).exists()
+    }
+
+    pub fn check(&self, uid: u32, pin: &[u8]) -> Reply {
+        let Some(mut r) = self.read(uid) else {
+            return Reply::None;
+        };
+        if r.fails >= TRIES {
+            return Reply::Blocked;
+        }
+        if !self.used_since_start(uid) {
+            return Reply::PasswordFirst;
+        }
+        // Counted on disk before the check: cutting the power or ending this
+        // program between the two gives no free try.
+        r.fails += 1;
+        if self.write(uid, &r).is_err() {
+            return Reply::No;
+        }
+        let right = self.hasher(r.peppered).is_some_and(|hasher| {
+            PasswordHash::new(&r.hash).is_ok_and(|h| hasher.verify_password(pin, &h).is_ok())
+        });
+        if right {
+            r.fails = 0;
+            // Failing to write leaves the try counted, which is safe.
+            let _ = self.write(uid, &r);
+            Reply::Ok
+        } else if r.fails >= TRIES {
+            Reply::Blocked
+        } else {
+            Reply::No
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store(name: &str, pepper: Option<&[u8]>) -> Store {
+        let dir = std::env::temp_dir().join(format!("nexus-authd-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("run")).unwrap();
+        Store {
+            state: dir.clone(),
+            run: dir.join("run"),
+            pepper: pepper.map(<[u8]>::to_vec),
+        }
+    }
+
+    #[test]
+    fn five_wrong_pins_switch_it_off_until_the_password_is_used() {
+        let s = store("tries", Some(b"a secret of this computer"));
+        s.set(1000, b"2468", &[7; 16]).unwrap();
+        // Not before the password was used since the start.
+        assert_eq!(s.check(1000, b"2468"), Reply::PasswordFirst);
+        s.password_used(1000).unwrap();
+        assert_eq!(s.check(1000, b"2468"), Reply::Ok);
+        for _ in 0..4 {
+            assert_eq!(s.check(1000, b"1111"), Reply::No);
+        }
+        assert_eq!(s.check(1000, b"1111"), Reply::Blocked);
+        assert_eq!(s.check(1000, b"2468"), Reply::Blocked);
+        assert_eq!(s.status(1000), Reply::Off { at_start: false });
+        s.password_used(1000).unwrap();
+        assert_eq!(s.check(1000, b"2468"), Reply::Ok);
+        assert_eq!(s.check(1001, b"2468"), Reply::None);
+    }
+
+    #[test]
+    fn the_count_is_on_disk_and_the_pin_is_not() {
+        let s = store("disk", None);
+        s.set(1000, b"975310", &[1; 16]).unwrap();
+        s.password_used(1000).unwrap();
+        s.check(1000, b"000000");
+        let text = fs::read_to_string(s.state.join("1000")).unwrap();
+        assert!(text.starts_with("1\n-\n$argon2id$") && !text.contains("975310"), "{text}");
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(s.state.join("1000")).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        // As after a restart of the service: the count goes on.
+        let again = Store { state: s.state.clone(), run: s.run.clone(), pepper: None };
+        for _ in 0..4 {
+            again.check(1000, b"000000");
+        }
+        assert_eq!(again.check(1000, b"975310"), Reply::Blocked);
+    }
+
+    #[test]
+    fn a_hash_bound_to_the_computer_is_useless_without_it() {
+        let s = store("pepper", Some(b"here"));
+        s.set(1000, b"2468", &[3; 16]).unwrap();
+        s.password_used(1000).unwrap();
+        let elsewhere = Store { state: s.state.clone(), run: s.run.clone(), pepper: None };
+        assert_eq!(elsewhere.check(1000, b"2468"), Reply::No);
+        assert_eq!(s.check(1000, b"2468"), Reply::Ok);
+    }
+}

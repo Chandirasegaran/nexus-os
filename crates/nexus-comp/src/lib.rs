@@ -72,6 +72,10 @@ pub fn run(command: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     }
     if nested {
         backend::winit::init(&event_loop, &mut state)?;
+        // The tests watch the screen dim and lock.
+        if state.config.test_input {
+            state.watch_idle(std::time::Duration::from_secs(1));
+        }
     } else {
         // A real screen: the switches that open the desktop to tests stay off,
         // whatever the environment says.

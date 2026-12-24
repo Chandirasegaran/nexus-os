@@ -1,0 +1,14 @@
+[package]
+name = "nexus-pam-pin"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "pam_nexus_pin.so: asks nexus-authd, no logic of its own"
+
+[lib]
+name = "pam_nexus_pin"
+crate-type = ["cdylib"]
+
+[dependencies]
+nexus-auth = { path = "../nexus-auth", default-features = false }
+libc = "0.2"

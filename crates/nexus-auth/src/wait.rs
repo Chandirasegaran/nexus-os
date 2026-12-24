@@ -28,6 +28,18 @@ impl Wait {
         self.until = (!wait.is_zero()).then(|| now + wait);
     }
 
+    /// Wrong tries in a row.
+    pub fn failures(&self) -> u32 {
+        self.failures
+    }
+
+    /// Carry on after a restart: the whole wait for `failures` again.
+    pub fn restore(&mut self, failures: u32, now: Instant) {
+        self.failures = failures;
+        let wait = after(failures);
+        self.until = (!wait.is_zero()).then(|| now + wait);
+    }
+
     pub fn right(&mut self) {
         *self = Self::default();
     }
@@ -56,6 +68,9 @@ mod tests {
         assert_eq!(w.left(now), 30);
         assert_eq!(w.left(now + Duration::from_millis(29_100)), 1);
         assert_eq!(w.left(now + Duration::from_secs(30)), 0);
+        let mut again = Wait::default();
+        again.restore(w.failures(), now);
+        assert_eq!(again.left(now), 30);
         w.right();
         assert_eq!(w.left(now), 0);
     }

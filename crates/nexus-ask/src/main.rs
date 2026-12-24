@@ -47,6 +47,7 @@ enum Message {
     Keyboard(Keyboard),
     Pasted(Option<String>),
     Checked(Option<(String, Outcome)>),
+    Leave,
     Tick,
 }
 
@@ -56,6 +57,46 @@ struct Refused {
     count: u32,
     last: Option<Instant>,
     blocked: bool,
+}
+
+/// Programs remembered over a restart.
+const KEPT: usize = 16;
+/// Time for polkit's answer to leave before this program ends.
+const LEAVE_AFTER: Duration = Duration::from_millis(400);
+
+/// The cancelled programs as one line, so that a restart does not forget them.
+fn pack(refused: &HashMap<String, Refused>, now: Instant) -> String {
+    let mut all: Vec<_> = refused
+        .iter()
+        .filter(|(_, r)| r.count > 0 || r.blocked)
+        .collect();
+    // Blocked ones first, then the latest.
+    all.sort_by_key(|(_, r)| (!r.blocked, r.last.map_or(u128::MAX, |t| (now - t).as_millis())));
+    all.iter()
+        .take(KEPT)
+        .map(|(program, r)| {
+            let ago = r.last.map_or(u128::from(u64::MAX), |t| (now - t).as_millis());
+            format!("{} {} {ago} {}", r.count, u8::from(r.blocked), plain(program, 500))
+        })
+        .collect::<Vec<_>>()
+        .join("\u{1f}")
+}
+
+fn unpack(line: &str, now: Instant) -> HashMap<String, Refused> {
+    line.split('\u{1f}')
+        .filter_map(|entry| {
+            let mut f = entry.splitn(4, ' ');
+            let count = f.next()?.parse().ok()?;
+            let blocked = f.next()? == "1";
+            let ago = Duration::from_millis(f.next()?.parse().ok()?);
+            let refused = Refused {
+                count,
+                blocked,
+                last: now.checked_sub(ago),
+            };
+            Some((f.next()?.to_owned(), refused))
+        })
+        .collect()
 }
 
 #[derive(Default)]
@@ -71,6 +112,9 @@ struct Asker {
     details: bool,
     icons: Icons,
     refused: HashMap<String, Refused>,
+    /// Something was typed. Copies of it may be left in the memory of the
+    /// drawing code, so this program ends once no window is open.
+    typed: bool,
 }
 
 /// The program behind a request: its file if we may see it, else the name it
@@ -128,10 +172,18 @@ impl Asker {
     fn show(&mut self) -> Task<Message> {
         let Some((ask, _)) = self.queue.front() else {
             self.screen = None;
-            return match self.window.take() {
-                Some(id) => Task::done(Message::RemoveWindow(id)),
-                None => Task::none(),
+            let Some(id) = self.window.take() else {
+                return Task::none();
             };
+            let close = Task::done(Message::RemoveWindow(id));
+            if !self.typed {
+                return close;
+            }
+            let leave = Task::perform(
+                ui::blocking(|| std::thread::sleep(LEAVE_AFTER)),
+                |_| Message::Leave,
+            );
+            return Task::batch([close, leave]);
         };
         let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
         let me = user::current(&passwd).map(|u| u.uid);
@@ -247,7 +299,9 @@ impl Asker {
                 let Some(screen) = &mut self.screen else {
                     return Task::none();
                 };
-                match screen.update(m) {
+                let act = screen.update(m);
+                self.typed |= !screen.secret.is_empty();
+                match act {
                     Some(Act::Submit) => return self.check(),
                     Some(Act::Button(CANCEL)) => return self.cancel(false),
                     Some(Act::Button(DETAILS)) => self.details = !self.details,
@@ -260,6 +314,7 @@ impl Asker {
                     && screen.open()
                 {
                     screen.secret.push(pasted.trim_end_matches(['\n', '\r']));
+                    self.typed = true;
                 }
             }
             Message::Keyboard(news) => {
@@ -284,6 +339,11 @@ impl Asker {
                 }
             }
             Message::Checked(None) => return self.cancel(false),
+            // A new request may have come in the meantime: then later.
+            Message::Leave if self.queue.is_empty() => {
+                nexus_auth::keep(&pack(&self.refused, Instant::now()));
+                std::process::exit(0);
+            }
             _ => {}
         }
         Task::none()
@@ -406,7 +466,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let _ = NEWS.set(Mutex::new(Some(receive)));
     iced_layershell::daemon(
-        Asker::default,
+        || Asker {
+            refused: unpack(&nexus_auth::kept(), Instant::now()),
+            ..Asker::default()
+        },
         || "nexus-ask".to_owned(),
         Asker::update,
         Asker::view,
@@ -428,4 +491,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     })
     .run()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancelled_programs_are_remembered_over_a_restart() {
+        let now = Instant::now();
+        let mut refused = HashMap::new();
+        refused.insert(
+            "/usr/bin/a b".to_owned(),
+            Refused {
+                count: 3,
+                last: Some(now),
+                blocked: true,
+            },
+        );
+        refused.insert("ran".to_owned(), Refused::default());
+        let line = pack(&refused, now);
+        assert!(!line.contains('\n'));
+        let again = unpack(&line, now);
+        assert_eq!(again.len(), 1);
+        let r = &again["/usr/bin/a b"];
+        assert!(r.blocked && r.count == 3 && r.last == Some(now));
+        assert!(unpack("rubbish", now).is_empty() && unpack("", now).is_empty());
+    }
 }
