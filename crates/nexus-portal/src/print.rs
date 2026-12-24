@@ -124,6 +124,7 @@ fn request(who: &asker::Asker, title: &str, settings: &Options<'_>) -> PrintRequ
         copies: setting(settings, "n-copies")
             .and_then(|s| s.parse().ok())
             .unwrap_or(1),
+        rendered: false,
     }
 }
 
@@ -389,7 +390,10 @@ impl Print {
             Some((_, chosen)) => Some(chosen),
             None => {
                 let who = asker::identify(bus, app_id, handle.as_str()).await;
-                let ask = request(&who, title, &Options::new());
+                let ask = PrintRequest {
+                    rendered: true,
+                    ..request(&who, title, &Options::new())
+                };
                 frontend::with_request(server, &handle, async |asking| {
                     choose(&asking, &who, parent_window, ask).await
                 })

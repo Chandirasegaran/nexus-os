@@ -637,14 +637,20 @@ impl Settings {
     }
 
     fn breadcrumb<'a>(&'a self, ui: Ui) -> Element<'a, Msg> {
-        let title = |words: &'a str| {
+        // A long pair of names still fits a small window.
+        let (large, small, gap) = if self.narrow() {
+            (20, 18, 8)
+        } else {
+            (24, 22, 12)
+        };
+        let title = move |words: &'a str| {
             text(words)
-                .size(24)
+                .size(large)
                 .font(bold())
                 .color(ui.ink())
                 .wrapping(text::Wrapping::None)
         };
-        let mut line = row![].spacing(12).align_y(Alignment::Center);
+        let mut line = row![].spacing(gap).align_y(Alignment::Center);
         if !self.query.trim().is_empty() {
             line = line.push(title("Search"));
         } else if let Some(p) = find(self.at) {
@@ -653,7 +659,7 @@ impl Settings {
                 let up = &CATEGORIES[self.category()];
                 let back = iced::widget::mouse_area(
                     text(up.name)
-                        .size(22)
+                        .size(small)
                         .color(ui.mute())
                         .wrapping(text::Wrapping::None),
                 )

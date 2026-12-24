@@ -125,7 +125,8 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 - [ ] App manager: `.deb`, AppImage and archives, updates, uninstall, store
 - [ ] Calculator, see `docs/calculator.md`
 - [ ] Text editor, Task manager, Photos, Music, Calendar, Weather
-- [ ] Snip, screen recorder, clock, disks, archive opener, printers
+- [ ] Snip, screen recorder, clock, disks, archive opener
+- [ ] Printers: page in Settings, print window, Save as PDF (see `docs/printing.md`); not yet tried with a real printer or scanner
 - [ ] Casting with Win+K: Miracast, Chromecast, DLNA and AirPlay speakers, and this PC as a wireless screen
 - [ ] Network boost, with the browser add-on
 - [ ] Variable refresh rate, two graphics chips, docking

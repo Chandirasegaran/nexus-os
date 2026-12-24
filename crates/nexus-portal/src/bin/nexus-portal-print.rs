@@ -134,6 +134,11 @@ impl Print {
         }
     }
 
+    /// A paper size does something: not for a PDF that is drawn already.
+    fn paper_matters(&self) -> bool {
+        self.now().is_some() || !self.request.rendered
+    }
+
     fn pages_read(&self) -> Option<Vec<(u32, u32)>> {
         if self.all || self.now().is_none() {
             Some(Vec::new())
@@ -176,7 +181,7 @@ impl Print {
             if p.color {
                 all.extend([Msg::Color(true), Msg::Color(false)]);
             }
-        } else {
+        } else if self.paper_matters() {
             all.push(Msg::ChoosePaper);
         }
         all.extend([Msg::Cancel, Msg::Confirm]);
@@ -425,11 +430,13 @@ impl App for Print {
                     .size(13),
                 );
             }
-            body = body.push(Self::line(
-                ui,
-                "Paper",
-                self.choice(ui, words::paper(&self.paper), Msg::ChoosePaper),
-            ));
+            if self.paper_matters() {
+                body = body.push(Self::line(
+                    ui,
+                    "Paper",
+                    self.choice(ui, words::paper(&self.paper), Msg::ChoosePaper),
+                ));
+            }
             let sides = self.sides_offered();
             if !sides.is_empty() {
                 let label = sides
@@ -486,6 +493,7 @@ impl App for Print {
             "pages": self.pages,
             "can": self.ready(),
             "focus": self.ring.at,
+            "controls": self.controls().len(),
         })
     }
 }
@@ -504,6 +512,6 @@ fn main() -> ExitCode {
     let _ = REQUEST.set(request);
     let mut info = Info::new("org.nexusos.portal.print", "portal-print", "Print");
     info.size = Size::new(460.0, 520.0);
-    info.min_size = Size::new(420.0, 400.0);
+    info.min_size = Size::new(400.0, 360.0);
     nexus_app::run::<Print>(info)
 }

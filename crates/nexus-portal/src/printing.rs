@@ -13,6 +13,8 @@ pub struct PrintRequest {
     pub printer: Option<String>,
     pub paper: Option<String>,
     pub copies: u32,
+    /// The pages are drawn already: nothing changes them for a PDF.
+    pub rendered: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
