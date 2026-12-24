@@ -4,6 +4,7 @@
 
 mod access;
 mod cast;
+mod filechooser;
 mod frontend;
 mod screencast;
 mod screenshot;
@@ -23,6 +24,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .serve_at(PORTAL_PATH, screenshot::Screenshot)?
         .serve_at(PORTAL_PATH, settings::Settings)?
         .serve_at(PORTAL_PATH, access::Access)?
+        .serve_at(PORTAL_PATH, filechooser::FileChooser)?
         .serve_at(SHARES_PATH, shares::Shares(shares.clone()))?
         .name(SHARES_NAME)?
         .build()?;

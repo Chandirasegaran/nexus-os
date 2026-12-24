@@ -33,6 +33,7 @@ fn wanted() -> Vec<(&'static str, String)> {
             "gtk-theme",
             text(if a.dark { "Adwaita-dark" } else { "Adwaita" }),
         ),
+        ("icon-theme", text("Adwaita")),
         ("font-name", text("Hanken Grotesk 11")),
         ("text-scaling-factor", format!("{:?}", a.text_factor())),
         ("cursor-size", cursor.to_string()),
@@ -175,6 +176,7 @@ mod tests {
         assert!(!due("1", None, || false));
         assert!(!due("1", Some("1"), || true), "nothing changed here");
         assert!(due("0", Some("1"), || false), "changed in Settings");
+        assert!(wanted().iter().any(|(k, _)| *k == "icon-theme"));
         assert_eq!(
             with_dark("[Settings]\ngtk-font-name=X 9\n", true),
             "[Settings]\ngtk-application-prefer-dark-theme=1\ngtk-font-name=X 9\n"

@@ -203,10 +203,17 @@ xdg-user-dirs
 xdg-utils
 libglib2.0-bin
 gsettings-desktop-schemas
-# dark mode and fonts for GTK programs
+# dark mode, icons and fonts for GTK and Qt programs
 dconf-gsettings-backend
 dconf-service
 gnome-themes-extra
+adwaita-icon-theme
+qtwayland5
+qt6-wayland
+qgnomeplatform-qt5
+qgnomeplatform-qt6
+adwaita-qt
+adwaita-qt6
 fontconfig
 fonts-noto-core
 fonts-noto-mono
