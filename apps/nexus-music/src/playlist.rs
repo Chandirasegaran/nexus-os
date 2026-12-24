@@ -1,7 +1,7 @@
 //! `.m3u8` playlists.
 
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 const LARGEST: u64 = 4 << 20;
 
@@ -15,6 +15,21 @@ pub fn name(path: &Path) -> String {
     path.file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+/// `a/b/../c` as `a/c`, so that a song is named as the library names it.
+fn plain(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// The files a playlist names, those on this computer only.
@@ -32,7 +47,7 @@ pub fn parse(text: &str, base: &Path) -> Vec<PathBuf> {
             if l.contains("://") {
                 return None;
             }
-            Some(base.join(l))
+            Some(plain(&base.join(l)))
         })
         .take(100_000)
         .collect()
@@ -111,6 +126,7 @@ mod tests {
         write(&p, &songs).unwrap();
         assert_eq!(read(&p), songs);
         assert_eq!(free(&d, "Mylist"), d.join("Mylist 2.m3u8"));
+        assert_eq!(parse("../b/./c.ogg", &d.join("a")), [d.join("b/c.ogg")]);
         let renamed = rename(&p, "Morning").unwrap();
         assert_eq!(renamed, d.join("Morning.m3u8"));
         assert!(!p.exists() && renamed.exists());

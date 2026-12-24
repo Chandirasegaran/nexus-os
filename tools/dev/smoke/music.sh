@@ -73,7 +73,7 @@ mpris() {
 
 start_comp a
 launch
-is "library read" 8 'a["track_count"]'
+is "library read" 9 'a["track_count"]'
 is "albums" 4 'a["albums_count"]'
 is "the playlist" "['Evening']" 'a["playlists"]'
 is "nothing plays yet" false 'a["playing"]'
@@ -135,7 +135,7 @@ a=$(stats draws); sleep 2; b=$(stats draws)
 echo "   idle: 0 frames in 2 s; first frame $(stats first_draw_ms) ms"
 # A new file shows by itself.
 cp "$m/loose.wav" "$m/later.wav"
-is "a new song" 9 'a["track_count"]'
+is "a new song" 10 'a["track_count"]'
 # A playlist made from the keyboard.
 key ctrl+n; is "name asked" true 'a["sheet"]'; shot sheet
 text_in "Morning"; key Return
@@ -176,7 +176,7 @@ quit
 
 theme false
 launch
-is "light" 9 'a["track_count"]'
+is "light" 10 'a["track_count"]'
 sleep 1; shot light-songs
 place 2; sleep 1; shot light-albums
 key Down Return; sleep 0.5; shot light-album

@@ -52,7 +52,7 @@ fn decode(data: &[u8]) -> Option<image::DynamicImage> {
 pub fn colour(rgba: &[u8]) -> [u8; 3] {
     let mut sum = [0u64; 3];
     let mut total = 0u64;
-    for p in rgba.chunks_exact(4).step_by(7) {
+    for p in rgba.as_chunks::<4>().0.iter().step_by(7) {
         let (hi, lo) = (p[0].max(p[1]).max(p[2]), p[0].min(p[1]).min(p[2]));
         let weight = 1 + u64::from(hi - lo) * u64::from(hi - lo) / 256;
         for i in 0..3 {
