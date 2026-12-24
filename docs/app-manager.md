@@ -5,6 +5,11 @@ and the modal sheet for an opened package or archive file). It always runs as
 the signed-in user. `nexus-appd` is the small D-Bus system service that performs
 privileged Debian package operations as `root`.
 
+## Tests
+
+`tools/dev/smoke/appd.sh` and `apps.sh` (containers); `tools/iso/apps_test.py`
+(an installed machine in QEMU: power cut, full disk, both ways of undo).
+
 ## Architecture
 
 ### `nexus-appd` (`crates/nexus-appd`)
@@ -12,14 +17,20 @@ privileged Debian package operations as `root`.
 - **Bus & activation:** owns `org.nexusos.Apps1` on the system D-Bus
   (`/org/nexusos/Apps1`), activated on demand by systemd (`nexus-appd.service`)
   and exits 60 seconds after its last request.
-- **Serialization:** one job mutex ensures only one inspect/install/update/
-  remove/repair/undo job runs at a time.
+- **One job at a time:** the service refuses a second job, and a lock file
+  (`/var/lib/nexus/apps/lock`) makes the boot units and root's command line
+  wait too.
 - **Polkit authorization:** every D-Bus method asks `org.freedesktop.PolicyKit1`
   (`CheckAuthorization` with interactive auth allowed) for the caller's action:
   - `org.nexusos.apps.look` (active desktop session): `Status`, `RepairSeen`,
     `Simulate`, `Refresh`, `Inspect(fd)`
   - `org.nexusos.apps.change` (admin authentication): `Run(job, without_undo)`
   - `org.nexusos.apps.undo` (admin authentication): `Undo`
+- **Exact names:** apt reads a name it does not know as a pattern, so a name to
+  install must be a real package in its list and a name to remove or update an
+  installed one, spelled exactly. A plan without removals runs with
+  `--no-remove`.
+- **A `.deb` is for who opened it:** the token starts with that user's id.
 - **Fixed verbs & input validation:** `Job` is a closed enum (`Install`,
   `InstallDeb`, `Remove`, `Update`, `CleanUp`). Every package name is validated
   with `package_name` before becoming an argument after `--`, and external tools
@@ -62,6 +73,9 @@ privileged Debian package operations as `root`.
   (`/etc/grub.d/11_nexus_undo`) displays **"Undo the last update"**, booting
   with `nexus.undo=1 systemd.unit=nexus-undo.target` (`nexus-undo.service` runs
   `nexus-appd undo --boot` on tty1 and reboots).
+- An undo is simulated first and refused if it would take a part of the system
+  that the update did not add. The running kernel is left in place.
+- Updates made by `unattended-upgrades` keep no undo.
 - Security updates are handled by `unattended-upgrades` restricted strictly to
   `Debian-Security` (`config/security/50unattended-upgrades-nexus`) with no
   automatic reboot and no silent dependency removal.
