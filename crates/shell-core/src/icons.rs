@@ -11,6 +11,7 @@ pub enum IconId {
     Notes,
     Sysmon,
     Calculator,
+    Editor,
     Trash,
     Photos,
     Music,
@@ -45,6 +46,7 @@ impl IconId {
         Self::Notes,
         Self::Sysmon,
         Self::Calculator,
+        Self::Editor,
         Self::Trash,
         Self::Photos,
         Self::Music,
@@ -72,7 +74,11 @@ impl IconId {
     pub fn for_app(name: &str) -> Option<Self> {
         Some(match name {
             "org.nexusos.Files" | "nexus-files" | "system-file-manager" => Self::Files,
-            "nexus-notes" | "nexus-editor" => Self::Notes,
+            "nexus-notes" => Self::Notes,
+            "org.nexusos.TextEditor"
+            | "nexus-edit"
+            | "nexus-editor"
+            | "accessories-text-editor" => Self::Editor,
             "org.nexusos.Settings" | "nexus-settings" | "preferences-system" => Self::Settings,
             "foot"
             | "footclient"
@@ -88,7 +94,7 @@ impl IconId {
             "nexus-music" => Self::Music,
             "nexus-calendar" => Self::Calendar,
             "nexus-weather" => Self::Weather,
-            "nexus-taskman" | "nexus-monitor" => Self::Sysmon,
+            "org.nexusos.TaskManager" | "nexus-tasks" | "nexus-monitor" => Self::Sysmon,
             "user-trash" => Self::Trash,
             _ => return None,
         })
@@ -107,6 +113,7 @@ impl IconId {
             Self::Notes => include_bytes!("../../../assets/icons/apps-dark/notes.svg"),
             Self::Sysmon => include_bytes!("../../../assets/icons/apps-dark/sysmon.svg"),
             Self::Calculator => include_bytes!("../../../assets/icons/apps-dark/calculator.svg"),
+            Self::Editor => include_bytes!("../../../assets/icons/apps-dark/editor.svg"),
             Self::Trash => include_bytes!("../../../assets/icons/apps-dark/trash.svg"),
             Self::Photos => include_bytes!("../../../assets/icons/apps-dark/photos.svg"),
             Self::Music => include_bytes!("../../../assets/icons/apps-dark/music.svg"),
@@ -126,6 +133,7 @@ impl IconId {
             Self::Notes => include_bytes!("../../../assets/icons/apps/notes.svg"),
             Self::Sysmon => include_bytes!("../../../assets/icons/apps/sysmon.svg"),
             Self::Calculator => include_bytes!("../../../assets/icons/apps/calculator.svg"),
+            Self::Editor => include_bytes!("../../../assets/icons/apps/editor.svg"),
             Self::Trash => include_bytes!("../../../assets/icons/apps/trash.svg"),
             Self::Photos => include_bytes!("../../../assets/icons/apps/photos.svg"),
             Self::Music => include_bytes!("../../../assets/icons/apps/music.svg"),
@@ -157,6 +165,7 @@ impl IconId {
             Self::Settings => "settings",
             Self::Terminal => "terminal",
             Self::Notes => "notes",
+            Self::Editor => "editor",
             Self::Sysmon => "sysmon",
             Self::Calculator => "calculator",
             Self::Trash => "trash",
@@ -194,7 +203,7 @@ mod tests {
 
     #[test]
     fn all_icons_are_valid_lightweight_svgs() {
-        assert_eq!(IconId::ALL.len(), 28);
+        assert_eq!(IconId::ALL.len(), 29);
         for icon in IconId::ALL {
             let text = std::str::from_utf8(icon.svg_bytes()).expect("valid utf-8 SVG");
             assert!(

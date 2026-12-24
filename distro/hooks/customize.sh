@@ -13,6 +13,11 @@ sed "s/@VERSION@/$VERSION/g" "$src/distro/os-release" >"$root/usr/lib/os-release
 chroot "$root" dpkg-divert --quiet --add --no-rename --divert /etc/issue.debian /etc/issue
 printf 'NexusOS %s \\n \\l\n\n' "$VERSION" >"$root/etc/issue"
 
+# The clock of the computer is in local time, as Windows keeps it. Said here
+# too, so that a live session never writes UTC into it (systemd-timesyncd
+# leaves a clock in local time alone).
+printf '0.0 0 0.0\n0\nLOCAL\n' >"$root/etc/adjtime"
+
 install -m 755 "$src/config/security/nftables.conf" "$root/etc/nftables.conf"
 install -m 644 "$src/config/security/50unattended-upgrades-nexus" "$root/etc/apt/apt.conf.d/"
 
@@ -60,11 +65,34 @@ if [ -x "$root/usr/bin/nexus-calc" ]; then
   install -D -m 644 "$data/org.nexusos.Calculator.desktop" "$root/usr/share/applications/org.nexusos.Calculator.desktop"
   install -D -m 644 "$data/org.nexusos.Calculator.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Calculator.svg"
 fi
+# Our text editor and task manager: menu entry and icon; the helper that does
+# the few things needing the administrator, and what polkit asks for each.
+if [ -x "$root/usr/bin/nexus-edit" ]; then
+  data="$src/apps/nexus-edit/data"
+  install -D -m 644 "$data/org.nexusos.TextEditor.desktop" "$root/usr/share/applications/org.nexusos.TextEditor.desktop"
+  install -D -m 644 "$data/org.nexusos.TextEditor.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.TextEditor.svg"
+fi
+if [ -x "$root/usr/bin/nexus-tasks" ]; then
+  data="$src/apps/nexus-tasks/data"
+  install -D -m 644 "$data/org.nexusos.TaskManager.desktop" "$root/usr/share/applications/org.nexusos.TaskManager.desktop"
+  install -D -m 644 "$data/org.nexusos.TaskManager.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.TaskManager.svg"
+fi
+if [ -x "$root/usr/bin/nexus-admin-helper" ]; then
+  install -D -m 755 "$root/usr/bin/nexus-admin-helper" "$root/usr/libexec/nexusos/nexus-admin-helper"
+  rm -f "$root/usr/bin/nexus-admin-helper"
+  install -D -m 644 "$src/crates/nexus-admin/data/org.nexusos.admin.policy" "$root/usr/share/polkit-1/actions/org.nexusos.admin.policy"
+fi
 # Our Settings: its menu entry and icon.
 if [ -x "$root/usr/bin/nexus-settings" ]; then
   data="$src/apps/nexus-settings/data"
   install -D -m 644 "$data/org.nexusos.Settings.desktop" "$root/usr/share/applications/org.nexusos.Settings.desktop"
   install -D -m 644 "$data/org.nexusos.Settings.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Settings.svg"
+fi
+# Our installer. It is taken off the installed system again (see nexus-installer).
+if [ -x "$root/usr/bin/nexus-setup" ]; then
+  data="$src/apps/nexus-setup/data"
+  install -D -m 644 "$data/org.nexusos.Setup.desktop" "$root/usr/share/applications/org.nexusos.Setup.desktop"
+  install -D -m 644 "$data/org.nexusos.Setup.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Setup.svg"
 fi
 # Our file manager: menu entry, icon, folders open with it, and it answers
 # "show in folder".

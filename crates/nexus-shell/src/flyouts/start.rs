@@ -28,57 +28,12 @@ pub struct Start {
     recent: Vec<PathBuf>,
 }
 
-/// Files recently opened, newest first, from the list other programs keep.
-pub fn recent_files(xbel: &str, limit: usize) -> Vec<PathBuf> {
-    let mut found: Vec<(&str, PathBuf)> = xbel
-        .split("<bookmark ")
-        .skip(1)
-        .filter_map(|b| {
-            let attr = |name: &str| {
-                let from = b.find(&format!("{name}=\""))? + name.len() + 2;
-                Some(&b[from..from + b[from..].find('"')?])
-            };
-            let path = percent_decode(attr("href")?.strip_prefix("file://")?);
-            let when = attr("modified").or_else(|| attr("visited")).unwrap_or("");
-            Some((when, PathBuf::from(path)))
-        })
-        .collect();
-    found.sort_by(|a, b| b.0.cmp(a.0));
-    found.into_iter().map(|f| f.1).take(limit).collect()
-}
-
-fn percent_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hex = (bytes[i] == b'%')
-            .then(|| s.get(i + 1..i + 3))
-            .flatten()
-            .and_then(|h| u8::from_str_radix(h, 16).ok());
-        match hex {
-            Some(b) => {
-                out.push(b);
-                i += 3;
-            }
-            None => {
-                out.push(bytes[i]);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out)
-        .replace("&amp;", "&")
-        .replace("&apos;", "'")
-}
-
 impl Start {
     pub fn new(data: &Data) -> Self {
         let recent = if data.settings.start.recent {
-            std::fs::read_to_string(data.home.join(".local/share/recently-used.xbel"))
-                .map(|t| recent_files(&t, 20))
-                .unwrap_or_default()
+            crate::recent::files(data, &nexus_config::used::load())
                 .into_iter()
+                .map(|f| f.1)
                 .filter(|p| p.is_file())
                 .take(4)
                 .collect()
@@ -438,6 +393,9 @@ pub fn hit_row<'a>(
     let picture: Element<'a, Message> = match &hit.picture {
         Picture::App(id) => data.icons.get(id).view(30.0, ui.alpha),
         Picture::Symbol(path) => container(glyph::line(path, 22.0, ink)).center(30).into(),
+        Picture::Thumb(picture) => container(iced::widget::image(picture.clone()).width(30))
+            .center(30)
+            .into(),
     };
     let content = row![
         picture,
@@ -462,20 +420,4 @@ pub fn hit_row<'a>(
     )
     .height(44)
     .into()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn recent_files_newest_first() {
-        let x = r#"<xbel><bookmark href="file:///h/a%20b.txt" added="1" modified="2026-01-01T00:00:00Z"></bookmark>
-          <bookmark href="file:///h/new.png" modified="2026-02-01T00:00:00Z"></bookmark>
-          <bookmark href="http://example.com" modified="2027-01-01T00:00:00Z"></bookmark></xbel>"#;
-        assert_eq!(
-            recent_files(x, 5),
-            [PathBuf::from("/h/new.png"), PathBuf::from("/h/a b.txt")]
-        );
-    }
 }

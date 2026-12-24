@@ -289,7 +289,7 @@ pub fn view<'a>(
     ]
     .spacing(4)
     .align_y(Alignment::Center);
-    container(stack![
+    let bar = container(stack![
         container(sides).center_y(Length::Fill).padding([0, 8]),
         container(maps).center(Length::Fill).padding(Padding {
             bottom: drop_down * 2.0,
@@ -302,6 +302,10 @@ pub fn view<'a>(
         background: Some(rail.into()),
         text_color: Some(ink),
         ..container::Style::default()
-    })
-    .into()
+    });
+    // Its own buttons take only the left one.
+    let name = output.name.clone();
+    mouse_area(bar)
+        .on_right_release(Message::TopBarMenu(name))
+        .into()
 }

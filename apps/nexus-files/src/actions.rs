@@ -1081,6 +1081,14 @@ impl Files {
                 .checked(self.prefs.hidden),
         );
         m.push(Row::new("Details pane", Msg::ToggleDetails).checked(self.prefs.details));
+        if self.tab().place.folder().is_some() {
+            if self.tab().looks != self.prefs.usual {
+                m.push(Row::new("Make this the default view", Msg::Usual { every: false }));
+            }
+            if !self.prefs.views.is_empty() {
+                m.push(Row::new("Use this view in every folder", Msg::Usual { every: true }));
+            }
+        }
         cx.menu(m);
     }
 
@@ -1380,6 +1388,9 @@ fn question(id: u64, q: &Question) -> Sheet {
 
 /// Add `path` to the desktop's list of recent files.
 pub fn add_recent(file: &Path, path: &Path) {
+    if !nexus_config::load().settings.privacy.keep_recent {
+        return;
+    }
     let old = std::fs::read_to_string(file).unwrap_or_default();
     let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let href = uri::of(path);

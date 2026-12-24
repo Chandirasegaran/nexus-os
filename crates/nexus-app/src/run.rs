@@ -406,7 +406,7 @@ impl<A: App> Runtime<A> {
 
     fn update(&mut self, msg: Msg<A::Message>) -> Task<Msg<A::Message>> {
         match msg {
-            Msg::Outside(Outside::Open(args)) => {
+            Msg::Outside(Outside::Open(mut args)) => {
                 let ids: Vec<_> = self.windows.keys().copied().collect();
                 for id in ids {
                     let Some(w) = self.windows.get_mut(&id) else {
@@ -421,7 +421,20 @@ impl<A: App> Runtime<A> {
                         ]);
                     }
                 }
-                return self.open(&args);
+                let new = args.iter().any(|a| a == "--new-window");
+                args.retain(|a| a != "--new-window");
+                // The window in use, or else the newest, may take it.
+                let taker = self
+                    .windows
+                    .iter()
+                    .rev()
+                    .max_by_key(|(_, w)| w.cx.focused)
+                    .filter(|_| !new)
+                    .and_then(|(&id, w)| Some((id, w.app.adopt(&args)?)));
+                return match taker {
+                    Some((id, m)) => Task::batch([window::gain_focus(id), self.app(id, m)]),
+                    None => self.open(&args),
+                };
             }
             Msg::Outside(Outside::Config) => {
                 self.appearance = nexus_config::load().settings.appearance;
@@ -698,13 +711,14 @@ pub fn run<A: App>(info: Info) -> ExitCode {
     probe::start();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let alone = args.iter().any(|a| a == "--standalone");
-    args.retain(|a| a != "--standalone" && a != "--new-window");
+    args.retain(|a| a != "--standalone");
     let path = ipc::socket_path(info.slug).filter(|_| !alone);
     let listener = match ipc::claim(path, &args) {
         ipc::Start::Sent => return ExitCode::SUCCESS,
         ipc::Start::Listen(l) => Some(l),
         ipc::Start::Alone => None,
     };
+    args.retain(|a| a != "--new-window");
     let (tx, rx) = unbounded();
     *lock(&SENDER) = Some(tx);
     *lock(&INBOX) = Some(rx);

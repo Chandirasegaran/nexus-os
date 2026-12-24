@@ -148,6 +148,23 @@ key ctrl+5; is "details" Details 'a["mode"]'; sleep 0.5; shot details-dark
 key ctrl+6; is "tiles" Tiles 'a["mode"]'; sleep 0.3; shot tiles-dark
 key ctrl+2
 
+# The view for folders without their own, and for every folder.
+view_row() { # words of a row of the View menu, opened with its button
+    key Escape; at 852 92; is "view menu" menu 'w["overlay"]'
+    local n i
+    n=$(st "next(i for i,r in enumerate(w['rows']) if '$1' in r)")
+    key Home
+    for ((i = 0; i < n; i++)); do key Down; done
+    key Return; sleep 0.3
+}
+go() { key ctrl+l; run "$1"; key Return; is "in $1" false 'a["loading"]'; sleep 0.3; }
+key ctrl+4; go "$t/Photos"; is "other folders keep theirs" "Large icons" 'a["mode"]'
+go "$t"; is "this one kept its own" List 'a["mode"]'
+view_row "Make this"; go "$t/Photos"; is "default view" List 'a["mode"]'
+key ctrl+2; go "$t"; key ctrl+1; view_row "every folder"
+go "$t/Photos"; is "in every folder" "Large icons" 'a["mode"]'
+go "$t"; key ctrl+2
+
 # Search.
 key ctrl+f; run 'leaf'; is "finds below" "['leaf.jpg']" 'a["names"]'
 shot search
@@ -243,6 +260,24 @@ for _ in $(seq 100); do [[ $(st 'a["loading"]') == false && $(st 'a["count"]') =
 is "all of them" 100000 'a["count"]'
 echo "   100,000 files listed within $(($(date +%s%3N) - start_ms)) ms of typing; PSS $(pss $app) MB"
 key End; is "jump to the end" "['file100000.txt']" 'a["selected"]'
+# Rows cut by the lower edge leave nothing on the line below them. The window
+# is made a little taller each time, so that the edge cuts a row elsewhere.
+key ctrl+5; key Home; sleep 0.5
+for n in 1 2 3 4; do
+    read -r wx wy ww wh < <(winrect)
+    move $((wx + ww * 3 / 4)) $((wy + wh * 3 / 4))
+    xdotool keydown super mousedown 3; sleep 0.2
+    move $((wx + ww * 3 / 4)) $((wy + wh * 3 / 4 + 7)); sleep 0.2
+    xdotool mouseup 3 keyup super; sleep 0.5
+    read -r wx wy _ wh < <(winrect)
+    read -r vx vy vw vh < <(st '" ".join(str(int(v)) for v in a["view"])')
+    below="$((vw / 2))x$((wh - vy - vh - 3))+$((wx + vx + 30))+$((wy + vy + vh + 1))"
+    key Home; move $((wx + vx + 200)) $((wy + vy + 100)); sleep 0.4; shot "scroll-$n-a"
+    xdotool click 5; sleep 0.4; shot "scroll-$n-b"
+    (($(differ_in "$below" "scroll-$n-a" "scroll-$n-b") == 0)) || fail "rows are drawn below the list"
+done
+# A name that begins no file here is looked for, with what was typed kept.
+sleep 1; run 'zebra'; is "typing searches" zebra 'a["search"]'
 shot big
 kill $app
 ! grep -q panicked "$out/files.log" || fail "a panic was logged"

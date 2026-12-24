@@ -154,7 +154,9 @@ fn split(s: &str, size: f32, width: f32) -> Vec<(String, f32)> {
     out
 }
 
-/// Text at the top left of `at`; `centre` centres each line.
+/// Text at the top left of `at`; `centre` centres each line. Call it inside a
+/// layer of `clip`: the software renderer cuts at the layer, and only text whose
+/// own box reaches out of it, so that box must not be trimmed here.
 pub fn words(
     r: &mut Renderer,
     s: String,
@@ -165,9 +167,10 @@ pub fn words(
     clip: Rectangle,
 ) {
     use text::Renderer as _;
-    let Some(clip) = clip.intersection(&at) else {
+    if clip.intersection(&at).is_none() {
         return;
-    };
+    }
+    let clip = at;
     if !centre {
         let shaping = shape(&s);
         r.fill_text(

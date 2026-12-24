@@ -1,9 +1,9 @@
 //! Read-only facts about the machine. Nothing here writes to a disk: every
 //! file system is mounted read-only (ext4 also without replaying its journal).
 
-use crate::parse::{self, Ntfs, Table};
+use crate::parse::{self, Ext, Ntfs, Table};
 use crate::sys::{self, Mounts};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Read;
 use std::path::Path;
@@ -17,16 +17,30 @@ pub const DYNAMIC_GUIDS: &[&str] = &[
     "E75CAF8F-F680-4CEE-AFA3-B001E56EFC2D",
 ];
 
-#[derive(Debug, Clone, Default, Serialize)]
+/// A boot entry of systemd-boot on an EFI System Partition.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LoaderEntry {
+    pub title: String,
+    /// The `root=` of its kernel: `UUID=...`, a device path, or empty.
+    pub root: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Esp {
     pub free_bytes: u64,
     pub windows_boot: bool,
     /// Another boot loader already lives in `EFI/debian`.
     pub has_debian: bool,
     pub has_fallback: bool,
+    /// `EFI/systemd` with its entries: a Linux starts through systemd-boot.
+    pub systemd_boot: bool,
+    pub entries: Vec<LoaderEntry>,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Part {
     pub number: u32,
     pub path: String,
@@ -46,10 +60,34 @@ pub struct Part {
     pub ntfs_state: Option<String>,
     pub esp: Option<Esp>,
     pub windows: bool,
+    /// "Windows 11", when it could be told.
+    pub windows_name: Option<String>,
     pub linux: Option<String>,
+    /// The file system's own id.
+    pub fs_uuid: String,
+    /// Sizes of an ext file system.
+    pub ext: Option<Ext>,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+/// An operating system, in the words people know it by.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct System {
+    /// "windows", "linux" or "unknown".
+    pub kind: String,
+    pub name: String,
+    /// Its main partition; empty when only its boot files were found.
+    pub part: String,
+    pub bytes: u64,
+    /// Unused space inside it, when it can be read.
+    pub free_bytes: Option<u64>,
+    pub encrypted: bool,
+    /// The EFI System Partition whose systemd-boot starts it.
+    pub systemd_boot: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Disk {
     pub path: String,
     pub bytes: u64,
@@ -66,10 +104,13 @@ pub struct Disk {
     pub partitions: Vec<Part>,
     /// Gaps between partitions as (first sector, sectors), 1 MiB aligned.
     pub free: Vec<(u64, u64)>,
-    pub systems: Vec<String>,
+    pub systems: Vec<System>,
+    /// What can be done with this disk, filled by `plan::add_choices`.
+    pub choices: Vec<crate::plan::Choice>,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Probe {
     pub firmware: String,
     pub secure_boot: bool,
@@ -77,6 +118,8 @@ pub struct Probe {
     pub nvidia_gpu: bool,
     /// A laptop that runs from its battery, with no charger.
     pub on_battery: bool,
+    /// Charge of that battery, if it says.
+    pub battery_percent: Option<u8>,
     pub disks: Vec<Disk>,
     pub blockers: Vec<String>,
 }
@@ -163,6 +206,137 @@ fn ntfs_state(path: &str) -> Ntfs {
     }
 }
 
+/// "Windows 11" from the version stamp inside the Windows kernel.
+pub fn windows_name(kernel: &[u8]) -> Option<String> {
+    let at = kernel
+        .windows(4)
+        .position(|w| w == [0xbd, 0x04, 0xef, 0xfe])?;
+    let word = |i: usize| {
+        let b = kernel.get(at + i..at + i + 4)?;
+        Some(u32::from_le_bytes(b.try_into().ok()?))
+    };
+    let (major, minor) = (word(8)? >> 16, word(8)? & 0xffff);
+    let build = word(12)? >> 16;
+    Some(
+        match (major, minor) {
+            (10, _) if build >= 22000 => "Windows 11",
+            (10, _) => "Windows 10",
+            (6, 2 | 3) => "Windows 8",
+            (6, 1) => "Windows 7",
+            _ => return None,
+        }
+        .into(),
+    )
+}
+
+/// The title and root of one systemd-boot entry file.
+pub fn loader_entry(text: &str) -> Option<LoaderEntry> {
+    let title = text.lines().find_map(|l| l.strip_prefix("title "))?;
+    let root = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("options "))
+        .flat_map(str::split_whitespace)
+        .find_map(|w| w.strip_prefix("root="))
+        .unwrap_or("");
+    Some(LoaderEntry {
+        title: title.trim().to_string(),
+        root: root.trim_matches('"').to_string(),
+    })
+}
+
+fn loader_entries(esp: &str) -> Vec<LoaderEntry> {
+    let mut files: Vec<_> = fs::read_dir(format!("{esp}/loader/entries"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    files.sort();
+    files
+        .iter()
+        .take(32)
+        .filter_map(|f| loader_entry(&fs::read_to_string(f).ok()?))
+        .collect()
+}
+
+/// Names every system on the disks. `linux_loaders` of all EFI partitions are
+/// used, because a second disk's Linux may be started from the first one.
+pub fn name_systems(disks: &mut [Disk]) {
+    let loaders: Vec<(String, LoaderEntry)> = disks
+        .iter()
+        .flat_map(|d| &d.partitions)
+        .filter_map(|p| Some((p.path.clone(), p.esp.as_ref()?)))
+        .filter(|(_, e)| e.systemd_boot)
+        .flat_map(|(path, e)| e.entries.iter().map(move |x| (path.clone(), x.clone())))
+        .filter(|(_, x)| !x.title.to_ascii_lowercase().contains("recovery"))
+        .collect();
+    for disk in disks {
+        if disk.live_medium {
+            continue;
+        }
+        let sector = disk.sector;
+        let mut found = Vec::new();
+        for p in &disk.partitions {
+            let mut s = System {
+                part: p.path.clone(),
+                bytes: p.sectors * sector,
+                ..System::default()
+            };
+            if p.windows {
+                s.kind = "windows".into();
+                s.name = p.windows_name.clone().unwrap_or_else(|| "Windows".into());
+                if let Some(Ntfs::Ok { volume, min }) = &p.ntfs {
+                    s.free_bytes = Some(volume.saturating_sub(*min));
+                }
+            } else if p.bitlocker {
+                s.kind = "windows".into();
+                s.name = "Windows (BitLocker)".into();
+                s.encrypted = true;
+            } else if let Some(name) = &p.linux {
+                s.kind = "linux".into();
+                s.name = name.clone();
+                s.free_bytes = p.ext.as_ref().map(|e| e.free);
+                let wanted = format!("UUID={}", p.fs_uuid);
+                s.systemd_boot = loaders
+                    .iter()
+                    .find(|(_, e)| !p.fs_uuid.is_empty() && e.root.eq_ignore_ascii_case(&wanted))
+                    .map(|(esp, _)| esp.clone());
+            } else if matches!(p.fstype.as_str(), "crypto_LUKS" | "LVM2_member") {
+                s.kind = "linux".into();
+                s.encrypted = p.fstype == "crypto_LUKS";
+                // An encrypted root cannot be read; its boot entry names it.
+                let entry = loaders
+                    .iter()
+                    .find(|(_, e)| !e.root.starts_with("UUID=") && !e.root.is_empty());
+                let how = if s.encrypted { "encrypted" } else { "LVM" };
+                s.name = match entry {
+                    Some((_, e)) => format!("{} ({how})", e.title),
+                    None => format!("Linux ({how})"),
+                };
+                s.systemd_boot = entry.map(|(esp, _)| esp.clone());
+            } else if matches!(p.fstype.as_str(), "apfs" | "hfsplus" | "zfs_member") {
+                s.kind = "unknown".into();
+                s.name = "Unknown system".into();
+            } else {
+                continue;
+            }
+            found.push(s);
+        }
+        let boots_windows = disk
+            .partitions
+            .iter()
+            .any(|p| p.esp.as_ref().is_some_and(|e| e.windows_boot));
+        if boots_windows && !found.iter().any(|s| s.kind == "windows") {
+            found.push(System {
+                kind: "windows".into(),
+                name: "Windows".into(),
+                ..System::default()
+            });
+        }
+        disk.systems = found;
+    }
+}
+
 fn inspect(part: &mut Part) {
     part.bitlocker = &first_sector(&part.path)[3..11] == b"-FVE-FS-";
     if part.bitlocker {
@@ -173,15 +347,20 @@ fn inspect(part: &mut Part) {
     let tags = parse::blkid(&out.map(|o| o.stdout).unwrap_or_default());
     part.fstype = tags.get("TYPE").cloned().unwrap_or_default();
     part.label = tags.get("LABEL").cloned().unwrap_or_default();
+    part.fs_uuid = tags.get("UUID").cloned().unwrap_or_default();
     let path = part.path.clone();
     let is_esp = part.kind == ESP_GUID || part.kind == "ef";
     match part.fstype.as_str() {
         "ntfs" => {
             let state = ntfs_state(&path);
-            part.windows = peek(&path, &["-t", "ntfs-3g", "-o", "ro"], |d| {
-                exists_nocase(d, "Windows/System32")
-            })
-            .unwrap_or(false);
+            let found = peek(&path, &["-t", "ntfs-3g", "-o", "ro"], |d| {
+                let windows = exists_nocase(d, "Windows/System32");
+                let kernel = windows
+                    .then(|| fs::read(format!("{d}/Windows/System32/ntoskrnl.exe")).ok())
+                    .flatten();
+                (windows, kernel.and_then(|k| windows_name(&k)))
+            });
+            (part.windows, part.windows_name) = found.unwrap_or_default();
             part.ntfs_state = Some(
                 match &state {
                     Ntfs::Ok { .. } => "ok",
@@ -199,6 +378,8 @@ fn inspect(part: &mut Part) {
                 windows_boot: exists_nocase(d, "EFI/Microsoft/Boot/bootmgfw.efi"),
                 has_debian: exists_nocase(d, "EFI/debian"),
                 has_fallback: exists_nocase(d, "EFI/BOOT/BOOTX64.EFI"),
+                systemd_boot: exists_nocase(d, "EFI/systemd/systemd-bootx64.efi"),
+                entries: loader_entries(d),
             });
         }
         "ext2" | "ext3" | "ext4" | "btrfs" | "xfs" => {
@@ -215,9 +396,23 @@ fn inspect(part: &mut Part) {
                 Some(name.trim_matches('"').to_string())
             })
             .flatten();
+            if part.fstype.starts_with("ext") {
+                part.ext = ext_facts(&path);
+            }
         }
         _ => {}
     }
+}
+
+/// Sizes of an unmounted ext file system, read without writing to it.
+pub fn ext_facts(path: &str) -> Option<Ext> {
+    let header = sys::run(&["dumpe2fs", "-h", path]).ok()?;
+    let mut ext = parse::dumpe2fs(&header)?;
+    if ext.clean {
+        let out = sys::output(&["resize2fs", "-P", path], None).ok()?;
+        ext.min = parse::resize2fs_min(&out.text)? * ext.block;
+    }
+    Some(ext)
 }
 
 #[derive(serde::Deserialize)]
@@ -345,20 +540,10 @@ pub fn probe() -> Result<Probe, String> {
             disk.first_lba = 2048;
             disk.last_lba = sectors.saturating_sub(34);
         }
-        for p in &disk.partitions {
-            if p.windows || p.esp.as_ref().is_some_and(|e| e.windows_boot) {
-                if !disk.systems.iter().any(|s| s == "Windows") {
-                    disk.systems.push("Windows".into());
-                }
-            } else if p.bitlocker {
-                disk.systems
-                    .push("BitLocker-encrypted volume (probably Windows)".into());
-            }
-            disk.systems.extend(p.linux.clone());
-        }
         disks.push(disk);
     }
 
+    name_systems(&mut disks);
     let efi = fs::metadata("/sys/firmware/efi").is_ok();
     let mut blockers = Vec::new();
     if !disks.iter().any(|d| !d.live_medium && !d.read_only) {
@@ -377,6 +562,7 @@ pub fn probe() -> Result<Probe, String> {
         ram_mib: ram,
         nvidia_gpu: nexus_drivers::has_nvidia_gpu(&modaliases),
         on_battery: on_battery(Path::new("/sys/class/power_supply")),
+        battery_percent: battery_percent(Path::new("/sys/class/power_supply")),
         disks,
         blockers,
     })
@@ -403,9 +589,93 @@ pub fn on_battery(supplies: &Path) -> bool {
     battery
 }
 
+/// The charge of the computer's own batteries, in percent (the emptiest one).
+pub fn battery_percent(supplies: &Path) -> Option<u8> {
+    fs::read_dir(supplies)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|supply| {
+            let read = |name| fs::read_to_string(supply.path().join(name)).unwrap_or_default();
+            (read("type").trim() == "Battery" && read("scope").trim() != "Device")
+                .then(|| read("capacity").trim().parse().ok())
+                .flatten()
+        })
+        .min()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_from_the_windows_kernel_and_boot_entries() {
+        let stamp = |build: u32| {
+            let mut k = vec![0u8; 100];
+            k.extend([0xbd, 0x04, 0xef, 0xfe, 0, 0, 1, 0]);
+            k.extend((10u32 << 16).to_le_bytes());
+            k.extend((build << 16).to_le_bytes());
+            windows_name(&k)
+        };
+        assert_eq!(stamp(22631).as_deref(), Some("Windows 11"));
+        assert_eq!(stamp(19045).as_deref(), Some("Windows 10"));
+        assert_eq!(windows_name(b"MZ nothing"), None);
+        let e = loader_entry(
+            "title Pop!_OS\nlinux /EFI/Pop/vmlinuz.efi\noptions root=UUID=ab-1 ro quiet\n",
+        )
+        .unwrap();
+        assert_eq!(
+            (e.title.as_str(), e.root.as_str()),
+            ("Pop!_OS", "UUID=ab-1")
+        );
+    }
+
+    #[test]
+    fn names_every_system_of_a_three_way_disk() {
+        let part = |path: &str, fstype: &str| Part {
+            path: path.into(),
+            fstype: fstype.into(),
+            sectors: 2048,
+            ..Part::default()
+        };
+        let mut esp = part("/dev/a1", "vfat");
+        esp.esp = Some(Esp {
+            windows_boot: true,
+            systemd_boot: true,
+            entries: vec![LoaderEntry {
+                title: "Pop!_OS".into(),
+                root: "/dev/mapper/data-root".into(),
+            }],
+            ..Esp::default()
+        });
+        let luks = part("/dev/a3", "crypto_LUKS");
+        let mut disks = vec![Disk {
+            sector: 512,
+            partitions: vec![esp.clone(), luks],
+            ..Disk::default()
+        }];
+        name_systems(&mut disks);
+        let names: Vec<_> = disks[0].systems.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["Pop!_OS (encrypted)", "Windows"]);
+        assert_eq!(disks[0].systems[0].systemd_boot.as_deref(), Some("/dev/a1"));
+
+        let mut plain = part("/dev/a3", "ext4");
+        plain.linux = Some("Pop!_OS 24.04 LTS".into());
+        plain.fs_uuid = "AB-1".into();
+        esp.esp.as_mut().unwrap().entries[0].root = "UUID=ab-1".into();
+        let mut win = part("/dev/a2", "ntfs");
+        win.windows = true;
+        win.windows_name = Some("Windows 11".into());
+        let mut disks = vec![Disk {
+            sector: 512,
+            partitions: vec![esp, win, plain],
+            ..Disk::default()
+        }];
+        name_systems(&mut disks);
+        let names: Vec<_> = disks[0].systems.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["Windows 11", "Pop!_OS 24.04 LTS"]);
+        assert_eq!(disks[0].systems[1].systemd_boot.as_deref(), Some("/dev/a1"));
+    }
 
     #[test]
     fn knows_when_a_laptop_has_no_charger() {

@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
+    /// How a folder looks that was not changed.
+    pub usual: Looks,
     /// Looks of folders that were changed from the usual.
     pub views: BTreeMap<PathBuf, Looks>,
     pub hidden: bool,
@@ -21,6 +23,7 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Prefs {
+            usual: Looks::default(),
             views: BTreeMap::new(),
             hidden: false,
             details: false,

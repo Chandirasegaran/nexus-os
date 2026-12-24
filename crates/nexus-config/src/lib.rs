@@ -12,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 pub mod pages;
+pub mod used;
 pub use toml;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -139,6 +140,19 @@ impl Default for Taskbar {
             .map(String::from)
             .to_vec(),
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Privacy {
+    /// Keep the list of recently used files, programs and settings.
+    pub keep_recent: bool,
+}
+
+impl Default for Privacy {
+    fn default() -> Self {
+        Self { keep_recent: true }
     }
 }
 
@@ -465,6 +479,7 @@ pub struct Settings {
     pub battery: Battery,
     pub notices: Notices,
     pub quick_settings: QuickSettings,
+    pub privacy: Privacy,
 }
 
 /// `[lock]`: what the lock screen shows, and what was chosen on it.
@@ -565,6 +580,7 @@ pub fn parse(text: &str) -> Loaded {
         battery: section(&table, "battery", w),
         notices: section(&table, "notices", w),
         quick_settings: section(&table, "quick_settings", w),
+        privacy: section(&table, "privacy", w),
     };
     Loaded {
         settings,

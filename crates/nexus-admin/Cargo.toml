@@ -1,0 +1,17 @@
+[package]
+name = "nexus-admin"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "Writes one file and signals one process for the administrator, through polkit"
+
+[dependencies]
+rustix = { version = "1.1", features = ["fs", "process"] }
+sha2 = "0.10"
+
+[[bin]]
+name = "nexus-admin-helper"
+path = "src/bin/helper.rs"
+
+[dev-dependencies]
+sha2 = "0.10"

@@ -970,6 +970,13 @@ impl Nexus {
         let serial = SERIAL_COUNTER.next_serial();
         let pos = pointer.current_location();
         self.win_tap.cancel();
+        // Asked for when let go: the shell sends keys to whichever of its
+        // surfaces last saw a button.
+        if button == BTN_RIGHT && state == ButtonState::Released && self.desktop_press {
+            self.desktop_press = false;
+            self.desktop_menu(pos);
+            return;
+        }
         if let Some(grab) = self.grab {
             if state == ButtonState::Released && grab.button() == button {
                 self.grab = None;
@@ -1142,8 +1149,32 @@ impl Nexus {
                 self.overview_set(false);
                 true
             }
+            Hit::Nothing if button == BTN_RIGHT && self.empty_desktop(pos) => {
+                self.desktop_press = true;
+                true
+            }
             _ => false,
         }
+    }
+
+    /// Nothing but the wallpaper is at `pos`.
+    fn empty_desktop(&self, pos: Point<f64, Logical>) -> bool {
+        !self.guarded()
+            && !self.greeter
+            && !self.windows.iter().any(|w| {
+                self.visible(w) && w.outer().to_f64().contains(pos)
+            })
+    }
+
+    /// Ask the shell for the desktop's menu at `pos`.
+    pub fn desktop_menu(&mut self, pos: Point<f64, Logical>) {
+        if self.guarded() || self.greeter {
+            return;
+        }
+        let output = self.screens.get(self.screen_at(pos)).map(|s| s.name());
+        let name = format!("desktop-menu {:.0} {:.0}", pos.x, pos.y);
+        tracing::info!(name, "action");
+        self.ipc.action_on(&name, output);
     }
 
     pub fn start_move(&mut self, id: u64, pos: Point<f64, Logical>, button: u32) {

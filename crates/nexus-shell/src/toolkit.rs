@@ -134,6 +134,17 @@ fn sync() {
             written.insert(key.to_owned(), want);
         }
     }
+    // The other toolkits keep a list of recent files too.
+    let keep = nexus_config::load().settings.privacy.keep_recent.to_string();
+    let key = "remember-recent-files";
+    if written.get(key).map_or(keep == "false", |was| *was != keep) {
+        let done = Command::new("gsettings")
+            .args(["set", "org.gnome.desktop.privacy", key, &keep])
+            .status();
+        if done.is_ok_and(|s| s.success()) {
+            written.insert(key.to_owned(), keep);
+        }
+    }
     if written != before
         && let Ok(text) = serde_json::to_string(&written)
     {

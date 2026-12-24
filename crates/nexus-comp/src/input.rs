@@ -512,6 +512,14 @@ impl Nexus {
             self.overview_set(false);
         } else {
             action = self.config.shortcuts.get(mods, sym).cloned();
+            // The menu key with no window in front is the desktop's.
+            if action.is_none()
+                && sym == Keysym::Menu
+                && mods == Mods::default()
+                && self.keyboard_focus().is_none()
+            {
+                action = Some(Action::Shell("desktop-menu".into()));
+            }
             if let Some(a) = &action
                 && ((self.guarded() && !a.works_locked())
                     || (self.greeter && !matches!(a, Action::NextLayout)) || (inhibited && !a.beats_inhibit()))
@@ -584,6 +592,10 @@ impl Nexus {
                     let above = !self.window(id).is_some_and(|w| w.above);
                     self.set_above(id, above);
                 }
+            }
+            Action::Shell(name) if name == "desktop-menu" => {
+                let pos = self.pointer_location();
+                self.desktop_menu(pos);
             }
             // Never left to the shell: it may not be running.
             Action::Shell(name) if name == "lock" => self.lock_now(),

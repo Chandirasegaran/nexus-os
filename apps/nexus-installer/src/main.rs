@@ -2,7 +2,7 @@
 
 use nexus_installer::answers::{Answers, Secrets};
 use nexus_installer::apply::{apply, preflight};
-use nexus_installer::plan::{plan, Plan, Refusal};
+use nexus_installer::plan::{add_choices, plan, Plan, Refusal};
 use nexus_installer::{probe, sys};
 use serde_json::{json, Value};
 use std::io::Write;
@@ -39,7 +39,9 @@ fn command(args: &[String]) -> Result<ExitCode, String> {
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
         ["probe"] => {
-            emit(&serde_json::to_value(probe::probe()?).map_err(|e| e.to_string())?);
+            let mut facts = probe::probe()?;
+            add_choices(&mut facts);
+            emit(&serde_json::to_value(facts).map_err(|e| e.to_string())?);
         }
         ["plan", "--answers", file] => {
             let answers: Answers = read_json(file)?;
@@ -84,7 +86,9 @@ fn command(args: &[String]) -> Result<ExitCode, String> {
                 );
             };
             match apply(&fresh, &facts, &secrets, &progress) {
-                Ok(warnings) => emit(&json!({ "event": "done", "warnings": warnings })),
+                Ok(warnings) => {
+                    emit(&json!({ "event": "done", "warnings": warnings, "others": fresh.keeps }))
+                }
                 Err(f) => {
                     emit(
                         &json!({ "event": "error", "message": f.message, "disk_state": f.disk_state, "log": sys::log_path() }),

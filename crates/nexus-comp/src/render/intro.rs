@@ -24,8 +24,10 @@ use tiny_skia::Pixmap;
 /// What the task bar is called to the icon rectangles.
 pub const START_ICON: &str = "nexus.start";
 const LENGTH: Duration = Duration::from_millis(720);
-/// How long the splash picture waits for the task bar.
-const PATIENCE: Duration = Duration::from_secs(4);
+/// How long the splash picture waits for the task bar and the wallpaper. A slow
+/// disk or a busy computer needs longer than one would think, and opening onto
+/// an empty desktop looks broken; only a shell that never comes gets this far.
+const PATIENCE: Duration = Duration::from_secs(12);
 /// The part of the mark that should end up this wide, in logical pixels: the
 /// width of the ring in the task bar's 34 px Start icon (26.3 of 32 units).
 const FINAL_WIDTH: f64 = 28.0;

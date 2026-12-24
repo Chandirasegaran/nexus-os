@@ -47,7 +47,7 @@ impl Default for TaskbarState {
                 "nexus-terminal".into(),
                 "org.nexusos.Settings".into(),
                 "nexus-notes".into(),
-                "nexus-taskman".into(),
+                "nexus-tasks".into(),
                 "nexus-calc".into(),
             ],
             windows: Vec::new(),

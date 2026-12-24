@@ -142,10 +142,21 @@ pub fn enter(fx: &mut Fx) {
 }
 
 pub fn groups(s: &Shared) -> Vec<Group> {
+    let recent = group(
+        "Recently used",
+        vec![
+            Row::toggle(
+                "recent-keep",
+                "Keep recently used files and programs",
+                s.settings().privacy.keep_recent,
+            ),
+            Row::button("recent-clear", "Clear the list", "Clear"),
+        ],
+    );
     let Some(p) = &s.privacy else {
-        return Vec::new();
+        return vec![recent];
     };
-    let mut out = Vec::new();
+    let mut out = vec![recent];
     for (i, (entry, _, _, title)) in STORES.iter().enumerate() {
         let apps = p.apps.get(i).cloned().unwrap_or_default();
         let rows = if apps.is_empty() {
@@ -219,6 +230,17 @@ pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {
             }));
         }
         return;
+    }
+    match id {
+        "recent-keep" => return s.save(fx, |set| set.privacy.keep_recent ^= true),
+        "recent-clear" => {
+            match nexus_config::used::clear() {
+                Ok(()) => fx.say("The list is empty"),
+                Err(e) => fx.say(format!("Not cleared: {e}")),
+            }
+            return;
+        }
+        _ => {}
     }
     let (entry, app) = match id.split_once(':') {
         Some((e, a)) => (e, Some(a.to_owned())),

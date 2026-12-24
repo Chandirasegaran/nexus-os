@@ -39,6 +39,7 @@ mod widgets;
 
 use iced::{Element, Size, Task, keyboard};
 pub use nexus_ui::{Kind, Ui};
+pub use probe::draws;
 pub use run::run;
 use shell_core::icons::IconId;
 pub use widgets::{search, sidebar};
@@ -250,6 +251,11 @@ pub trait App: Sized + 'static {
     /// Shortcuts of the framework that the app handles itself this time.
     fn claims(&self, _press: &KeyPress) -> bool {
         false
+    }
+    /// A later start of the program, with its command line: `Some` hands it to
+    /// this window (which comes forward) in place of a new window.
+    fn adopt(&self, _args: &[String]) -> Option<Self::Message> {
+        None
     }
     /// Asked before the window closes: `Some` is sent to the app instead.
     fn may_close(&self) -> Option<Self::Message> {

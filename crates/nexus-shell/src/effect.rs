@@ -23,6 +23,10 @@ pub enum Effect {
     },
     Dark(bool),
     Dnd(bool),
+    /// Another wallpaper picture on this screen.
+    NextWallpaper(String),
+    /// Take something off the list of recently used.
+    Forget(nexus_config::used::Kind, String),
     /// Put text on the clipboard.
     Copy(String),
     /// Put a history entry on the clipboard and paste it.
