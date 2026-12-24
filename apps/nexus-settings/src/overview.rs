@@ -124,7 +124,7 @@ pub fn value(state: &State, id: &str) -> String {
                 .filter(|r| r.id.starts_with("printer:"))
                 .count();
             match n {
-                0 if state.devices.printers.is_none() => String::new(),
+                0 if state.printers.data.is_none() => String::new(),
                 0 => "None yet".into(),
                 n => n.to_string(),
             }

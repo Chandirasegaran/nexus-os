@@ -1,0 +1,9 @@
+[package]
+name = "nexus-print"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "Printing: a small IPP client for CUPS with size and time limits"
+
+[dependencies]
+rustix = { version = "1", features = ["process"] }

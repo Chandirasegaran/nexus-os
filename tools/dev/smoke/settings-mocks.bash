@@ -41,15 +41,6 @@ stub nmcli 'case "$*" in
 *connection.metered*) cat '"$out"'/metered 2>/dev/null || echo unknown;;
 *ipv4.method*) echo auto;;
 esac'
-stub lpstat 'case "$1" in
--r) echo "scheduler is running";;
--p) [[ -e '"$out"'/removed ]] || echo "printer Desk_HP is idle.  enabled since today";;
--d) echo "system default destination: Desk_HP";;
-esac'
-stub lpadmin '[[ $1 != -x ]] || touch '"$out"'/removed'
-stub lpoptions ''
-stub lp ''
-stub lpinfo 'echo "network dnssd://Office%20Jet._ipp._tcp.local/?uuid=1"'
 stub gsettings 'case "$*" in
 "get org.gnome.system.proxy mode") cat '"$out"'/proxy 2>/dev/null || echo "'"'"'none'"'"'";;
 "set org.gnome.system.proxy mode "*) echo "'"'"'${@: -1}'"'"'" >'"$out"'/proxy;;

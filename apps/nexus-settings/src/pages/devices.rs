@@ -1,6 +1,6 @@
-//! Bluetooth, printers, mouse, touchpad and keyboards.
+//! Bluetooth, mouse, touchpad and keyboards.
 
-use super::{Fx, Msg, State as Shared, Then, system};
+use super::{Fx, Msg, State as Shared, Then};
 use crate::{
     rows::{Control, Group, Row, Value, group},
     sheet::{Field, Form, Sheet},
@@ -42,28 +42,11 @@ const REPEAT_DELAY: [(i64, &str); 4] = [
     (800, "Longer"),
 ];
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Printer {
-    pub name: String,
-    pub state: String,
-    pub default: bool,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct Printers {
-    /// CUPS answered.
-    pub running: bool,
-    pub list: Vec<Printer>,
-}
-
 pub type Bluetooth = Handle<bluetooth::State, Command, Event>;
 
 #[derive(Default)]
 pub struct State {
     pub bluetooth: Option<Bluetooth>,
-    pub printers: Option<Printers>,
-    /// Printers found on the network, as `(uri, name)`.
-    found: Vec<(String, String)>,
 }
 
 /// What the computer has: `(mouse, touchpad)`.
@@ -102,101 +85,6 @@ pub fn has_touchpad() -> bool {
     pointers().1
 }
 
-fn parse_printers(printers: &str, default: &str) -> Vec<Printer> {
-    let default = default.rsplit(':').next().unwrap_or("").trim();
-    printers
-        .lines()
-        .filter_map(|l| {
-            // "printer NAME is idle.  enabled since ..."
-            let rest = l.strip_prefix("printer ")?;
-            let (name, words) = rest.split_once(' ')?;
-            let state = if words.starts_with("disabled") || words.contains(" disabled ") {
-                "Paused"
-            } else if words.contains("printing") {
-                "Printing"
-            } else {
-                "Ready"
-            };
-            Some(Printer {
-                name: name.to_owned(),
-                state: state.into(),
-                default: name == default,
-            })
-        })
-        .collect()
-}
-
-fn read_printers() -> Printers {
-    let running = system::run("lpstat", &["-r"]).is_ok_and(|o| !o.contains("not running"));
-    let printers = system::run("lpstat", &["-p"]).unwrap_or_default();
-    let default = system::run("lpstat", &["-d"]).unwrap_or_default();
-    Printers {
-        running,
-        list: parse_printers(&printers, &default),
-    }
-}
-
-/// A printer command, then the list again.
-fn printer(fx: &mut Fx, program: &'static str, args: Vec<String>, done: &'static str) {
-    fx.task(system::later(move || {
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let said = system::run(program, &args)
-            .map(|_| done.to_owned())
-            .unwrap_or_else(|e| e);
-        Msg::Printers(Box::new(read_printers()), Some(said))
-    }));
-}
-
-/// `lpinfo -v` lines: "network ipp://..." and the like.
-fn parse_found(text: &str) -> Vec<(String, String)> {
-    text.lines()
-        .filter_map(|l| {
-            let uri = l.split_whitespace().nth(1)?;
-            let kind = uri.split(':').next()?;
-            if !["dnssd", "ipp", "ipps", "usb"].contains(&kind) || !uri.contains("://") {
-                return None;
-            }
-            let host = uri.split("://").nth(1)?.split(['/', '?']).next()?;
-            let name = host.replace("%20", " ");
-            let name = name.split("._").next()?.to_owned();
-            Some((uri.to_owned(), name))
-        })
-        .collect()
-}
-
-fn queue_name(name: &str) -> String {
-    let clean: String = name
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .take(64)
-        .collect();
-    let clean = clean.trim_matches('_').to_owned();
-    if clean.is_empty() {
-        "printer".into()
-    } else {
-        clean
-    }
-}
-
-pub fn found(s: &mut Shared, list: Result<String, String>, fx: &mut Fx) {
-    match list {
-        Ok(text) => {
-            s.devices.found = parse_found(&text);
-            if s.devices.found.is_empty() {
-                fx.say("No printer was found");
-            } else {
-                fx.list = Some((
-                    "printer-found".into(),
-                    s.devices.found.iter().map(|f| f.1.clone()).collect(),
-                    None,
-                ));
-            }
-        }
-        Err(e) => fx.say(e),
-    }
-}
-
-/// `look` also searches for devices nearby.
 pub fn enter(s: &mut Shared, fx: &mut Fx, look: bool) {
     let handle = s.devices.bluetooth.get_or_insert_with(|| {
         let handle = bluetooth::start();
@@ -207,9 +95,6 @@ pub fn enter(s: &mut Shared, fx: &mut Fx, look: bool) {
     if look && handle.state().powered {
         handle.send(Command::Discover { on: true });
     }
-    fx.task(system::later(|| {
-        Msg::Printers(Box::new(read_printers()), None)
-    }));
 }
 
 pub fn leave(s: &mut Shared) {
@@ -329,37 +214,6 @@ fn bluetooth_groups(s: &Shared) -> Vec<Group> {
         }
     }
     vec![group("Bluetooth", mine), group("Nearby", near)]
-}
-
-fn printer_groups(s: &Shared) -> Vec<Group> {
-    let Some(p) = &s.devices.printers else {
-        return Vec::new();
-    };
-    if !p.running {
-        return Vec::new();
-    }
-    let mut rows: Vec<Row> = p
-        .list
-        .iter()
-        .map(|p| {
-            let help = if p.default {
-                format!("{}, used by default", p.state)
-            } else {
-                p.state.clone()
-            };
-            Row::new(
-                format!("printer:{}", p.name),
-                p.name.replace('_', " "),
-                Control::Buttons(vec!["Default".into(), "Test page".into(), "Remove".into()]),
-            )
-            .help(help)
-        })
-        .collect();
-    rows.push(
-        Row::button("printers", "Printers", "Add a printer")
-            .help("Finds printers on the network and on USB."),
-    );
-    vec![group("Printers", rows)]
 }
 
 fn percent(speed: f64) -> u32 {
@@ -522,7 +376,6 @@ fn input_groups(s: &Shared) -> Vec<Group> {
 
 pub fn groups(s: &Shared) -> Vec<Group> {
     let mut out = bluetooth_groups(s);
-    out.extend(printer_groups(s));
     out.extend(input_groups(s));
     out
 }
@@ -558,28 +411,6 @@ pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {
         }
         return;
     }
-    if let Some(name) = id.strip_prefix("printer:") {
-        let name = name.to_owned();
-        match value {
-            Value::Press(0) => printer(fx, "lpoptions", vec!["-d".into(), name], "Now the default"),
-            Value::Press(1) => printer(
-                fx,
-                "lp",
-                vec!["-d".into(), name, "/usr/share/cups/data/testprint".into()],
-                "Test page sent",
-            ),
-            Value::Press(2) => {
-                fx.sheet = Some(Sheet::Form(Form::new(
-                    format!("Remove {name}?"),
-                    "Jobs waiting for it are thrown away.",
-                    "Remove",
-                    Then::PrinterRemove(name),
-                )));
-            }
-            _ => {}
-        }
-        return;
-    }
     if let Some(i) = id
         .strip_prefix("layout:")
         .and_then(|i| i.parse::<usize>().ok())
@@ -597,39 +428,6 @@ pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {
                 b.send(Command::Power {
                     on: !b.state().powered,
                 });
-            }
-        }
-        ("printers", _) => {
-            fx.say("Looking for printers\u{2026}");
-            fx.task(system::later(|| {
-                Msg::PrintersFound(system::run(
-                    "lpinfo",
-                    &[
-                        "--timeout",
-                        "8",
-                        "--include-schemes",
-                        "dnssd,ipp,ipps,usb",
-                        "-v",
-                    ],
-                ))
-            }));
-        }
-        ("printer-found", Value::Pick(i)) => {
-            if let Some((uri, name)) = s.devices.found.get(i).cloned() {
-                printer(
-                    fx,
-                    "lpadmin",
-                    vec![
-                        "-p".into(),
-                        queue_name(&name),
-                        "-E".into(),
-                        "-v".into(),
-                        uri,
-                        "-m".into(),
-                        "everywhere".into(),
-                    ],
-                    "Printer added",
-                );
             }
         }
         ("mouse-speed", Value::Number(v)) => s.edit(fx, "pointer", "speed", speed(v)),
@@ -674,7 +472,7 @@ pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {
     }
 }
 
-pub fn submit(s: &mut Shared, then: &Then, values: &[String], fx: &mut Fx) -> Result<(), String> {
+pub fn submit(s: &mut Shared, then: &Then, values: &[String], _fx: &mut Fx) -> Result<(), String> {
     match then {
         Then::BluetoothAnswer(id) => answer(s, *id, true, values.first()),
         Then::BluetoothForget(address) => {
@@ -684,12 +482,6 @@ pub fn submit(s: &mut Shared, then: &Then, values: &[String], fx: &mut Fx) -> Re
                 });
             }
         }
-        Then::PrinterRemove(name) => printer(
-            fx,
-            "lpadmin",
-            vec!["-x".into(), name.clone()],
-            "Printer removed",
-        ),
         _ => {}
     }
     Ok(())
@@ -704,19 +496,5 @@ mod tests {
         let text = "N: Name=\"ELAN Touchpad\"\nH: Handlers=mouse0 event3\n\nN: Name=\"Logitech USB\"\nH: Handlers=mouse1 event4\n\nN: Name=\"Keyboard\"\nH: Handlers=kbd\n";
         assert_eq!(pointers_in(text), (true, true));
         assert_eq!(pointers_in(""), (false, false));
-    }
-
-    #[test]
-    fn printers_and_found_ones_are_read() {
-        let p = parse_printers(
-            "printer Desk_HP is idle.  enabled since today\nprinter Old disabled since x -\n",
-            "system default destination: Desk_HP\n",
-        );
-        assert_eq!(p[0].state, "Ready");
-        assert!(p[0].default && p[1].state == "Paused");
-        let f =
-            parse_found("network dnssd://Office%20Jet._ipp._tcp.local/?uuid=1\ndirect parallel\n");
-        assert_eq!(f[0].1, "Office Jet");
-        assert_eq!(queue_name("Office Jet!"), "Office_Jet");
     }
 }

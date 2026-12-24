@@ -43,6 +43,7 @@ members = [
     "apps/nexus-photos",
     "crates/nexus-forecast",
     "apps/nexus-weather",
+    "crates/nexus-print",
 ]
 
 [workspace.package]

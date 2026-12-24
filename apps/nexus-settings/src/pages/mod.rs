@@ -11,6 +11,7 @@ pub mod network;
 mod notifications;
 pub mod personalize;
 pub mod power;
+pub mod printers;
 pub mod privacy;
 pub mod sound;
 mod system;
@@ -68,8 +69,9 @@ pub enum Msg {
     /// A saved network's password, to make its code.
     Share(String, Result<Secret, String>),
     Bluetooth(Update<bluetooth::State, bluetooth::Event>),
-    Printers(Box<devices::Printers>, Option<String>),
-    PrintersFound(Result<String, String>),
+    Printers(Box<printers::Data>, Option<String>),
+    PrintersFound(Result<Vec<nexus_print::Device>, String>),
+    Scanners(Vec<String>),
     Time(Box<time::Time>, Option<String>),
     Privacy(Box<privacy::Privacy>, Option<String>),
     About(Box<about::About>, Option<String>),
@@ -97,6 +99,7 @@ pub enum Then {
     BluetoothAnswer(u64),
     BluetoothForget(String),
     PrinterRemove(String),
+    PrinterAddress,
     FullName,
     Password,
     PinSet,
@@ -140,6 +143,7 @@ pub struct State {
     pub power: Option<Power>,
     pub network: network::State,
     pub devices: devices::State,
+    pub printers: printers::State,
     pub time: Option<time::Time>,
     pub privacy: Option<privacy::Privacy>,
     pub about: Option<about::About>,
@@ -166,6 +170,7 @@ impl State {
             power: None,
             network: network::State::default(),
             devices: devices::State::default(),
+            printers: printers::State::default(),
             time: None,
             privacy: None,
             about: None,
@@ -337,7 +342,8 @@ pub fn module(page: &str) -> &'static str {
         "windows" => "windows",
         "about" => "about",
         "shortcuts" => "shortcuts",
-        "bluetooth" | "mouse" | "keyboard" | "printers" => "devices",
+        "bluetooth" | "mouse" | "keyboard" => "devices",
+        "printers" => "printers",
         "wifi" | "ethernet" | "hotspot" | "vpn" | "proxy" => "network",
         "colours" | "background" | "taskbar" | "motion" => "personalize",
         "account" | "signin" => "accounts",
@@ -352,10 +358,12 @@ pub fn module(page: &str) -> &'static str {
 fn belongs(page: &str, group: &str, id: &str) -> bool {
     match page {
         "bluetooth" => matches!(group, "Bluetooth" | "Nearby"),
-        "printers" => group == "Printers",
         "mouse" => matches!(group, "Mouse" | "Touchpad" | "Three fingers"),
         "keyboard" => group == "Keyboard",
-        "wifi" => matches!(group, "" | "Known networks" | "Other networks" | "This connection"),
+        "wifi" => matches!(
+            group,
+            "" | "Known networks" | "Other networks" | "This connection"
+        ),
         "ethernet" => matches!(group, "Cable" | "This connection"),
         "hotspot" => group == "Hotspot",
         "vpn" => group == "VPN",
@@ -386,6 +394,7 @@ pub fn groups(state: &State, page: &str) -> Vec<Group> {
         "windows" => windows::groups(state),
         "network" => network::groups(state),
         "devices" => devices::groups(state),
+        "printers" => printers::groups(state),
         "power" => power::groups(state),
         "time" => time::groups(state),
         "privacy" => privacy::groups(state),
@@ -445,7 +454,10 @@ pub fn enter(state: &mut State, at: &'static str, fx: &mut Fx) {
             notifications::enter(state);
             about::enter(fx);
         }
-        "devices" => devices::enter(state, fx, false),
+        "devices" => {
+            devices::enter(state, fx, false);
+            printers::enter(state, fx);
+        }
         "accounts" => accounts::enter(fx),
         _ => match if at == "network" || at == "personalize" || at == "time" || at == "privacy" {
             at
@@ -454,6 +466,7 @@ pub fn enter(state: &mut State, at: &'static str, fx: &mut Fx) {
         } {
             "network" => network::enter(state, fx),
             "devices" => devices::enter(state, fx, at == "bluetooth"),
+            "printers" => printers::enter(state, fx),
             "power" => power::enter(state, fx),
             "time" => time::enter(fx),
             "privacy" => privacy::enter(state, fx),
@@ -487,6 +500,7 @@ pub fn act(state: &mut State, page: &str, id: &str, value: Value, fx: &mut Fx) {
         "windows" => windows::act(state, id, value, fx),
         "network" => network::act(state, id, value, fx),
         "devices" => devices::act(state, id, value, fx),
+        "printers" => printers::act(state, id, value, fx),
         "power" => power::act(state, id, value, fx),
         "time" => time::act(state, id, value, fx),
         "privacy" => privacy::act(state, id, value, fx),
@@ -526,11 +540,12 @@ pub fn message(state: &mut State, msg: Msg, fx: &mut Fx) {
         Msg::Hotspot(update) => network::hotspot_update(update, fx),
         Msg::Share(ssid, key) => network::shared(&ssid, key, fx),
         Msg::Bluetooth(update) => devices::update(state, update, fx),
-        Msg::Printers(printers, said) => {
-            state.devices.printers = Some(*printers);
+        Msg::Printers(data, said) => {
             fx.toast = said;
+            printers::update(state, *data, fx);
         }
-        Msg::PrintersFound(list) => devices::found(state, list, fx),
+        Msg::PrintersFound(list) => printers::found(state, list, fx),
+        Msg::Scanners(list) => printers::scanners(state, list),
         Msg::Time(t, said) => {
             state.time = Some(*t);
             fx.toast = said;
@@ -588,9 +603,10 @@ pub fn submit(
         | Then::VpnImport
         | Then::VpnRemove(_)
         | Then::Proxy => network::submit(state, then, values, fx),
-        Then::BluetoothAnswer(_) | Then::BluetoothForget(_) | Then::PrinterRemove(_) => {
+        Then::BluetoothAnswer(_) | Then::BluetoothForget(_) => {
             devices::submit(state, then, values, fx)
         }
+        Then::PrinterRemove(_) | Then::PrinterAddress => printers::submit(state, then, values, fx),
         Then::FullName
         | Then::Password
         | Then::PinSet

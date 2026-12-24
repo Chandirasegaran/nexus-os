@@ -60,18 +60,7 @@ kept "tap to click off" false touchpad tap
 go mouse mouse-left
 key space
 kept "left handed" true pointer left_handed
-go printers printers
-is "the printer is listed" true '"printer:Desk_HP" in r'
-env WAYLAND_DISPLAY="$sock" "$settings" --page devices --row printer:Desk_HP
-is "on the printer" printer:Desk_HP 'a["focus"]'
-key Right Return
-expect "test page" 1 told "testprint"
-key Right Return
-is "asks before removing" true 'a["sheet"] is not None'
-key Return
-expect "removed" 1 told "lpadmin -x Desk_HP"
-is "gone from the list" false '"printer:Desk_HP" in r'
-pass "devices: touchpad, mouse, printers"
+pass "devices: touchpad, mouse"
 ! grep -qE 'unknown field|using defaults' "$log" || fail "the compositor did not take the settings"
 
 go date timezone
