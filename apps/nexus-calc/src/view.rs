@@ -18,7 +18,7 @@ use shell_core::calc::prog::Base;
 use shell_core::calc::{Angle, Grouping};
 
 const HISTORY: f32 = 210.0;
-const GAP: f32 = 6.0;
+const GAP: f32 = 4.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Look {

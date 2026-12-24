@@ -195,6 +195,7 @@ mod tests {
 
         let table = RateTable {
             date: "2026-12-23".into(),
+            fetched: "2026-12-24".into(),
             rates: vec![
                 Rate {
                     code: "EUR".into(),

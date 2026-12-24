@@ -292,15 +292,18 @@ fn split_view<'a>(app: &'a Calculator, ui: Ui) -> Element<'a, Msg> {
     );
     let out: Element<'a, Msg> =
         match money::compute_split(&m.split_bill, &m.split_tip, &m.split_people, style) {
-            Ok(r) => answer_card(
-                ui,
-                "Each person pays",
-                money::format_money(&r.per_person, style),
-                vec![
+            Ok(r) => {
+                let mut rows = vec![
                     ("Tip", money::format_money(&r.tip_amount, style)),
                     ("Total bill", money::format_money(&r.total, style)),
-                ],
-            ),
+                ];
+                let gap = r.rounding_gap();
+                if gap != 0 {
+                    let label = if gap > 0 { "Still to pay after rounding" } else { "Extra after rounding" };
+                    rows.push((label, money::format_paise(gap.unsigned_abs(), false, style)));
+                }
+                answer_card(ui, "Each person pays", money::format_money(&r.per_person, style), rows)
+            }
             Err(_) if m.split_bill.trim().is_empty() => {
                 ui.well(container(ui.muted("Enter a bill amount and number of people").size(14)).width(Length::Fill).padding(16), 12.0).into()
             }

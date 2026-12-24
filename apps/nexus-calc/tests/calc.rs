@@ -110,6 +110,7 @@ fn converting_units_and_currency() {
 
     c.currency.table = Some(RateTable {
         date: "2026-12-23".into(),
+        fetched: String::new(),
         rates: vec![
             Rate {
                 code: "EUR".into(),

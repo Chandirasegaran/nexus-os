@@ -2,7 +2,7 @@
 
 use crate::view;
 use crate::worker::RateWorker;
-use iced::{Task, clipboard, futures::channel::oneshot};
+use iced::{Task, clipboard};
 use nexus_app::{App, BarButton, Cx, Dialog, Item, KeyPress};
 use nexus_calc::currency::{self, CurrencyError, FetchStatus, RateTable};
 use nexus_calc::dates::DateTask;
@@ -16,7 +16,6 @@ use serde_json::{Value, json};
 use shell_core::calc::date::Date;
 use shell_core::calc::prog::Base;
 use shell_core::calc::{Angle, Style, units};
-use std::time::Duration;
 
 /// From this width the history stands beside the keys.
 pub const WIDE: f32 = 640.0;
@@ -92,7 +91,7 @@ pub enum Msg {
     GraphZoom(f64, f64, f64),
     GraphPan(f64, f64),
     GraphReset,
-    TickAppear(u64, u8),
+    Frame,
     Key(KeyPress),
 }
 
@@ -102,7 +101,6 @@ pub struct Calculator {
     pub ring: Option<usize>,
     pub past: Option<usize>,
     pub appear: Option<Appear>,
-    appear_gen: u64,
     worker: RateWorker,
 }
 
@@ -112,16 +110,6 @@ fn today() -> Option<Date> {
         .output()
         .ok()?;
     Date::parse(std::str::from_utf8(&out.stdout).ok()?)
-}
-
-fn tick_after(seq: u64, step: u8) -> Task<Msg> {
-    let (tx, rx) = oneshot::channel();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(16));
-        // Harmless if the window closed before the tick completed.
-        let _ = tx.send(());
-    });
-    Task::perform(rx, move |_| Msg::TickAppear(seq, step))
 }
 
 impl Calculator {
@@ -144,15 +132,20 @@ impl Calculator {
         }
     }
 
-    fn trigger_appear(&mut self, cx: &Cx<Msg>) -> Task<Msg> {
-        let a = Appear::new(motion::MENU, policy(cx.reduce_motion));
-        if a.done() {
-            self.appear = None;
-            return Task::none();
+    fn update_press(&mut self, p: Press, cx: &Cx<Msg>) {
+        self.ring = None;
+        let was_done = self.calc.done.is_some();
+        let is_equals = p == Press::Equals;
+        self.calc.press(p);
+        if is_equals && !was_done && self.calc.done.is_some() {
+            self.appear = Some(Appear::new(motion::MENU, policy(cx.reduce_motion)));
         }
-        self.appear_gen += 1;
-        self.appear = Some(a);
-        tick_after(self.appear_gen, 0)
+    }
+
+    fn today_text(&self) -> String {
+        self.calc.dates.today.map_or_else(String::new, |d| {
+            format!("{:04}-{:02}-{:02}", d.year(), d.month(), d.day())
+        })
     }
 
     fn maybe_fetch_rates(&mut self) -> Task<Msg> {
@@ -163,16 +156,13 @@ impl Calculator {
         if !self.calc.currency.enabled || self.calc.currency.status == FetchStatus::Loading {
             return Task::none();
         }
-        let today_str = self
+        let today = self.today_text();
+        let stale = self
             .calc
-            .dates
-            .today
-            .map(|d| format!("{:04}-{:02}-{:02}", d.year(), d.month(), d.day()));
-        let stale = match (&self.calc.currency.table, today_str) {
-            (None, _) => true,
-            (Some(t), Some(d)) => t.date != d,
-            _ => false,
-        };
+            .currency
+            .table
+            .as_ref()
+            .is_none_or(|t| t.fetched != today);
         if stale {
             self.start_fetch()
         } else {
@@ -368,7 +358,8 @@ impl Calculator {
                     return Task::none();
                 }
                 match res {
-                    Ok(table) => {
+                    Ok(mut table) => {
+                        table.fetched = self.today_text();
                         let from = self
                             .calc
                             .currency
@@ -523,7 +514,6 @@ impl App for Calculator {
             ring: None,
             past: None,
             appear: None,
-            appear_gen: 0,
             worker: RateWorker::new(),
         }
     }
@@ -534,22 +524,9 @@ impl App for Calculator {
 
     fn update(&mut self, message: Msg, cx: &mut Cx<Msg>) -> Task<Msg> {
         match message {
-            Msg::Press(p) => {
-                self.ring = None;
-                let was_done = self.calc.done.is_some();
-                let is_equals = p == Press::Equals;
-                self.calc.press(p);
-                if is_equals && !was_done && self.calc.done.is_some() {
-                    return self.trigger_appear(cx);
-                }
-            }
-            Msg::TickAppear(seq, step) => {
-                if seq != self.appear_gen || step >= 16 || self.appear.is_none_or(|a| a.done()) {
-                    self.appear = None;
-                } else {
-                    return tick_after(seq, step + 1);
-                }
-            }
+            Msg::Press(p) => self.update_press(p, cx),
+            // Drawing again is all a frame is for.
+            Msg::Frame => {}
             Msg::Mode(_)
             | Msg::ModeMenu
             | Msg::MoreModeMenu
@@ -594,6 +571,14 @@ impl App for Calculator {
             Msg::Key(k) => return self.typed(k, cx),
         }
         Task::none()
+    }
+
+    fn animating(&self) -> bool {
+        self.appear.is_some_and(|a| !a.done())
+    }
+
+    fn frame(&self, _now: std::time::Instant) -> Option<Msg> {
+        Some(Msg::Frame)
     }
 
     fn title_content<'a>(&'a self, cx: &'a Cx<Msg>) -> Option<iced::Element<'a, Msg>> {

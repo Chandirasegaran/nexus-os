@@ -140,7 +140,7 @@ fn convert_body<'a>(
             .on_right_press(Msg::DisplayMenu),
         container(text(one).size(13).color(ui.mute())).align_right(Length::Fill),
     ]
-    .spacing(6)
+    .spacing(4)
     .padding([0, 4]);
     if c.is_currency() {
         col = col.push(currency_status_bar(app, ui));

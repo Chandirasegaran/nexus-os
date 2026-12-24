@@ -37,7 +37,7 @@ pub fn view<'a>(app: &Calculator, ui: Ui, width: f32) -> Element<'a, Msg> {
             .height(4.0 * 21.0)
             .align_x(Alignment::Center),
     ]
-    .spacing(6)
+    .spacing(4)
     .into()
 }
 

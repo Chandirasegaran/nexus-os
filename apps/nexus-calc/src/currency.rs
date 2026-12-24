@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use shell_core::calc::date::Date;
 use shell_core::calc::{Angle, Grouping, Num, Style, evaluate_with};
 use std::fmt;
+use std::io::Read;
+use std::process::{Command, Stdio};
 
 /// European Central Bank's daily euro foreign exchange reference rates.
 pub const ECB_URL: &str = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml";
@@ -49,6 +51,9 @@ pub struct Rate {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RateTable {
     pub date: String,
+    /// The day this computer asked, so that weekends do not ask again and again.
+    #[serde(default)]
+    pub fetched: String,
     pub rates: Vec<Rate>,
 }
 
@@ -212,7 +217,12 @@ pub fn parse_ecb_xml(bytes: &[u8]) -> Result<RateTable, CurrencyError> {
     if rates.len() < 2 {
         return Err(CurrencyError::BadFormat);
     }
-    RateTable { date, rates }.validated()
+    RateTable {
+        date,
+        fetched: String::new(),
+        rates,
+    }
+    .validated()
 }
 
 /// Convert `amount` using exact fractions from ECB reference rates against EUR.
@@ -225,29 +235,35 @@ pub fn convert(amount: &Num, from_rate: &str, to_rate: &str) -> Result<Num, Curr
         .map_err(|_| CurrencyError::InvalidRate)
 }
 
+fn failed(why: &str) -> CurrencyError {
+    CurrencyError::FetchFailed(why.into())
+}
+
 /// Fetch and parse today's ECB reference rates over HTTPS with a hard size cap.
 pub fn fetch_ecb() -> Result<RateTable, CurrencyError> {
-    let limit = MAX_XML_BYTES.to_string();
-    let out = std::process::Command::new("curl")
-        .args([
-            "--silent",
-            "--fail",
-            "--proto",
-            "=https",
-            "--max-time",
-            "10",
-            "--max-filesize",
-            &limit,
-            ECB_URL,
-        ])
-        .output()
-        .map_err(|_| CurrencyError::FetchFailed("Could not run curl to fetch rates".into()))?;
-    if !out.status.success() {
-        return Err(CurrencyError::FetchFailed(
-            "Could not reach the European Central Bank".into(),
-        ));
+    let mut child = Command::new("curl")
+        .args(["-q", "--silent", "--fail", "--proto", "=https", "--max-time", "10"])
+        .arg(ECB_URL)
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|_| failed("Could not run curl to fetch rates"))?;
+    let mut body = Vec::new();
+    let read = child
+        .stdout
+        .take()
+        .map(|out| out.take(MAX_XML_BYTES as u64 + 1).read_to_end(&mut body));
+    if body.len() > MAX_XML_BYTES {
+        // Harmless if it has already ended.
+        let _ = child.kill();
     }
-    parse_ecb_xml(&out.stdout)
+    let status = child.wait();
+    if body.len() > MAX_XML_BYTES {
+        return Err(CurrencyError::TooLarge);
+    }
+    if !matches!(read, Some(Ok(_))) || !status.is_ok_and(|s| s.success()) {
+        return Err(failed("Could not reach the European Central Bank"));
+    }
+    parse_ecb_xml(&body)
 }
 
 /// Human-readable name for standard ECB ISO 4217 currency codes.

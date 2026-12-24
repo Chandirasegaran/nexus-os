@@ -165,6 +165,35 @@ pub struct SplitResult {
     pub people: u32,
 }
 
+impl SplitResult {
+    /// Paise that the rounded shares miss (positive) or collect too much (negative).
+    pub fn rounding_gap(&self) -> i128 {
+        let share = paise(&self.per_person).unwrap_or(0);
+        let total = paise(&self.total).unwrap_or(0);
+        total as i128 - share as i128 * i128::from(self.people)
+    }
+}
+
+/// The size of `v` in hundredths, halves rounded up, worked on its digits so
+/// that 1.005 is 1.01 and not what binary fractions make of it.
+fn paise(v: &Num) -> Option<u128> {
+    let plain = v.plain();
+    let digits = plain.trim_start_matches('-');
+    if digits.contains('e') {
+        // Only tiny values are written this way below the limit.
+        return digits.contains("e-").then_some(0);
+    }
+    let (whole, frac) = digits.split_once('.').unwrap_or((digits, ""));
+    let mut f = frac.bytes().chain(std::iter::repeat(b'0')).map(|b| u128::from(b - b'0'));
+    let (tens, ones, next) = (f.next()?, f.next()?, f.next()?);
+    let paise = whole.parse::<u128>().ok()?.checked_mul(100)?;
+    paise.checked_add(tens * 10 + ones + u128::from(next >= 5))
+}
+
+/// Larger amounts and percentages are refused, so that paise stay exact.
+const MAX_AMOUNT: f64 = 1e15;
+const MAX_PERCENT: f64 = 1000.0;
+
 const PLAIN: Style = Style {
     decimal: '.',
     grouping: Grouping::None,
@@ -188,6 +217,13 @@ fn parse_non_neg(text: &str, style: &Style, rate: bool) -> Result<Num, MoneyErro
     })?;
     if v.is_negative() {
         return Err(MoneyError::Negative);
+    }
+    let size: f64 = v.plain().parse().map_err(|_| MoneyError::TooLarge)?;
+    if rate && size > MAX_PERCENT {
+        return Err(MoneyError::BadRate);
+    }
+    if size > MAX_AMOUNT {
+        return Err(MoneyError::TooLarge);
     }
     Ok(v)
 }
@@ -213,8 +249,7 @@ pub fn compute_gst(
         let total = eval_with_ans(&format!("ans * (100 + ({r})) / 100"), &amt)?;
         (amt, total)
     };
-    let gst = eval_with_ans(&format!("({}) - ans", total.plain()), &base)
-        .or_else(|_| evaluate(&format!("({}) - ({})", total.plain(), base.plain()), Angle::Degrees, &PLAIN).map_err(|_| MoneyError::TooLarge))?;
+    let gst = total.checked_sub(&base).map_err(|_| MoneyError::TooLarge)?;
     let half = eval_with_ans("ans / 2", &gst)?;
     Ok(GstResult {
         base,
@@ -286,6 +321,9 @@ pub fn compute_loan(
         p * monthly_rate * factor / (factor - 1.0)
     };
     if !emi.is_finite() {
+        return Err(MoneyError::TooLarge);
+    }
+    if emi * f64::from(months) > MAX_AMOUNT {
         return Err(MoneyError::TooLarge);
     }
     let schedule = build_schedule(p, monthly_rate, emi, months);
@@ -368,24 +406,22 @@ pub fn compute_split(
     })
 }
 
-/// Format an exact `Num` as currency: whole if exact integer, else rounded to 2 decimals.
+/// An exact amount with regional grouping and 2 decimals when fractional.
 pub fn format_money(v: &Num, style: &Style) -> String {
-    if v.is_integer() {
-        return v.show(style);
-    }
-    let f: f64 = v.plain().parse().unwrap_or(0.0);
-    format_f64(f, style)
+    paise(v).map_or_else(|| "—".into(), |p| format_paise(p, v.is_negative(), style))
 }
 
-/// Format a floating-point money amount with regional grouping and 2 decimals when fractional.
+/// A floating-point amount (the loan's figures), written the same way.
 pub fn format_f64(v: f64, style: &Style) -> String {
     if !v.is_finite() {
         return "—".into();
     }
-    let cents = (v.abs() * 100.0).round() as u64;
-    let whole = cents / 100;
-    let frac = cents % 100;
-    let sign = if v < -0.005 { "−" } else { "" };
+    format_paise((v.abs() * 100.0).round() as u128, v < 0.0, style)
+}
+
+pub fn format_paise(p: u128, negative: bool, style: &Style) -> String {
+    let (whole, frac) = (p / 100, p % 100);
+    let sign = if negative && p > 0 { "−" } else { "" };
     let grouped = style.group(&whole.to_string());
     if frac == 0 {
         format!("{sign}{grouped}")
@@ -455,5 +491,22 @@ mod tests {
         assert_eq!(format_money(&res.total, &s), "1,150");
         assert_eq!(format_money(&res.per_person, &s), "287.50");
         assert_eq!(compute_split("100", "0", "0", &s), Err(MoneyError::BadPeople));
+    }
+
+    #[test]
+    fn rounding_and_limits() {
+        let s = Style::default();
+        let half = compute_split("2.01", "0", "2", &s).unwrap();
+        assert_eq!(format_money(&half.per_person, &s), "1.01");
+        assert_eq!(half.rounding_gap(), -1);
+        let third = compute_split("100", "0", "3", &s).unwrap();
+        assert_eq!(format_money(&third.per_person, &s), "33.33");
+        assert_eq!(third.rounding_gap(), 1);
+        let gst = compute_gst("100", "18", true, &s).unwrap();
+        assert_eq!(format_money(&gst.base, &s), "84.75");
+        assert_eq!(format_money(&gst.gst, &s), "15.25");
+        assert_eq!(compute_gst("1e16", "18", false, &s), Err(MoneyError::TooLarge));
+        assert_eq!(compute_gst("100", "1001", false, &s), Err(MoneyError::BadRate));
+        assert_eq!(compute_gst("-1", "18", false, &s), Err(MoneyError::Negative));
     }
 }

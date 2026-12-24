@@ -44,7 +44,12 @@ impl RateWorker {
                     )),
                 ),
             }),
-            Err(TrySendError::Full(_)) => Task::none(),
+            Err(TrySendError::Full(_)) => Task::done(Msg::RatesFetched(
+                seq,
+                Err(CurrencyError::FetchFailed(
+                    "Still getting rates, try again soon".into(),
+                )),
+            )),
             Err(TrySendError::Disconnected(_)) => Task::done(Msg::RatesFetched(
                 seq,
                 Err(CurrencyError::FetchFailed(
