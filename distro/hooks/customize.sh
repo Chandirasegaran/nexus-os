@@ -25,6 +25,11 @@ if compgen -G '/bins/nexus-*' >/dev/null; then
     echo "installed ${f##*/}"
   done
 fi
+# The root helper is started by D-Bus only and is no command for people.
+if [ -f "$root/usr/bin/nexus-system-helper" ]; then
+  mv "$root/usr/bin/nexus-system-helper" "$root/usr/libexec/nexus-system-helper"
+  chroot "$root" systemctl enable nexus-privacy.service
+fi
 # Our terminal: its menu entry, icon, and the name other programs start it by.
 if [ -x "$root/usr/bin/nexus-terminal" ]; then
   data="$src/apps/nexus-terminal/data"
