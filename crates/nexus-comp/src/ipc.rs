@@ -560,6 +560,7 @@ impl Nexus {
                 crate::monitors::Role::Mirror(of) => Some(of.clone()),
                 _ => None,
             };
+            let transform = crate::monitors::transform_name(self.transform_of(&info.name)).to_owned();
             list.push(OutputInfo {
                 scale: self.scale_of(&info.name),
                 enabled: role != crate::monitors::Role::Off,
@@ -570,8 +571,7 @@ impl Nexus {
                 serial: info.serial,
                 modes: info.modes,
                 mode: info.mode,
-                transform: crate::monitors::transform_name(self.transform_of(&info.name))
-                    .to_owned(),
+                transform,
                 ..OutputInfo::default()
             });
         }
