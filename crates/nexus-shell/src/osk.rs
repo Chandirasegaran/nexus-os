@@ -453,13 +453,16 @@ mod tests {
             UpOutcome::Action("start".into())
         );
 
-        // Tap Super, then Ctrl, then Super -> no start.
+        // Tap Super, then Ctrl, then Super -> no start; untap Ctrl to reset.
         osk.down(InputId::Mouse, Key::Super, None);
         osk.up(InputId::Mouse, Key::Super, None);
         osk.down(InputId::Mouse, Key::Ctrl, None);
         osk.up(InputId::Mouse, Key::Ctrl, None);
         osk.down(InputId::Mouse, Key::Super, None);
         assert_eq!(osk.up(InputId::Mouse, Key::Super, None), UpOutcome::None);
+        osk.down(InputId::Mouse, Key::Ctrl, None);
+        osk.up(InputId::Mouse, Key::Ctrl, None);
+        assert!(!osk.state.ctrl);
 
         // Super then e -> bound to "files", clears Super.
         osk.down(InputId::Mouse, Key::Super, None);
@@ -470,6 +473,18 @@ mod tests {
         );
         assert!(!osk.state.super_key);
         assert_eq!(osk.up(InputId::Mouse, Key::Char(1, 2), None), UpOutcome::None);
+
+        // Super then Ctrl then o -> bound to "on-screen-keyboard", clears both.
+        osk.down(InputId::Mouse, Key::Super, None);
+        osk.up(InputId::Mouse, Key::Super, None);
+        osk.down(InputId::Mouse, Key::Ctrl, None);
+        osk.up(InputId::Mouse, Key::Ctrl, None);
+        assert_eq!(
+            osk.down(InputId::Mouse, Key::Char(1, 8), None),
+            Some("on-screen-keyboard".into())
+        );
+        assert!(!osk.state.super_key && !osk.state.ctrl);
+        assert_eq!(osk.up(InputId::Mouse, Key::Char(1, 8), None), UpOutcome::None);
 
         // Ctrl then c -> unbound, clears Ctrl, does not return an action.
         osk.down(InputId::Mouse, Key::Ctrl, None);
