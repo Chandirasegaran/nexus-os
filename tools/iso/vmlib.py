@@ -53,6 +53,37 @@ def untouched(overlay):
     return written, same
 
 
+def same_bytes(overlay, base, offset, size):
+    """Whether this range of the disk `overlay` (made on `base`) is as it was:
+    what was never written reads from `base` by construction, and every piece
+    that was written is read from both and compared by SHA-256."""
+    def output(*cmd):
+        return json.loads(subprocess.run(["qemu-img", *cmd, "--output=json", overlay],
+                                         check=True, capture_output=True, text=True).stdout)
+
+    assert os.path.realpath(output("info")["full-backing-filename"]) == os.path.realpath(base), base
+    spec = "driver=raw,offset={},size={},file.driver=qcow2,file.file.filename={}"
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(overlay)) as d:
+        piece = os.path.join(d, "piece")
+
+        def checksum(image, at, n):
+            subprocess.run(["qemu-img", "convert", "-O", "raw", "--image-opts", spec.format(at, n, image), piece],
+                           check=True)
+            return sha256(piece)
+
+        for extent in output("map"):
+            at = max(extent["start"], offset)
+            end = min(extent["start"] + extent["length"], offset + size)
+            if extent["depth"] != 0:
+                continue
+            while at < end:
+                n = min(end - at, 64 << 20)
+                if checksum(overlay, at, n) != checksum(base, at, n):
+                    return False
+                at += n
+    return True
+
+
 class VM:
     def __init__(self, out, name, firmware, disks, iso=None, vars_file=None, usb_iso=None,
                  payload=None, throttle=None, agent=True,
@@ -175,6 +206,12 @@ class VM:
         self.qmp.cmd("screendump", filename=ppm)
         return read_ppm(ppm)
 
+    def move(self, x, y):
+        """Puts the pointer at a point of the screen (needs `tablet=True`)."""
+        w, h, _ = self.screen()
+        self.qmp.cmd("input-send-event", events=[{"type": "abs", "data": {"axis": "x", "value": x * 32767 // w}},
+                                                 {"type": "abs", "data": {"axis": "y", "value": y * 32767 // h}}])
+
     def click(self, x, y):
         """A click at a point of the screen (needs `tablet=True`)."""
         w, h, _ = self.screen()
@@ -233,9 +270,15 @@ class VM:
 
 
 def passphrase_prompt(w, h, rgb):
-    """The splash with the password field (prompt.png, under the mark)."""
+    """The splash with the password field (prompt.png, under the mark). The
+    boot menu has the same green and text there, but key help at the bottom,
+    where the splash has nothing."""
     if not close(rgb[0:3], GREEN):
         return False
+    for y in range(h - 50, h - 14, 2):
+        for x in range(w // 2 - 200, w // 2 + 200, 2):
+            if not close(rgb[(y * w + x) * 3:(y * w + x) * 3 + 3], GREEN):
+                return False
     drawn = 0
     for y in range(h // 2 + 132, h // 2 + 200, 2):
         for x in range(w // 2 - 160, w // 2 + 160, 2):

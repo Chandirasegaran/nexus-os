@@ -7,8 +7,10 @@ source "$(dirname "$0")/lib.sh"
 [[ -f /.dockerenv && $(id -u) == 0 ]] || { echo "SKIP [$name]: needs root in a container"; exit 0; }
 source "$(dirname "$0")/settings.bash"
 
-# Test values for this container's own throw-away account.
+# Test values for this container's own throw-away account. The PIN is long, so
+# that no time stamp or process number in a log looks like it.
 pw=nx-pin-test
+pin=739150264813
 pw2=Quartz-Lamp-9137
 id asha >/dev/null 2>&1 || useradd -u 4242 -m asha
 echo "asha:$pw" | chpasswd
@@ -49,15 +51,15 @@ fill() {
     key Return
 }
 press_row pin
-fill wrong-password 2468 2468
+fill wrong-password $pin $pin
 expect "a wrong password is said" "That password is not right." st '(a["sheet"] or {}).get("error")'
 is "and nothing typed is kept" true 'all(f == "" for f in a["sheet"]["fields"])'
-fill "$pw" 2468 1357
+fill "$pw" $pin 135797531
 expect "two PINs that differ" "The two PINs differ." st '(a["sheet"] or {}).get("error")'
 key ctrl+a
 key Escape
 press_row pin
-fill "$pw" 2468 2468
+fill "$pw" $pin $pin
 expect "the PIN is set" true st '"pin-at-start" in r'
 authd_says() {
     setpriv --reuid=4242 --regid=4242 --clear-groups python3 -I -c 'import socket
@@ -148,7 +150,7 @@ else
     echo "SKIP [$name]: fingerprint, no fprintd here"
 fi
 
-! grep -rqE "2468|$pw|$pw2" "$out"/*.log "$theirs/config" "$theirs/data" || fail "a PIN or password was written down"
+! grep -rnE "$pin|$pw|$pw2" "$out"/*.log "$theirs/config" "$theirs/data" "$theirs/state" 2>/dev/null || fail "a PIN or password was written down"
 ! grep -q panicked "$out/settings.log" || fail "a panic was logged"
 quit
 stop_comp

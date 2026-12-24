@@ -22,6 +22,111 @@ pub struct Manual {
     pub esp: Option<String>,
     /// Partition to format as `/boot`; required with encryption.
     pub boot: Option<String>,
+    /// Partitions by hand, in the order the user made them. When there is any,
+    /// the three names above are not used.
+    pub changes: Vec<Change>,
+}
+
+/// What a partition is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Use {
+    Root,
+    Home,
+    Boot,
+    Swap,
+    Data,
+}
+
+impl Use {
+    /// Where it is mounted.
+    pub fn path(self) -> &'static str {
+        match self {
+            Use::Root => "/",
+            Use::Home => "/home",
+            Use::Boot => "/boot",
+            Use::Swap => "swap",
+            Use::Data => "/data",
+        }
+    }
+}
+
+/// The file system to format with. `/boot` is always ext4, swap has none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Fs {
+    #[default]
+    Ext4,
+    Btrfs,
+    Xfs,
+}
+
+impl Fs {
+    pub fn name(self) -> &'static str {
+        match self {
+            Fs::Ext4 => "ext4",
+            Fs::Btrfs => "btrfs",
+            Fs::Xfs => "xfs",
+        }
+    }
+}
+
+/// An existing partition, exactly as it was when the user chose it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PartRef {
+    pub path: String,
+    /// The partition's unique id (GPT), or "disk signature-number" (MBR).
+    pub id: String,
+    pub start: u64,
+    pub sectors: u64,
+}
+
+/// One wish of the page "Partitions by hand". What is not named stays as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "do", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Change {
+    Keep {
+        part: PartRef,
+    },
+    /// `typed` is the partition's name, typed by the user.
+    Delete {
+        part: PartRef,
+        #[serde(default)]
+        typed: String,
+    },
+    /// A partition that stays: made smaller, formatted, used, or several.
+    Set {
+        part: PartRef,
+        #[serde(default)]
+        shrink_mib: Option<u64>,
+        #[serde(default)]
+        format: Option<Fs>,
+        #[serde(default)]
+        mount: Option<Use>,
+        /// Needed to format something that holds anything.
+        #[serde(default)]
+        typed: String,
+    },
+    /// A new partition in free space.
+    Create {
+        start: u64,
+        mib: u64,
+        mount: Use,
+        #[serde(default)]
+        fs: Fs,
+    },
+}
+
+impl Change {
+    pub fn part(&self) -> Option<&PartRef> {
+        match self {
+            Change::Keep { part } | Change::Delete { part, .. } | Change::Set { part, .. } => {
+                Some(part)
+            }
+            Change::Create { .. } => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -185,15 +290,23 @@ impl Answers {
             m.esp.as_deref(),
             m.boot.as_deref(),
         ];
-        let root = (self.mode == Mode::Manual).then_some(m.root.as_str());
+        let root = (self.mode == Mode::Manual && m.changes.is_empty()).then_some(m.root.as_str());
+        let named = m
+            .changes
+            .iter()
+            .filter_map(|c| c.part())
+            .map(|p| p.path.as_str());
         let bad = |what: &str| Err(format!("That {what} cannot be used."));
         if !paths
             .into_iter()
             .flatten()
             .chain(root)
+            .chain(named)
             .all(is_safe_dev_path)
         {
             bad("disk or partition name")
+        } else if m.changes.len() > 200 {
+            bad("list of partition changes")
         } else if !valid_full_name(&self.full_name) {
             bad("full name (no ':' or ',')")
         } else if !valid_username(&self.username) {

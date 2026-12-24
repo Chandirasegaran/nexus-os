@@ -142,8 +142,11 @@ ntfs-3g
 dosfstools
 exfatprogs
 btrfs-progs
+xfsprogs
 cryptsetup
 cryptsetup-initramfs
+# opens the other encrypted partitions of /etc/crypttab at start
+systemd-cryptsetup
 parted
 gdisk
 

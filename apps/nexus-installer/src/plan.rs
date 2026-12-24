@@ -1,7 +1,9 @@
 //! Turns facts and answers into an ordered list of changes, or a refusal in
 //! plain words. Pure: it reads and writes nothing.
 
-use crate::answers::{Answers, Mode, Nvidia};
+pub mod hand;
+
+use crate::answers::{Answers, Mode, Nvidia, Use};
 use crate::parse::Ntfs;
 use crate::probe::{Disk, Part, Probe, System, BIOS_BOOT_GUID, DYNAMIC_GUIDS, ESP_GUID};
 use serde::{Deserialize, Serialize};
@@ -71,6 +73,9 @@ pub struct Layout {
     pub swap_mib: u64,
     /// Another operating system stays on the machine.
     pub dual_boot: bool,
+    /// Partitions by hand: what goes beyond the fields above.
+    #[serde(default)]
+    pub hand: Option<hand::Hand>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -79,6 +84,9 @@ pub struct Plan {
     pub token: String,
     pub fingerprint: String,
     pub changes: Vec<String>,
+    /// Those of `changes` by which something that is there now is lost.
+    #[serde(default)]
+    pub losing: Vec<String>,
     pub warnings: Vec<String>,
     /// Systems that stay, and systems that are lost, by name.
     pub keeps: Vec<String>,
@@ -196,6 +204,7 @@ impl Need {
 struct Built {
     layout: Layout,
     changes: Vec<String>,
+    losing: Vec<String>,
     warnings: Vec<String>,
 }
 
@@ -328,6 +337,7 @@ fn base_layout(disk: &Disk, uefi: bool, esp: Option<String>) -> Layout {
         },
         swap_mib: 0,
         dual_boot: true,
+        hand: None,
     }
 }
 
@@ -369,9 +379,11 @@ fn erase(probe: &Probe, disk: &Disk, answers: &Answers) -> Result<Built, Refusal
             .iter()
             .map(|p| format!("  destroyed: {}", describe(disk, p))),
     );
+    let losing = changes.clone();
     Ok(Built {
         layout,
         changes,
+        losing,
         warnings: Vec::new(),
     })
 }
@@ -628,6 +640,7 @@ fn alongside(probe: &Probe, disk: &Disk, answers: &Answers) -> Result<Built, Ref
     Ok(Built {
         layout,
         changes,
+        losing: Vec::new(),
         warnings,
     })
 }
@@ -692,6 +705,7 @@ fn free_space(probe: &Probe, disk: &Disk, answers: &Answers) -> Result<Built, Re
             format!("Back up the partition table of {}.", disk.path),
             "Use only unused space. No existing partition is changed or formatted.".into(),
         ],
+        losing: Vec::new(),
         warnings,
     })
 }
@@ -789,10 +803,49 @@ fn manual(probe: &Probe, disk: &Disk, answers: &Answers) -> Result<Built, Refusa
     if let Some(Slot::Existing(p)) = &layout.boot {
         changes.push(format!("FORMAT {p} as /boot. Its contents are lost."));
     }
+    let losing = changes.clone();
     Ok(Built {
         layout,
         changes,
+        losing,
         warnings,
+    })
+}
+
+/// Partitions by hand: everything asked for must be possible.
+fn by_hand(probe: &Probe, disk: &Disk, answers: &Answers) -> Result<Built, Refusal> {
+    if disk.table.is_empty() {
+        check_table_matches_firmware(disk, probe.firmware == "uefi")?;
+    }
+    let found = hand::preview(
+        probe,
+        disk,
+        &answers.manual.changes,
+        answers.encrypt,
+        &answers.username,
+    );
+    if let Some(r) = found
+        .invalid
+        .into_iter()
+        .map(|(_, r)| r)
+        .chain(found.missing)
+        .next()
+    {
+        return Err(r);
+    }
+    let mut changes = vec![format!("Back up the partition table of {}.", disk.path)];
+    changes.extend(found.lines.iter().map(|l| l.english()));
+    let losing = found
+        .lines
+        .iter()
+        .filter(|l| l.loses())
+        .map(|l| l.english())
+        .collect();
+    Ok(Built {
+        layout: found.layout,
+        changes,
+        losing,
+        warnings: found.warnings,
     })
 }
 
@@ -802,32 +855,57 @@ fn rest_of_changes(disk: &Disk, a: &Answers, l: &Layout, c: &mut Vec<String>) {
         Slot::New { sectors, .. } => human(sectors * disk.sector),
         Slot::Existing(p) => p.clone(),
     };
-    if let Some(s @ Slot::New { .. }) = &l.bios_boot {
-        c.push(format!("Create a {} BIOS boot partition.", size(s)));
-    }
-    match &l.esp {
-        Some(s @ Slot::New { .. }) => c.push(format!("Create a {} EFI System Partition.", size(s))),
-        Some(Slot::Existing(p)) => c.push(format!(
-            "Keep the EFI System Partition {p}; add NexusOS files to it without formatting it."
-        )),
-        None => {}
-    }
-    if let Some(s @ Slot::New { .. }) = &l.boot {
+    if let Some(h) = &l.hand {
+        if a.encrypt {
+            c.push("Encrypt NexusOS and what is new or formatted for it (LUKS2). One passphrase is asked at every start and cannot be recovered.".into());
+        }
+        let swap = if l.swap_mib > 0 {
+            format!(", with a {} MB swap file", l.swap_mib)
+        } else {
+            String::new()
+        };
+        let mounted: Vec<&str> = h
+            .extras
+            .iter()
+            .filter_map(|e| e.mount.filter(|m| *m != Use::Swap).map(Use::path))
+            .collect();
+        let also = match mounted.as_slice() {
+            [] => String::new(),
+            list => format!(" Set up {} at every start.", list.join(" and ")),
+        };
         c.push(format!(
-            "Create a {} /boot partition (ext4, not encrypted).",
-            size(s)
+            "Copy NexusOS onto the system partition{swap}.{also}"
+        ));
+    } else {
+        if let Some(s @ Slot::New { .. }) = &l.bios_boot {
+            c.push(format!("Create a {} BIOS boot partition.", size(s)));
+        }
+        match &l.esp {
+            Some(s @ Slot::New { .. }) => {
+                c.push(format!("Create a {} EFI System Partition.", size(s)))
+            }
+            Some(Slot::Existing(p)) => c.push(format!(
+                "Keep the EFI System Partition {p}; add NexusOS files to it without formatting it."
+            )),
+            None => {}
+        }
+        if let Some(s @ Slot::New { .. }) = &l.boot {
+            c.push(format!(
+                "Create a {} /boot partition (ext4, not encrypted).",
+                size(s)
+            ));
+        }
+        if let s @ Slot::New { .. } = &l.root {
+            c.push(format!("Create a {} NexusOS partition.", size(s)));
+        }
+        if a.encrypt {
+            c.push("Encrypt the NexusOS partition (LUKS2). The passphrase is asked at every start and cannot be recovered.".into());
+        }
+        c.push(format!(
+            "Format it as ext4 and copy NexusOS onto it, with a {} MB swap file.",
+            l.swap_mib
         ));
     }
-    if let s @ Slot::New { .. } = &l.root {
-        c.push(format!("Create a {} NexusOS partition.", size(s)));
-    }
-    if a.encrypt {
-        c.push("Encrypt the NexusOS partition (LUKS2). The passphrase is asked at every start and cannot be recovered.".into());
-    }
-    c.push(format!(
-        "Format it as ext4 and copy NexusOS onto it, with a {} MB swap file.",
-        l.swap_mib
-    ));
     c.push(format!(
         "Set language {}, keyboard {}, time zone {}, computer name \"{}\". The hardware clock keeps local time, like Windows.",
         a.locale, a.keyboard.layout, a.timezone, a.hostname
@@ -884,7 +962,8 @@ pub fn plan(probe: &Probe, answers: &Answers) -> Result<Plan, Refusal> {
         Mode::EraseDisk => erase(probe, disk, answers),
         Mode::AlongsideWindows | Mode::AlongsideLinux => alongside(probe, disk, answers),
         Mode::UseFreeSpace => free_space(probe, disk, answers),
-        Mode::Manual => manual(probe, disk, answers),
+        Mode::Manual if answers.manual.changes.is_empty() => manual(probe, disk, answers),
+        Mode::Manual => by_hand(probe, disk, answers),
     }?;
     rest_of_changes(disk, answers, &built.layout, &mut built.changes);
     if answers.nvidia == Nvidia::Proprietary {
@@ -908,11 +987,20 @@ pub fn plan(probe: &Probe, answers: &Answers) -> Result<Plan, Refusal> {
             names(&mut keeps, d);
         }
     }
-    // A manual choice may format a system.
-    if let Slot::Existing(root) = &built.layout.root {
-        if let Some(s) = system_of(disk, root) {
-            keeps.retain(|k| *k != s.name);
-            erases.push(s.name.clone());
+    // A manual choice may delete or format a system.
+    if answers.mode == Mode::Manual {
+        let gone: Vec<&String> = match &built.layout.hand {
+            Some(h) => h.erased.iter().collect(),
+            None => match &built.layout.root {
+                Slot::Existing(root) => vec![root],
+                Slot::New { .. } => Vec::new(),
+            },
+        };
+        for path in gone {
+            if let Some(s) = system_of(disk, path) {
+                keeps.retain(|k| *k != s.name);
+                erases.push(s.name.clone());
+            }
         }
     }
     if !keeps.is_empty() {
@@ -933,6 +1021,7 @@ pub fn plan(probe: &Probe, answers: &Answers) -> Result<Plan, Refusal> {
         token: hash(&bound),
         fingerprint,
         changes: built.changes,
+        losing: built.losing,
         warnings: built.warnings,
         keeps,
         erases,
