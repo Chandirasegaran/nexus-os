@@ -1,0 +1,6 @@
+[Unit]
+Description=NexusOS weather (asks only for places the user chose)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/nexus-weather-service

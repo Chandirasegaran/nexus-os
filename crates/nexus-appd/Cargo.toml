@@ -1,0 +1,21 @@
+[package]
+name = "nexus-appd"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "Installs, updates, removes and undoes Debian packages for the app window, as root"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zbus = "5"
+async-io = "2"
+async-channel = "2"
+async-lock = "3"
+async-signal = "0.2"
+futures-lite = "2"
+rustix = { version = "1.1", features = ["fs", "process", "system"] }
+
+[[bin]]
+name = "nexus-appd"
+path = "src/bin/appd.rs"

@@ -30,9 +30,12 @@ pub fn session_environment(
     };
     // Toolkits that still need asking to use Wayland.
     default("MOZ_ENABLE_WAYLAND", "1".into());
+    // Use the desktop portal for file dialogs in GTK and Firefox.
+    default("GTK_USE_PORTAL", "1".into());
     default("QT_QPA_PLATFORM", "wayland;xcb".into());
-    // Qt follows dark mode and fonts through the settings portal.
-    default("QT_QPA_PLATFORMTHEME", "xdgdesktopportal".into());
+    // QGnomePlatform (Qt 5 and 6) follows our GSettings for dark mode and
+    // fonts, and asks the portal for file dialogs.
+    default("QT_QPA_PLATFORMTHEME", "gnome".into());
     default("ELECTRON_OZONE_PLATFORM_HINT", "auto".into());
     default("_JAVA_AWT_WM_NONREPARENTING", "1".into());
     // The keyboard chosen for the console applies to the desktop too.
@@ -78,7 +81,9 @@ mod tests {
         let get = |k: &str| vars.iter().find(|v| v.0 == k).map(|v| v.1.as_str());
         assert_eq!(get("XDG_SESSION_TYPE"), Some("wayland"));
         assert_eq!(get("MOZ_ENABLE_WAYLAND"), Some("1"));
+        assert_eq!(get("GTK_USE_PORTAL"), Some("1"));
         assert_eq!(get("QT_QPA_PLATFORM"), None);
+        assert_eq!(get("QT_QPA_PLATFORMTHEME"), Some("gnome"));
         assert_eq!(get("XKB_DEFAULT_LAYOUT"), Some("us,in"));
         assert_eq!(get("XKB_DEFAULT_VARIANT"), None);
     }

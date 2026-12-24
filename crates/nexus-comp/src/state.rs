@@ -218,6 +218,8 @@ pub struct Nexus {
     /// Windows hidden by "show desktop", to bring back.
     pub desktop_hidden: Vec<u64>,
     pub grab: Option<crate::pointer::Grab>,
+    /// What the pointer was over when it was last told.
+    pub pointer_over: crate::pointer::Over,
     /// The right button went down on the empty desktop.
     pub desktop_press: bool,
     pub snap_hint: Option<crate::window::RectAnim>,
@@ -418,6 +420,7 @@ impl Nexus {
             switcher: None,
             desktop_hidden: Vec::new(),
             grab: None,
+            pointer_over: Default::default(),
             desktop_press: false,
             snap_hint: None,
             icon_rects: HashMap::new(),
@@ -548,6 +551,7 @@ impl Nexus {
             layer_map_for_output(&screen.output).cleanup();
         }
         self.sync_work_area();
+        self.refresh_pointer();
         crate::capture::refresh(self);
         self.publish();
         if let Err(err) = self.display.flush_clients() {
@@ -873,7 +877,7 @@ impl Nexus {
             self.schedule_redraw();
         }
         // The environment switches and output layout are fixed at start.
-        self.config.dark = config.dark;
+        self.config.theme = config.theme;
         self.config.shortcuts = config.shortcuts;
         self.config.hot_corners = config.hot_corners;
         self.config.keyboard = config.keyboard;

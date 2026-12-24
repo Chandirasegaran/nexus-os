@@ -1,4 +1,4 @@
-use super::{Fx, State};
+use super::{Fx, Msg, State, system};
 use crate::rows::{Group, Row, Value, group};
 use nexus_config::Percent;
 use nexus_system::power::{Charge, Command};
@@ -25,6 +25,58 @@ fn mode_name(profile: &str) -> &str {
 
 fn time_left(seconds: u64) -> String {
     format!("{} h {} min", seconds / 3600, seconds % 3600 / 60)
+}
+
+/// The battery at one moment.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Point {
+    pub percent: f32,
+    pub charging: bool,
+}
+
+/// The most bars in the picture of the day.
+const BARS: usize = 48;
+
+/// What upower recorded of the last day, oldest first. Empty without a
+/// battery or without upower.
+fn history() -> Vec<Point> {
+    let read = || -> zbus::Result<Vec<(u32, f64, u32)>> {
+        use zbus::{blocking::Proxy, zvariant::OwnedObjectPath};
+        const UPOWER: &str = "org.freedesktop.UPower";
+        const DEVICE: &str = "org.freedesktop.UPower.Device";
+        let c = system::bus()?;
+        let devices: Vec<OwnedObjectPath> =
+            Proxy::new(&c, UPOWER, "/org/freedesktop/UPower", UPOWER)?
+                .call("EnumerateDevices", &())?;
+        for path in devices {
+            let d = Proxy::new(&c, UPOWER, path, DEVICE)?;
+            // 2 is a battery.
+            if d.get_property::<u32>("Type").is_ok_and(|t| t == 2) {
+                return d.call("GetHistory", &("charge", 86_400u32, BARS as u32));
+            }
+        }
+        Ok(Vec::new())
+    };
+    let mut points = read().unwrap_or_default();
+    // State 0 is unknown; 1 charging.
+    points.retain(|p| p.2 != 0 && p.1 > 0.0);
+    points.sort_by_key(|p| p.0);
+    let skip = points.len().saturating_sub(BARS);
+    points
+        .into_iter()
+        .skip(skip)
+        .map(|(_, value, state)| Point {
+            percent: value.clamp(0.0, 100.0) as f32,
+            charging: state == 1,
+        })
+        .collect()
+}
+
+pub fn enter(s: &mut State, fx: &mut Fx) {
+    s.power(fx);
+    if super::has_battery() {
+        fx.task(system::later(|| Msg::History(history())));
+    }
 }
 
 pub fn groups(s: &State) -> Vec<Group> {

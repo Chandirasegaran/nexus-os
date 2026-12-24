@@ -12,6 +12,7 @@ members = [
     "crates/nexus-pam-pin",
     "crates/nexus-app",
     "crates/nexus-admin",
+    "crates/nexus-appd",
     "crates/nexus-fs",
     "crates/nexus-exchange",
     "crates/nexus-greeter",
@@ -40,6 +41,8 @@ members = [
     "apps/nexus-setup",
     "apps/nexus-apps",
     "apps/nexus-photos",
+    "crates/nexus-forecast",
+    "apps/nexus-weather",
     "apps/nexus-archive",
 ]
 

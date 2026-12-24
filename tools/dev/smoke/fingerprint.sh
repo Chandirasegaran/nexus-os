@@ -55,6 +55,28 @@ got=$(answer stranger stranger stranger mine)
 [[ $got == "NEXUS-PAM NO" ]] || fail "three misses: $got"
 pass "the enrolled finger unlocks; three misses leave the password"
 
+# Administrator actions: an empty answer asks the reader, by polkit's own
+# service file, and only once the password was used since start-up.
+echo "root:nx-finger-test" | chpasswd
+install -m 644 "${CARGO_TARGET_DIR:-$root/target}/release/libpam_nexus_pin.so" /usr/lib/x86_64-linux-gnu/security/pam_nexus_pin.so
+for f in nexus-authd polkit-1; do install -m 644 "$root/distro/overlay/etc/pam.d/$f" "/etc/pam.d/$f"; done
+rm -rf /var/lib/nexus-authd-finger /run/nexus-authd-finger
+"$bin/nexus-authd" --socket /run/nexus-authd.sock --state /var/lib/nexus-authd-finger --run /run/nexus-authd-finger >"$out/authd.log" 2>&1 &
+expect "the PIN service" yes sh -c 'test -S /run/nexus-authd.sock && echo yes'
+admin() { # what is typed, then the finger that comes
+    timeout 40 python3 -I "$root/tools/dev/smoke/pam_ask.py" polkit-1 root "$1" >"$out/answer" 2>>"$out/touch.log" &
+    local job=$!
+    sleep 1.5
+    finger "$2" || true
+    wait "$job" || true
+    cat "$out/answer"
+}
+[[ $(admin "" mine) == NO ]] || fail "a finger before the password was used"
+[[ $(admin nx-finger-test none) == YES ]] || fail "the password for an administrator action"
+[[ $(admin "" mine) == YES ]] || fail "the finger for an administrator action"
+[[ $(admin "" stranger) == NO ]] || fail "a stranger's finger for an administrator action"
+pass "administrator actions: the finger counts after the password was used once"
+
 # The sign on the lock screen: waiting, not recognised, recognised.
 pw=nx-finger-test
 echo "root:$pw" | chpasswd
@@ -68,7 +90,8 @@ move 1279 0
 key Up
 sleep 1
 shot sign-waiting
-sleep 1
+# Two breaths of two seconds, then it rests.
+sleep 4
 before=$(stat_of frames)
 sleep 3
 resting=$(($(stat_of frames) - before))
@@ -77,8 +100,16 @@ echo "   frames over 3 s with the sign at rest: $resting"
 finger stranger
 sleep 1.5
 shot sign-no
+sleep 1.5
+shot sign-rest
+# Beside the print and beside the cross: the shake left no lines behind.
+for beside in 6x60+605+290 8x40+683+330; do
+    (($(differ_in $beside sign-waiting sign-rest) == 0)) || fail "the shake left something at $beside"
+done
 expect "a stranger" true stat_of locked
 (($(differ_in 260x60+510+390 sign-waiting sign-no) > 100)) || fail "the miss does not show"
+(for i in $(seq 10 40); do import -window root -crop 420x330+430+190 +repage "$out/yes-$i.png"; done) &
+shots=$!
 finger mine
 expect "the finger unlocks" false stat_of locked
 stop_comp

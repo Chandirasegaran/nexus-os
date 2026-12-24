@@ -4,6 +4,7 @@ use crate::pointer::Grab;
 use crate::{state::Nexus, window::Place};
 use nexus_ipc::{Event, MAX_LINE, OutputInfo, Rect, Reply, Request, Stats, TestInput, WindowInfo};
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic};
+use smithay::wayland::xdg_activation::XdgActivationTokenData;
 use std::{
     collections::HashMap,
     ffi::OsStr,
@@ -17,9 +18,13 @@ use std::{
 
 const MAX_CLIENTS: usize = 32;
 
+/// Marks the tokens given out here.
+pub struct Passed;
+
 struct Peer {
     stream: UnixStream,
     subscribed: bool,
+    pid: i32,
 }
 
 pub struct Ipc {
@@ -128,13 +133,18 @@ impl Drop for Ipc {
     }
 }
 
-fn same_user(stream: &UnixStream) -> bool {
-    rustix::net::sockopt::socket_peercred(stream).is_ok_and(|c| c.uid == rustix::process::getuid())
+/// The process at the other end, when it is the same user's.
+fn own_process(stream: &UnixStream) -> Option<i32> {
+    let c = rustix::net::sockopt::socket_peercred(stream).ok()?;
+    (c.uid == rustix::process::getuid()).then(|| c.pid.as_raw_nonzero().get())
 }
 
 impl Nexus {
     fn ipc_accept(&mut self, stream: UnixStream) {
-        if !same_user(&stream) || self.ipc.peers.len() >= MAX_CLIENTS {
+        let Some(pid) = own_process(&stream) else {
+            return;
+        };
+        if self.ipc.peers.len() >= MAX_CLIENTS {
             return;
         }
         let (Ok(()), Ok(reader)) = (stream.set_nonblocking(true), stream.try_clone()) else {
@@ -147,6 +157,7 @@ impl Nexus {
             Peer {
                 stream,
                 subscribed: false,
+                pid,
             },
         );
         let mut buffer = Vec::new();
@@ -181,6 +192,27 @@ impl Nexus {
         }
     }
 
+    fn present(&mut self, pid: Option<i32>, title: &str) -> Reply {
+        // The one on top last.
+        let mine = self
+            .windows
+            .iter()
+            .filter(|w| Some(w.pid(&self.display)) == pid);
+        let found = mine
+            .max_by_key(|w| w.title == title)
+            .map(|w| w.id)
+            .filter(|_| !self.locked);
+        match found {
+            Some(id) => {
+                self.activate(id);
+                Reply::Ok
+            }
+            None => Reply::Error {
+                message: "no window to show".into(),
+            },
+        }
+    }
+
     fn ipc_line(&mut self, id: u64, line: &[u8]) {
         let reply = match serde_json::from_slice::<Request>(line) {
             Ok(Request::Subscribe) => {
@@ -188,6 +220,10 @@ impl Nexus {
                     peer.subscribed = true;
                 }
                 Reply::Ok
+            }
+            Ok(Request::Present { title }) => {
+                let pid = self.ipc.peers.get(&id).map(|p| p.pid);
+                self.present(pid, &title)
             }
             Ok(request) => self.ipc_request(request),
             Err(err) => Reply::Error {
@@ -304,6 +340,16 @@ impl Nexus {
                     );
                 }
                 Reply::Ok
+            }
+            // Answered in `ipc_line`, which knows who asks.
+            Request::Present { .. } => Reply::Ok,
+            Request::Pass => {
+                let data = XdgActivationTokenData::default();
+                data.user_data.insert_if_missing_threadsafe(|| Passed);
+                let (token, _) = self.activation_state.create_external_token(data);
+                Reply::Pass {
+                    token: token.as_str().to_owned(),
+                }
             }
             Request::Test { input } => {
                 if !self.config.test_input {

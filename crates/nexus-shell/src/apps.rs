@@ -203,6 +203,7 @@ pub fn spawn(words: &[String]) -> std::io::Result<()> {
     if let Some(home) = std::env::var_os("HOME") {
         command.current_dir(home);
     }
+    nexus_ipc::pass_to(&mut command);
     let mut child = command.spawn()?;
     std::thread::spawn(move || child.wait());
     Ok(())

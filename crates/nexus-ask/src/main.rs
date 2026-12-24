@@ -3,9 +3,10 @@
 
 mod agent;
 mod helper;
+mod names;
 
 use agent::{Ask, News, Reply};
-use helper::Outcome;
+use helper::{Finger, Outcome, Waiting};
 use iced::{
     Alignment, Border, Element, Length, Subscription, Task,
     font::Weight,
@@ -20,21 +21,27 @@ use iced_layershell::{
 };
 use nexus_auth::{
     look::Look,
+    pin,
     secret::Secret,
     ui::{self, Act, Keyboard, Person, Screen},
     user,
 };
-use nexus_ui::{icons::Icons, weight};
+use nexus_ui::{glyph, icons::Icons, weight};
 use std::{
     collections::{HashMap, VecDeque},
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
 
-const SIZE: (u32, u32) = (460, 440);
-const CANCEL: usize = 0;
-const DETAILS: usize = 1;
-const BLOCK: usize = 2;
+/// The most room the card may take; it is only as tall as what it says.
+const SIZE: (u32, u32) = (460, 480);
+/// A fingerprint, as on the lock screen but with fewer ridges.
+const FINGER: &str = "M12 11.500v2c0 3 .600 5 1.500 7M9.300 18c-.500-2-.700-3.500-.700-6a3.400 3.400 0 0 1 6.800 0v1c0 2.500 .600 4.300 1.500 6M6 17.500c-.800-2-1-3.700-1-5.500a7 7 0 0 1 11-5.700M18.300 9.300c.500 1 .700 1.800 .700 2.700 0 1.800 .200 3 .800 4.500M7 3.600a10 10 0 0 1 10 0";
+const DETAILS: &str = "Details";
+const LESS: &str = "Less";
+const BLOCK: &str = "Block for now";
+const CANCEL: &str = "Cancel";
+const ALLOW: &str = "Allow";
 
 type Receiver = iced::futures::channel::mpsc::UnboundedReceiver<News>;
 static NEWS: OnceLock<Mutex<Option<Receiver>>> = OnceLock::new();
@@ -47,6 +54,8 @@ enum Message {
     Keyboard(Keyboard),
     Pasted(Option<String>),
     Checked(Option<(String, Outcome)>),
+    /// The fingerprint reader, for the request with this cookie.
+    Finger(String, Finger),
     Leave,
     Tick,
 }
@@ -121,7 +130,14 @@ struct Asker {
     program: String,
     /// The path is what the program says about itself.
     claimed: bool,
+    /// The installed application this program is, by name.
+    app: Option<String>,
     details: bool,
+    /// The person has a PIN that works now.
+    pin: bool,
+    /// What the reader last said, and the helper that asks it.
+    finger: Option<Finger>,
+    waiting: Waiting,
     icons: Icons,
     refused: HashMap<String, Refused>,
     /// Something was typed. Copies of it may be left in the memory of the
@@ -149,6 +165,18 @@ fn program(ask: &Ask) -> (String, bool) {
         String::from_utf8_lossy(first).chars().take(200).collect(),
         true,
     )
+}
+
+/// Whether `nexus-authd` would take a PIN of this account here. It answers
+/// only about the person who asks.
+fn has_pin(account: &str) -> bool {
+    let ask = |verb: &[u8]| {
+        pin::ask(
+            std::path::Path::new(pin::SOCKET),
+            &[verb, account.as_bytes()],
+        )
+    };
+    matches!(ask(b"status"), Ok(pin::Reply::Set { .. }))
 }
 
 /// Text from outside, on one line and not too long.
@@ -186,6 +214,8 @@ impl Asker {
 
     /// Open the window for the first request, or close it when none is left.
     fn show(&mut self) -> Task<Message> {
+        self.waiting.end();
+        self.finger = None;
         let Some((ask, _)) = self.queue.front() else {
             self.screen = None;
             let Some(id) = self.window.take() else {
@@ -215,15 +245,14 @@ impl Asker {
             .unwrap_or_default();
         (self.program, self.claimed) = program(ask);
         self.account = account.clone();
-        // The icon that goes with the program's name, where there is one.
-        let name = self
-            .program
-            .rsplit('/')
-            .next()
-            .unwrap_or_default()
-            .to_owned();
+        // Its name and icon as an application, only if the system knows it.
+        let app = (!self.claimed)
+            .then(|| names::application(&self.program))
+            .flatten();
+        let icon = app.as_ref().map_or("", |a| a.icon.as_str());
         self.icons.set_dark(Look::own().dark);
-        self.icons.learn(&name, &name);
+        self.icons.learn(&self.program, icon);
+        self.app = app.map(|a| a.name);
         self.details = false;
         let mut screen = Screen::new(
             &Look::own(),
@@ -232,22 +261,33 @@ impl Asker {
                 full_name: String::new(),
             }],
         );
-        screen.buttons = vec!["Cancel", "Details"];
+        screen.buttons = vec![DETAILS, CANCEL, ALLOW];
+        screen.main = Some(ALLOW);
+        screen.wide = true;
         if self
             .refused
             .get(&self.program)
             .is_some_and(|r| r.count >= 3)
         {
-            screen.buttons.push("Block for now");
+            screen.buttons.insert(1, BLOCK);
         }
-        screen.prompt = format!("Password of {}", self.account);
+        self.pin = has_pin(&self.account);
+        let what = if self.pin {
+            "Password or PIN"
+        } else {
+            "Password"
+        };
+        screen.prompt = format!("{what} of {}", self.account);
         self.screen = Some(screen);
+        let cookie = ask.cookie.clone();
+        self.waiting = Waiting::default();
+        let reader = self.reader(cookie);
         if self.window.is_some() {
-            return Task::none();
+            return reader;
         }
         let id = window::Id::unique();
         self.window = Some(id);
-        Task::done(Message::NewLayerShell {
+        let open = Task::done(Message::NewLayerShell {
             id,
             settings: NewLayerShellSettings {
                 size: Some(SIZE),
@@ -258,7 +298,35 @@ impl Asker {
                 namespace: Some("nexus-ask".into()),
                 ..NewLayerShellSettings::default()
             },
-        })
+        });
+        Task::batch([open, reader])
+    }
+
+    /// Let the person use the fingerprint reader instead of typing.
+    fn reader(&self, cookie: String) -> Task<Message> {
+        let (account, waiting) = (self.account.clone(), self.waiting.clone());
+        let (send, receive) = iced::futures::channel::mpsc::unbounded();
+        std::thread::spawn(move || {
+            let tell = |f| {
+                let _ = send.unbounded_send(Message::Finger(cookie.clone(), f));
+            };
+            // Three misses for the whole window, however often it is asked.
+            let mut misses = 0;
+            loop {
+                let end = helper::finger(&account, &cookie, &waiting, |f| {
+                    misses += u8::from(f == Finger::Missed);
+                    tell(f);
+                });
+                if end != Finger::Again || misses >= 3 {
+                    return tell(if end == Finger::Again {
+                        Finger::Over
+                    } else {
+                        end
+                    });
+                }
+            }
+        });
+        Task::run(receive, |m| m)
     }
 
     fn finish(&mut self, yes: bool) -> Task<Message> {
@@ -320,13 +388,24 @@ impl Asker {
                 let Some(screen) = &mut self.screen else {
                     return Task::none();
                 };
-                let act = screen.update(m);
+                let mut act = screen.update(m);
+                let pressed = match act {
+                    Some(Act::Button(i)) => screen.buttons.get(i).copied(),
+                    _ => None,
+                };
+                if pressed == Some(ALLOW) {
+                    // Nothing happens while the field is empty.
+                    act = screen.update(ui::Message::Act(Act::Submit));
+                }
                 self.typed |= !screen.secret.is_empty();
                 match act {
                     Some(Act::Submit) => return self.check(),
-                    Some(Act::Button(CANCEL)) => return self.cancel(false),
-                    Some(Act::Button(DETAILS)) => self.details = !self.details,
-                    Some(Act::Button(BLOCK)) => return self.cancel(true),
+                    Some(Act::Button(_)) if pressed == Some(CANCEL) => return self.cancel(false),
+                    Some(Act::Button(_)) if pressed == Some(BLOCK) => return self.cancel(true),
+                    Some(Act::Button(i)) if matches!(pressed, Some(DETAILS | LESS)) => {
+                        self.details = !self.details;
+                        screen.buttons[i] = if self.details { LESS } else { DETAILS };
+                    }
                     _ => {}
                 }
             }
@@ -353,10 +432,27 @@ impl Asker {
                         }
                         Outcome::No(why) => {
                             if let Some(screen) = &mut self.screen {
-                                screen.wrong(&why);
+                                screen.wrong(if self.pin && why == helper::WRONG {
+                                    "Wrong password or PIN"
+                                } else {
+                                    &why
+                                });
                             }
                         }
                     }
+                }
+            }
+            // Of a request that has gone: dropped.
+            Message::Finger(cookie, news)
+                if self.queue.front().is_some_and(|q| q.0.cookie == cookie) =>
+            {
+                if news == Finger::Yes {
+                    self.refused.remove(&self.program);
+                    return self.finish(true);
+                }
+                // A miss stays readable; the reader says "ready" right after it.
+                if !(news == Finger::Ready && self.finger == Some(Finger::Missed)) {
+                    self.finger = Some(news);
                 }
             }
             Message::Checked(None) => return self.cancel(false),
@@ -381,65 +477,94 @@ impl Asker {
         };
         let c = screen.colours();
         let small = |t: String| text(t).size(13).color(c.soft);
-        let mut content = column![
-            text("Administrator password").size(13).color(c.soft),
-            text(plain(&ask.message, 200))
-                .size(18)
-                .color(c.ink)
-                .font(weight(Weight::Semibold))
-                .width(Length::Fill),
+        let who = match &self.app {
+            Some(name) => plain(name, 60),
+            None if self.program.is_empty() => "A program".into(),
+            None if self.claimed => format!("{} (its own words)", plain(&self.program, 90)),
+            None => plain(&self.program, 90),
+        };
+        let head = row![
+            self.icons.get(&self.program).view(44.0, 1.0),
+            column![
+                text(names::heading(&plain(&ask.message, 200)))
+                    .size(18)
+                    .color(c.ink)
+                    .font(weight(Weight::Semibold))
+                    .width(Length::Fill),
+                small(format!("{who} asks for this")).width(Length::Fill),
+            ]
+            .spacing(4),
         ]
-        .spacing(8)
-        .align_x(Alignment::Start);
-        if !self.program.is_empty() {
-            let label = if self.claimed {
-                "Asked by (its own words)"
-            } else {
-                "Asked by"
-            };
-            let name = self.program.rsplit('/').next().unwrap_or_default();
-            content = content.push(
-                row![
-                    self.icons.get(name).view(24.0, 1.0),
-                    small(format!("{label}: {}", plain(&self.program, 90))).width(Length::Fill),
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
-            );
-        }
-        content = content.push(small(format!("Account: {}", self.account)));
+        .spacing(16)
+        .align_y(Alignment::Center);
+        let mut card = column![
+            row![
+                glyph::line(glyph::SHIELD, 16.0, c.accent),
+                small("Administrator approval needed".into()),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+            head,
+        ]
+        .spacing(16);
         if self.details {
-            content = content.push(small(format!("Action: {}", plain(&ask.action, 120))));
+            let mut more = column![
+                small(format!("Request: {}", plain(&ask.message, 200))),
+                small(format!("Program: {}", plain(&self.program, 90))),
+                small(format!("Account: {}", self.account)),
+                small(format!("Action: {}", plain(&ask.action, 120))),
+            ]
+            .spacing(4);
             if let Some(command) = ask.details.get("command_line") {
-                content = content.push(small(format!(
+                more = more.push(small(format!(
                     "The program says it will run: {}",
                     plain(command, 160)
                 )));
             }
+            card = card.push(more);
         }
-        let buttons = (0..screen.buttons.len()).fold(row![].spacing(10), |r, i| {
-            r.push(screen.button(i).map(Message::Screen))
-        });
-        let card = column![
-            content,
-            space().height(Length::Fill),
-            container(screen.field().map(Message::Screen)).center_x(Length::Fill),
-            container(text(screen.line()).size(14).color(c.ink).height(20)).center_x(Length::Fill),
-            row![space().width(Length::Fill), buttons],
+        // One line that is always there, so that nothing moves when it speaks.
+        let line = screen.line();
+        let below: Element<'_, Message> = match self.finger {
+            _ if !line.is_empty() => text(line).size(14).color(c.ink).into(),
+            Some(news @ (Finger::Ready | Finger::Missed)) => row![
+                glyph::line(FINGER, 18.0, c.accent),
+                text(if news == Finger::Missed {
+                    "Finger not recognised, try again"
+                } else {
+                    "Or touch the fingerprint reader"
+                })
+                .size(14)
+                .color(c.ink)
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .into(),
+            _ => space().into(),
+        };
+        let entry = column![
+            screen.field().map(Message::Screen),
+            container(below).height(20).padding([0, 18]),
         ]
-        .spacing(10);
-        container(card)
+        .spacing(8);
+        let mut buttons = row![].spacing(8);
+        for (i, label) in screen.buttons.iter().enumerate() {
+            if *label == CANCEL {
+                buttons = buttons.push(space().width(Length::Fill));
+            }
+            buttons = buttons.push(screen.button(i).map(Message::Screen));
+        }
+        let card = container(card.push(entry).push(buttons))
             .padding(24)
             .width(Length::Fill)
-            .height(Length::Fill)
             .style(move |_| {
                 container::background(c.card).border(Border {
                     color: c.accent,
                     width: 1.0,
                     radius: 16.0.into(),
                 })
-            })
-            .into()
+            });
+        container(card).center_y(Length::Fill).into()
     }
 
     fn subscription(&self) -> Subscription<Message> {

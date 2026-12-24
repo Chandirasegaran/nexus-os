@@ -2876,16 +2876,44 @@ version = "0.1.0"
 dependencies = [
  "iced",
  "nexus-config",
+ "nexus-ipc",
  "nexus-ui",
  "serde_json",
  "shell-core",
 ]
 
 [[package]]
+name = "nexus-appd"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "async-io",
+ "async-lock",
+ "async-signal",
+ "futures-lite",
+ "rustix 1.1.7",
+ "serde",
+ "serde_json",
+ "zbus",
+]
+
+[[package]]
 name = "nexus-apps"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "flate2",
+ "iced",
+ "image",
+ "nexus-app",
+ "nexus-appd",
+ "nexus-fs",
+ "nexus-launcher",
+ "nexus-ui",
+ "serde",
+ "serde_json",
  "shell-core",
+ "tar",
 ]
 
 [[package]]
@@ -3054,6 +3082,7 @@ dependencies = [
  "nexus-config",
  "nexus-exchange",
  "nexus-fs",
+ "nexus-ipc",
  "nexus-launcher",
  "nexus-ui",
  "percent-encoding",
@@ -3064,6 +3093,15 @@ dependencies = [
  "serde_json",
  "shell-core",
  "zbus",
+]
+
+[[package]]
+name = "nexus-forecast"
+version = "0.1.0"
+dependencies = [
+ "nexus-config",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -3129,6 +3167,7 @@ dependencies = [
  "libc",
  "nexus-auth",
  "nexus-config",
+ "nexus-forecast",
  "nexus-ui",
  "serde_json",
  "toml 0.9.12+spec-1.1.0",
@@ -3187,14 +3226,22 @@ dependencies = [
  "chrono",
  "iced",
  "image",
+ "md-5",
+ "nexus-app",
  "nexus-config",
+ "nexus-fs",
  "nexus-launcher",
  "nexus-ui",
+ "percent-encoding",
  "pipewire",
+ "png 0.17.16",
+ "raw-window-handle",
+ "resvg",
  "rustix 1.1.7",
  "serde",
  "serde_json",
  "shell-core",
+ "wayland-backend",
  "wayland-client",
  "wayland-protocols",
  "zbus",
@@ -3214,10 +3261,14 @@ name = "nexus-settings"
 version = "0.1.0"
 dependencies = [
  "async-channel",
+ "async-io",
+ "futures-lite",
  "iced",
  "nexus-app",
+ "nexus-auth",
  "nexus-config",
  "nexus-ipc",
+ "nexus-motion",
  "nexus-system",
  "nexus-ui",
  "qrcode",
@@ -3254,6 +3305,7 @@ dependencies = [
  "md-5",
  "nexus-auth",
  "nexus-config",
+ "nexus-forecast",
  "nexus-ipc",
  "nexus-launcher",
  "nexus-motion",
@@ -3360,6 +3412,7 @@ dependencies = [
  "harfrust",
  "iced",
  "nexus-config",
+ "nexus-ipc",
  "nexus-motion",
  "nexus-ui",
  "regex",
@@ -3381,9 +3434,24 @@ dependencies = [
  "nexus-config",
  "nexus-launcher",
  "nexus-motion",
+ "resvg",
  "shell-core",
  "tiny-skia",
  "unicode-script",
+]
+
+[[package]]
+name = "nexus-weather"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "iced",
+ "nexus-app",
+ "nexus-config",
+ "nexus-forecast",
+ "nexus-ui",
+ "serde_json",
+ "shell-core",
 ]
 
 [[package]]

@@ -16,30 +16,51 @@ prop() { # name path interface property
 wifi() { prop org.freedesktop.NetworkManager /org/freedesktop/NetworkManager org.freedesktop.NetworkManager WirelessEnabled; }
 start_comp a
 start --page network
-is "network rows" true '"wifi" in r and "net:Home" in r'
-go network wifi
+is "the old page id is now the category" network 'a["page"]'
+is "network pages" true '"page:wifi" in r and "page:vpn" in r'
+expect "their values" "Not connected" st "r['page:wifi']['value']"
+
+# The home page: a tile for each thing that says how it is, and they open.
+key alt+Left
+is "home" home 'a["page"]'
+is "network tile" "Wi-Fi|Not connected" 'r["tile:wifi"]["value"]'
+is "Bluetooth tile" "Buds|70 % battery" 'r["tile:bluetooth"]["value"]'
+expect "battery tile" 55 st "r['tile:power']['value'].split()[0]"
+sleep 1
+shot home
+at tile:power
+is "a tile opens its page" power 'a["page"]'
+expect "the battery's day is drawn" Battery st 'a["head"]'
+sleep 0.5
+shot power
+at_path() { local x y; read -r x y < <(st "'%d %d' % tuple(a['path'])"); click_in "$x" "$y"; }
+at_path
+is "up to System" system 'a["page"]'
+pass "home tiles, a tile's page, the battery's day"
+
+go wifi wifi
 key space
 expect "Wi-Fi off reaches NetworkManager" false wifi
 value "the row follows" off wifi
 key space
 expect "Wi-Fi on" true wifi
-go network metered
+go wifi metered
 key space
 expect "metered" 1 told "connection.metered yes"
 value "metered shows" on metered
-go network proxy
+go proxy proxy
 key Right
 expect "proxy by hand" 1 told "proxy mode manual"
 is "its server row" true '"proxy-server" in r'
 pass "network: Wi-Fi, metered and proxy reach their services"
 
-go devices tap
+go mouse tap
 key space
 kept "tap to click off" false touchpad tap
-go devices mouse-left
+go mouse mouse-left
 key space
 kept "left handed" true pointer left_handed
-go devices printers
+go printers printers
 is "the printer is listed" true '"printer:Desk_HP" in r'
 env WAYLAND_DISPLAY="$sock" "$settings" --page devices --row printer:Desk_HP
 is "on the printer" printer:Desk_HP 'a["focus"]'
@@ -53,31 +74,68 @@ is "gone from the list" false '"printer:Desk_HP" in r'
 pass "devices: touchpad, mouse, printers"
 ! grep -qE 'unknown field|using defaults' "$log" || fail "the compositor did not take the settings"
 
-go time timezone
+go date timezone
 key Return
 sleep 0.3
 key Down Return
 expect "time zone" Europe/London mock zone
 value "it shows" Europe/London timezone
-go time h24
+go date h24
 key space
 kept "12-hour clock" false clock h24
-go accessibility contrast
+go seeing contrast
 key space
 kept "high contrast" true appearance contrast
 key space
-go accessibility pointer-size
+go seeing pointer-size
 key Return
 sleep 0.3
 key Down Return
 kept "larger pointer" 32 pointer size
 pass "time and accessibility"
 
-go privacy camera
+go camera camera
 value "the app may use it" on camera
 key space
 value "and now may not" off camera
 pass "privacy: camera permission"
+
+go account account-name
+value "the name from AccountsService" "Test Person" account-name
+key Return
+is "asks the name" true 'a["sheet"] is not None'
+key ctrl+a
+xdotool type --delay 20 "New Name"
+key Return
+value "and changes it" "New Name" account-name
+pass "account: the name goes to AccountsService"
+
+# Every row that search knows is on the page it says, and can be gone to.
+python3 -I - "$root/crates/nexus-config/src/pages.rs" >"$out/entries" <<'PY'
+import re, sys
+s = open(sys.argv[1]).read()
+s = s[s.index("pub const ENTRIES"):s.index("pub fn search")]
+for page, row in re.findall(r'e\(\s*"([a-z]+)",\s*"([a-z0-9-]+)",', s):
+    print(page, row)
+PY
+# Not on this made-up computer: no sound service, one screen, no fingerprint
+# reader, PIN service or helper for the off switches; nor a Wi-Fi card that can
+# be a hotspot, a battery with a charge limit, installed locales, a firewall or
+# an encrypted disk to report.
+absent=" arrange projection volume input input-volume meter app-volumes test system-sounds startup-sound pin finger camera-allowed microphone-allowed location-allowed hotspot charge-limit language formats firewall encryption "
+total=0 missing=""
+while read -r page row; do
+    env WAYLAND_DISPLAY="$sock" "$settings" --page "$page" --row "$row" >>"$out/settings.log" 2>&1
+    total=$((total + 1))
+    found=false
+    for _ in $(seq 30); do
+        [[ $(st "a['page'] == '$page' and '$row' in r") == true ]] && { found=true; break; }
+        sleep 0.1
+    done
+    $found || { [[ $absent == *" $row "* ]] || missing+=" $page/$row"; }
+done <"$out/entries"
+[[ -z $missing ]] || fail "rows not shown:$missing"
+pass "all $total rows of search are on their pages (less those this computer lacks)"
 
 go about computer-name
 key Return

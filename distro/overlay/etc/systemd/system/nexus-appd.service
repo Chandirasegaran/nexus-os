@@ -1,0 +1,13 @@
+# Installs, updates and removes packages for the app window. D-Bus starts it;
+# it leaves by itself. apt and dpkg need the whole system, so it is not boxed.
+[Unit]
+Description=NexusOS app service
+After=dbus.service
+
+[Service]
+Type=dbus
+BusName=org.nexusos.Apps1
+ExecStart=/usr/libexec/nexus-appd
+# Stopping must not cut dpkg off.
+KillMode=mixed
+TimeoutStopSec=15min

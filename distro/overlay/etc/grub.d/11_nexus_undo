@@ -1,0 +1,30 @@
+#!/bin/sh
+# "Undo the last update" in the boot menu, shown only while nexus-appd keeps an
+# undo (it writes /boot/nexus-undo-available).
+set -e
+. /usr/share/grub/grub-mkconfig_lib
+
+good=$(cat /var/lib/nexus/apps/good-kernel 2>/dev/null || true)
+if [ -z "$good" ] || [ ! -e "/boot/vmlinuz-$good" ]; then
+  good=$(ls /boot/vmlinuz-* 2>/dev/null | sort -V | tail -n 1)
+  good=${good#/boot/vmlinuz-}
+fi
+[ -n "$good" ] && [ -e "/boot/initrd.img-$good" ] || exit 0
+
+if [ -n "${GRUB_DEVICE_UUID:-}" ]; then
+  rootdev="UUID=$GRUB_DEVICE_UUID"
+else
+  rootdev=$GRUB_DEVICE
+fi
+boot=$(make_system_path_relative_to_its_root /boot)
+
+prepare_grub_to_access_device "${GRUB_DEVICE_BOOT}"
+cat <<CFG
+if [ -f $boot/nexus-undo-available ]; then
+menuentry "Undo the last update" --class nexus {
+$(prepare_grub_to_access_device "${GRUB_DEVICE_BOOT}" | sed 's/^/  /')
+  linux $boot/vmlinuz-$good root=$rootdev ro ${GRUB_CMDLINE_LINUX} nexus.undo=1 systemd.unit=nexus-undo.target
+  initrd $boot/initrd.img-$good
+}
+fi
+CFG
