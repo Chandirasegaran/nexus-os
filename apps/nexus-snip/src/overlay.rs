@@ -1119,11 +1119,21 @@ fn area_of(w: &WindowInfo) -> Area {
 }
 
 fn dimmed(bgrx: &[u8]) -> Vec<u8> {
-    let table: [u8; 256] = std::array::from_fn(|i| (i * 158 / 256) as u8);
-    let mut out = vec![255; bgrx.len()];
-    for (to, p) in out.as_chunks_mut::<4>().0.iter_mut().zip(bgrx.as_chunks::<4>().0) {
-        *to = [table[p[0] as usize], table[p[1] as usize], table[p[2] as usize], 255];
-    }
+    let mut out = vec![0; bgrx.len()];
+    // A part each for a few threads: the first frame waits for this.
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    let part = (bgrx.len() / 4).div_ceil(threads).max(1) * 4;
+    std::thread::scope(|scope| {
+        for (to, from) in out.chunks_mut(part).zip(bgrx.chunks(part)) {
+            scope.spawn(move || {
+                let pixels = to.as_chunks_mut::<4>().0.iter_mut();
+                for (to, p) in pixels.zip(from.as_chunks::<4>().0) {
+                    let dim = |v: u8| ((u16::from(v) * 158) >> 8) as u8;
+                    *to = [dim(p[0]), dim(p[1]), dim(p[2]), 255];
+                }
+            });
+        }
+    });
     out
 }
 
@@ -1183,6 +1193,7 @@ pub fn run(
     start: &Start,
     since: Instant,
 ) -> Result<Option<Outcome>> {
+    trace(&format!("captured {} ms", since.elapsed().as_millis()));
     let screens: Vec<Screen> = shots
         .iter()
         .map(|s| Screen {
@@ -1239,6 +1250,9 @@ pub fn run(
         };
         match event {
             Event::Configured(i) => {
+                if first {
+                    trace(&format!("configured {} ms", since.elapsed().as_millis()));
+                }
                 if let Some(s) = p.screens.iter_mut().find(|s| s.surface == i) {
                     s.dirty = true;
                 }

@@ -7,7 +7,16 @@ mkdir -p "$XDG_CONFIG_HOME/nexus"
 printf '[appearance]\ndark = true\n' >"$XDG_CONFIG_HOME/nexus/settings.toml"
 snip=$bin/nexus-snip
 shots=$HOME/Pictures/Screenshots
-trap 'pkill -x nexus-snip 2>/dev/null || true; kill $(jobs -p) 2>/dev/null || true' EXIT
+# Only this scenario's programs: others run theirs at the same time.
+mine() { # name
+    local p
+    for p in $(pgrep -x "$1" || true); do
+        grep -qz "^XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR\$" "/proc/$p/environ" 2>/dev/null && echo "$p"
+    done
+    true
+}
+stray() { local p; for p in $(mine nexus-snip); do kill "$p" 2>/dev/null || true; done; }
+trap 'stray; kill $(jobs -p) 2>/dev/null || true' EXIT
 
 # open [args...]: start it and wait until the bar is drawn.
 open() {
@@ -46,10 +55,10 @@ same "$out/want.png" "$file" "rectangle"
 # The clipboard is the file, byte for byte, after the picker is gone.
 WAYLAND_DISPLAY="$sock" timeout 10 wl-paste -t image/png >"$out/clip.png" || fail "nothing to paste"
 cmp "$out/clip.png" "$file" || fail "the clipboard is not the picture"
-holder=$(pgrep -x nexus-snip)
+holder=$(mine nexus-snip)
 [[ $(wc -w <<<"$holder") == 1 ]] || fail "one holder wanted: $holder"
 WAYLAND_DISPLAY="$sock" wl-copy something
-expect "holder gone after another copy" 0 pgrep -cx nexus-snip
+expect "holder gone after another copy" "" mine nexus-snip
 pass "rectangle by mouse: exact pixels, saved, copied, holder leaves ($(grep dimmed "$NEXUS_SNIP_TRACE"))"
 
 # Window.
@@ -114,7 +123,7 @@ spot() { sed -n 's/^marking .*\b'"$1"'=\([0-9]*\),\([0-9]*\).*/\1 \2/p' "$NEXUS_
 # Not stop_comp: the lock program complains aloud when its compositor goes.
 kill -TERM "$comp_pid"
 wait "$comp_pid" || fail "compositor did not exit cleanly"
-pkill -x nexus-lock 2>/dev/null || true
+for p in $(mine nexus-lock); do kill "$p" 2>/dev/null || true; done
 start_comp m
 open_foot 1 -o colors.background=203050 -o colors.foreground=f0d060
 rm -f "$XDG_CONFIG_HOME/nexus/snip.json"
@@ -185,9 +194,38 @@ darkest() { convert "$out/$1.png" -colorspace gray -format '%[fx:int(255*minima)
 echo "   editor at 1280x800: PSS $(pss "$editor") MB"
 xdotool key ctrl+w
 wait "$editor" || fail "editor did not close"
-expect "nothing left but the clipboard holder" 0 sh -c 'pgrep -xc nexus-snip || true'
+expect "nothing left" "" mine nexus-snip
 pass "editor: cover and blur destroy the pixels in the file"
 stop_comp
+
+# The notice of one snip is taken away before the next picture.
+start_comp n
+start_shell
+open_foot 1 -o colors.background=203050
+# Where the notice will be, bottom right.
+corner() { convert "$1" -crop 340x150+930+590 +repage "$2"; }
+open --full
+key Return
+taken
+# Until the popup is up.
+for _ in $(seq 50); do
+    WAYLAND_DISPLAY="$sock" grim "$out/with-note.png"
+    corner "$out/with-note.png" "$out/corner-note.png"
+    [[ $(compare -metric AE "$out/corner-note.png" <(corner "$file" png:-) null: 2>&1) == 0 ]] || break
+    sleep 0.1
+done
+corner "$file" "$out/corner-first.png"
+! compare -metric AE "$out/corner-note.png" "$out/corner-first.png" null: 2>/dev/null || fail "no popup to take away"
+open --full
+key Return
+taken
+corner "$file" "$out/corner-second.png"
+same "$out/corner-first.png" "$out/corner-second.png" "our own notice is in the next picture"
+pass "the notice is gone before the next picture"
+kill "$shell_pid" "$foot_pid" 2>/dev/null || true
+kill -TERM "$comp_pid"
+wait "$comp_pid" || fail "compositor did not exit cleanly"
+stray
 
 # A delay: count first, then the picture.
 start_comp d
@@ -207,7 +245,7 @@ pass "delay of 3 s"
 stop_comp
 
 # Two screens side by side, and a rectangle across both.
-pkill -x nexus-snip 2>/dev/null || true
+stray
 start_comp two NEXUS_OUTPUTS=2
 open_foot 1 -o colors.background=305020 --maximized
 WAYLAND_DISPLAY="$sock" grim -g "540,300 200x100" "$out/want-two.png"
@@ -224,7 +262,7 @@ pass "two screens"
 stop_comp
 
 # A scale that is not whole: the screen's own pixels.
-pkill -x nexus-snip 2>/dev/null || true
+stray
 start_comp scaled NEXUS_SCALE=1.25
 open_foot 1 -o colors.background=402030
 open --full

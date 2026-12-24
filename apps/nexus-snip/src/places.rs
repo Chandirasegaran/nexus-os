@@ -98,3 +98,11 @@ pub fn tell_shell(action: &str) {
         });
     }
 }
+
+/// Holds the number of our notice while its popup is on the screen.
+pub fn popup() -> PathBuf {
+    let display = std::env::var("WAYLAND_DISPLAY")
+        .unwrap_or_default()
+        .replace('/', "_");
+    runtime().join(format!("nexus-snip-popup-{display}"))
+}

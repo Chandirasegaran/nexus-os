@@ -110,6 +110,7 @@ delegate_noop!(State: ignore offer::ZwlrDataControlOfferV1);
 
 const NOTES: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
+const SETTLE: u64 = 60;
 
 /// Say a picture was taken, and open `file` in the editor when clicked.
 fn notify(file: PathBuf, saved: bool) -> Result<()> {
@@ -151,6 +152,13 @@ fn notify(file: PathBuf, saved: bool) -> Result<()> {
         )?
         .body()
         .deserialize()?;
+    let _ = std::fs::write(crate::places::popup(), id.to_string());
+    let gone = || {
+        let popup = crate::places::popup();
+        if std::fs::read_to_string(&popup).is_ok_and(|n| n == id.to_string()) {
+            let _ = std::fs::remove_file(popup);
+        }
+    };
     for message in messages {
         let message = message?;
         let header = message.header();
@@ -158,6 +166,7 @@ fn notify(file: PathBuf, saved: bool) -> Result<()> {
             Some("ActionInvoked") => {
                 let (got, action): (u32, String) = message.body().deserialize()?;
                 if got == id && action == "default" {
+                    gone();
                     std::process::Command::new(std::env::current_exe()?)
                         .arg("--open")
                         .arg(&file)
@@ -167,9 +176,12 @@ fn notify(file: PathBuf, saved: bool) -> Result<()> {
             }
             Some("NotificationClosed") => {
                 let (got, reason): (u32, u32) = message.body().deserialize()?;
-                // 1: it only left the screen and waits in the list.
-                if got == id && reason != 1 {
-                    break;
+                if got == id {
+                    gone();
+                    // 1: it only left the screen and waits in the list.
+                    if reason != 1 {
+                        break;
+                    }
                 }
             }
             _ => {}
@@ -203,4 +215,22 @@ pub fn run(note: Option<PathBuf>, saved: bool, text: bool) -> Result<()> {
         let _ = n.join();
     }
     Ok(())
+}
+
+/// Take our own popup off the screen, so that it is not in the next picture.
+pub fn take_down() {
+    let popup = crate::places::popup();
+    let Some(id) = std::fs::read_to_string(&popup)
+        .ok()
+        .and_then(|n| n.parse::<u32>().ok())
+    else {
+        return;
+    };
+    let _ = std::fs::remove_file(popup);
+    let closed = zbus::blocking::Connection::session()
+        .and_then(|c| c.call_method(Some(NOTES), PATH, Some(NOTES), "CloseNotification", &id));
+    if closed.is_ok() {
+        // The shell takes it down on its own thread; give it a few frames.
+        std::thread::sleep(std::time::Duration::from_millis(SETTLE));
+    }
 }

@@ -89,6 +89,25 @@ struct Frozen {
 }
 
 fn frozen(pointer: bool) -> Result<Frozen> {
+    freeze(pointer)?.wait()
+}
+
+/// A freeze on its way.
+struct Freezing {
+    got: mpsc::Receiver<Result<Vec<Shot>>>,
+    watch: UnixStream,
+}
+
+impl Freezing {
+    fn wait(self) -> Result<Frozen> {
+        Ok(Frozen {
+            shots: self.got.recv()??,
+            _watch: self.watch,
+        })
+    }
+}
+
+fn freeze(pointer: bool) -> Result<Freezing> {
     let (send, got) = mpsc::channel();
     let (watch, over) = UnixStream::pair()?;
     std::thread::spawn(move || {
@@ -113,10 +132,7 @@ fn frozen(pointer: bool) -> Result<Frozen> {
             let _ = send.send(Err(err));
         }
     });
-    Ok(Frozen {
-        shots: got.recv()??,
-        _watch: watch,
-    })
+    Ok(Freezing { got, watch })
 }
 
 fn pick(start: &Start, since: Instant) -> Result<()> {
@@ -128,9 +144,12 @@ fn pick(start: &Start, since: Instant) -> Result<()> {
         return Ok(());
     };
     let mut settings = Settings::load();
-    let Frozen { shots, _watch } = frozen(false)?;
-    let windows = take::windows();
+    hold::take_down();
+    // Both at once: the capture does not wait for our own connection.
+    let freezing = freeze(false)?;
     let mut wl = Wl::connect()?;
+    let windows = take::windows();
+    let Frozen { shots, _watch } = freezing.wait()?;
     let chosen = overlay::run(&mut wl, &shots, &windows, &mut settings, start, since)?;
     // Chosen: a lock from here on no longer throws it away.
     drop(_watch);

@@ -315,7 +315,8 @@ fn buffer(
             std::ptr::null_mut(),
             len,
             ProtFlags::READ | ProtFlags::WRITE,
-            MapFlags::SHARED,
+            // All pages at once: faster than a fault for each.
+            MapFlags::SHARED | MapFlags::POPULATE,
             &fd,
             0,
         )?

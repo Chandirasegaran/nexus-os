@@ -6,7 +6,16 @@ source "$(dirname "$0")/lib.sh"
 export XDG_DATA_HOME=$HOME/data NEXUS_SNIP_TRACE=$XDG_RUNTIME_DIR/snip.trace
 snip=$bin/nexus-snip
 videos=$HOME/Videos/Recordings
-trap 'pkill -x nexus-snip 2>/dev/null || true; kill $(jobs -p) 2>/dev/null || true' EXIT
+# Only this scenario's programs: others run theirs at the same time.
+mine() { # name
+    local p
+    for p in $(pgrep -x "$1" || true); do
+        grep -qz "^XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR\$" "/proc/$p/environ" 2>/dev/null && echo "$p"
+    done
+    true
+}
+stray() { local p; for p in $(mine nexus-snip); do kill "$p" 2>/dev/null || true; done; }
+trap 'stray; kill $(jobs -p) 2>/dev/null || true' EXIT
 
 # record KEY [env...]: choose with KEY and Enter, wait until it records.
 record() {
@@ -26,7 +35,7 @@ ended() {
     wait "$snip_pid" || fail "the recorder failed"
     [[ -s $file && $file == "$videos"/*.webm ]] || fail "no file: $file"
     [[ -z $(find "$videos" -name '*unfinished*') ]] || fail "an unfinished file is left"
-    [[ -z $(pgrep -x gst-launch-1.0 || true) ]] || fail "the encoder is left running"
+    [[ -z $(mine gst-launch-1.0) ]] || fail "the encoder is left running"
 }
 # Every frame as a picture in $out/frames; prints their number.
 frames() {
@@ -47,7 +56,7 @@ size=1920x1080
 expect "full HD" "1920 1080" sh -c "'$bin/nexus-msg' outputs | python3 -c 'import json,sys; r=json.load(sys.stdin)[\"outputs\"][0][\"rect\"]; print(r[\"w\"], r[\"h\"])'"
 open_foot 1 -o colors.background=c02060 --maximized
 record f
-gst=$(pgrep -n -x gst-launch-1.0)
+gst=$(mine gst-launch-1.0 | tail -n 1)
 sleep 1
 a=$(ticks "$snip_pid") a2=$(ticks "$gst")
 c=$(ticks "$comp_pid")
@@ -98,5 +107,5 @@ sleep 1
 msg action lock >/dev/null
 ended
 (($(frames "$file") >= 10)) || fail "nothing before the lock"
-[[ -z $(pgrep -x nexus-snip || true) ]] || fail "still running after the lock"
+[[ -z $(mine nexus-snip) ]] || fail "still running after the lock"
 pass "lock ends it"
