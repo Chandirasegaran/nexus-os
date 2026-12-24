@@ -260,15 +260,21 @@ for _ in $(seq 100); do [[ $(st 'a["loading"]') == false && $(st 'a["count"]') =
 is "all of them" 100000 'a["count"]'
 echo "   100,000 files listed within $(($(date +%s%3N) - start_ms)) ms of typing; PSS $(pss $app) MB"
 key End; is "jump to the end" "['file100000.txt']" 'a["selected"]'
-# Rows cut by the lower edge leave nothing on the line below them.
+# Rows cut by the lower edge leave nothing on the line below them. The window
+# is made a little taller each time, so that the edge cuts a row elsewhere.
 key ctrl+5; key Home; sleep 0.5
-read -r wx wy _ wh < <(winrect)
-read -r vx vy vw vh < <(st '" ".join(str(int(v)) for v in a["view"])')
-below="$((vw / 2))x$((wh - vy - vh - 3))+$((wx + vx + 30))+$((wy + vy + vh + 1))"
-move $((wx + vx + 200)) $((wy + vy + 100)); sleep 0.3; shot scroll-0
-for n in 1 2 3; do
-    xdotool click 5; sleep 0.4; shot "scroll-$n"
-    (($(differ_in "$below" scroll-0 "scroll-$n") == 0)) || fail "rows are drawn below the list"
+for n in 1 2 3 4; do
+    read -r wx wy ww wh < <(winrect)
+    move $((wx + ww * 3 / 4)) $((wy + wh * 3 / 4))
+    xdotool keydown super mousedown 3; sleep 0.2
+    move $((wx + ww * 3 / 4)) $((wy + wh * 3 / 4 + 7)); sleep 0.2
+    xdotool mouseup 3 keyup super; sleep 0.5
+    read -r wx wy _ wh < <(winrect)
+    read -r vx vy vw vh < <(st '" ".join(str(int(v)) for v in a["view"])')
+    below="$((vw / 2))x$((wh - vy - vh - 3))+$((wx + vx + 30))+$((wy + vy + vh + 1))"
+    key Home; move $((wx + vx + 200)) $((wy + vy + 100)); sleep 0.4; shot "scroll-$n-a"
+    xdotool click 5; sleep 0.4; shot "scroll-$n-b"
+    (($(differ_in "$below" "scroll-$n-a" "scroll-$n-b") == 0)) || fail "rows are drawn below the list"
 done
 # A name that begins no file here is looked for, with what was typed kept.
 sleep 1; run 'zebra'; is "typing searches" zebra 'a["search"]'
