@@ -7,7 +7,10 @@ the editor, installer, search panel and lock screen are in. Only the look and
 the order of pages change: the settings rows, the installer's engine and its
 safety questions stay as they are.
 
-A prototype of both goes to the user first; building starts after their yes.
+The prototype is `prototypes/settings/index.html`. The user said yes to it on
+24 December 2026 and asked for real partition tools in the installer as well.
+The prototype decides the look and the order of pages. It is not the list of
+functions: a setting that does not work yet is left out, never shown dead.
 
 ## Settings
 
@@ -36,6 +39,32 @@ A prototype of both goes to the user first; building starts after their yes.
 - While it installs: the ring fills with the real progress, and a few calm
   pages show what NexusOS can do. The log stays one click away.
 - The end: a tick made from the ring, and what to do with the USB stick.
+
+### Partitions by hand
+
+The page "Partitions by hand" of the prototype, working on a copy of the disk:
+
+- **Choose** a part of the disk in the picture or in the list under it.
+- **Create** in free space: size, use, file system.
+- **Use** a partition as system (`/`), home (`/home`), boot (`/boot`), swap or
+  other files (`/data`), each at most once. An existing home may be kept with
+  its files; system, boot and swap are always formatted.
+- **Format** (ext4, btrfs, xfs; `/boot` always ext4), **shrink** Windows and
+  ext4 with the engine's tested code, **delete** after typing the partition's
+  name. Growing and moving partitions are not offered.
+- **Undo**, **Start again**, and **Suggest for me** (60 GB system, the rest
+  home; one system partition when less than 100 GB is free).
+- The list "What will change" and the reasons why Next is off are always in
+  view. Nothing is written before the last question.
+
+Never touched: the EFI partition (not formatted, not deleted; our files are
+added), anything in use, dynamic disks. BitLocker and hibernated Windows cannot
+be shrunk. Deleting or formatting another system asks for its partition's name
+and is listed in red on the last page. The engine checks everything again by
+itself and does not trust the window; partitions are matched by their unique
+ID and first sector, so a changed disk stops the installation before writing.
+With encryption, system, home, swap and other files are encrypted when they
+are new or formatted; a kept home stays as it is, and the page says so.
 
 ## Animated icons
 
