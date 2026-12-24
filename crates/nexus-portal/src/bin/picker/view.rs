@@ -5,7 +5,7 @@ use crate::app::{Msg, NEW_FOLDER_ID, PATH_ID, PickerApp, SAVE_NAME_ID, SEARCH_ID
 use crate::draw;
 use crate::fileview::FileView;
 use crate::keys::Control;
-use crate::model::Location;
+use crate::model::{Crumb, Location};
 use crate::store::{PlaceIcon, PlaceItem, PlaceTarget, ViewMode};
 use iced::widget::{Space, column, container, mouse_area, row, text};
 use iced::{Alignment, Border, Element, Length};
@@ -236,6 +236,11 @@ fn path_bar<'a>(app: &'a PickerApp, ui: Ui, room: f32) -> Element<'a, Msg> {
         .on_press(Msg::EditPath)
         .into();
     }
+    crumb_row(ui, crumbs, room)
+}
+
+/// As many of the last folders as fit, each one a button.
+fn crumb_row<'a>(ui: Ui, crumbs: Vec<Crumb>, room: f32) -> Element<'a, Msg> {
     let mut used = 0.0;
     let mut from = crumbs.len();
     for (i, c) in crumbs.iter().enumerate().rev() {

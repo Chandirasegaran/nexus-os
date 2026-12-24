@@ -2,10 +2,10 @@
 
 use crate::app::{Msg, NO_FIELD, PickerApp, SAVE_NAME_ID, SEARCH_ID};
 use crate::fileview::{self, ViewEvent};
+use crate::store::ViewMode;
 use iced::Task;
 use iced::keyboard::{Key, key::Named};
 use iced::widget::operation;
-use crate::store::ViewMode;
 use nexus_app::{App, Cx, KeyPress};
 use nexus_portal::picker::PickerMode;
 
