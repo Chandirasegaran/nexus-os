@@ -60,12 +60,13 @@ a refresh || fail "refresh 2"
 a run '{"Update":["nx-app"]}' || fail "update"
 [[ $(version nx-app) == "installed 2.0" && $(version nx-extra) == "installed 1.0" ]] || fail "not updated"
 [[ -f /boot/nexus-undo-available ]] || fail "no undo flag for the boot menu"
-rm /etc/apt/sources.list.d/nexus-test.list
+# No repository to fetch from, though apt's lists still name one.
+mv "$work/repo" "$work/gone"
 a undo || fail "undo"
+mv "$work/gone" "$work/repo"
 [[ $(version nx-app) == "installed 1.0" && $(version nx-lib) == "installed 1.0" && $(version nx-extra) != installed* ]] || fail "undo left $(version nx-app) $(version nx-lib) $(version nx-extra)"
 [[ ! -e /boot/nexus-undo-available ]] || fail "the undo flag stayed"
 pass "update, then undo without any repository"
-echo "deb [trusted=yes] file:$work/repo ./" >/etc/apt/sources.list.d/nexus-test.list
 
 a run '{"Install":["nexus-nxtest"]}' || fail "install the system part"
 a run '{"Remove":{"names":["nx-lib"],"purge":false}}' && fail "removed what the system needs"

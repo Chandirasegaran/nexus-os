@@ -30,9 +30,10 @@ impl Work {
             return Err(Error::IncompleteUndo);
         }
         files.sort();
-        let mut args: Vec<String> = ["install", "--allow-downgrades", "--no-download", "--"]
-            .map(str::to_owned)
-            .to_vec();
+        let mut args = self.offline()?;
+        // Not --no-download: apt then loses the local files' own paths. With no
+        // lists there is nothing it could download.
+        args.extend(["install", "--allow-downgrades", "--"].map(str::to_owned));
         args.append(&mut files);
         let added = removable(&manifest.added);
         args.extend(added.iter().map(|n| format!("{n}-")));
@@ -58,6 +59,25 @@ impl Work {
         store.remove(id)?;
         self.tell_grub();
         Ok(())
+    }
+
+    /// apt's options for knowing nothing but what is installed. With the
+    /// package lists in view it takes a kept version that a repository also
+    /// names for that one, and wants to fetch it.
+    fn offline(&self) -> Result<Vec<String>> {
+        let empty = self.state.join("no-lists");
+        fs::create_dir_all(empty.join("partial"))?;
+        let lists = format!("Dir::State::Lists={}", empty.display());
+        Ok([
+            "-o",
+            &lists,
+            "-o",
+            "Dir::Cache::pkgcache=",
+            "-o",
+            "Dir::Cache::srcpkgcache=",
+        ]
+        .map(str::to_owned)
+        .to_vec())
     }
 
     /// An undo removes what the update added, never a part of the system that
