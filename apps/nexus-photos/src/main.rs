@@ -5,15 +5,25 @@ mod actions;
 mod decode;
 mod edit;
 mod folder;
+mod library;
+mod libview;
 mod loader;
+#[allow(dead_code)]
+#[path = "../../nexus-files/src/thumbs.rs"]
+mod thumbs;
+#[allow(dead_code)]
+#[path = "../../nexus-files/src/uri.rs"]
+mod uri;
 mod view;
 mod viewer;
 
 use iced::{Size, Task, Vector, keyboard::Key, keyboard::key::Named, window};
+use libview::{LibMsg, Library, SECTIONS};
 use loader::{Cache, Loaded, Pic, beside};
 use nexus_app::{App, BarButton, Cx, Info, Item, KeyPress, Tabs};
 use nexus_exchange::Exchange;
 use nexus_fs::{Record, Report};
+use nexus_ui::glyph;
 use serde_json::{Value, json};
 use shell_core::icons::IconId;
 use std::path::{Path, PathBuf};
@@ -61,6 +71,16 @@ pub enum Msg {
     Scale(f32),
     Surface,
     Open(Vec<String>),
+    Lib(LibMsg),
+    Favourite,
+    AlbumPicker,
+    WheelZooms,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Screen {
+    View,
+    Library,
 }
 
 pub struct Photos {
@@ -88,7 +108,10 @@ pub struct Photos {
     /// What can be taken back: the path and how.
     pub undo: Option<(PathBuf, Record)>,
     undo_gen: u64,
-    wheel_zooms: bool,
+    pub screen: Screen,
+    pub lib: Library,
+    /// The picture was opened from the grid: Escape goes back.
+    from_library: bool,
     notches: f32,
 }
 
@@ -106,7 +129,7 @@ fn early() -> Option<Early> {
 /// The file a command line names: a path or a `file://` address.
 fn named(args: &[String]) -> Option<PathBuf> {
     let a = args.iter().find(|a| !a.starts_with("--"))?;
-    let path = actions::uri::path(a.as_bytes()).unwrap_or_else(|| a.into());
+    let path = uri::path(a.as_bytes()).unwrap_or_else(|| a.into());
     std::path::absolute(path).ok()
 }
 
@@ -117,6 +140,11 @@ fn after(wait: Duration) -> Task<()> {
 impl Photos {
     pub fn path(&self) -> Option<&Path> {
         self.list.get(self.at).map(PathBuf::as_path)
+    }
+
+    pub fn is_favourite(&self) -> bool {
+        self.path()
+            .is_some_and(|p| self.lib.store.is_favourite(p))
     }
 
     fn key_of(&self, at: usize) -> Option<loader::Key> {
@@ -284,10 +312,16 @@ impl Photos {
         self.go(to as usize, cx)
     }
 
-    fn open(&mut self, file: PathBuf, cx: &mut Cx<Msg>) -> Task<Msg> {
-        self.list = folder::around(&file);
+    pub fn open(&mut self, file: PathBuf, cx: &mut Cx<Msg>) -> Task<Msg> {
+        self.screen = Screen::View;
+        self.from_library = false;
+        self.open_in(folder::around(&file), &file, cx)
+    }
+
+    pub fn open_in(&mut self, list: Vec<PathBuf>, file: &Path, cx: &mut Cx<Msg>) -> Task<Msg> {
+        self.list = list;
         let at = self.list.iter().position(|p| *p == file).unwrap_or(0);
-        self.cache.forget(&file);
+        self.cache.forget(file);
         self.shown = None;
         self.pic = None;
         self.go(at, cx)
@@ -299,7 +333,7 @@ impl Photos {
         after(SHOW_FOR).map(move |()| Msg::ShowTick(n))
     }
 
-    fn set_full(&mut self, on: bool, cx: &Cx<Msg>) -> Task<Msg> {
+    pub fn set_full(&mut self, on: bool, cx: &Cx<Msg>) -> Task<Msg> {
         self.full = on;
         if !on {
             self.show = false;
@@ -323,12 +357,20 @@ impl Photos {
             Key::Character(c) => c.to_lowercase(),
             _ => String::new(),
         };
+        if self.screen == Screen::Library {
+            if k.modifiers.control() && c == "z" {
+                return self.update(Msg::Undo, cx);
+            }
+            return self.lib_key(k, cx);
+        }
         let msg = if k.modifiers.control() {
             match c.as_str() {
                 "c" => Some(Msg::Copy),
                 "p" => Some(Msg::Print),
                 "z" => Some(Msg::Undo),
                 "i" => Some(Msg::Info),
+                "l" => Some(Msg::Lib(LibMsg::Show)),
+                "d" => Some(Msg::Favourite),
                 "+" | "=" => Some(Msg::Zoom(1.25)),
                 "-" => Some(Msg::Zoom(0.8)),
                 "0" => Some(Msg::Fit),
@@ -350,6 +392,7 @@ impl Photos {
                 Some(Named::Escape) if self.show => Some(Msg::Show),
                 Some(Named::Escape) if self.full => Some(Msg::Full),
                 Some(Named::Escape) if self.zoom.is_some() => Some(Msg::Fit),
+                Some(Named::Escape) if self.from_library => Some(Msg::Lib(LibMsg::Show)),
                 Some(Named::ArrowUp | Named::ArrowDown) => {
                     let dy = if named == Some(Named::ArrowUp) {
                         60.0
@@ -366,6 +409,7 @@ impl Photos {
                     Some("r") => Some(Msg::Turn(1)),
                     Some("R") => Some(Msg::Turn(3)),
                     Some("i") => Some(Msg::Info),
+                    Some("f") => Some(Msg::Favourite),
                     _ => None,
                 },
             }
@@ -387,7 +431,7 @@ impl Photos {
                 Task::batch([self.pump(cx), self.settle()])
             }
             Gesture::Wheel { lines, at, ctrl } => {
-                if ctrl || self.wheel_zooms {
+                if ctrl || self.lib.store.wheel_zooms {
                     self.zoom_at(1.2f32.powf(-lines), at, cx, true)
                 } else {
                     // A fine wheel sends parts of a notch.
@@ -399,7 +443,7 @@ impl Photos {
             }
             // A touchpad: two fingers move a zoomed picture.
             Gesture::Scroll { by, at, ctrl } => {
-                if ctrl || self.wheel_zooms {
+                if ctrl || self.lib.store.wheel_zooms {
                     self.zoom_at((by.y / 200.0).exp(), at, cx, false)
                 } else if self.zoom.is_some() {
                     self.moved(cx, false, |s| s.off = s.off + by)
@@ -452,12 +496,20 @@ impl App for Photos {
             near: false,
             undo: None,
             undo_gen: 0,
-            wheel_zooms: false,
+            screen: Screen::Library,
+            lib: Library {
+                store: library::Store::load(&actions::data_dir()),
+                width: cx.size.width,
+                height: cx.size.height - nexus_app::BAR - libview::TOOLS,
+                ..Library::default()
+            },
+            from_library: false,
             notches: 0.0,
         };
         if let Some(file) = named(args) {
             s.list = folder::around(&file);
             s.at = s.list.iter().position(|p| *p == file).unwrap_or(0);
+            s.screen = Screen::View;
         }
         s
     }
@@ -481,7 +533,15 @@ impl App for Photos {
             }
             _ => self.pump(cx),
         };
-        Task::batch([exchange, scale, first])
+        let (tx, rx) = iced::futures::channel::mpsc::unbounded();
+        self.lib.wants = Some(tx);
+        let thumbs = Task::run(rx, |made| Msg::Lib(LibMsg::Thumb(made)));
+        let scan = if self.screen == Screen::Library {
+            self.scan()
+        } else {
+            Task::none()
+        };
+        Task::batch([exchange, scale, first, thumbs, scan])
     }
 
     fn update(&mut self, message: Msg, cx: &mut Cx<Msg>) -> Task<Msg> {
@@ -555,6 +615,8 @@ impl App for Photos {
                     .is_none_or(|r| r.record.is_empty() || !r.errors.is_empty());
                 if let Some(report) = report.filter(|_| !failed) {
                     self.cache.forget(&path);
+                    self.lib.items.retain(|i| i.path != path);
+                    self.arrange();
                     if let Some(i) = self.list.iter().position(|p| *p == path) {
                         self.list.remove(i);
                         let at = if i < self.at { self.at - 1 } else { self.at };
@@ -581,6 +643,9 @@ impl App for Photos {
             }
             Msg::Undone(path, report) => {
                 if report.is_some_and(|r| r.errors.is_empty()) && path.exists() {
+                    if self.screen == Screen::Library {
+                        return self.scan();
+                    }
                     return self.open(path, cx);
                 }
                 cx.toast("Could not bring it back");
@@ -635,6 +700,12 @@ impl App for Photos {
                             .detail("I")
                             .checked(self.info),
                         Item::new("Slide show", Msg::Show).detail("F5"),
+                        Item::new("Add to album…", Msg::AlbumPicker),
+                        Item::new("Favourite", Msg::Favourite)
+                            .detail("F")
+                            .checked(self.is_favourite()),
+                        Item::new("Mouse wheel zooms", Msg::WheelZooms)
+                            .checked(self.lib.store.wheel_zooms),
                         Item::new("Move to trash", Msg::Delete).detail("Delete"),
                     ]);
                 }
@@ -646,6 +717,21 @@ impl App for Photos {
                 }
             }
             Msg::Surface => {}
+            Msg::Lib(m) => return self.lib_update(m, cx),
+            Msg::Favourite => {
+                if let Some(path) = self.path().map(Path::to_owned) {
+                    return self.lib_update(LibMsg::Favourite(path), cx);
+                }
+            }
+            Msg::AlbumPicker => {
+                if let Some(path) = self.path().map(Path::to_owned) {
+                    return self.lib_update(LibMsg::AlbumPicker(path), cx);
+                }
+            }
+            Msg::WheelZooms => {
+                self.lib.store.wheel_zooms ^= true;
+                self.save_store(cx);
+            }
             Msg::Open(args) => {
                 if let Some(file) = named(&args) {
                     return self.open(file, cx);
@@ -660,15 +746,34 @@ impl App for Photos {
     }
 
     fn title(&self) -> Option<String> {
-        self.path().map(folder::name)
+        match self.screen {
+            Screen::Library => None,
+            _ => self.path().map(folder::name),
+        }
     }
 
     fn tabs(&self) -> Option<Tabs<Msg>> {
-        None
+        (self.screen == Screen::Library).then(|| Tabs {
+            labels: SECTIONS
+                .iter()
+                .enumerate()
+                .map(|(i, s)| ((*s).to_owned(), Msg::Lib(LibMsg::Section(i))))
+                .collect(),
+            selected: self.lib.section,
+        })
+    }
+
+    fn modal<'a>(&'a self, cx: &'a Cx<Msg>) -> Option<(iced::Element<'a, Msg>, Msg)> {
+        self.sheet(cx.ui)
+            .map(|s| (s, Msg::Lib(LibMsg::CloseSheet)))
+    }
+
+    fn claims(&self, _press: &KeyPress) -> bool {
+        self.lib.sheet.is_some()
     }
 
     fn buttons(&self) -> Vec<BarButton<Msg>> {
-        if self.path().is_none() {
+        if self.screen != Screen::View || self.path().is_none() {
             return Vec::new();
         }
         let b = |glyph, label, on, message| BarButton {
@@ -678,6 +783,7 @@ impl App for Photos {
             message,
         };
         vec![
+            b(glyph::OVERVIEW, "Library (Ctrl+L)", false, Msg::Lib(LibMsg::Show)),
             b(INFO, "Information", self.info, Msg::Info),
             b(FULL, "Full screen", self.full, Msg::Full),
             b(MORE, "More", false, Msg::Menu),
@@ -722,6 +828,14 @@ impl App for Photos {
             "slideshow": self.show,
             "undo": self.undo.is_some(),
             "ready_ms": READY.get(),
+            "screen": format!("{:?}", self.screen),
+            "library": self.lib.items.len(),
+            "grid": self.lib.shown.iter().map(|&i| folder::name(&self.lib.items[i].path)).take(20).collect::<Vec<_>>(),
+            "grid_count": self.lib.shown.len(),
+            "months": self.lib.rows.iter().filter_map(|r| match r { library::Row::Month(m) => Some(m.clone()), _ => None }).collect::<Vec<_>>(),
+            "albums": self.lib.store.albums.iter().map(|a| format!("{}:{}", a.name, a.pictures.len())).collect::<Vec<_>>(),
+            "favourite": self.is_favourite(),
+            "sheet": self.lib.sheet.is_some(),
         })
     }
 }
@@ -729,6 +843,9 @@ impl App for Photos {
 fn main() -> std::process::ExitCode {
     let _ = START.set(Instant::now());
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|a| a == "--thumbnail") {
+        return thumbs::run_helper(&args[1..]);
+    }
     if args
         .first()
         .is_some_and(|a| a == "--decode" || a == "--render")

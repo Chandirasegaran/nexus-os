@@ -118,6 +118,50 @@ key F5; is "slide show" true 'a["slideshow"]'; expect "it steps by itself" a2.jp
 key Escape; is "stopped" false 'a["slideshow"]'
 kill "$app"; wait "$app" 2>/dev/null || true
 
+# The library: everything in Pictures by month, newest first.
+rm -f "$NEXUS_PHOTOS_DEBUG"
+touch -d '2026-05-02 10:00' "$pics"/*
+touch -d '2026-12-20 10:00' "$pics/a1.png"
+launch --standalone
+is "library" Library 'a["screen"]'
+is "eight pictures" 8 'a["grid_count"]'
+is "months" "['December 2026', 'May 2026', 'March 2025']" 'a["months"]'
+sleep 1.5
+shot library
+key ctrl+f; text_in "march 2025"; is "search by date" "['a2.jpg']" 'a["grid"]'
+key ctrl+a BackSpace; text_in "a6"; is "search by name" "['a6.tiff']" 'a["grid"]'
+key ctrl+a BackSpace; is "all again" 8 'a["grid_count"]'
+at 84 200; is "a click opens" View 'a["screen"]'; is "the newest" a1.png 'a["shown"]'
+key f; is "favourite" true 'a["favourite"]'
+key Escape; is "back to the grid" Library 'a["screen"]'
+key ctrl+2; is "favourites" "['a1.png']" 'a["grid"]'
+key ctrl+1; key Right Left; key space; is "tile menu" menu 'w["overlay"]'
+key Down Return; is "album picker" menu 'w["overlay"]'
+key Down Return; is "name asked" true 'a["sheet"]'
+text_in "Holiday"; key Return; is "album made" "['Holiday:1']" 'a["albums"]'
+is "still in the grid" Library 'a["screen"]'
+key ctrl+3; sleep 0.5; shot albums
+[[ -s $XDG_DATA_HOME/nexus-photos/library.json ]] || fail "nothing was saved"
+kill "$app"; wait "$app" 2>/dev/null || true; rm -f "$NEXUS_PHOTOS_DEBUG"
+
+# Ten thousand pictures.
+mkdir "$pics/many"
+convert -size 200x150 xc:'#507090' "$pics/many/p1.png"
+for i in $(seq 2 10000); do ln "$pics/many/p1.png" "$pics/many/p$i.png"; done
+begin=$(date +%s%3N)
+launch --standalone
+is "ten thousand" 10008 'a["grid_count"]'
+echo "   10,000 pictures listed $(($(date +%s%3N) - begin)) ms after start, PSS $(($(stats pss_kb) / 1024)) MB"
+read -r mx my < <(middle)
+move $mx $my
+begin=$(date +%s%3N)
+xdotool click --repeat 40 --delay 5 5
+st 'a["screen"]' >/dev/null
+echo "   40 wheel notches, then an answer, in $(($(date +%s%3N) - begin)) ms"
+key End; is "end of the grid" Library 'a["screen"]'; sleep 1; shot library-end
+kill "$app"; wait "$app" 2>/dev/null || true; rm -f "$NEXUS_PHOTOS_DEBUG"
+rm -rf "$pics/many"
+
 # A large picture: time to see it, and memory.
 convert -size 4000x3000 plasma:fractal -quality 90 "$HOME/big12.jpg"
 convert -size 8660x5774 gradient:red-blue -quality 85 "$HOME/big50.jpg"
@@ -131,7 +175,7 @@ for i in 1 2; do # the second is the warm start
 done
 shot big12
 key 1; is "full size asks for sharp pixels" true 'a["tile"]'
-echo "   12 MP at 100 %: PSS $(($(stats pss_kb) / 1024)) MB"
+echo "   12 MP at 100 %: PSS $(pss "$app") MB (from /proc)"
 shot big12-full
 kill "$app"; wait "$app" 2>/dev/null || true; rm -f "$NEXUS_PHOTOS_DEBUG"
 launch --standalone "$HOME/big50.jpg"

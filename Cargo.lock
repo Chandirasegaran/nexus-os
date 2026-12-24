@@ -3139,6 +3139,7 @@ dependencies = [
  "iced",
  "image",
  "kamadak-exif",
+ "md-5",
  "miniz_oxide 0.8.9",
  "nexus-app",
  "nexus-config",

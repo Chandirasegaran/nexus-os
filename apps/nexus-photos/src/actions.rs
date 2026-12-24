@@ -1,6 +1,7 @@
 //! What can be done with the picture shown.
 
 use crate::decode::{self, Ask};
+use crate::uri;
 use crate::edit::Edit;
 use crate::loader::{self, beside};
 use crate::{Msg, Photos};
@@ -10,9 +11,6 @@ use nexus_fs::{Answer, Env, Event, Op, Report};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
-#[allow(dead_code)]
-#[path = "../../nexus-files/src/uri.rs"]
-pub mod uri;
 #[path = "../../nexus-edit/src/pdf.rs"]
 mod pdf;
 

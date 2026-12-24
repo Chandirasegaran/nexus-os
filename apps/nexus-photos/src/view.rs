@@ -1,7 +1,7 @@
 //! How the window is laid out.
 
 use crate::viewer::{self, Place, Scene};
-use crate::{BOTTOM, Msg, Photos, SIDE, folder};
+use crate::{BOTTOM, Msg, Photos, SIDE, Screen, folder};
 use iced::widget::{Space, column, container, row, stack, text};
 use iced::{Alignment, Color, Element, Length};
 use nexus_app::{Cx, Kind};
@@ -181,7 +181,7 @@ impl Photos {
 
     fn bottom<'a>(&'a self, ui: Ui, width: f32) -> Element<'a, Msg> {
         let left = row![
-            tool(ui, HEART, "Favourite", false, Msg::Menu),
+            tool(ui, HEART, "Favourite (F)", self.is_favourite(), Msg::Favourite),
             tool(ui, glyph::RESTART, "Turn (R)", false, Msg::Turn(1)),
             tool(ui, glyph::TRASH, "Move to trash (Delete)", false, Msg::Delete),
         ]
@@ -229,6 +229,9 @@ impl Photos {
 
     pub fn page<'a>(&'a self, cx: &'a Cx<Msg>) -> Element<'a, Msg> {
         let ui = cx.ui;
+        if self.screen == Screen::Library {
+            return self.library_page(cx);
+        }
         if self.path().is_none() {
             return sentence(
                 ui,
