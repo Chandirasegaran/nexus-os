@@ -338,12 +338,18 @@ pub fn serve() -> Result<(), String> {
             .at(BUS_PATH, Apps(shared.clone()))
             .await
             .map_err(|e| e.to_string())?;
-        // Held while repairing, so that nothing starts beside it.
-        let repairing = shared.job.lock().await;
+        // Looked at before the name is taken: the bus holds back the call that
+        // started us until then. The lock is held only for a real repair, or
+        // that very call would be told another install is running.
+        let repairing = if work.unfinished() {
+            Some(shared.job.lock().await)
+        } else {
+            None
+        };
         conn.request_name(BUS_NAME)
             .await
             .map_err(|e| e.to_string())?;
-        if work.unfinished() {
+        if repairing.is_some() {
             repair_at_start().await;
         }
         drop(repairing);

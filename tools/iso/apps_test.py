@@ -187,6 +187,7 @@ call '{"Install":["nx-doze"]}' 2>&1 | sed 's/^/second: /'
 systemctl stop nexus-appd; echo waited=$(($(date +%s) - began))
 echo "pkg $(v nx-nap) audit=$(dpkg --audit | wc -l) active=$(systemctl is-active nexus-appd)"
 ls /var/lib/nexus/apps/busy 2>&1
+echo "first: $(cat $R/first)"; journalctl -b -u nexus-appd -o cat --no-pager | tail -8
 """)
         check("stop: the running install finishes first",
               "pkg installed 1.0 audit=0 active=inactive" in out and "No such file" in out, out)
