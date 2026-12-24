@@ -1,0 +1,5 @@
+[Unit]
+Description=NexusOS alarms and reminders
+
+[Service]
+ExecStart=/usr/bin/nexus-remind

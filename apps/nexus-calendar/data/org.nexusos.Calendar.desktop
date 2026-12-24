@@ -1,0 +1,19 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Calendar
+Name[ta]=நாட்காட்டி
+GenericName=Calendar
+GenericName[ta]=நாட்காட்டி
+Comment=Events, repeats and reminders, kept in .ics files on this computer
+Comment[ta]=நிகழ்வுகள், மறுநிகழ்வுகள், நினைவூட்டல்கள்
+Exec=nexus-calendar %f
+TryExec=nexus-calendar
+Icon=org.nexusos.Calendar
+Terminal=false
+Categories=Office;Calendar;
+MimeType=text/calendar;
+Keywords=event;appointment;meeting;date;reminder;ics;
+Keywords[ta]=நிகழ்வு;தேதி;நினைவூட்டல்;
+StartupNotify=true
+StartupWMClass=org.nexusos.Calendar

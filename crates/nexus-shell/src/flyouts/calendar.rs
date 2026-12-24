@@ -5,11 +5,11 @@ use crate::{
     app::{Data, Message},
     effect::Effect,
 };
-use chrono::{Datelike, Duration, NaiveDate};
+use chrono::{Datelike, Duration, NaiveDate, Weekday};
 use iced::{
     Alignment, Element, Length,
     keyboard::{Key, key::Named},
-    widget::{Space, column, container, image, row, text},
+    widget::{Space, column, container, image, mouse_area, row, text},
 };
 use nexus_notifications::Note;
 use nexus_ui::{Kind, Ui, glyph, nav::Ring};
@@ -17,13 +17,71 @@ use nexus_ui::{Kind, Ui, glyph, nav::Ring};
 pub struct Calendar {
     /// The first day of the month shown.
     month: NaiveDate,
+    /// The day whose events are listed.
+    day: NaiveDate,
+    week_start: Weekday,
+    /// The events of the weeks shown.
+    events: Vec<Event>,
     ring: Ring,
 }
 
-/// Six weeks, Monday first, covering `month`.
-pub fn grid(month: NaiveDate) -> Vec<NaiveDate> {
+struct Event {
+    first: NaiveDate,
+    last: NaiveDate,
+    /// Empty for all day.
+    time: String,
+    title: String,
+    colour: u32,
+}
+
+/// Events listed under the month before "and more".
+const LISTED: usize = 3;
+
+/// The events on the weeks of `month`, as the calendar files have them.
+fn read(month: NaiveDate, week_start: Weekday, h24: bool) -> Vec<Event> {
+    let Some(root) = nexus_agenda::store::root() else {
+        return Vec::new();
+    };
+    let days = grid(month, week_start);
+    let local = nexus_agenda::local_tz();
+    nexus_agenda::store::Agenda::load(&root)
+        .between(days[0], days[41], local)
+        .into_iter()
+        .map(|i| {
+            let time = match i.at.event.start.all_day() {
+                true => String::new(),
+                false => i
+                    .at
+                    .start
+                    .with_timezone(&local)
+                    .format(if h24 { "%H:%M" } else { "%-I:%M %p" })
+                    .to_string(),
+            };
+            let colours = nexus_agenda::store::COLOURS;
+            Event {
+                first: i.at.first_day,
+                last: i.at.last_day,
+                time,
+                title: i.at.event.title,
+                colour: colours
+                    .iter()
+                    .find(|c| c.0 == i.colour)
+                    .map_or(colours[0].1, |c| c.1),
+            }
+        })
+        .collect()
+}
+
+fn rgb(c: u32) -> iced::Color {
+    iced::Color::from_rgb8((c >> 16) as u8, (c >> 8) as u8, c as u8)
+}
+
+/// Six weeks, from `start` of the week, covering `month`.
+pub fn grid(month: NaiveDate, start: Weekday) -> Vec<NaiveDate> {
     let first = month.with_day(1).unwrap_or(month);
-    let back = i64::from(first.weekday().num_days_from_monday());
+    let back = i64::from(
+        (7 + first.weekday().num_days_from_monday() - start.num_days_from_monday()) % 7,
+    );
     let start = first - Duration::days(back);
     (0..42).map(|i| start + Duration::days(i)).collect()
 }
@@ -35,10 +93,84 @@ fn add_months(month: NaiveDate, by: i32) -> NaiveDate {
 
 impl Calendar {
     pub fn new(data: &Data) -> Self {
-        Self {
+        let mut calendar = Self {
             month: add_months(data.now.date_naive(), 0),
+            day: data.now.date_naive(),
+            week_start: nexus_agenda::Prefs::of(&nexus_config::load().table).week_start,
+            events: Vec::new(),
             ring: Ring::default(),
+        };
+        calendar.load(data);
+        calendar
+    }
+
+    fn load(&mut self, data: &Data) {
+        self.events = read(self.month, self.week_start, data.settings.clock.h24);
+    }
+
+    fn turn(&mut self, month: NaiveDate, data: &Data) {
+        if month != self.month {
+            self.month = month;
+            self.load(data);
         }
+    }
+
+    /// Look at `day`, turning to its month.
+    fn pick(&mut self, day: NaiveDate, data: &Data) {
+        self.day = day;
+        self.turn(add_months(day, 0), data);
+    }
+
+    fn on(&self, day: NaiveDate) -> impl Iterator<Item = &Event> {
+        self.events
+            .iter()
+            .filter(move |e| e.first <= day && e.last >= day)
+    }
+
+    /// The chosen day's events; a click opens the Calendar.
+    fn agenda<'a>(&'a self, data: &Data, ui: Ui) -> Option<Element<'a, Message>> {
+        let all: Vec<&Event> = self.on(self.day).collect();
+        if all.is_empty() && self.day == data.now.date_naive() {
+            return None;
+        }
+        let mut list = column![ui.muted(self.day.format("%A %-d %B").to_string()).size(13)]
+            .spacing(2);
+        if all.is_empty() {
+            list = list.push(ui.muted("Nothing on this day.").size(13));
+        }
+        for e in all.iter().take(LISTED) {
+            let colour = rgb(e.colour);
+            let words = if e.time.is_empty() {
+                e.title.clone()
+            } else {
+                format!("{}  {}", e.time, e.title)
+            };
+            let line = row![
+                container(Space::new().width(3).height(14)).style(move |_| container::Style {
+                    background: Some(colour.into()),
+                    ..container::Style::default()
+                }),
+                container(
+                    text(words)
+                        .size(13)
+                        .color(ui.ink())
+                        .wrapping(text::Wrapping::None)
+                )
+                .width(Length::Fill)
+                .clip(true),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center);
+            let open = Message::Do(Effect::Exec(vec!["nexus-calendar".into()]));
+            list = list.push(
+                ui.tile_button(line, Some(open), false, false)
+                    .width(Length::Fill),
+            );
+        }
+        if all.len() > LISTED {
+            list = list.push(ui.muted(format!("and {} more", all.len() - LISTED)).size(13));
+        }
+        Some(list.into())
     }
 }
 
@@ -215,10 +347,13 @@ impl Panel for Calendar {
                     ..container::Style::default()
                 })
         };
-        month = month.push(row(["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
-            .map(|d| cell(d.into(), ui.mute(), None).into())));
+        let days = grid(self.month, self.week_start);
+        month = month.push(row(days.iter().take(7).map(|d| {
+            let name = d.format("%a").to_string();
+            cell(name.chars().take(2).collect(), ui.mute(), None).into()
+        })));
         let today = data.now.date_naive();
-        for week in grid(self.month).chunks(7) {
+        for week in days.chunks(7) {
             month = month.push(row(week.iter().map(|d| {
                 let (colour, fill) = if *d == today {
                     (ui.on_accent(), Some(ui.accent()))
@@ -227,7 +362,39 @@ impl Panel for Calendar {
                 } else {
                     (ui.mute(), None)
                 };
-                cell(d.day().to_string(), colour, fill).into()
+                // A dot marks a day with something on.
+                let dot = self.on(*d).next().map(|e| {
+                    if *d == today {
+                        ui.on_accent()
+                    } else {
+                        rgb(e.colour)
+                    }
+                });
+                let edge = (*d == self.day && self.day != today).then(|| ui.accent());
+                let number = column![
+                    text(d.day().to_string()).size(13).color(colour),
+                    container(Space::new().width(4).height(4)).style(move |_| container::Style {
+                        background: dot.map(Into::into),
+                        border: iced::border::rounded(2),
+                        ..container::Style::default()
+                    }),
+                ]
+                .align_x(Alignment::Center);
+                let day = container(number)
+                    .center_x(Length::Fill)
+                    .center_y(26)
+                    .style(move |_| container::Style {
+                        background: fill.map(Into::into),
+                        border: iced::Border {
+                            color: edge.unwrap_or(iced::Color::TRANSPARENT),
+                            width: 1.0,
+                            radius: 6.0.into(),
+                        },
+                        ..container::Style::default()
+                    });
+                mouse_area(day)
+                    .on_press(Message::Input(Input::Day(*d)))
+                    .into()
             })));
         }
 
@@ -258,9 +425,12 @@ impl Panel for Calendar {
             }
         }
         let clear = (!data.notes.is_empty()).then_some(Message::Do(Effect::ClearNotes));
+        let mut top = column![clock, month].spacing(12);
+        if let Some(agenda) = self.agenda(data, ui) {
+            top = top.push(agenda);
+        }
         let content = column![
-            clock,
-            month,
+            top,
             ui.rule(),
             header,
             ui.scroll(list).height(Length::Fill),
@@ -286,9 +456,13 @@ impl Panel for Calendar {
             .flat_map(|(_, notes)| notes.iter().map(|n| n.id))
             .collect();
         if press.is(Named::PageUp) {
-            self.month = add_months(self.month, -1);
+            self.turn(add_months(self.month, -1), data);
         } else if press.is(Named::PageDown) {
-            self.month = add_months(self.month, 1);
+            self.turn(add_months(self.month, 1), data);
+        } else if press.is(Named::ArrowLeft) {
+            self.pick(self.day - Duration::days(1), data);
+        } else if press.is(Named::ArrowRight) {
+            self.pick(self.day + Duration::days(1), data);
         } else if press.is(Named::Delete) || press.key == Key::Named(Named::Enter) {
             if let Some(id) = self.ring.at.and_then(|i| ids.get(i)) {
                 if press.is(Named::Delete) {
@@ -304,11 +478,17 @@ impl Panel for Calendar {
         Vec::new()
     }
 
-    fn input(&mut self, input: Input, _: &Data) -> Vec<Effect> {
-        if let Input::Tab(by) = input {
-            self.month = add_months(self.month, by);
+    fn input(&mut self, input: Input, data: &Data) -> Vec<Effect> {
+        match input {
+            Input::Tab(by) => self.turn(add_months(self.month, by), data),
+            Input::Day(day) => self.pick(day, data),
+            _ => {}
         }
         Vec::new()
+    }
+
+    fn refresh(&mut self, data: &Data) {
+        self.load(data);
     }
 }
 
@@ -319,9 +499,10 @@ mod tests {
     #[test]
     fn a_month_starts_on_its_week() {
         let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).unwrap();
-        let g = grid(d(2026, 12, 1));
+        let g = grid(d(2026, 12, 1), Weekday::Mon);
         assert_eq!(g[0], d(2026, 11, 30));
         assert_eq!(g[1], d(2026, 12, 1));
+        assert_eq!(grid(d(2026, 12, 1), Weekday::Sun)[0], d(2026, 11, 29));
         assert_eq!(add_months(d(2026, 12, 1), 1), d(2027, 1, 1));
         assert_eq!(add_months(d(2026, 1, 1), -1), d(2025, 12, 1));
     }

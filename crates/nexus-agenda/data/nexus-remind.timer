@@ -1,0 +1,12 @@
+[Unit]
+Description=NexusOS alarms and reminders, at the next due time
+
+[Timer]
+# Once after signing in, for what was missed; nexus-remind then sets the next.
+OnStartupSec=15s
+OnClockChange=true
+OnTimezoneChange=true
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

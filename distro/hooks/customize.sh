@@ -101,6 +101,20 @@ if [ -x "$root/usr/bin/nexus-music" ]; then
   install -D -m 644 "$data/org.nexusos.Music.desktop" "$root/usr/share/applications/org.nexusos.Music.desktop"
   install -D -m 644 "$data/org.nexusos.Music.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Music.svg"
 fi
+# Calendar and Clock, and the one program that rings for both.
+for app in Calendar:nexus-calendar Clock:nexus-clock; do
+  name=org.nexusos.${app%:*} program=${app#*:}
+  [ -x "$root/usr/bin/$program" ] || continue
+  data="$src/apps/$program/data"
+  install -D -m 644 "$data/$name.desktop" "$root/usr/share/applications/$name.desktop"
+  install -D -m 644 "$data/$name.svg" "$root/usr/share/icons/hicolor/scalable/apps/$name.svg"
+done
+if [ -x "$root/usr/bin/nexus-remind" ]; then
+  data="$src/crates/nexus-agenda/data"
+  install -D -m 644 "$data/nexus-remind.service" "$root/usr/lib/systemd/user/nexus-remind.service"
+  install -D -m 644 "$data/nexus-remind.timer" "$root/usr/lib/systemd/user/nexus-remind.timer"
+  chroot "$root" systemctl --global enable nexus-remind.timer
+fi
 if [ -x "$root/usr/bin/nexus-tasks" ]; then
   data="$src/apps/nexus-tasks/data"
   install -D -m 644 "$data/org.nexusos.TaskManager.desktop" "$root/usr/share/applications/org.nexusos.TaskManager.desktop"
@@ -136,6 +150,12 @@ if [ -x "$root/usr/bin/nexus-setup" ]; then
   data="$src/apps/nexus-setup/data"
   install -D -m 644 "$data/org.nexusos.Setup.desktop" "$root/usr/share/applications/org.nexusos.Setup.desktop"
   install -D -m 644 "$data/org.nexusos.Setup.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Setup.svg"
+fi
+# Our archive opener: menu entry and icon.
+if [ -x "$root/usr/bin/nexus-archive" ]; then
+  data="$src/apps/nexus-archive/data"
+  install -D -m 644 "$data/org.nexusos.Archive.desktop" "$root/usr/share/applications/org.nexusos.Archive.desktop"
+  install -D -m 644 "$data/org.nexusos.Archive.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Archive.svg"
 fi
 # Our file manager: menu entry, icon, folders open with it, and it answers
 # "show in folder".

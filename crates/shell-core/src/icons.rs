@@ -17,6 +17,7 @@ pub enum IconId {
     Photos,
     Music,
     Calendar,
+    Clock,
     Weather,
     // Files & Folders
     Folder,
@@ -53,6 +54,7 @@ impl IconId {
         Self::Photos,
         Self::Music,
         Self::Calendar,
+        Self::Clock,
         Self::Weather,
         Self::Folder,
         Self::Doc,
@@ -95,7 +97,8 @@ impl IconId {
             | "accessories-calculator" => Self::Calculator,
             "org.nexusos.Photos" | "nexus-photos" => Self::Photos,
             "org.nexusos.Music" | "nexus-music" => Self::Music,
-            "nexus-calendar" => Self::Calendar,
+            "org.nexusos.Calendar" | "nexus-calendar" => Self::Calendar,
+            "org.nexusos.Clock" | "nexus-clock" => Self::Clock,
             "nexus-weather" => Self::Weather,
             "org.nexusos.TaskManager" | "nexus-tasks" | "nexus-monitor" => Self::Sysmon,
             "user-trash" => Self::Trash,
@@ -122,6 +125,7 @@ impl IconId {
             Self::Photos => include_bytes!("../../../assets/icons/apps-dark/photos.svg"),
             Self::Music => include_bytes!("../../../assets/icons/apps-dark/music.svg"),
             Self::Calendar => include_bytes!("../../../assets/icons/apps-dark/calendar.svg"),
+            Self::Clock => include_bytes!("../../../assets/icons/apps-dark/clock.svg"),
             Self::Weather => include_bytes!("../../../assets/icons/apps-dark/weather.svg"),
             _ => self.svg_bytes(),
         }
@@ -143,6 +147,7 @@ impl IconId {
             Self::Photos => include_bytes!("../../../assets/icons/apps/photos.svg"),
             Self::Music => include_bytes!("../../../assets/icons/apps/music.svg"),
             Self::Calendar => include_bytes!("../../../assets/icons/apps/calendar.svg"),
+            Self::Clock => include_bytes!("../../../assets/icons/apps/clock.svg"),
             Self::Weather => include_bytes!("../../../assets/icons/apps/weather.svg"),
             Self::Folder => include_bytes!("../../../assets/icons/files/folder.svg"),
             Self::Doc => include_bytes!("../../../assets/icons/files/doc.svg"),
@@ -178,6 +183,7 @@ impl IconId {
             Self::Photos => "photos",
             Self::Music => "music",
             Self::Calendar => "calendar",
+            Self::Clock => "clock",
             Self::Weather => "weather",
             Self::Folder => "folder",
             Self::Doc => "doc",
@@ -209,7 +215,7 @@ mod tests {
 
     #[test]
     fn all_icons_are_valid_lightweight_svgs() {
-        assert_eq!(IconId::ALL.len(), 30);
+        assert_eq!(IconId::ALL.len(), 31);
         for icon in IconId::ALL {
             let text = std::str::from_utf8(icon.svg_bytes()).expect("valid utf-8 SVG");
             assert!(

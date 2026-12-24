@@ -215,6 +215,10 @@ pub trait App: Sized + 'static {
     fn key(&self, _press: &KeyPress) -> Option<Self::Message> {
         None
     }
+    /// A file was dropped onto this window.
+    fn file_dropped(&self, _path: std::path::PathBuf) -> Option<Self::Message> {
+        None
+    }
     /// Once the window exists, for work that begins with it.
     fn opened(&mut self, _cx: &mut Cx<Self::Message>) -> Task<Self::Message> {
         Task::none()

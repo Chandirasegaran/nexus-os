@@ -139,6 +139,10 @@ impl Interface {
             Some(2) => Urgency::Critical,
             _ => Urgency::Normal,
         };
+        note.silent = hints
+            .get("suppress-sound")
+            .and_then(|v| bool::try_from(v).ok())
+            .unwrap_or(false);
         note.transient = hints
             .get("transient")
             .and_then(|v| bool::try_from(v).ok())

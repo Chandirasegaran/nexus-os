@@ -109,9 +109,8 @@ for page, row in re.findall(r'e\(\s*"([a-z]+)",\s*"([a-z0-9-]+)",', s):
 PY
 # Not on this made-up computer: no sound service, one screen, no fingerprint
 # reader, PIN service or helper for the off switches; nor a Wi-Fi card that can
-# be a hotspot, a battery with a charge limit, installed locales, a firewall, a
-# print service or
-# an encrypted disk to report.
+# be a hotspot, a battery with a charge limit, installed locales, a firewall, a print
+# service or an encrypted disk to report.
 absent=" arrange projection volume input input-volume meter app-volumes test system-sounds startup-sound pin finger camera-allowed microphone-allowed location-allowed hotspot charge-limit language formats firewall encryption printer-add "
 total=0 missing=""
 while read -r page row; do

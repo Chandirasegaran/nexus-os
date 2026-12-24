@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Archives
+Name[ta]=காப்பகங்கள்
+GenericName=Archive opener
+Comment=Look inside, unpack and make zip and other archives
+Exec=nexus-archive %f
+TryExec=nexus-archive
+Icon=org.nexusos.Archive
+Terminal=false
+Categories=Utility;Archiving;
+Keywords=zip;rar;7z;tar;extract;compress;unpack;
+MimeType=application/zip;application/java-archive;application/x-7z-compressed;application/vnd.rar;application/x-rar;application/x-tar;application/x-compressed-tar;application/x-xz-compressed-tar;application/x-zstd-compressed-tar;application/x-bzip2-compressed-tar;application/x-bzip-compressed-tar;application/gzip;application/x-xz;application/zstd;application/x-bzip2;application/x-bzip;application/x-cd-image;application/vnd.debian.binary-package;application/x-rpm;application/vnd.ms-cab-interactive;application/x-lzh-compressed;application/x-arj;
+StartupNotify=true
+StartupWMClass=org.nexusos.Archive

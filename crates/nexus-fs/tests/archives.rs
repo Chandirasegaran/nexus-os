@@ -3,13 +3,15 @@
 mod common;
 
 use common::*;
-use nexus_fs::archive::{Format, can_extract};
-use nexus_fs::{Answer, Op, Question};
+use nexus_fs::archive::{Format, ListError, can_extract, list};
+use nexus_fs::{Answer, Extra, Op, Question, Report, start_with};
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::Write;
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
+use std::sync::mpsc;
 
 fn extract(archive: &Path, dest: &Path) -> Op {
     Op::Extract {
@@ -240,4 +242,152 @@ fn a_zip_with_a_password() {
     let (r, _) = run_with(&env, extract(&p, &out), |_| Answer::Cancel);
     assert!(r.cancelled);
     assert_eq!(tree(&out), ["s.txt"]);
+}
+
+/// Run a job that must ask nothing.
+fn run_quiet(env: &nexus_fs::Env, op: Op, extra: Extra) -> Report {
+    let (tx, rx) = mpsc::channel();
+    start_with(env.clone(), op, extra, move |e| {
+        if let nexus_fs::Event::Ask(q, _) = &e {
+            panic!("asked {q:?}");
+        }
+        if let nexus_fs::Event::Done(r) = e {
+            let _ = tx.send(r);
+        }
+    });
+    rx.recv().unwrap()
+}
+
+#[test]
+fn listing_and_unpacking_a_part() {
+    let s = Scratch::new();
+    let env = s.env();
+    s.file("in/work/a.txt", "a");
+    s.file("in/work/sub/b.txt", "bb");
+    s.file("in/c.txt", "ccc");
+    let stop = AtomicBool::new(false);
+    for format in [Format::Zip, Format::TarZst, Format::SevenZ] {
+        let packs = s.dir(&format!("p{}", format.ending()));
+        let password = (format != Format::TarZst).then(|| "open sesame".to_owned());
+        let r = run_quiet(
+            &env,
+            Op::Compress {
+                sources: vec![s.path("in/work"), s.path("in/c.txt")],
+                dest: packs,
+                name: format!("x{}", format.ending()).into(),
+                format,
+            },
+            Extra {
+                password: password.clone(),
+                ..Extra::default()
+            },
+        );
+        assert!(r.errors.is_empty(), "{format:?} {:?}", r.errors);
+        let archive = &r.made[0];
+        if format == Format::SevenZ {
+            assert_eq!(
+                list(archive, None, &stop).unwrap_err(),
+                ListError::Password { wrong: false }
+            );
+            assert_eq!(
+                list(archive, Some("no"), &stop).unwrap_err(),
+                ListError::Password { wrong: true }
+            );
+        }
+        let all = list(archive, password.as_deref(), &stop).unwrap();
+        assert_eq!(all.locked, password.is_some(), "{format:?}");
+        let mut names: Vec<_> = all.items.iter().map(|i| i.path.clone()).collect();
+        names.sort();
+        let want = ["c.txt", "work", "work/a.txt", "work/sub", "work/sub/b.txt"];
+        assert_eq!(names, want.map(std::path::PathBuf::from), "{format:?}");
+        let out = s.dir(&format!("o{}", format.ending()));
+        let r = run_quiet(
+            &env,
+            extract(archive, &out),
+            Extra {
+                only: Some(["work/sub".into()].into()),
+                password,
+                ..Extra::default()
+            },
+        );
+        assert!(r.errors.is_empty(), "{format:?} {:?}", r.errors);
+        assert_eq!(
+            tree(&out),
+            ["work/", "work/sub/", "work/sub/b.txt"],
+            "{format:?}"
+        );
+    }
+}
+
+fn crc(data: &[u8]) -> u32 {
+    let mut c = flate2::Crc::new();
+    c.update(data);
+    c.sum()
+}
+
+/// A RAR 5 archive with its files stored as they are (all lengths below 128).
+/// `plain` says "a file" in the mode, as RAR does; without it bsdtar gives up.
+fn rar(files: &[(&str, &[u8])], plain: bool) -> Vec<u8> {
+    fn block(out: &mut Vec<u8>, header: &[u8]) {
+        let mut sized = vec![header.len() as u8];
+        sized.extend_from_slice(header);
+        out.extend_from_slice(&crc(&sized).to_le_bytes());
+        out.extend(sized);
+    }
+    let mut out = b"Rar!\x1a\x07\x01\x00".to_vec();
+    block(&mut out, &[1, 0, 0]);
+    for (name, data) in files {
+        // File header with data: flags, size, attributes, CRC, method, system.
+        let mut h = vec![2, 2, data.len() as u8, 4, data.len() as u8];
+        h.extend_from_slice(if plain { &[0xa4, 0x83, 0x02] } else { &[0xa4, 0x03] });
+        h.extend_from_slice(&crc(data).to_le_bytes());
+        h.extend([0, 1, name.len() as u8]);
+        h.extend_from_slice(name.as_bytes());
+        block(&mut out, &h);
+        out.extend_from_slice(data);
+    }
+    block(&mut out, &[5, 0, 0]);
+    out
+}
+
+#[test]
+fn rar_is_read_in_the_sandbox() {
+    // Containers without user namespaces cannot run the sandbox.
+    let can = std::process::Command::new("bwrap")
+        .args([
+            "--unshare-all",
+            "--ro-bind",
+            "/",
+            "/",
+            "bsdtar",
+            "--version",
+        ])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if !can {
+        eprintln!("SKIP: no sandbox or no bsdtar here");
+        return;
+    }
+    let s = Scratch::new();
+    let env = s.env();
+    let archive = s.path("r.rar");
+    let files: [(&str, &[u8]); 3] = [
+        ("a.txt", b"alpha"),
+        ("sub dir/b c.txt", b"bee"),
+        ("../evil", b"no"),
+    ];
+    for plain in [true, false] {
+        fs::write(&archive, rar(&files, plain)).unwrap();
+        let all = list(&archive, None, &AtomicBool::new(false)).unwrap();
+        assert_eq!((all.items.len(), all.refused), (2, 1), "{plain}");
+        assert_eq!(all.items[1].path, std::path::Path::new("sub dir/b c.txt"));
+        assert_eq!(all.items[1].size, 3);
+        let out = s.dir(&format!("out{plain}"));
+        let r = run_quiet(&env, extract(&archive, &out), Extra::default());
+        assert_eq!(read(&out.join("r/a.txt")), "alpha", "{:?}", tree(&out));
+        assert_eq!(read(&out.join("r/sub dir/b c.txt")), "bee");
+        assert!(!there(&s.path("evil")) && !there(&out.join("evil")));
+        // The second helper keeps such a file, but inside the folder.
+        assert_eq!(r.errors.len(), usize::from(plain), "{:?}", r.errors);
+    }
 }

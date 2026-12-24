@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Clock
+Name[ta]=கடிகாரம்
+GenericName=Clock
+GenericName[ta]=கடிகாரம்
+Comment=World clock, alarms, timers and stopwatch
+Comment[ta]=உலகக் கடிகாரம், அலாரம், நேரங்காட்டி, நிறுத்தற்கடிகாரம்
+Exec=nexus-clock
+TryExec=nexus-clock
+Icon=org.nexusos.Clock
+Terminal=false
+Categories=Utility;Clock;
+Keywords=alarm;timer;stopwatch;time;world;
+Keywords[ta]=அலாரம்;நேரம்;
+StartupNotify=true
+StartupWMClass=org.nexusos.Clock
