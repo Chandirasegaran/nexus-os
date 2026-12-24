@@ -184,7 +184,7 @@ class Report:
 def watch_boot(vm, report):
     """Screen dumps as fast as QEMU gives them, from power-on to the desktop."""
     seen, saved, last_kind, desktop_since = [], {}, None, None
-    ring = None
+    ring = menu = None
     ppm = os.path.join(vm.run, "boot.ppm")
     end = time.monotonic() + 120
     while time.monotonic() < end and vm.proc.poll() is None:
@@ -200,6 +200,10 @@ def watch_boot(vm, report):
             label = f"{kind}-{sum(1 for k in saved if k.startswith(kind)):02d}"
             write_png(os.path.join(vm.out, f"boot-{label}.png"), *picture)
             saved[label] = now
+        if menu is None and now > 3:
+            w, h, _ = picture
+            menu = sum(min(pixel(picture, x, y)) > 150 for x in range(0, w, 2) for y in range(0, h, 2))
+            write_png(os.path.join(vm.out, "boot-menu.png"), *picture)
         if kind == "intro" and ring is None:
             ring = ring_seen(picture)
         last_kind = kind
@@ -226,6 +230,7 @@ def watch_boot(vm, report):
                      f"{len(between)} dumps checked")
         report.check("the boot animation is seen", "intro" in kinds, f"{kinds.count('intro')} dumps")
         report.check("the ring is there as the desktop opens", ring is True)
+        report.check("the boot menu shows 3 s after power-on", menu and menu > 150, f"{menu} light pixels")
     else:
         report.check("the boot splash is seen", "splash" in kinds)
 
@@ -316,6 +321,7 @@ def shell_surfaces(vm, report, w, h):
     # Start, from its button; typing finds an app and Enter opens it.
     count = len(terminals())
     start_x = bar_button(PINNED[0], w, h)[0] - (SEARCH + BUTTON + 2 * GAP)
+    report.fact(f"Start is clicked at x = {start_x}")
     vm.click(start_x, h - BAR // 2, w, h)
     time.sleep(2)
     panel("the Start button opens Start", w // 2 + 60, h - BAR - 200)
@@ -494,6 +500,10 @@ def run(vm, report, payload, boot_only):
         TERMINAL = PINNED[0] = "org.nexusos.Terminal"
     if vm.sh("test -x /usr/bin/nexus-files")[0] == 0:
         PINNED.insert(0, FILES)
+    # The live session pins the installer first and Settings last.
+    if vm.sh("test -x /usr/bin/nexus-setup")[0] == 0:
+        PINNED.insert(0, "org.nexusos.Setup")
+        PINNED.append("org.nexusos.Settings")
     time.sleep(3)
     vm.shot("01-desktop")
     _, state = vm.sh("timeout 90 systemctl is-system-running --wait")
