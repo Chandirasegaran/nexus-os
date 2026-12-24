@@ -185,6 +185,16 @@ chroot "$root" usermod --shell /usr/bin/zsh root
 # Database for the "which package has this command" answer.
 chroot "$root" apt-get update -q
 chroot "$root" update-command-not-found
+# Printing: CUPS listens on its socket only, shares nothing and starts when a
+# program asks it something.
+if chroot "$root" dpkg-query -W -f='${db:Status-Status}' cups-browsed 2>/dev/null | grep -qx installed; then
+  echo "ERROR: cups-browsed is in the image"; exit 1
+fi
+sed -i -e '/^\s*\(Listen localhost:631\|Port 631\|Browsing \|BrowseLocalProtocols\|DefaultShared\|WebInterface\)/d' \
+  -e '1i Browsing No\nDefaultShared No\nWebInterface No' "$root/etc/cups/cupsd.conf"
+grep -q '^Listen /run/cups/cups.sock' "$root/etc/cups/cupsd.conf"
+chroot "$root" systemctl disable cups.service cups.path cups.socket
+chroot "$root" systemctl enable cups.socket
 chroot "$root" systemctl enable nftables.service apparmor.service greetd.service \
   nexus-live-setup.service nexus-boot-report.service \
   nexus-splash-local-fs.service nexus-splash-sysinit.service \
