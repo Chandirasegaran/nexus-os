@@ -197,6 +197,11 @@ def as_user(vm, script):
                  f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u {USER})/bus sh 2>&1")[1]
 
 
+def nexus(vm, request):
+    """Asks the window manager of the user's session."""
+    return as_user(vm, "NEXUS_SOCKET=$(ls $XDG_RUNTIME_DIR/nexus-*.sock | head -1) nexus-msg '" + request + "'")
+
+
 def installed_vm(s, **options):
     base = os.path.join(BASE, "uefi")
     disk = qcow2(s.path("disk.qcow2"), backing=os.path.join(base, "disk.qcow2"))
@@ -256,6 +261,21 @@ def monitors():
         time.sleep(1)
         vm.type(PASSWORD + "\n")
         s.check("and unlocks", until(lambda: not running(vm, "nexus-lock"), 20))
+        # A screen turned on the real graphics path, and back.
+        time.sleep(3)
+        upright = vm.screen()
+        one = json.loads(nexus(vm, "outputs"))["outputs"][0]
+        for turn in ("90", "180", "270", "normal"):
+            said = nexus(vm, json.dumps({"cmd": "configure-outputs", "outputs": [
+                {"name": one["name"], "enabled": True, "x": 0, "y": 0, "scale": one["scale"], "transform": turn}]}))
+            time.sleep(4)
+            now = json.loads(nexus(vm, "outputs"))["outputs"][0]
+            w, h = one["rect"]["w"], one["rect"]["h"]
+            want = (h, w) if turn in ("90", "270") else (w, h)
+            s.check(f"turned {turn}: size", (now["rect"]["w"], now["rect"]["h"], now["transform"]) == (*want, turn), said)
+            alike = same(vm.screen(), upright)
+            s.check(f"turned {turn}: picture", alike > 0.95 if turn == "normal" else alike < 0.8,
+                    vm.shot(f"turned-{turn}") + f" {alike:.2f}")
         vm.sh("systemctl poweroff")
     return s.finish()
 
@@ -299,6 +319,18 @@ def pin():
         time.sleep(2)
         vm.type("2468\n")
         s.check("PIN: unlocks the lock screen", until(lambda: not running(vm, "nexus-lock"), 20), vm.shot("pin-unlocked"))
+        terminal(s, vm)
+        vm.type("pkexec /usr/bin/id -u > /tmp/nx-pk; echo $? > /tmp/nx-pk-status\n")
+        s.check("pkexec opens the password window", vm.wait_screen(secure_prompt, 20), vm.shot("pin-window"))
+        time.sleep(1)
+        vm.type("1357\n")
+        time.sleep(5)
+        s.check("password window: a wrong PIN is refused",
+                vm.sh("test ! -s /tmp/nx-pk && test ! -e /tmp/nx-pk-status")[0] == 0, vm.shot("pin-window-wrong"))
+        vm.type("2468\n")
+        done = until(lambda: vm.sh("test -e /tmp/nx-pk-status")[0] == 0, 20)
+        _, out = vm.sh("cat /tmp/nx-pk-status /tmp/nx-pk")
+        s.check("password window: the PIN is enough", done and out.split() == ["0", "0"], out)
         # As after a restart of the computer: the password first.
         vm.sh("rm -f /run/nexus-authd/*")
         sign_in(s, vm, "2468", "after a start: the PIN is not enough", want=False)
