@@ -355,7 +355,7 @@ fn belongs(page: &str, group: &str, id: &str) -> bool {
         "printers" => group == "Printers",
         "mouse" => matches!(group, "Mouse" | "Touchpad" | "Three fingers"),
         "keyboard" => group == "Keyboard",
-        "wifi" => matches!(group, "" | "Known networks" | "Other networks"),
+        "wifi" => matches!(group, "" | "Known networks" | "Other networks" | "This connection"),
         "ethernet" => matches!(group, "Cable" | "This connection"),
         "hotspot" => group == "Hotspot",
         "vpn" => group == "VPN",

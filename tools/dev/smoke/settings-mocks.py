@@ -48,6 +48,7 @@ def setup():
         "if args[0] == 'refused':\n"
         "    raise dbus.exceptions.DBusException('no', name='org.freedesktop.PolicyKit1.Error.NotAuthorized')\n"
         f"self.UpdateProperties('{name}', {{'Hostname': args[0]}})")
+    accounts()
     name = "org.freedesktop.impl.portal.PermissionStore"
     session = dbus.SessionBus()
     wait(session, name)
@@ -61,6 +62,27 @@ def setup():
          "table = self.__dict__.setdefault('held', {'camera': {'org.example.Cheese': ['yes']}})\n"
          "table.setdefault(args[2], {})[str(args[3])] = [str(w) for w in args[4]]"),
     ])
+
+
+def accounts():
+    """AccountsService with the one user of this container, and what upower
+    recorded of the battery, for the page's picture of the day."""
+    bus = dbus.SystemBus()
+    name = "org.freedesktop.Accounts"
+    wait(bus, name)
+    user = "/org/freedesktop/Accounts/User0"
+    manager = obj(bus, name, "/org/freedesktop/Accounts")
+    manager.AddObject(user, name + ".User", {"RealName": "Test Person", "IconFile": ""}, [
+        ("SetRealName", "s", "",
+         f"self.UpdateProperties('{name}.User', {{'RealName': args[0]}})"),
+    ])
+    manager.AddMethod(name, "FindUserByName", "s", "o", f"ret = dbus.ObjectPath('{user}')")
+    wait(bus, "org.freedesktop.UPower")
+    battery = obj(bus, "org.freedesktop.UPower", "/org/freedesktop/UPower/devices/BAT0")
+    battery.AddMethod(
+        "org.freedesktop.UPower.Device", "GetHistory", "suu", "a(udu)",
+        "ret = [(1000 + i * 600, 90.0 - i * 3 if i < 8 else 66.0 + (i - 8) * 4, "
+        "2 if i < 8 else 1) for i in range(14)]")
 
 
 def call(what):
