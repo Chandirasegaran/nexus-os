@@ -1,136 +1,34 @@
-//! Thin app state and message dispatch.
+//! The window's state and what each message does to it.
 
+pub use crate::msg::{Detail, Msg, Screen, Section, Sheet, SidePanel};
 use crate::keys::SHEET_INPUT_ID;
-use crate::worker::{self, CoverCache, WorkDone, WorkReq};
-use iced::futures::channel::mpsc::UnboundedReceiver;
+use crate::view::{self, glyphs};
+use crate::worker::{self, CoverCache, LoadedCover, WorkReq};
 use iced::keyboard::{Key, Modifiers};
 use iced::widget::{Id, operation};
 use iced::{Size, Task, window};
 use nexus_app::{App, BarButton, Cx, KeyPress, Tabs};
-use nexus_motion::motion;
-use nexus_music::hub::{self, Update};
+use nexus_music::hub::{self};
 use nexus_music::library::{Group, Library};
 use nexus_music::lyrics::Lyrics;
 use nexus_music::model::{self, Sort};
 use nexus_music::player::{self, Cmd, Now};
 use nexus_music::queue::Repeat;
-use nexus_music::service::{self, Ask};
 use nexus_music::{notify, playlist, state};
 use nexus_ui::glyph;
-use nexus_ui::motion::{Appear, policy};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
-const QUEUE_ICON: &str = "M4 7h16M4 12h16M4 17h9";
-const MINI_ICON: &str = "M4 6h16v12H4zM12 11h6v5h-6z";
+const MINI_SIZE: Size = Size::new(400.0, 192.0);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Screen {
-    Library,
-    NowPlaying,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Section {
-    Recent,
-    Songs,
-    Albums,
-    Artists,
-    Genres,
-    Folders,
-    Favourites,
-    Playlist(PathBuf),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Detail {
-    Album(String),
-    Artist(String),
-    Genre(String),
-    Folder(String),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SidePanel {
-    Queue,
-    Sound,
-}
-
-#[derive(Debug, Clone)]
-pub enum Sheet {
-    NewPlaylist { name: String, seed: Option<PathBuf> },
-    RenamePlaylist { path: PathBuf, name: String },
-    DeletePlaylist { path: PathBuf, name: String },
-    AddFolder { dir: PathBuf, entries: Vec<PathBuf> },
-}
-
-#[derive(Debug, Clone)]
-pub enum Msg {
-    Hub(Update),
-    Work(WorkDone),
-    Screen(Screen),
-    Section(Section),
-    OpenDetail(Detail),
-    BackDetail,
-    ToggleSide(SidePanel),
-    ToggleMini,
-    Query(String),
-    SortBy(Sort),
-    PlayAll(bool),
-    PlayRow(usize),
-    PlayTrack(PathBuf),
-    PlayNext(PathBuf),
-    Enqueue(PathBuf),
-    Toggle,
-    Stop,
-    Next,
-    Prev,
-    SeekPreview(u32),
-    SeekCommit,
-    SeekAt(u32),
-    SeekBy(i32),
-    Volume(u32),
-    ToggleShuffle,
-    CycleRepeat,
-    Preset(usize),
-    Band(usize, f32),
-    Speed(f64),
-    Level(bool),
-    Sleep(u32),
-    QueueJump(usize),
-    QueueRemove(usize),
-    QueueShift(usize, usize),
-    QueueClear,
-    ToggleFavourite(PathBuf),
-    ToggleFavouriteCurrent,
-    TrackMenu(PathBuf),
-    PlaylistPicker(PathBuf),
-    NewPlaylist(Option<PathBuf>),
-    RenamePlaylistPrompt(PathBuf),
-    DeletePlaylistPrompt(PathBuf),
-    ConfirmDeletePlaylist,
-    SheetInput(String),
-    CreatePlaylist,
-    RenamePlaylist,
-    AddToPlaylist(PathBuf, PathBuf),
-    RemoveFromPlaylist(PathBuf, PathBuf),
-    FolderMenu,
-    OpenAddFolder,
-    BrowseFolder(PathBuf),
-    ChooseFolder,
-    ForgetFolder(PathBuf),
-    CloseSheet,
-    Scrolled(f32, f32),
-    ListResized(f32, f32),
-    FocusRow(usize),
-    Tick,
-    Open(Vec<String>),
-    Key(KeyPress),
-    Closing,
-    Quit,
+/// A row of the queue being dragged.
+#[derive(Debug, Clone, Copy)]
+pub struct Drag {
+    pub at: usize,
+    pub moved: bool,
 }
 
 pub struct MusicApp {
@@ -151,11 +49,13 @@ pub struct MusicApp {
     pub scroll_y: f32,
     pub view_h: f32,
     pub view_w: f32,
+    pub queue_y: f32,
+    pub queue_h: f32,
+    pub drag: Option<Drag>,
     pub list_focus: Option<usize>,
     pub covers: CoverCache,
     pub work_tx: Sender<WorkReq>,
-    work_rx: Option<UnboundedReceiver<WorkDone>>,
-    pub cover_gen: u64,
+    work_rx: Option<iced::futures::channel::mpsc::UnboundedReceiver<worker::WorkDone>>,
     pub lyrics: Lyrics,
     pub lyrics_song: Option<PathBuf>,
     pub lyrics_gen: u64,
@@ -164,34 +64,61 @@ pub struct MusicApp {
     pub play_pending_playlist: bool,
     pub seek_drag: Option<u32>,
     pub sheet: Option<Sheet>,
-    pub appear: Option<Appear>,
     pub closing: bool,
     pub quitting: bool,
+    /// Stops the listening when the window goes.
+    listening: Option<iced::task::Handle>,
     initial_args: Vec<String>,
 }
 
 impl MusicApp {
-    pub fn current_cover(&self) -> Option<&worker::LoadedCover> {
+    pub fn current_cover(&self) -> Option<&LoadedCover> {
         let t = self.now.track.as_ref()?;
         self.covers.get(&t.path, t.mtime)
     }
 
+    pub fn group_cover(&self, g: &Group) -> Option<&LoadedCover> {
+        let t = self.lib.tracks.get(*g.songs.first()? as usize)?;
+        self.covers.get(&t.path, t.mtime)
+    }
+
     pub fn active_group(&self) -> Option<&Group> {
-        let detail = self.detail.as_ref()?;
-        match detail {
-            Detail::Album(k) => self.lib.albums.iter().find(|g| &g.key == k),
-            Detail::Artist(k) => self.lib.artists.iter().find(|g| &g.key == k),
-            Detail::Genre(k) => self.lib.genres.iter().find(|g| &g.key == k),
-            Detail::Folder(k) => self.lib.folders.iter().find(|g| &g.key == k),
+        let (list, key) = match self.detail.as_ref()? {
+            Detail::Album(k) => (&self.lib.albums, k),
+            Detail::Artist(k) => (&self.lib.artists, k),
+            Detail::Genre(k) => (&self.lib.genres, k),
+            Detail::Folder(k) => (&self.lib.folders, k),
+        };
+        list.iter().find(|g| &g.key == key)
+    }
+
+    /// The groups shown in place of songs, if this page shows groups.
+    pub fn groups(&self) -> Option<&[Group]> {
+        if self.detail.is_some() || !self.query.trim().is_empty() {
+            return None;
+        }
+        match self.section {
+            Section::Albums => Some(&self.lib.albums),
+            Section::Artists => Some(&self.lib.artists),
+            Section::Genres => Some(&self.lib.genres),
+            Section::Folders => Some(&self.lib.folders),
+            _ => None,
+        }
+    }
+
+    pub fn detail_of(&self, key: String) -> Detail {
+        match self.section {
+            Section::Artists => Detail::Artist(key),
+            Section::Genres => Detail::Genre(key),
+            Section::Folders => Detail::Folder(key),
+            _ => Detail::Album(key),
         }
     }
 
     pub fn request_playlist(&mut self, path: PathBuf) {
         self.playlist_gen += 1;
-        let _ = self.work_tx.send(WorkReq::Playlist {
-            generation: self.playlist_gen,
-            path,
-        });
+        let generation = self.playlist_gen;
+        worker::send(&self.work_tx, WorkReq::Playlist { generation, path });
     }
 
     pub fn recompute(&mut self) {
@@ -214,13 +141,8 @@ impl MusicApp {
         match &self.section {
             Section::Recent => self.lib.recent.clone(),
             Section::Songs => (0..self.lib.tracks.len() as u32).collect(),
-            Section::Favourites => self
-                .lib
-                .tracks
-                .iter()
-                .enumerate()
-                .filter(|(_, t)| self.favourites.contains(&t.path))
-                .map(|(i, _)| i as u32)
+            Section::Favourites => (0..self.lib.tracks.len() as u32)
+                .filter(|&i| self.favourites.contains(&self.lib.tracks[i as usize].path))
                 .collect(),
             Section::Playlist(_) => self
                 .playlist_paths
@@ -231,151 +153,48 @@ impl MusicApp {
         }
     }
 
+    /// Ask for the covers on screen, the last first: the worker takes the
+    /// newest request before the older ones.
     pub fn request_visible_covers(&mut self) {
-        self.cover_gen += 1;
-        let gen = self.cover_gen;
-        if let Some(t) = &self.now.track {
-            self.covers.want(&t.path, t.mtime, gen, &self.work_tx);
+        let mut wanted: Vec<u32> = Vec::new();
+        if self.section == Section::Albums && self.groups().is_some() {
+            let seen = view::grid::visible(self.scroll_y, self.view_w, self.view_h, self.lib.albums.len());
+            wanted.extend(self.lib.albums[seen].iter().filter_map(|g| g.songs.first()));
         }
-        let Some(group) = self.active_group() else {
-            if self.section == Section::Albums && self.detail.is_none() {
-                let (range, _, _) =
-                    model::visible_rows(self.scroll_y, self.view_h, crate::view::CARD_ROW_H, self.lib.albums.len());
-                for g in self.lib.albums[range].iter().rev() {
-                    if let Some(&idx) = g.songs.first()
-                        && let Some(t) = self.lib.tracks.get(idx as usize)
-                    {
-                        self.covers.want(&t.path, t.mtime, gen, &self.work_tx);
-                    }
-                }
+        wanted.extend(self.active_group().and_then(|g| g.songs.first()));
+        for i in wanted.into_iter().rev() {
+            if let Some(t) = self.lib.tracks.get(i as usize) {
+                self.covers.want(&t.path, t.mtime, &self.work_tx);
             }
-            return;
-        };
-        if let Some(&idx) = group.songs.first()
-            && let Some(t) = self.lib.tracks.get(idx as usize)
-        {
-            self.covers.want(&t.path, t.mtime, gen, &self.work_tx);
+        }
+        if let Some(t) = &self.now.track {
+            self.covers.want(&t.path, t.mtime, &self.work_tx);
         }
     }
 
-    fn sync_track_media(&mut self) {
+    pub fn sync_track_media(&mut self) {
         let song = self.now.track.as_ref().map(|t| t.path.clone());
         if song != self.lyrics_song {
             self.lyrics_song = song.clone();
             self.lyrics = Lyrics::default();
             self.lyrics_gen += 1;
-            if let Some(path) = song {
-                let _ = self.work_tx.send(WorkReq::Lyrics {
-                    generation: self.lyrics_gen,
-                    song: path,
-                });
+            if let Some(song) = song {
+                let generation = self.lyrics_gen;
+                worker::send(&self.work_tx, WorkReq::Lyrics { generation, song });
             }
         }
         if let Some(t) = &self.now.track {
-            self.covers.want(&t.path, t.mtime, self.cover_gen, &self.work_tx);
+            self.covers.want(&t.path, t.mtime, &self.work_tx);
         }
     }
 
-    fn trigger_appear(&mut self, cx: &Cx<Msg>) {
-        self.appear = Some(Appear::new(motion::MENU, policy(cx.reduce_motion)));
-    }
-
-    fn handle_hub(&mut self, u: Update, cx: &mut Cx<Msg>) -> Task<Msg> {
-        match u {
-            Update::Library(lib) => {
-                self.lib = lib;
-                self.recompute();
-                if let Section::Playlist(p) = &self.section {
-                    self.request_playlist(p.clone());
-                }
-            }
-            Update::Now(now) => {
-                let was_playing = self.now.playing;
-                self.now = now;
-                self.sync_track_media();
-                if was_playing && !self.now.playing {
-                    notify::dismiss();
-                }
-            }
-            Update::Said(words) => cx.toast(words),
-            Update::Raise => return window::gain_focus(cx.window),
-        }
-        Task::none()
-    }
-
-    fn handle_work(&mut self, done: WorkDone, cx: &mut Cx<Msg>) {
-        match done {
-            WorkDone::Cover {
-                generation,
-                song,
-                stamp,
-                cover,
-            } => {
-                let is_current = self.now.track.as_ref().is_some_and(|t| t.path == song);
-                if generation == self.cover_gen || is_current {
-                    self.covers.put(song, stamp, cover);
-                }
-            }
-            WorkDone::Lyrics {
-                generation,
-                song,
-                lyrics,
-            } => {
-                if generation == self.lyrics_gen && self.lyrics_song.as_ref() == Some(&song) {
-                    self.lyrics = lyrics;
-                }
-            }
-            WorkDone::Playlist {
-                generation,
-                path,
-                paths,
-            } => {
-                if generation == self.playlist_gen && self.section == Section::Playlist(path) {
-                    self.playlist_paths = paths;
-                    self.recompute();
-                    if self.play_pending_playlist {
-                        self.play_pending_playlist = false;
-                        self.play_list(0, false);
-                    }
-                }
-            }
-            WorkDone::PlaylistSaved {
-                generation,
-                path,
-                paths,
-                note,
-            } => match note {
-                Ok(name) => {
-                    if generation == self.playlist_gen && self.section == Section::Playlist(path.clone()) {
-                        self.playlist_paths = paths;
-                        self.recompute();
-                    }
-                    service::ask(Ask::Changed(Some(vec![path])));
-                    cx.toast(format!("Updated {name}"));
-                }
-                Err(why) => cx.toast(format!("Could not update playlist: {why}")),
-            },
-            WorkDone::FolderTracks {
-                generation,
-                paths,
-                at,
-            } => {
-                if generation == self.args_gen && !paths.is_empty() {
-                    player::send(Cmd::Play(paths, at));
-                }
-            }
-        }
-    }
-
-    fn handle_playback(&mut self, msg: Msg) -> bool {
-        match msg {
+    fn playback(&mut self, msg: &Msg) -> bool {
+        match *msg {
             Msg::PlayAll(shuffle) => self.play_list(0, shuffle),
             Msg::PlayRow(i) => self.play_list(i, false),
-            Msg::PlayTrack(p) => player::send(Cmd::Play(vec![p], 0)),
-            Msg::PlayNext(p) => player::send(Cmd::PlayNext(vec![p])),
-            Msg::Enqueue(p) => player::send(Cmd::Enqueue(vec![p])),
+            Msg::PlayNext(ref p) => player::send(Cmd::PlayNext(vec![p.clone()])),
+            Msg::Enqueue(ref p) => player::send(Cmd::Enqueue(vec![p.clone()])),
             Msg::Toggle => player::send(Cmd::Toggle),
-            Msg::Stop => player::send(Cmd::Stop),
             Msg::Next => player::send(Cmd::Next),
             Msg::Prev => player::send(Cmd::Prev),
             Msg::SeekPreview(ms) => self.seek_drag = Some(ms),
@@ -388,14 +207,18 @@ impl MusicApp {
             Msg::SeekBy(ms) => player::send(Cmd::SeekBy(ms)),
             Msg::Volume(v) => player::send(Cmd::Volume(v)),
             Msg::ToggleShuffle => player::send(Cmd::Shuffle(!self.now.queue.shuffle)),
-            Msg::CycleRepeat => {
-                let next = match self.now.queue.repeat {
-                    Repeat::Off => Repeat::All,
-                    Repeat::All => Repeat::One,
-                    Repeat::One => Repeat::Off,
-                };
-                player::send(Cmd::Repeat(next));
-            }
+            Msg::CycleRepeat => player::send(Cmd::Repeat(match self.now.queue.repeat {
+                Repeat::Off => Repeat::All,
+                Repeat::All => Repeat::One,
+                Repeat::One => Repeat::Off,
+            })),
+            _ => return self.sound_and_queue(msg),
+        }
+        true
+    }
+
+    fn sound_and_queue(&mut self, msg: &Msg) -> bool {
+        match *msg {
             Msg::Preset(i) => {
                 if let Some((_, bands)) = player::PRESETS.get(i) {
                     player::send(Cmd::Eq(*bands));
@@ -411,137 +234,146 @@ impl MusicApp {
             Msg::Speed(s) => player::send(Cmd::Speed(s)),
             Msg::Level(on) => player::send(Cmd::Level(on)),
             Msg::Sleep(m) => player::send(Cmd::Sleep(m)),
-            Msg::QueueJump(i) => player::send(Cmd::Jump(i)),
+            Msg::DragStart(at) => self.drag = Some(Drag { at, moved: false }),
+            Msg::DragOver(to) => {
+                if let Some(d) = self.drag.filter(|d| d.at != to) {
+                    player::send(Cmd::Shift(d.at, to));
+                    self.drag = Some(Drag { at: to, moved: true });
+                }
+            }
+            Msg::DragEnd => {
+                if let Some(d) = self.drag.take().filter(|d| !d.moved) {
+                    player::send(Cmd::Jump(d.at));
+                }
+            }
             Msg::QueueRemove(i) => player::send(Cmd::Remove(i)),
-            Msg::QueueShift(a, b) => player::send(Cmd::Shift(a, b)),
             Msg::QueueClear => player::send(Cmd::Clear),
+            Msg::QueueScrolled(y, h) => (self.queue_y, self.queue_h) = (y, h),
             _ => return false,
         }
         true
     }
 
-    fn handle_nav(&mut self, msg: Msg, cx: &mut Cx<Msg>) -> Option<Task<Msg>> {
-        match msg {
+    /// Show another list from its top.
+    fn go_top(&mut self) -> Task<Msg> {
+        self.scroll_y = 0.0;
+        self.recompute();
+        operation::scroll_to(
+            Id::new(view::library::LIST_ID),
+            operation::AbsoluteOffset { x: 0.0, y: 0.0 },
+        )
+    }
+
+    fn open_section(&mut self, s: Section) -> Task<Msg> {
+        self.screen = Screen::Library;
+        self.section = s.clone();
+        self.detail = None;
+        self.query.clear();
+        self.sort = None;
+        if let Section::Playlist(p) = s {
+            self.playlist_paths.clear();
+            self.request_playlist(p);
+        }
+        self.go_top()
+    }
+
+    fn toggle_mini(&mut self, cx: &Cx<Msg>) -> Task<Msg> {
+        self.mini = !self.mini;
+        let target = if self.mini {
+            self.normal_size = cx.size;
+            MINI_SIZE
+        } else {
+            self.normal_size
+        };
+        window::resize(cx.window, target)
+    }
+
+    fn navigate(&mut self, msg: &Msg, cx: &mut Cx<Msg>) -> Option<Task<Msg>> {
+        Some(match msg {
             Msg::Screen(s) => {
-                self.screen = s;
-                self.trigger_appear(cx);
+                self.screen = *s;
                 self.request_visible_covers();
+                Task::none()
             }
-            Msg::Section(s) => {
-                self.section = s.clone();
-                self.detail = None;
-                self.query.clear();
-                self.sort = None;
-                self.scroll_y = 0.0;
-                self.trigger_appear(cx);
-                if let Section::Playlist(p) = s {
-                    self.playlist_paths.clear();
-                    self.request_playlist(p);
-                } else {
-                    self.recompute();
-                }
-            }
+            Msg::Section(s) => self.open_section(s.clone()),
             Msg::OpenDetail(d) => {
-                self.detail = Some(d);
-                self.scroll_y = 0.0;
-                self.recompute();
+                self.screen = Screen::Library;
+                self.query.clear();
+                self.detail = Some(d.clone());
+                self.go_top()
             }
             Msg::BackDetail => {
                 self.detail = None;
-                self.scroll_y = 0.0;
-                self.recompute();
+                self.go_top()
             }
             Msg::ToggleSide(panel) => {
-                self.side = (self.side != Some(panel)).then_some(panel);
+                self.side = (self.side != Some(*panel)).then_some(*panel);
+                self.drag = None;
+                Task::none()
             }
-            Msg::ToggleMini => {
-                self.mini = !self.mini;
-                let target = if self.mini {
-                    self.normal_size = cx.size;
-                    Size::new(400.0, 192.0)
-                } else {
-                    self.normal_size
-                };
-                return Some(window::resize(cx.window, target));
-            }
+            Msg::ToggleMini => self.toggle_mini(cx),
             Msg::Query(q) => {
-                self.query = q;
-                self.scroll_y = 0.0;
-                self.recompute();
+                self.query = q.clone();
+                self.screen = Screen::Library;
+                self.go_top()
             }
             Msg::SortBy(col) => {
                 self.sort = Some(match self.sort {
-                    Some((c, asc)) if c == col => (col, !asc),
-                    _ => (col, true),
+                    Some((c, asc)) if c == *col => (*col, !asc),
+                    _ => (*col, true),
                 });
                 self.recompute();
+                Task::none()
             }
+            _ => return None,
+        })
+    }
+
+    fn sheet_message(&mut self, msg: &Msg, cx: &mut Cx<Msg>) -> Option<Task<Msg>> {
+        match msg {
+            Msg::NewPlaylist(seed) => {
+                let (name, seed) = (String::new(), seed.clone());
+                self.sheet = Some(Sheet::NewPlaylist { name, seed });
+                return Some(operation::focus(Id::new(SHEET_INPUT_ID)));
+            }
+            Msg::RenamePlaylistPrompt(path) => {
+                let (name, path) = (playlist::name(path), path.clone());
+                self.sheet = Some(Sheet::RenamePlaylist { path, name });
+                return Some(operation::focus(Id::new(SHEET_INPUT_ID)));
+            }
+            Msg::DeletePlaylistPrompt(path) => {
+                let (name, path) = (playlist::name(path), path.clone());
+                self.sheet = Some(Sheet::DeletePlaylist { path, name });
+            }
+            Msg::SheetInput(v) => {
+                if let Some(Sheet::NewPlaylist { name, .. } | Sheet::RenamePlaylist { name, .. }) =
+                    &mut self.sheet
+                {
+                    *name = v.chars().take(80).collect();
+                }
+            }
+            Msg::SheetConfirm => self.confirm_sheet(cx),
+            Msg::OpenAddFolder => self.browse(state::home()),
+            Msg::BrowseFolder(dir) => self.browse(dir.clone()),
+            Msg::CloseSheet => self.sheet = None,
             _ => return None,
         }
         Some(Task::none())
     }
 
-    fn handle_sheet(&mut self, msg: Msg, cx: &mut Cx<Msg>) -> Option<Task<Msg>> {
-        match msg {
-            Msg::NewPlaylist(seed) => {
-                self.sheet = Some(Sheet::NewPlaylist {
-                    name: String::new(),
-                    seed,
-                });
-                return Some(operation::focus(Id::new(SHEET_INPUT_ID)));
-            }
-            Msg::RenamePlaylistPrompt(path) => {
-                self.sheet = Some(Sheet::RenamePlaylist {
-                    name: playlist::name(&path),
-                    path,
-                });
-                return Some(operation::focus(Id::new(SHEET_INPUT_ID)));
-            }
-            Msg::DeletePlaylistPrompt(path) => {
-                self.sheet = Some(Sheet::DeletePlaylist {
-                    name: playlist::name(&path),
-                    path,
-                });
-            }
-            Msg::ConfirmDeletePlaylist => {
-                if let Some(Sheet::DeletePlaylist { path, .. }) = self.sheet.clone() {
-                    self.delete_playlist(path, cx);
-                }
-            }
-            Msg::SheetInput(v) => {
-                let v: String = v.chars().take(80).collect();
-                match &mut self.sheet {
-                    Some(Sheet::NewPlaylist { name, .. })
-                    | Some(Sheet::RenamePlaylist { name, .. }) => *name = v,
-                    _ => {}
-                }
-            }
-            Msg::CreatePlaylist => {
-                if let Some(Sheet::NewPlaylist { name, seed }) = self.sheet.clone() {
-                    self.create_playlist(name, seed, cx);
-                }
-            }
-            Msg::RenamePlaylist => {
-                if let Some(Sheet::RenamePlaylist { path, name }) = self.sheet.clone() {
-                    self.rename_playlist(path, name, cx);
-                }
-            }
-            Msg::OpenAddFolder => self.open_add_folder(),
-            Msg::BrowseFolder(dir) => {
-                self.sheet = Some(Sheet::AddFolder {
-                    entries: model::subfolders(&dir),
-                    dir,
-                });
-            }
-            Msg::ChooseFolder => {
-                if let Some(Sheet::AddFolder { dir, .. }) = self.sheet.clone() {
-                    return Some(self.add_folder(dir, cx));
-                }
-            }
-            Msg::CloseSheet => self.close_sheet_or_escape(),
-            _ => return None,
+    fn quit(&mut self, cx: &mut Cx<Msg>) {
+        self.quitting = true;
+        notify::dismiss();
+        player::send(Cmd::Quit);
+        cx.close();
+    }
+
+    fn close_to_background(&mut self, cx: &mut Cx<Msg>) {
+        self.closing = true;
+        if let Some(t) = &self.now.track {
+            notify::background(&t.title, t.artist_name());
         }
-        Some(Task::none())
+        cx.close();
     }
 }
 
@@ -549,11 +381,12 @@ impl App for MusicApp {
     type Message = Msg;
 
     fn new(args: &[String], cx: &mut Cx<Msg>) -> Self {
+        crate::services();
         let kept = state::get().clone();
         let (work_tx, work_rx) = worker::spawn();
         let mut app = Self {
             screen: Screen::Library,
-            section: Section::Recent,
+            section: Section::Songs,
             detail: None,
             side: None,
             mini: false,
@@ -567,13 +400,15 @@ impl App for MusicApp {
             shown_tracks: Vec::new(),
             playlist_paths: Vec::new(),
             scroll_y: 0.0,
-            view_h: (cx.size.height - nexus_app::BAR - crate::view::PLAYER_H).max(100.0),
+            view_h: cx.size.height,
             view_w: cx.size.width,
+            queue_y: 0.0,
+            queue_h: cx.size.height,
+            drag: None,
             list_focus: None,
             covers: CoverCache::default(),
             work_tx,
             work_rx: Some(work_rx),
-            cover_gen: 0,
             lyrics: Lyrics::default(),
             lyrics_song: None,
             lyrics_gen: 0,
@@ -582,9 +417,9 @@ impl App for MusicApp {
             play_pending_playlist: false,
             seek_drag: None,
             sheet: None,
-            appear: None,
             closing: false,
             quitting: false,
+            listening: None,
             initial_args: args.to_vec(),
         };
         app.recompute();
@@ -599,21 +434,22 @@ impl App for MusicApp {
         if !args.is_empty() {
             self.open_args(&args);
         }
-        let mut tasks = vec![Task::run(hub::listen(), Msg::Hub)];
-        if let Some(rx) = self.work_rx.take() {
-            tasks.push(Task::run(rx, Msg::Work));
+        let (listen, handle) = Task::run(hub::listen(), Msg::Hub).abortable();
+        self.listening = Some(handle.abort_on_drop());
+        match self.work_rx.take() {
+            Some(rx) => Task::batch([listen, worker::answers(rx)]),
+            None => listen,
         }
-        Task::batch(tasks)
     }
 
     fn update(&mut self, message: Msg, cx: &mut Cx<Msg>) -> Task<Msg> {
-        if self.handle_playback(message.clone()) {
+        if self.playback(&message) {
             return Task::none();
         }
-        if let Some(task) = self.handle_nav(message.clone(), cx) {
+        if let Some(task) = self.navigate(&message, cx) {
             return task;
         }
-        if let Some(task) = self.handle_sheet(message.clone(), cx) {
+        if let Some(task) = self.sheet_message(&message, cx) {
             return task;
         }
         match message {
@@ -627,62 +463,38 @@ impl App for MusicApp {
             }
             Msg::TrackMenu(p) => self.track_menu(p, cx),
             Msg::PlaylistPicker(p) => self.playlist_picker(p, cx),
-            Msg::AddToPlaylist(l, s) => self.add_to_playlist(l, s),
-            Msg::RemoveFromPlaylist(l, s) => self.remove_from_playlist(l, s),
+            Msg::AddToPlaylist(l, s) => self.edit_playlist(l, Some(s), None),
+            Msg::RemoveFromPlaylist(l, s) => self.edit_playlist(l, None, Some(s)),
             Msg::FolderMenu => self.folder_menu(cx),
+            Msg::SectionMenu => self.section_menu(cx),
             Msg::ForgetFolder(d) => self.forget_folder(d),
             Msg::Scrolled(y, h) => {
-                self.scroll_y = y;
-                self.view_h = h;
+                (self.scroll_y, self.view_h) = (y, h);
                 self.request_visible_covers();
             }
             Msg::ListResized(w, h) => {
-                if (self.view_w, self.view_h) != (w, h) {
-                    self.view_w = w;
-                    self.view_h = h;
-                    self.request_visible_covers();
-                }
+                (self.view_w, self.view_h) = (w, h);
+                self.request_visible_covers();
             }
-            Msg::FocusRow(i) => self.list_focus = Some(i),
-            Msg::Tick => {
-                if self.appear.is_some_and(|a| a.done()) {
-                    self.appear = None;
-                }
+            Msg::Open(args) => {
+                self.open_args(&args);
+                return window::gain_focus(cx.window);
             }
-            Msg::Open(args) => self.open_args(&args),
             Msg::Key(k) => return self.handle_key(k, cx),
-            Msg::Closing => {
-                self.closing = true;
-                if let Some(t) = &self.now.track {
-                    notify::background(&t.title, t.artist_name());
-                }
-                cx.close();
-            }
-            Msg::Quit => {
-                self.quitting = true;
-                notify::dismiss();
-                player::send(Cmd::Quit);
-                cx.close();
-            }
+            Msg::Closing => self.close_to_background(cx),
+            Msg::Quit => self.quit(cx),
             _ => {}
         }
         Task::none()
     }
 
     fn view<'a>(&'a self, cx: &'a Cx<Msg>) -> iced::Element<'a, Msg> {
-        crate::view::root(self, cx)
+        view::root(self, cx)
     }
 
     fn title(&self) -> Option<String> {
-        if self.mini {
-            return Some(
-                self.now
-                    .track
-                    .as_ref()
-                    .map_or_else(|| "Music".into(), |t| t.title.clone()),
-            );
-        }
-        None
+        let t = self.now.track.as_ref().filter(|_| self.mini)?;
+        Some(t.title.clone())
     }
 
     fn tabs(&self) -> Option<Tabs<Msg>> {
@@ -696,17 +508,18 @@ impl App for MusicApp {
     }
 
     fn buttons(&self) -> Vec<BarButton<Msg>> {
+        let mini = BarButton {
+            glyph: glyphs::MINI,
+            label: if self.mini { "Full window (Ctrl+M)" } else { "Small window (Ctrl+M)" },
+            on: self.mini,
+            message: Msg::ToggleMini,
+        };
         if self.mini {
-            return vec![BarButton {
-                glyph: MINI_ICON,
-                label: "Restore window (Ctrl+M)",
-                on: true,
-                message: Msg::ToggleMini,
-            }];
+            return vec![mini];
         }
         vec![
             BarButton {
-                glyph: QUEUE_ICON,
+                glyph: glyphs::QUEUE,
                 label: "Up next (Q)",
                 on: self.side == Some(SidePanel::Queue),
                 message: Msg::ToggleSide(SidePanel::Queue),
@@ -717,17 +530,12 @@ impl App for MusicApp {
                 on: self.side == Some(SidePanel::Sound),
                 message: Msg::ToggleSide(SidePanel::Sound),
             },
-            BarButton {
-                glyph: MINI_ICON,
-                label: "Small window (Ctrl+M)",
-                on: false,
-                message: Msg::ToggleMini,
-            },
+            mini,
         ]
     }
 
     fn modal<'a>(&'a self, cx: &'a Cx<Msg>) -> Option<(iced::Element<'a, Msg>, Msg)> {
-        crate::view::library::sheet(self, cx.ui).map(|s| (s, Msg::CloseSheet))
+        view::sheet::sheet(self, cx.ui).map(|s| (s, Msg::CloseSheet))
     }
 
     fn claims(&self, press: &KeyPress) -> bool {
@@ -760,65 +568,61 @@ impl App for MusicApp {
     }
 
     fn debug(&self) -> Value {
+        let mut out = self.debug_playing();
+        if let (Value::Object(all), Value::Object(more)) = (&mut out, self.debug_library()) {
+            all.extend(more);
+        }
+        out
+    }
+}
+
+impl MusicApp {
+    fn debug_playing(&self) -> Value {
         let track = self.now.track.as_deref();
-        let repeat = match self.now.queue.repeat {
-            Repeat::Off => "off",
-            Repeat::All => "all",
-            Repeat::One => "one",
-        };
         json!({
             "screen": format!("{:?}", self.screen),
-            "section": section_name(&self.section),
-            "detail": self.detail.as_ref().map(|d| format!("{d:?}")),
             "side": self.side.map(|s| format!("{s:?}")),
             "mini": self.mini,
             "playing": self.now.playing,
             "title": track.map(|t| t.title.as_str()),
             "artist": track.map(|t| t.artist_name()),
-            "album": track.map(|t| t.album_name()),
             "position_ms": self.now.position_ms,
             "length_ms": self.now.length_ms,
             "volume": self.now.volume,
             "speed": self.now.speed,
             "shuffle": self.now.queue.shuffle,
-            "repeat": repeat,
+            "repeat": format!("{:?}", self.now.queue.repeat),
             "eq": self.now.eq,
             "level": self.now.level,
             "sleep": self.now.sleep,
             "queue_len": self.now.queue.items.len(),
             "queue_at": self.now.queue.at,
-            "queue_titles": self.now.queue.items.iter().take(20).map(|i| {
-                self.lib.get(&i.path).map_or_else(|| Path::new(&i.path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), |t| t.title.clone())
-            }).collect::<Vec<_>>(),
-            "track_count": self.lib.tracks.len(),
-            "shown_count": self.shown_tracks.len(),
-            "shown_titles": self.shown_tracks.iter().take(20).filter_map(|&i| self.lib.tracks.get(i as usize).map(|t| t.title.as_str())).collect::<Vec<_>>(),
-            "albums_count": self.lib.albums.len(),
-            "artists_count": self.lib.artists.len(),
-            "genres_count": self.lib.genres.len(),
-            "folders_count": self.lib.folders.len(),
-            "playlists": self.lib.playlists.iter().map(|p| playlist::name(p)).collect::<Vec<_>>(),
-            "favourites_count": self.favourites.len(),
             "lyrics_lines": self.lyrics.lines.len(),
             "lyrics_timed": self.lyrics.timed,
             "has_cover": self.current_cover().is_some(),
-            "cover_colour": self.current_cover().map(|c| c.colour),
-            "query": self.query,
-            "sheet": self.sheet.is_some(),
-            "reading": self.lib.reading,
         })
     }
-}
 
-fn section_name(s: &Section) -> String {
-    match s {
-        Section::Recent => "Recent".into(),
-        Section::Songs => "Songs".into(),
-        Section::Albums => "Albums".into(),
-        Section::Artists => "Artists".into(),
-        Section::Genres => "Genres".into(),
-        Section::Folders => "Folders".into(),
-        Section::Favourites => "Favourites".into(),
-        Section::Playlist(p) => format!("Playlist:{}", playlist::name(p)),
+    fn debug_library(&self) -> Value {
+        let shown: Vec<&str> = self
+            .shown_tracks
+            .iter()
+            .take(20)
+            .filter_map(|&i| self.lib.tracks.get(i as usize).map(|t| t.title.as_str()))
+            .collect();
+        let playlists: Vec<String> = self.lib.playlists.iter().map(|p| playlist::name(p)).collect();
+        json!({
+            "section": self.section.name(),
+            "detail": self.detail.is_some(),
+            "track_count": self.lib.tracks.len(),
+            "shown_count": self.shown_tracks.len(),
+            "shown_titles": shown,
+            "albums_count": self.lib.albums.len(),
+            "artists_count": self.lib.artists.len(),
+            "playlists": playlists,
+            "favourites_count": self.favourites.len(),
+            "query": self.query,
+            "sheet": self.sheet.is_some(),
+        })
     }
 }

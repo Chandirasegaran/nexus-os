@@ -41,6 +41,9 @@ fn clean(s: &str) -> String {
 }
 
 fn open(path: &Path, covers: bool) -> Option<TaggedFile> {
+    if !path.is_file() {
+        return None;
+    }
     std::panic::catch_unwind(|| {
         apply_global_options(GlobalOptions::new().allocation_limit(ITEM));
         Probe::open(path)

@@ -10,6 +10,7 @@ pub mod model;
 pub mod mpris;
 pub mod notify;
 pub mod outputs;
+mod pipeline;
 pub mod player;
 pub mod playlist;
 pub mod queue;

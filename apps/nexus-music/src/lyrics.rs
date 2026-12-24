@@ -61,7 +61,9 @@ impl Lyrics {
 
 pub fn load(song: &Path) -> Lyrics {
     let mut text = Vec::new();
-    if let Ok(f) = std::fs::File::open(song.with_extension("lrc"))
+    let beside = song.with_extension("lrc");
+    if beside.is_file()
+        && let Ok(f) = std::fs::File::open(beside)
         && f.take(256 << 10).read_to_end(&mut text).is_ok()
     {
         return parse(&String::from_utf8_lossy(&text));

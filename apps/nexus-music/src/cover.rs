@@ -5,7 +5,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// Side of the kept picture, in pixels.
-pub const SIDE: u32 = 320;
+pub const SIDE: u32 = 256;
 const LARGEST: u64 = 16 << 20;
 
 #[derive(Debug, Clone)]
@@ -22,7 +22,11 @@ fn beside(song: &Path) -> Option<Vec<u8>> {
     let dir = song.parent()?;
     for name in ["cover", "folder", "front", "Cover", "Folder"] {
         for ext in ["jpg", "jpeg", "png", "webp"] {
-            if let Ok(f) = std::fs::File::open(dir.join(format!("{name}.{ext}"))) {
+            let path = dir.join(format!("{name}.{ext}"));
+            // A pipe by that name would never end.
+            if path.is_file()
+                && let Ok(f) = std::fs::File::open(path)
+            {
                 let mut data = Vec::new();
                 f.take(LARGEST).read_to_end(&mut data).ok()?;
                 return Some(data);

@@ -110,6 +110,8 @@ struct Runtime<A: App> {
     last: Option<window::Id>,
     toasts: u64,
     stay_alive: bool,
+    /// Told to end: nothing keeps it alive.
+    quitting: bool,
 }
 
 fn outside() -> impl iced::futures::Stream<Item = Outside> {
@@ -460,7 +462,7 @@ impl<A: App> Runtime<A> {
                 };
             }
             Msg::Outside(Outside::Quit) => {
-                self.stay_alive = false;
+                self.quitting = true;
                 if self.windows.is_empty() {
                     if let Some(path) = ipc::socket_path(self.info.slug) {
                         let _ = std::fs::remove_file(path);
@@ -584,6 +586,7 @@ impl<A: App> Runtime<A> {
                     .remove(&id)
                     .is_some_and(|w| w.app.keep_alive())
                     || self.stay_alive;
+                let keep = keep && !self.quitting;
                 self.stay_alive = false;
                 if self.windows.is_empty() && !keep {
                     if let Some(path) = ipc::socket_path(self.info.slug) {
@@ -814,6 +817,7 @@ pub fn run<A: App>(info: Info) -> ExitCode {
             last: None,
             toasts: 0,
             stay_alive: false,
+            quitting: false,
         };
         let task = runtime.open(&args);
         (runtime, task)

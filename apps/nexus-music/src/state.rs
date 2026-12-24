@@ -65,6 +65,9 @@ pub fn get() -> MutexGuard<'static, State> {
 }
 
 pub fn save() {
+    // The window's worker and the player both save: one at a time.
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _one = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     let data = serde_json::to_vec(&*get());
     if let (Some(f), Ok(d)) = (file(), data)
         && let Err(e) = nexus_config::write_atomic(&f, &d)
@@ -73,7 +76,7 @@ pub fn save() {
     }
 }
 
-fn home() -> PathBuf {
+pub fn home() -> PathBuf {
     std::env::var_os("HOME").map_or_else(|| "/".into(), PathBuf::from)
 }
 

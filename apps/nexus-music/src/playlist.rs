@@ -40,7 +40,7 @@ pub fn parse(text: &str, base: &Path) -> Vec<PathBuf> {
 
 pub fn read(path: &Path) -> Vec<PathBuf> {
     let mut text = Vec::new();
-    let Ok(file) = std::fs::File::open(path) else {
+    let Some(Ok(file)) = path.is_file().then(|| std::fs::File::open(path)) else {
         return Vec::new();
     };
     if file.take(LARGEST).read_to_end(&mut text).is_err() {

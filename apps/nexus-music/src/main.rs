@@ -4,6 +4,7 @@
 mod actions;
 mod app;
 mod keys;
+mod msg;
 mod view;
 mod worker;
 
@@ -17,6 +18,7 @@ use nexus_music::player::{self, Cmd};
 use nexus_music::{mpris, outputs, service};
 use shell_core::icons::IconId;
 
+/// Another program's "raise" opens a window again when none is left.
 fn watch_raise() {
     let mut updates = hub::follow();
     if let Err(e) = std::thread::Builder::new()
@@ -33,19 +35,27 @@ fn watch_raise() {
     }
 }
 
-fn main() -> std::process::ExitCode {
-    service::start();
-    player::start(nexus_app::quit);
-    mpris::start(hub::follow());
-    outputs::watch(|| player::send(Cmd::Pause));
-    watch_raise();
+/// Library, player and media controls. Started by the first window, so that a
+/// second start which only hands over its files never touches them.
+pub fn services() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        service::start();
+        player::start(nexus_app::quit);
+        mpris::start(hub::follow());
+        outputs::watch(|| player::send(Cmd::Pause));
+        watch_raise();
+    });
+}
 
+fn main() -> std::process::ExitCode {
     let mut info = Info::new("org.nexusos.Music", "music", "Music");
     info.icon = Some(IconId::Music);
     info.size = Size::new(1000.0, 700.0);
-    info.min_size = Size::new(360.0, 180.0);
+    info.min_size = Size::new(400.0, 192.0);
 
     let code = nexus_app::run::<MusicApp>(info);
-    player::send(Cmd::Quit);
+    // The place in the song is written down before the program ends.
+    player::finish();
     code
 }

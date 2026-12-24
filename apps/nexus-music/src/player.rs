@@ -2,11 +2,13 @@
 //! it is asked for something or the pipeline has news.
 
 use crate::library::Track;
+use crate::pipeline::{connect_bus, connect_gapless, filter};
 use crate::queue::{Queue, Repeat};
 use crate::{hub, state};
+pub use crate::pipeline::file_uri;
 use gst::prelude::*;
 use gstreamer as gst;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
@@ -77,24 +79,21 @@ pub struct Now {
 }
 
 static SEND: OnceLock<mpsc::Sender<Cmd>> = OnceLock::new();
+static THREAD: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
+
+/// End the player and wait until it has written down where it was.
+pub fn finish() {
+    send(Cmd::Quit);
+    let thread = THREAD.lock().unwrap_or_else(PoisonError::into_inner).take();
+    if thread.is_some_and(|t| t.join().is_err()) {
+        eprintln!("music: the player ended badly");
+    }
+}
 
 pub fn send(c: Cmd) {
     if let Some(s) = SEND.get() {
         let _ = s.send(c);
     }
-}
-
-pub fn file_uri(path: &Path) -> String {
-    use std::os::unix::ffi::OsStrExt;
-    let mut out = String::from("file://");
-    for &b in path.as_os_str().as_bytes() {
-        if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
 }
 
 struct Player {
@@ -118,21 +117,8 @@ struct Player {
     kept: Instant,
     failures: usize,
     seeks: u32,
-}
-
-/// The chain the sound goes through, with the parts that are changed later.
-fn filter(level: bool) -> Option<(gst::Element, Option<gst::Element>, Option<gst::Element>)> {
-    let gain = if level {
-        "rgvolume name=gain album-mode=false ! rglimiter ! audioconvert ! "
-    } else {
-        ""
-    };
-    let line = format!(
-        "audioconvert ! scaletempo ! audioconvert ! {gain}equalizer-10bands name=eq ! audioconvert"
-    );
-    let bin = gst::parse::bin_from_description(&line, true).ok()?;
-    let (eq, gain) = (bin.by_name("eq"), bin.by_name("gain"));
-    Some((bin.upcast(), eq, gain))
+    /// The queue ran out by itself.
+    ended: bool,
 }
 
 impl Player {
@@ -172,6 +158,7 @@ impl Player {
             kept: Instant::now(),
             failures: 0,
             seeks: 0,
+            ended: false,
         };
         p.chain();
         p.volume(kept.volume);
@@ -240,6 +227,7 @@ impl Player {
     fn load(&mut self, from: u32, play: bool) {
         self.stop_pipe();
         self.look_up();
+        self.ended = false;
         self.position = from;
         let Some(path) = self.queue.current().cloned() else {
             self.playing = false;
@@ -351,6 +339,7 @@ impl Player {
             None => {
                 self.stop_pipe();
                 self.playing = false;
+                self.ended = true;
                 self.queue.at = 0;
                 self.position = 0;
                 self.look_up();
@@ -389,6 +378,7 @@ impl Player {
             _ => {
                 self.stop_pipe();
                 self.playing = false;
+                self.ended = true;
             }
         }
     }
@@ -575,42 +565,6 @@ impl Player {
     }
 }
 
-fn connect_gapless(
-    pipe: &gst::Element,
-    next: &Arc<Mutex<Option<String>>>,
-    taken: &Arc<Mutex<bool>>,
-) {
-    let (n, t) = (next.clone(), taken.clone());
-    pipe.connect("about-to-finish", false, move |args| {
-        let pipe = args[0].get::<gst::Element>().ok()?;
-        if let Some(uri) = n.lock().unwrap_or_else(PoisonError::into_inner).take() {
-            *t.lock().unwrap_or_else(PoisonError::into_inner) = true;
-            pipe.set_property("uri", uri);
-        }
-        None
-    });
-}
-
-fn connect_bus(pipe: &gst::Element, send: &mpsc::Sender<Cmd>) -> Result<(), String> {
-    let bus = pipe.bus().ok_or("no bus")?;
-    let send = Mutex::new(send.clone());
-    bus.set_sync_handler(move |_, m| {
-        use gst::MessageType as T;
-        if matches!(
-            m.type_(),
-            T::Error | T::Eos | T::StreamStart | T::AsyncDone | T::DurationChanged
-        ) {
-            // Receiver only closes during shutdown.
-            let _ = send
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .send(Cmd::Bus(m.clone()));
-        }
-        gst::BusSyncReply::Drop
-    });
-    Ok(())
-}
-
 /// How long to sleep: to the next second shown, the sleep timer, or the next
 /// time the place is written down. Nothing when nothing moves.
 fn wait(p: &Player) -> Option<Duration> {
@@ -629,13 +583,62 @@ fn wait(p: &Player) -> Option<Duration> {
     Some(wait)
 }
 
+/// Whether to write the place down after this.
+fn worth_keeping(cmd: &Cmd) -> bool {
+    !matches!(
+        cmd,
+        Cmd::Bus(_) | Cmd::Looked | Cmd::Seek(_) | Cmd::Volume(_) | Cmd::Eq(_)
+    )
+}
+
+/// Time passed: the sleep timer, the next second, or time to save.
+fn tick(p: &mut Player) {
+    if p.sleep.is_some_and(|s| s.0 <= Instant::now()) {
+        p.sleep = None;
+        p.play(false);
+        p.keep();
+    } else if p.playing && p.kept.elapsed() >= KEEP {
+        p.keep();
+    }
+    p.publish();
+}
+
+fn serve(p: &mut Player, rx: &mpsc::Receiver<Cmd>) {
+    p.publish();
+    loop {
+        let cmd = match wait(p) {
+            Some(d) => rx.recv_timeout(d),
+            None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        match cmd {
+            Ok(cmd) => {
+                let stop = matches!(cmd, Cmd::Stop);
+                let keep = worth_keeping(&cmd);
+                if !p.run(cmd) {
+                    return;
+                }
+                if keep {
+                    p.keep();
+                }
+                p.publish();
+                // With no window, a stop or the end of the queue ends all.
+                if (stop || p.ended) && !hub::heard() {
+                    return;
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => tick(p),
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+    }
+}
+
 /// Start once; later calls do nothing. `quit` runs when the player is told to
 /// end, or is stopped with no window left.
 pub fn start(quit: fn()) {
     SEND.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<Cmd>();
         let own = tx.clone();
-        std::thread::spawn(move || {
+        let thread = std::thread::spawn(move || {
             let mut p = match Player::new(&own) {
                 Ok(p) => p,
                 Err(e) => {
@@ -644,48 +647,12 @@ pub fn start(quit: fn()) {
                     return;
                 }
             };
-            p.publish();
-            loop {
-                let cmd = match wait(&p) {
-                    Some(d) => rx.recv_timeout(d),
-                    None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
-                };
-                match cmd {
-                    Ok(cmd) => {
-                        let stop = matches!(cmd, Cmd::Stop);
-                        // These change what should be remembered.
-                        let keep = !matches!(
-                            cmd,
-                            Cmd::Bus(_) | Cmd::Looked | Cmd::Seek(_) | Cmd::Volume(_) | Cmd::Eq(_)
-                        );
-                        if !p.run(cmd) {
-                            break;
-                        }
-                        if keep {
-                            p.keep();
-                        }
-                        p.publish();
-                        if stop && !hub::heard() {
-                            break;
-                        }
-                    }
-                    Err(RecvTimeoutError::Timeout) => {
-                        if p.sleep.is_some_and(|s| s.0 <= Instant::now()) {
-                            p.sleep = None;
-                            p.play(false);
-                            p.keep();
-                        } else if p.playing && p.kept.elapsed() >= KEEP {
-                            p.keep();
-                        }
-                        p.publish();
-                    }
-                    Err(RecvTimeoutError::Disconnected) => break,
-                }
-            }
+            serve(&mut p, &rx);
             p.keep();
             p.stop_pipe();
             quit();
         });
+        *THREAD.lock().unwrap_or_else(PoisonError::into_inner) = Some(thread);
         tx
     });
 }
@@ -693,11 +660,6 @@ pub fn start(quit: fn()) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn addresses_are_escaped() {
-        assert_eq!(file_uri(Path::new("/a b/#1%.ogg")), "file:///a%20b/%231%25.ogg");
-    }
 
     /// The whole chain with a silent sink: a song plays into the next one.
     #[test]

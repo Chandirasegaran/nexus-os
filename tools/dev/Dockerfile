@@ -4,7 +4,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential pkg-config curl ca-certificates git clang mold \
     libwayland-dev libxkbcommon-dev libinput-dev libudev-dev libseat-dev \
     libgbm-dev libdrm-dev libegl-dev libgles-dev libpixman-1-dev libpam0g-dev \
-    libdbus-1-dev libpipewire-0.3-dev libfontconfig-dev \
+    libdbus-1-dev libpipewire-0.3-dev libfontconfig-dev libgstreamer1.0-dev \
     mesa-vulkan-drivers libgl1-mesa-dri libegl1 libgles2 \
     xvfb xauth xdotool imagemagick x11-utils libx11-6 libx11-xcb1 libxcursor1 libxi6 libxrandr2 libxkbcommon-x11-0 \
     foot weston wayland-utils wl-clipboard wtype xwayland x11-apps \

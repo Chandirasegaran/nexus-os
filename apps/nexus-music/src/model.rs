@@ -79,7 +79,12 @@ pub fn song_summary(tracks: &[Track], ids: &[u32]) -> String {
 }
 
 /// Compute which fixed-height rows are visible in the viewport, plus top/bottom spacers.
-pub fn visible_rows(scroll: f32, viewport_h: f32, row_h: f32, count: usize) -> (Range<usize>, f32, f32) {
+pub fn visible_rows(
+    scroll: f32,
+    viewport_h: f32,
+    row_h: f32,
+    count: usize,
+) -> (Range<usize>, f32, f32) {
     if count == 0 || row_h <= 0.0 {
         return (0..0, 0.0, 0.0);
     }
