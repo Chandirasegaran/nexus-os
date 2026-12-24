@@ -44,6 +44,8 @@ pub struct Note {
     /// Key and label.
     pub actions: Vec<(String, String)>,
     pub urgency: Urgency,
+    /// The sender plays its own sound.
+    pub silent: bool,
     /// How long the toast stays; `None` until dismissed.
     pub timeout_ms: Option<u32>,
     /// Not to be kept in the history.
@@ -64,6 +66,7 @@ impl Note {
             image_path: None,
             actions: Vec::new(),
             urgency: Urgency::Normal,
+            silent: false,
             timeout_ms: Some(5000),
             transient: false,
             time: SystemTime::now(),

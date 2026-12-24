@@ -1508,7 +1508,7 @@ impl Shell {
             || (!rules.quiet_at(minutes) && rules.toasts && !muted);
         let seconds = rules.seconds.clamp(1, 600);
         remember_sender(&note.app);
-        if show {
+        if show && !note.silent {
             // The sound rules keep it quiet when they should.
             let app = note.desktop_entry.clone();
             std::thread::spawn(move || {
