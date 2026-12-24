@@ -273,13 +273,21 @@ impl System {
             orphaned: None,
         };
         // Taking up again what is loaded already needs no second password.
-        let same = self.0.up.lock().await.as_ref().is_some_and(|u| {
-            (u.index, u.local, u.upstream, u.uid) == (index, local, upstream, uid)
-        });
-        if local && !same {
+        let loaded = |up: &Option<Up>| {
+            up.as_ref().is_some_and(|u| {
+                (u.index, u.local, u.upstream, u.uid) == (index, local, upstream, uid)
+            })
+        };
+        let mut asked = false;
+        if local && !loaded(&*self.0.up.lock().await) {
             allowed(conn, &header, LOCAL).await?;
+            asked = true;
         }
         let mut up = self.0.up.lock().await;
+        // The rules may have gone since we looked.
+        if local && !asked && !loaded(&up) {
+            return Err(failed("the hotspot has just changed"));
+        }
         if up.as_ref().is_some_and(|u| u.uid != uid) {
             return Err(failed("another user's hotspot is on"));
         }
@@ -290,7 +298,16 @@ impl System {
             n => Some(firewall::name_of(n).map_err(failed)?),
         };
         firewall::load(&name, index, local, upstream.as_deref()).map_err(failed)?;
-        new.orphaned = None;
+        // A program that left while we worked was reported gone before its
+        // rules were there; one that leaves from here on is seen by the loop.
+        let there = match zbus::fdo::DBusProxy::new(conn).await {
+            Ok(bus) => match new.owner.as_str().try_into() {
+                Ok(name) => bus.name_has_owner(name).await.unwrap_or(false),
+                Err(_) => false,
+            },
+            Err(_) => false,
+        };
+        new.orphaned = (!there).then(Instant::now);
         *up = Some(new);
         Ok(())
     }

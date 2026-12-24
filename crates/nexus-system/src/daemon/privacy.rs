@@ -245,6 +245,12 @@ fn microphone_on(roots: &Roots) {
 
 /// Switch `device` off or on again, and remember it.
 pub fn set(device: Device, off: bool) -> Result<(), String> {
+    // One at a time: "off" and "on" mixed could leave a camera on that is
+    // remembered as off.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let roots = Roots::default();
     // Remembered first when switching off, so that the udev rule already
     // refuses a device plugged in while we work.
