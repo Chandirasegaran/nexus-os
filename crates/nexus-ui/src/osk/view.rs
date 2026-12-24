@@ -675,8 +675,10 @@ mod tests {
     #[test]
     fn control_keys_have_quieter_face_in_dark_and_light() {
         for dark in [false, true] {
-            let mut app = nexus_config::Appearance::default();
-            app.dark = dark;
+            let app = nexus_config::Appearance {
+                dark,
+                ..Default::default()
+            };
             let style = KeyStyle::from_ui(Ui::new(&app));
             assert_ne!(style.control, style.face);
             assert_eq!(style.control, style.surface);

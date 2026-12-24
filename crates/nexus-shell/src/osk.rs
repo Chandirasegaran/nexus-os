@@ -377,6 +377,32 @@ impl DesktopOsk {
     }
 }
 
+fn send_resolved(wl: Option<&wayland::Handle>, res: &ResolvedKey, pressed: bool) {
+    let Some(wl) = wl else { return };
+    match *res {
+        ResolvedKey::Evdev { evdev, mods, group } => {
+            wl.send(wayland::Command::OskKey {
+                evdev,
+                pressed,
+                mods,
+                group,
+            });
+        }
+        ResolvedKey::Unicode {
+            codepoint,
+            mods,
+            restore_group,
+        } if pressed => {
+            wl.send(wayland::Command::OskUnicode {
+                codepoint,
+                mods,
+                restore_group,
+            });
+        }
+        ResolvedKey::Unicode { .. } => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -461,31 +487,5 @@ mod tests {
         osk.cleanup(None);
         assert!(!osk.repeating());
         assert!(osk.held.is_empty());
-    }
-}
-
-fn send_resolved(wl: Option<&wayland::Handle>, res: &ResolvedKey, pressed: bool) {
-    let Some(wl) = wl else { return };
-    match *res {
-        ResolvedKey::Evdev { evdev, mods, group } => {
-            wl.send(wayland::Command::OskKey {
-                evdev,
-                pressed,
-                mods,
-                group,
-            });
-        }
-        ResolvedKey::Unicode {
-            codepoint,
-            mods,
-            restore_group,
-        } if pressed => {
-            wl.send(wayland::Command::OskUnicode {
-                codepoint,
-                mods,
-                restore_group,
-            });
-        }
-        ResolvedKey::Unicode { .. } => {}
     }
 }
