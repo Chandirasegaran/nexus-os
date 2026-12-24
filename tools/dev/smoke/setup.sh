@@ -152,6 +152,16 @@ for mode in refuse fail die; do
     fi
     stop
 done
+# A full stick and nowhere else to write: words, and no harm.
+export FAKE_MODE=
+HOME=/proc/nexus-full start
+through
+expect "plan" true st 'bool((a["plan"] or {}).get("button"))'
+to Next; key Return
+is "installed again" Done 'a["screen"]'
+to SaveLog; key Return
+is "a log that cannot be saved says where it is" true '"could not be copied" in (a["saved"] or "")'
+stop
 ! grep -q panicked "$out/setup.log" || fail "a panic was logged"
 stop_comp
 pass "setup"

@@ -267,7 +267,8 @@ impl Ctx<'_> {
         } else {
             run(&["rm", "-rf", &format!("{at}/EFI/nexusos")])?;
         }
-        run(&["sync"]).map(drop)
+        drop(mounts);
+        flush(esp)
     }
 
     /// Makes the file system smaller first and only then its partition, so the
@@ -892,7 +893,7 @@ impl Ctx<'_> {
             return Ok(());
         }
         let entries: String = others.iter().map(|o| o.0.as_str()).collect();
-        let script = "etc/grub.d/35_nexus_others";
+        let script = "etc/grub.d/30_os-prober-nexus";
         write(
             script,
             &format!("#!/bin/sh\n# Other systems with a boot loader of their own.\nexec tail -n +4 \"$0\"\n{entries}"),
@@ -1064,8 +1065,19 @@ impl Ctx<'_> {
                 &format!("{TARGET}/var/log/nexus-installer.log"),
             ])?;
         }
-        run(&["sync"]).map(drop)
+        run(&["sync"])?;
+        match &self.plan.layout.esp {
+            Some(Slot::Existing(esp)) => flush(esp),
+            _ => Ok(()),
+        }
     }
+}
+
+/// Makes the drive write out what it holds: unmounting a FAT volume does not.
+fn flush(device: &str) -> Result<(), String> {
+    fs::File::open(device)
+        .and_then(|f| f.sync_all())
+        .map_err(|e| format!("cannot finish writing {device}: {e}"))
 }
 
 /// Only characters a UUID has, so it is safe in a shell file.
@@ -1086,7 +1098,7 @@ pub fn chain_entry(name: &str, esp_uuid: &str) -> Option<String> {
     let uuid = safe_uuid(esp_uuid);
     (!name.trim().is_empty() && !uuid.is_empty()).then(|| {
         format!(
-            "menuentry \"{name}\" --class os {{\n\tinsmod part_gpt\n\tinsmod fat\n\tinsmod chain\n\tsearch --no-floppy --fs-uuid --set=root {uuid}\n\tchainloader /EFI/systemd/systemd-bootx64.efi\n}}\n"
+            "menuentry '{name}' --class os {{\n\tinsmod part_gpt\n\tinsmod fat\n\tinsmod chain\n\tsearch --no-floppy --fs-uuid --set=root {uuid}\n\tchainloader /EFI/systemd/systemd-bootx64.efi\n}}\n"
         )
     })
 }
@@ -1217,7 +1229,7 @@ mod tests {
     fn another_systems_name_cannot_write_the_menu() {
         let e = chain_entry("Pop!_OS\" {\n}; $(reboot) 24", "AB12-3F\" x").unwrap();
         assert!(
-            e.starts_with("menuentry \"Pop!_OS  (reboot) 24\" --class os {"),
+            e.starts_with("menuentry 'Pop!_OS  (reboot) 24' --class os {"),
             "{e}"
         );
         assert!(e.contains("--set=root AB12-3F\n"));

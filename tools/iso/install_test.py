@@ -324,6 +324,10 @@ sync
 
 # --- the fake Windows -------------------------------------------------------
 
+# The disk must hold everything before the machine is killed: vfat alone never
+# asks the drive to flush.
+FLUSH = "sync; python3 -c 'import os; os.fsync(os.open(\"/dev/vda\", os.O_WRONLY))'"
+
 BUILD_WINDOWS = rf"""set -e
 sfdisk -q /dev/vda <<'T'
 label: gpt
@@ -350,7 +354,7 @@ dd if=/dev/urandom of=/run/w/winre.wim bs=1M count=64 status=none
 umount /run/w
 mount -t ntfs-3g /dev/vda3 /run/w
 mkdir -p /run/w/Windows/System32 /run/w/Users/asha/Documents
-printf 'MZ\\xbd\\x04\\xef\\xfe\\x00\\x00\\x01\\x00\\x00\\x00\\x0a\\x00\\x00\\x00\\x67\\x58\\0\\0\\0\\0' > /run/w/Windows/System32/ntoskrnl.exe
+printf 'MZ\xbd\x04\xef\xfe\x00\x00\x01\x00\x00\x00\x0a\x00\x00\x00\x67\x58\x00\x00\x00\x00' > /run/w/Windows/System32/ntoskrnl.exe
 for i in 1 2 3 4 5 6; do dd if=/dev/urandom of=/run/w/Users/asha/Documents/file$i.bin bs=1M count=40 status=none; done
 for i in $(seq 200); do head -c 5000 /dev/urandom > /run/w/Windows/System32/small$i.dll; done
 # Fill the volume with 1 GiB files of zeros (the image stays sparse). The one
@@ -417,7 +421,7 @@ def windows_base(s):
                 s.check("test file is near the end of the Windows volume",
                         cluster * 4096 > 45 << 30, f"at {cluster * 4096 / (1 << 30):.1f} GiB of 54")
                 _, out = vm.sh(SUMS, 300, check=True)
-                vm.sh("sync; blockdev --flushbufs /dev/vda", check=True)
+                vm.sh(FLUSH, check=True)
             with open(sums, "w") as f:
                 f.write(out + "\n")
     with open(sums) as f:
@@ -646,7 +650,7 @@ def three_base(s):
                 _, out = vm.sh(BUILD_POP, 300, check=True)
                 s.note(out.replace("\n", "\n    "))
                 _, out = vm.sh(SUMS + SUMS_POP, 400, check=True)
-                vm.sh("sync; blockdev --flushbufs /dev/vda", check=True)
+                vm.sh(FLUSH, check=True)
             with open(sums, "w") as f:
                 f.write(out + "\n")
     with open(sums) as f:
@@ -937,16 +941,32 @@ def refusals():
 
 SETUP = os.environ.get("NEXUS_SETUP_BIN")
 
+LIVE_DESKTOP = """for i in $(seq 90); do pgrep -u live -x nexus-shell >/dev/null && break; sleep 1; done
+sleep 12
+pgrep -u live -af live-welcome
+cat /home/live/.config/nexus/settings.toml
+"""
+
 LIVE_RUN = """set -e
-uid=$(id -u live)
-for i in $(seq 60); do sock=$(ls /run/user/$uid/wayland-* 2>/dev/null | grep -v lock | head -1); [ -n "$sock" ] && pgrep -u live -x nexus-shell >/dev/null && break; sleep 1; done
+for i in $(seq 90); do pgrep -u live -x nexus-shell >/dev/null && break; sleep 1; done
 {config}
 [ -e /run/nxp/nexus-installer ] && mount --bind /run/nxp/nexus-installer /usr/bin/nexus-installer
-bin=/usr/bin/nexus-setup; [ -e /run/nxp/nexus-setup ] && bin=/run/nxp/nexus-setup
-pkill -u live -x nexus-setup || true
-sleep 1
-runuser -u live -- env HOME=/home/live USER=live XDG_RUNTIME_DIR=/run/user/$uid WAYLAND_DISPLAY=${{sock##*/}} DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$uid/bus NEXUS_SETUP_DEBUG=/run/user/$uid/setup.sock setsid $bin >/tmp/setup.log 2>&1 &
+[ -e /run/nxp/nexus-setup ] && mount --bind /run/nxp/nexus-setup /usr/bin/nexus-setup
+pgrep -u live -x nexus-shell >/dev/null
+sleep 5
 """
+
+
+def open_setup(vm, scale):
+    """Starts the window from a terminal of the live session, as polkit only
+    answers that session: the terminal's place on the task bar is clicked."""
+    width, height, _ = vm.screen()
+    vm.click(width // 2 + 128 * scale, height - 30 * scale)
+    time.sleep(6)
+    vm.type("NEXUS_SETUP_DEBUG=$XDG_RUNTIME_DIR/setup.sock setsid -f nexus-setup >/tmp/setup.log 2>&1")
+    vm.key("ret")
+    time.sleep(3)
+
 
 ASK = """python3 -c 'import socket,json
 s=socket.socket(socket.AF_UNIX); s.connect("/run/user/%s/setup.sock"); s.sendall(b"state\\n")
@@ -1069,14 +1089,20 @@ def window():
     for look, res, config, install_it in [
             ("dark-1280", "1280x800", "", True),
             ("light-2880", "2880x1800",
-             "mkdir -p /home/live/.config/nexus; printf '[appearance]\\ndark = false\\n[display]\\nscale = 2.0\\n' "
-             ">/home/live/.config/nexus/settings.toml; chown -R live:live /home/live/.config", False)]:
+             "sed -i '1i [appearance]\\ndark = false\\n[display]\\nscale = 2.0' /home/live/.config/nexus/settings.toml; sleep 3", False)]:
         os.environ["NEXUS_VM_RES"] = res
         disk = qcow2(s.path(f"{look}.qcow2"), backing=image)
         vars_file = s.path(f"{look}.vars")
         shutil.copy(nvram, vars_file)
         with live(s, f"live-{look}", "uefi", [disk], vars_file=vars_file, tablet=True, payload=extra) as vm:
+            if install_it:
+                _, out = vm.sh(LIVE_DESKTOP, 120)
+                vm.shot(f"{look}-0-live-desktop")
+                s.check("the live desktop offers the installer and never locks",
+                        "live-welcome" in out and "lock_after_s = 0" in out and "org.nexusos.Setup" in out,
+                        out.replace("\n", " | ")[-300:])
             vm.sh(LIVE_RUN.format(config=config), 120, check=True)
+            open_setup(vm, 1 if look.endswith("1280") else 2)
             walk(Window(s, vm, look), install_it)
     os.environ.pop("NEXUS_VM_RES")
     return s.finish()
