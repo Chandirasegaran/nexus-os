@@ -194,10 +194,10 @@ done
 pgrep -u {USER} -l nexus-
 [ -n "$sock" ] || exit 1
 cd /home/{USER}
-{user} env HOME=/home/{USER} SHELL=/usr/bin/zsh XDG_RUNTIME_DIR=/run/user/$uid WAYLAND_DISPLAY=${{sock##*/}} setsid foot >/dev/null 2>&1 &
+{user} env HOME=/home/{USER} SHELL=/usr/bin/zsh XDG_RUNTIME_DIR=/run/user/$uid WAYLAND_DISPLAY=${{sock##*/}} setsid nexus-terminal >/dev/null 2>&1 &
 # Keys typed before the window is open go nowhere.
 for i in $(seq 40); do
-  term=$(pgrep -u {USER} -x foot) && pgrep -P "$term" -x zsh >/dev/null && break
+  term=$(pgrep -u {USER} -x nexus-terminal | head -1) && pgrep -P "$term" -x zsh >/dev/null && break
   sleep 0.5
 done
 sleep 3""", 90)

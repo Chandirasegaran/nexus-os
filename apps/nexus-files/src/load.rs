@@ -265,7 +265,10 @@ impl Files {
         t.begin();
         t.watcher = None;
         t.looks = looks.unwrap_or_else(|| {
-            let mut l = crate::tab::Looks::default();
+            let mut l = match t.place {
+                Place::Folder(_) => self.prefs.usual,
+                _ => crate::tab::Looks::default(),
+            };
             match t.place {
                 Place::Trash => {
                     l.mode = crate::geometry::Mode::Details;

@@ -124,7 +124,7 @@ Windows shortcuts work the same way here. The window manager owns them, so they 
 | Keys | Action | Phase |
 |---|---|---|
 | Win | Start | 2 |
-| Win+S, Win+Q | Search | 2 |
+| Win+S, Win+Q, Alt+Space | Search | 2 |
 | Win+arrows | Snap, maximize, restore, minimize | 1 |
 | Win+Shift+left or right | Move window to the next monitor | 1 |
 | Win+Z | Snap layouts | 2 |

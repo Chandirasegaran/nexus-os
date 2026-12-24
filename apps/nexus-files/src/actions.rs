@@ -1081,6 +1081,14 @@ impl Files {
                 .checked(self.prefs.hidden),
         );
         m.push(Row::new("Details pane", Msg::ToggleDetails).checked(self.prefs.details));
+        if self.tab().place.folder().is_some() {
+            if self.tab().looks != self.prefs.usual {
+                m.push(Row::new("Make this the default view", Msg::Usual { every: false }));
+            }
+            if !self.prefs.views.is_empty() {
+                m.push(Row::new("Use this view in every folder", Msg::Usual { every: true }));
+            }
+        }
         cx.menu(m);
     }
 

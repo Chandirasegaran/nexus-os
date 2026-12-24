@@ -70,7 +70,13 @@ const TERMINALS: [&str; 2] = ["org.nexusos.Terminal", "foot"];
 const BROWSERS: [&str; 2] = ["firefox", "firefox-esr"];
 
 /// Programs that are part of another's plumbing, not something to offer.
-const HIDDEN: [&str; 3] = ["foot-server", "footclient", "org.freedesktop.Xwayland"];
+const HIDDEN: [&str; 4] = [
+    "foot-server",
+    "footclient",
+    "org.freedesktop.Xwayland",
+    // Starts with the desktop; its configuration stays in the list.
+    "org.fcitx.Fcitx5",
+];
 
 impl Catalogue {
     /// `dirs` are XDG data directories, the user's first; a file in an

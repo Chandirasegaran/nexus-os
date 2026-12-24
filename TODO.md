@@ -80,6 +80,11 @@ Last updated: 23 December 2026, on branch `claude-version`. The design is in [do
 
 ## Pending
 
+### Asked for on 24 December, after the first stable image
+
+- [ ] Settings page for keyboard shortcuts: see all, search, change, switch off, warn when keys are taken, reset one or all
+- [ ] Short animations in every app where things now switch flat (pages, sheets, menus, lists, tabs): 0.1 to 0.2 s, in step with the screen, off with "reduce motion", no frames when idle
+
 ### Known problems
 
 - [ ] A power cut while Windows is being shrunk can leave its disk needing `chkdsk`. Files were unharmed in the test. The installer now refuses on battery and asks for a backup
