@@ -1,125 +1,137 @@
-//! The screens: steps at the side, one question, Back and Next at fixed places.
+//! The screens: a thin line of steps at the top, one question a page, Back and
+//! Next at fixed places. The look of `prototypes/settings/index.html`.
 
+use crate::byhand::{self, FILE_SYSTEMS, USES};
 use crate::model::{self, KEYBOARDS, Look, Segment};
-use crate::{At, Lang, Message, Outcome, Row, Screen, Setup};
+use crate::{At, Lang, Message, Outcome, Row, Screen, Setup, art};
 use iced::{
-    Alignment, Background, Border, Color, Element, Length, Padding,
-    widget::{Space, column, container, row, text},
+    Alignment, Background, Border, Color, Element, Length, Padding, gradient, widget,
+    widget::{Space, button as press, column, container, image, row, stack, text},
 };
-use nexus_installer::answers::Mode;
+use nexus_installer::answers::{Mode, Use};
+use nexus_installer::plan::hand;
+use nexus_ui::anim_icon::{self, Icon};
 use nexus_ui::{Kind, Ui};
 
 type El<'a> = Element<'a, Message>;
 
-const SIDE: f32 = 184.0;
+/// Space left and right of a page.
+const SIDE: f32 = 56.0;
+pub const PAGE: &str = "page";
+
+fn low(ui: Ui) -> Color {
+    if ui.dark {
+        Color::from_rgb8(0xff, 0x7a, 0x66)
+    } else {
+        Color::from_rgb8(0xc9, 0x3a, 0x28)
+    }
+}
+
+fn fine(ui: Ui) -> Color {
+    if ui.dark {
+        Color::from_rgb8(0x4c, 0xd0, 0x7d)
+    } else {
+        Color::from_rgb8(0x1b, 0x7f, 0x43)
+    }
+}
 
 pub fn page(s: &Setup, ui: Ui) -> El<'_> {
+    match s.screen {
+        Screen::Welcome => return welcome(s, ui),
+        Screen::Installing => return installing(s, ui),
+        Screen::Done => return done(s, ui),
+        _ => {}
+    }
     let body = match s.screen {
-        Screen::Welcome => welcome(s, ui),
         Screen::Keyboard => keyboard(s, ui),
         Screen::Network => network(s, ui),
         Screen::Where => whereto(s, ui),
+        Screen::Hand => by_hand(s, ui),
         Screen::You => you(s, ui),
         Screen::Extras => extras(s, ui),
-        Screen::Check => check(s, ui),
-        Screen::Installing => installing(s, ui),
-        Screen::Done => done(s, ui),
+        _ => check(s, ui),
     };
-    let title = text(heading(s))
-        .size(24)
-        .font(nexus_ui::bold())
-        .color(ui.ink());
-    let mut main = column![
-        container(title).padding(Padding::from([20, 32]).bottom(12)),
+    column![
+        steps(s, ui),
         ui.scroll(
             container(body)
-                .padding(Padding::from([4, 32]).bottom(16))
+                .padding(Padding::from([14.0, SIDE]).bottom(12))
                 .width(Length::Fill)
         )
+        .id(PAGE)
         .height(Length::Fill),
-    ];
-    if !matches!(
-        s.screen,
-        Screen::Welcome | Screen::Installing | Screen::Done
-    ) {
-        main = main.push(footer(s, ui));
-    }
-    row![side(s, ui), main.width(Length::Fill)]
-        .height(Length::Fill)
-        .into()
+        footer(s, ui),
+    ]
+    .height(Length::Fill)
+    .into()
 }
 
-fn heading(s: &Setup) -> &str {
-    match s.screen {
-        Screen::Welcome => s.t("Welcome to NexusOS", "NexusOS-க்கு வரவேற்கிறோம்"),
-        Screen::Keyboard => s.t("Which keyboard?", "எந்த விசைப்பலகை?"),
-        Screen::Network => s.t("Connect to Wi-Fi", "Wi-Fi இணைப்பு"),
-        Screen::Where => s.t("Where should NexusOS go?", "NexusOS எங்கு நிறுவப்பட வேண்டும்?"),
-        Screen::You => s.t("About you", "உங்களைப் பற்றி"),
-        Screen::Extras => s.t("Extras", "கூடுதல்"),
-        Screen::Check => s.t("Check before installing", "நிறுவும் முன் சரிபார்க்கவும்"),
-        Screen::Installing => s.t("Installing NexusOS", "NexusOS நிறுவப்படுகிறது"),
-        Screen::Done => match s.outcome {
-            Some(Outcome::Installed { .. }) => s.t("NexusOS is installed", "NexusOS நிறுவப்பட்டது"),
-            _ => s.t("The installation failed", "நிறுவல் தோல்வியடைந்தது"),
-        },
-    }
-}
-
-fn side(s: &Setup, ui: Ui) -> El<'_> {
-    let steps = [
-        (Screen::Welcome, s.t("Welcome", "வரவேற்பு")),
+fn steps(s: &Setup, ui: Ui) -> El<'_> {
+    let names = [
         (Screen::Keyboard, s.t("Keyboard", "விசைப்பலகை")),
-        (Screen::Network, s.t("Network", "இணையம்")),
+        (Screen::Network, s.t("Internet", "இணையம்")),
         (Screen::Where, s.t("Where", "இடம்")),
         (Screen::You, s.t("You", "நீங்கள்")),
         (Screen::Extras, s.t("Extras", "கூடுதல்")),
         (Screen::Check, s.t("Check", "சரிபார்")),
         (Screen::Installing, s.t("Install", "நிறுவல்")),
     ];
-    let mut list = column![].spacing(4);
-    for (screen, name) in steps {
-        let here = screen == s.screen || (s.screen == Screen::Done && screen == Screen::Installing);
-        let color = if here {
-            ui.on_accent()
-        } else if screen < s.screen {
-            ui.ink()
-        } else {
-            ui.mute()
-        };
-        let fill = if here {
+    let here = match s.screen {
+        Screen::Hand => Screen::Where,
+        other => other,
+    };
+    let mut line = row![].spacing(6);
+    for (screen, name) in names {
+        let fill = if screen < here {
             ui.accent()
         } else {
-            Color::TRANSPARENT
+            ui.line()
         };
-        list = list.push(
-            container(text(name).size(14).color(color))
-                .padding([7, 12])
-                .width(Length::Fill)
-                .style(move |_| container::Style {
-                    background: Some(fill.into()),
-                    border: Border {
-                        radius: 8.0.into(),
-                        ..Border::default()
-                    },
-                    ..container::Style::default()
-                }),
+        let label = if screen == here {
+            text(name).font(nexus_ui::bold()).color(ui.ink())
+        } else {
+            ui.muted(name)
+        };
+        line = line.push(
+            column![
+                container(Space::new())
+                    .width(Length::Fill)
+                    .height(4)
+                    .style(block(fill, 2.0)),
+                label.size(13)
+            ]
+            .spacing(5)
+            .width(Length::FillPortion(1)),
         );
     }
-    let fill = ui.panel_fill();
-    container(list.padding([20, 12]))
-        .width(SIDE)
-        .height(Length::Fill)
-        .style(move |_| container::Style {
-            background: Some(fill.into()),
-            ..container::Style::default()
-        })
+    container(line)
+        .padding(Padding::from([2.0, SIDE]).bottom(0))
         .into()
 }
 
-fn button<'a>(s: &Setup, ui: Ui, label: &'a str, at: At, kind: Kind, on: bool) -> El<'a> {
-    ui.button(label, kind, on.then_some(Message::Go(at)), s.focus == at)
-        .into()
+fn title<'a>(ui: Ui, words: impl Into<String>, under: impl Into<String>) -> El<'a> {
+    let under = under.into();
+    let mut top = column![
+        text(words.into())
+            .size(30)
+            .font(nexus_ui::bold())
+            .color(ui.ink())
+    ]
+    .spacing(6);
+    if !under.is_empty() {
+        top = top.push(ui.muted(under).size(15));
+    }
+    top.into()
+}
+
+fn button<'a>(s: &Setup, ui: Ui, label: impl Into<String>, at: At, kind: Kind, on: bool) -> El<'a> {
+    ui.button(
+        label.into(),
+        kind,
+        on.then_some(Message::Go(at)),
+        s.focus == at,
+    )
+    .into()
 }
 
 pub fn install_button(s: &Setup) -> String {
@@ -132,18 +144,26 @@ pub fn install_button(s: &Setup) -> String {
 
 fn footer(s: &Setup, ui: Ui) -> El<'_> {
     let why = match s.screen {
-        Screen::Check => "",
-        _ => s.missing().unwrap_or(""),
+        Screen::Check => String::new(),
+        _ => s.missing().unwrap_or_default(),
+    };
+    let hint = if !why.is_empty() {
+        why
+    } else if matches!(s.screen, Screen::Where | Screen::Hand) {
+        s.t("Nothing is changed yet.", "இன்னும் எதுவும் மாற்றப்படவில்லை.")
+            .into()
+    } else {
+        String::new()
     };
     let next: El<'_> = match s.screen {
-        Screen::Check => ui
-            .button(
-                install_button(s),
-                Kind::Solid,
-                s.missing().is_none().then_some(Message::Go(At::Next)),
-                s.focus == At::Next,
-            )
-            .into(),
+        Screen::Check => button(
+            s,
+            ui,
+            install_button(s),
+            At::Next,
+            Kind::Solid,
+            s.missing().is_none(),
+        ),
         Screen::Network
             if !s
                 .net
@@ -163,51 +183,124 @@ fn footer(s: &Setup, ui: Ui) -> El<'_> {
         ),
     };
     let back = button(s, ui, s.t("Back", "பின்"), At::Back, Kind::Plain, true);
-    column![
-        ui.rule(),
-        row![
-            back,
-            container(ui.muted(why).size(12))
-                .width(Length::Fill)
-                .align_x(Alignment::End),
-            next
-        ]
-        .spacing(12)
-        .align_y(Alignment::Center)
-        .padding([12, 32]),
+    row![
+        back,
+        container(ui.muted(hint).size(13)).width(Length::Fill),
+        next
     ]
+    .spacing(12)
+    .align_y(Alignment::Center)
+    .padding(Padding::from([10.0, SIDE]).bottom(14))
     .into()
 }
 
-/// A choice that may be long: a title, more below, and the accent when chosen.
-fn choice<'a>(
+fn block(fill: Color, radius: f32) -> impl Fn(&iced::Theme) -> container::Style {
+    move |_| container::Style {
+        background: Some(Background::Color(fill)),
+        border: Border {
+            radius: radius.into(),
+            ..Border::default()
+        },
+        ..container::Style::default()
+    }
+}
+
+fn panel<'a>(ui: Ui, content: impl Into<El<'a>>) -> El<'a> {
+    container(content)
+        .padding([14, 18])
+        .width(Length::Fill)
+        .style(block(ui.panel_fill(), 12.0))
+        .into()
+}
+
+/// A large choice with a picture. The chosen one has a ring in the accent, the
+/// focused one a second ring around it.
+#[allow(clippy::too_many_arguments)]
+fn card<'a>(
     s: &Setup,
     ui: Ui,
-    title: String,
+    icon: Icon,
+    name: String,
     note: String,
     at: At,
-    on: bool,
+    chosen: bool,
     possible: bool,
 ) -> El<'a> {
-    let (ink, faint) = if on {
-        (ui.on_accent(), ui.on_accent())
-    } else if possible {
-        (ui.ink(), ui.mute())
-    } else {
-        (ui.mute(), ui.mute())
-    };
-    let mut lines = column![text(title).size(14).color(ink)].spacing(3);
+    let mut inside = column![
+        anim_icon::view(icon, 40.0, &ui, &s.motion),
+        text(name)
+            .size(15)
+            .font(nexus_ui::bold())
+            .color(if possible { ui.ink() } else { ui.mute() })
+    ]
+    .spacing(6);
     if !note.is_empty() {
-        lines = lines.push(text(note).size(12).color(faint));
+        inside = inside.push(ui.muted(note).size(13));
     }
-    ui.tile_button(
-        container(lines).padding([8, 12]).width(Length::Fill),
-        possible.then_some(Message::Go(at)),
-        on,
-        s.focus == at,
+    let (fill, hover, accent) = (ui.panel_fill(), ui.hover(), ui.accent());
+    let inner = press(container(inside).padding([12, 14]).width(Length::Fill))
+        .padding(0)
+        .width(Length::Fill)
+        .on_press_maybe(possible.then_some(Message::Go(at)))
+        .style(move |_, status| press::Style {
+            background: Some(Background::Color(if status == press::Status::Hovered {
+                mix(hover, fill)
+            } else {
+                fill
+            })),
+            border: Border {
+                radius: 14.0.into(),
+                width: 2.0,
+                color: if chosen { accent } else { Color::TRANSPARENT },
+            },
+            ..press::Style::default()
+        });
+    let ring = if s.focus == at {
+        ui.ink()
+    } else {
+        Color::TRANSPARENT
+    };
+    container(inner)
+        .padding(2)
+        .width(Length::FillPortion(1))
+        .style(move |_| container::Style {
+            border: Border {
+                radius: 16.0.into(),
+                width: 2.0,
+                color: ring,
+            },
+            ..container::Style::default()
+        })
+        .into()
+}
+
+fn mix(top: Color, under: Color) -> Color {
+    let part = |t: f32, u: f32| u + (t - u) * top.a;
+    Color::from_rgba(
+        part(top.r, under.r),
+        part(top.g, under.g),
+        part(top.b, under.b),
+        1.0,
     )
-    .width(Length::Fill)
-    .into()
+}
+
+/// Cards side by side, at most `per` in a line.
+fn grid<'a>(cards: Vec<El<'a>>, per: usize) -> El<'a> {
+    let mut all = column![].spacing(6);
+    let mut cards = cards.into_iter().peekable();
+    while cards.peek().is_some() {
+        let mut line = row![].spacing(6);
+        let mut n = 0;
+        for c in cards.by_ref().take(per) {
+            line = line.push(c);
+            n += 1;
+        }
+        for _ in n..per {
+            line = line.push(Space::new().width(Length::FillPortion(1)));
+        }
+        all = all.push(line);
+    }
+    all.into()
 }
 
 fn field<'a>(ui: Ui, label: &'a str, at: At, value: &str, secure: bool, submit: At) -> El<'a> {
@@ -217,7 +310,7 @@ fn field<'a>(ui: Ui, label: &'a str, at: At, value: &str, secure: bool, submit: 
         .secure(secure)
         .on_input(move |v| Message::Typed(at, v))
         .on_submit(Message::Go(submit));
-    column![ui.muted(label).size(12), input].spacing(4).into()
+    column![ui.muted(label).size(13), input].spacing(4).into()
 }
 
 fn switch<'a>(s: &Setup, ui: Ui, label: &'a str, on: bool, at: At) -> El<'a> {
@@ -230,43 +323,99 @@ fn switch<'a>(s: &Setup, ui: Ui, label: &'a str, on: bool, at: At) -> El<'a> {
     .into()
 }
 
+// --- welcome ------------------------------------------------------------------
+
 fn welcome(s: &Setup, ui: Ui) -> El<'_> {
+    let white = Color::WHITE;
     let lang = |i: usize, name: &'static str| -> El<'_> {
         let on = (s.lang == Lang::English) == (i == 0);
-        ui.button(
+        button(
+            s,
+            ui,
             name,
+            At::Lang(i),
             if on { Kind::Solid } else { Kind::Plain },
-            Some(Message::Go(At::Lang(i))),
-            s.focus == At::Lang(i),
+            true,
         )
-        .into()
     };
-    column![
-        ui.muted(s.t("Language", "மொழி")).size(12),
-        row![lang(0, "English"), lang(1, "தமிழ்")].spacing(8),
-        Space::new().height(16),
-        ui.text(s.t(
-            "You can look around first, or install NexusOS on this computer. Nothing on the disks changes until the last question.",
-            "முதலில் பயன்படுத்திப் பார்க்கலாம், அல்லது இந்தக் கணினியில் நிறுவலாம். கடைசிக் கேள்வி வரை வட்டில் எதுவும் மாறாது.",
-        ))
-        .size(15),
-        Space::new().height(16),
+    let words = column![
+        art::logo(96.0),
+        text(s.t("Welcome to NexusOS", "NexusOS-க்கு வரவேற்கிறோம்"))
+            .size(44)
+            .font(nexus_ui::bold())
+            .color(white),
+        container(
+            text(s.t(
+                "Look around first, or install it on this computer. Nothing on your disks changes until the last question.",
+                "முதலில் பயன்படுத்திப் பார்க்கலாம், அல்லது இந்தக் கணினியில் நிறுவலாம். கடைசிக் கேள்வி வரை வட்டில் எதுவும் மாறாது.",
+            ))
+            .size(16)
+            .color(white)
+        )
+        .max_width(560),
         row![
-            button(s, ui, s.t("Try NexusOS", "பயன்படுத்திப் பார்"), At::Try, Kind::Plain, true),
             button(s, ui, s.t("Install NexusOS", "NexusOS-ஐ நிறுவு"), At::Start, Kind::Solid, true),
+            button(s, ui, s.t("Try NexusOS", "பயன்படுத்திப் பார்"), At::Try, Kind::Plain, true),
+            Space::new().width(12),
+            lang(0, "English"),
+            lang(1, "தமிழ்"),
         ]
-        .spacing(12),
+        .spacing(10)
+        .align_y(Alignment::Center),
     ]
-    .spacing(8)
-    .max_width(560)
-    .into()
+    .spacing(14);
+    let shade = gradient::Linear::new(iced::Radians(std::f32::consts::PI))
+        .add_stop(0.2, Color::from_rgba8(0x0b, 0x19, 0x15, 0.0))
+        .add_stop(0.78, Color::from_rgba8(0x0b, 0x19, 0x15, 0.85));
+    let front = container(words)
+        .padding(Padding::from([40.0, SIDE]))
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_y(Alignment::End)
+        .style(move |_| container::Style {
+            background: Some(shade.into()),
+            ..container::Style::default()
+        });
+    let back: El<'_> = match &s.wall {
+        Some(handle) => image(handle.clone())
+            .content_fit(iced::ContentFit::Cover)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into(),
+        None => Space::new().into(),
+    };
+    let opened = s.opening();
+    let mut layers = stack![back].width(Length::Fill).height(Length::Fill);
+    if opened < 1.0 {
+        layers = layers.push(widget::responsive(move |size| {
+            art::opening(ui, size.width, size.height, opened).into()
+        }));
+    }
+    layers.push(front).into()
 }
 
+// --- keyboard and network ------------------------------------------------------
+
 fn keyboard(s: &Setup, ui: Ui) -> El<'_> {
-    let mut grid = column![].spacing(4);
-    for pair in (0..KEYBOARDS.len()).collect::<Vec<_>>().chunks(2) {
+    let notes = ["QWERTY", "₹", "£", "Tamil99"];
+    let cards = (0..4)
+        .map(|i| {
+            card(
+                s,
+                ui,
+                Icon::Keys,
+                KEYBOARDS[i].0.to_string(),
+                notes[i].to_string(),
+                At::Layout(i),
+                s.layout == i,
+                true,
+            )
+        })
+        .collect();
+    let mut rest = column![].spacing(4);
+    for four in (4..KEYBOARDS.len()).collect::<Vec<_>>().chunks(4) {
         let mut line = row![].spacing(8);
-        for &i in pair {
+        for &i in four {
             line = line.push(
                 ui.row_button(
                     text(KEYBOARDS[i].0).size(14),
@@ -274,37 +423,36 @@ fn keyboard(s: &Setup, ui: Ui) -> El<'_> {
                     s.layout == i,
                     s.focus == At::Layout(i),
                 )
-                .height(36),
+                .height(34)
+                .width(Length::FillPortion(1)),
             );
         }
-        grid = grid.push(line);
+        rest = rest.push(line);
     }
     column![
-        grid,
-        field(
+        title(
+            ui,
+            s.t("Which keyboard?", "எந்த விசைப்பலகை?"),
+            s.t("You can add more later.", "மேலும் பின்னர் சேர்க்கலாம்.")
+        ),
+        grid(cards, 4),
+        rest,
+        container(field(
             ui,
             s.t("Type here to try it", "இங்கு தட்டச்சு செய்து பாருங்கள்"),
             At::TryField,
             &s.try_text,
             false,
             At::Next
-        ),
+        ))
+        .max_width(460),
     ]
-    .spacing(16)
-    .max_width(640)
+    .spacing(14)
     .into()
 }
 
 fn network(s: &Setup, ui: Ui) -> El<'_> {
-    let mut list = column![
-        ui.muted(s.t(
-            "Not needed: everything to install is on the stick.",
-            "தேவையில்லை: நிறுவத் தேவையான அனைத்தும் இதிலேயே உள்ளன.",
-        ))
-        .size(13)
-    ]
-    .spacing(4)
-    .max_width(560);
+    let mut list = column![].spacing(6).max_width(620);
     if !s.net.has_wifi {
         list = list.push(ui.text(s.t("No Wi-Fi adapter was found.", "Wi-Fi கருவி எதுவும் இல்லை.")));
     } else if s.net.networks.is_empty() {
@@ -320,14 +468,17 @@ fn network(s: &Setup, ui: Ui) -> El<'_> {
         list = list.push(
             ui.row_button(
                 row![
+                    anim_icon::view(Icon::Network, 26.0, &ui, &s.motion),
                     text(n.ssid.clone()).size(14).width(Length::Fill),
                     text(note).size(12)
-                ],
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center),
                 Some(Message::Go(At::Net(i))),
                 s.net_pick.as_ref() == Some(&n.ssid),
                 s.focus == At::Net(i),
             )
-            .height(36),
+            .height(44),
         );
     }
     if s.net_pick.is_some() {
@@ -368,68 +519,81 @@ fn network(s: &Setup, ui: Ui) -> El<'_> {
             true,
         ));
     }
-    list.into()
+    column![
+        title(
+            ui,
+            s.t("Connect to Wi-Fi", "Wi-Fi இணைப்பு"),
+            s.t(
+                "Not needed: everything to install is on the stick.",
+                "தேவையில்லை: நிறுவத் தேவையான அனைத்தும் இதிலேயே உள்ளன.",
+            )
+        ),
+        list
+    ]
+    .spacing(14)
+    .into()
 }
 
-fn color(ui: Ui, look: Look) -> Color {
+// --- the disk -----------------------------------------------------------------
+
+/// The colours of the parts of a disk, and of the words on them.
+fn colours(ui: Ui, look: Look) -> (Color, Color) {
+    let white = Color::WHITE;
     match look {
-        Look::Windows => Color::from_rgb8(0x3b, 0x82, 0xf6),
-        Look::Linux => Color::from_rgb8(0xe8, 0x78, 0x5a),
-        Look::Unknown => Color::from_rgb8(0x9b, 0x7e, 0xd9),
-        Look::Data => ui.mute().scale_alpha(0.55),
-        Look::Free => ui.line(),
-        Look::Ours => ui.accent(),
+        Look::Windows => (Color::from_rgb8(0x1d, 0x63, 0xc4), white),
+        Look::Linux => (Color::from_rgb8(0x0b, 0x7a, 0x87), white),
+        Look::Unknown => (Color::from_rgb8(0x7a, 0x5c, 0xb8), white),
+        Look::Home => (Color::from_rgb8(0x8a, 0x4b, 0x9c), white),
+        Look::Data => (Color::from_rgb8(0x5b, 0x6b, 0x64), white),
+        Look::Free => (ui.line(), ui.ink()),
+        Look::Ours => (ui.accent(), ui.on_accent()),
     }
 }
 
-fn block(fill: Color) -> impl Fn(&iced::Theme) -> container::Style {
-    move |_| container::Style {
-        background: Some(Background::Color(fill)),
-        border: Border {
-            radius: 4.0.into(),
-            ..Border::default()
-        },
-        ..container::Style::default()
-    }
-}
+/// A part gets at least this much of the bar, so that it can be read.
+const LEAST_SHARE: f32 = 75.0;
 
-/// The disk as a bar, and what each part of it is.
-fn picture<'a>(s: &Setup, ui: Ui, segments: &[Segment]) -> El<'a> {
+pub fn shares(segments: &[Segment]) -> Vec<f32> {
     let total: u64 = segments.iter().map(|x| x.bytes).sum::<u64>().max(1);
-    let mut bar = row![].spacing(2).height(28);
-    let mut legend = row![].spacing(16);
-    for x in segments {
-        // Small parts stay visible.
-        let share = (x.bytes.saturating_mul(1000) / total).max(12) as u16;
-        bar = bar.push(
-            container(Space::new())
-                .width(Length::FillPortion(share))
-                .height(Length::Fill)
-                .style(block(color(ui, x.look))),
-        );
-        // Boot files and the like are too small to matter to a person.
-        if x.bytes < 2 << 30 && matches!(x.look, Look::Data | Look::Free) {
+    segments
+        .iter()
+        .map(|x| (x.bytes as f64 * 1000.0 / total as f64).max(f64::from(LEAST_SHARE)) as f32)
+        .collect()
+}
+
+fn words<'a>(name: String, size: String, ink: Color) -> El<'a> {
+    let line = |t: String, bold: bool| {
+        let t = text(t).size(13).color(ink).wrapping(text::Wrapping::None);
+        if bold { t.font(nexus_ui::bold()) } else { t }
+    };
+    column![line(name, true), line(size, false)].into()
+}
+
+fn part_name(s: &Setup, x: &Segment) -> String {
+    match x.name.as_str() {
+        "Free" => s.t("Free", "காலி").into(),
+        _ => x.name.clone(),
+    }
+}
+
+/// The disk as a bar; `shares` sets the widths while they move.
+fn bar<'a>(s: &Setup, ui: Ui, label: &'a str, segments: &[Segment], shares: &[f32]) -> El<'a> {
+    let mut parts = row![].spacing(3).height(52);
+    for (x, share) in segments.iter().zip(shares) {
+        if *share < 1.0 {
             continue;
         }
-        let mut words = format!("{} · {}", x.name, model::size(x.bytes));
-        if let Some(free) = x.free {
-            words += &format!(" · {} {}", model::size(free), s.t("free", "காலி"));
-        }
-        legend = legend.push(
-            row![
-                container(Space::new())
-                    .width(10)
-                    .height(10)
-                    .style(block(color(ui, x.look))),
-                ui.text(words).size(12)
-            ]
-            .spacing(6)
-            .align_y(Alignment::Center),
+        let (fill, ink) = colours(ui, x.look);
+        parts = parts.push(
+            container(words(part_name(s, x), model::size(x.bytes), ink))
+                .padding([7, 10])
+                .clip(true)
+                .width(Length::FillPortion(*share as u16))
+                .height(Length::Fill)
+                .style(block(fill, 7.0)),
         );
     }
-    column![bar, legend.wrap().vertical_spacing(4)]
-        .spacing(8)
-        .into()
+    column![ui.muted(label).size(13), parts].spacing(4).into()
 }
 
 fn whereto(s: &Setup, ui: Ui) -> El<'_> {
@@ -446,7 +610,32 @@ fn whereto(s: &Setup, ui: Ui) -> El<'_> {
     let Some(disk) = s.chosen_disk() else {
         return ui.text(probe.blockers.join(" ")).into();
     };
-    let mut page = column![].spacing(10);
+    let systems: Vec<String> = disk.systems.iter().map(|x| x.name.clone()).collect();
+    let on_it = if systems.is_empty() {
+        format!("{}, {}.", disk.model, model::size(disk.bytes))
+    } else {
+        match s.lang {
+            Lang::English => format!(
+                "{}, {}. {} {} on it.",
+                disk.model,
+                model::size(disk.bytes),
+                model::and_list(&systems),
+                if systems.len() == 1 { "is" } else { "are" }
+            ),
+            Lang::Tamil => format!(
+                "{}, {}. இதில் உள்ளவை: {}.",
+                disk.model,
+                model::size(disk.bytes),
+                systems.join(", ")
+            ),
+        }
+    };
+    let mut page = column![title(
+        ui,
+        s.t("Where should NexusOS go?", "NexusOS எங்கு நிறுவப்பட வேண்டும்?"),
+        on_it
+    )]
+    .spacing(10);
     if disks.len() > 1 {
         let mut line = row![].spacing(8);
         for (i, d) in disks.iter().enumerate() {
@@ -456,69 +645,47 @@ fn whereto(s: &Setup, ui: Ui) -> El<'_> {
                 model::size(d.bytes),
                 model::short_name(d)
             );
-            line = line.push(ui.button(
-                name,
-                if i == s.disk {
-                    Kind::Solid
-                } else {
-                    Kind::Plain
-                },
-                Some(Message::Go(At::Disk(i))),
-                s.focus == At::Disk(i),
-            ));
+            let kind = if i == s.disk {
+                Kind::Solid
+            } else {
+                Kind::Plain
+            };
+            line = line.push(button(s, ui, name, At::Disk(i), kind, true));
         }
         page = page.push(line.wrap());
     }
-    page = page.push(picture(s, ui, &model::before(disk)));
-    for (i, r) in s.rows().iter().enumerate() {
-        let title = match r.mode() {
-            Mode::AlongsideWindows | Mode::AlongsideLinux => {
-                let name = match r {
-                    Row::Choice(c) => c.name.clone(),
-                    Row::Manual => String::new(),
-                };
-                match s.lang {
-                    Lang::English => format!("Beside what is here: take room from {name}"),
-                    Lang::Tamil => format!("இருப்பவற்றுடன்: {name}-இலிருந்து இடம் எடு"),
-                }
-            }
-            Mode::UseFreeSpace => s.t("In the free space", "காலி இடத்தில்").into(),
-            Mode::EraseDisk => s.t("Erase this disk", "இந்த வட்டை அழித்து நிறுவு").into(),
-            Mode::Manual => s
-                .t("By hand: choose partitions", "கைமுறை: பகிர்வுகளைத் தேர்ந்தெடு")
-                .into(),
-        };
-        let mut note = r.refusal().map(|w| w.message.clone()).unwrap_or_default();
-        if r.mode() == Mode::EraseDisk && note.is_empty() {
-            let lost: Vec<String> = disk.systems.iter().map(|x| x.name.clone()).collect();
-            if !lost.is_empty() {
-                note = match s.lang {
-                    Lang::English => format!("{} will be lost.", model::and_list(&lost)),
-                    Lang::Tamil => format!("{} அழிந்துவிடும்.", lost.join(", ")),
-                };
-            }
-        }
-        if r.mode() == Mode::AlongsideWindows && note.is_empty() {
-            note = s
-                .t(
-                    "Safest: make the room in Windows itself (Disk Management, Shrink volume), then come back and choose the free space.",
-                    "மிகப் பாதுகாப்பானது: Windows-இலேயே இடம் ஒதுக்கி (Disk Management, Shrink volume), பின் இங்கு காலி இடத்தைத் தேர்ந்தெடுக்கவும்.",
-                )
-                .into();
-        }
-        let on = s.row == Some(i);
-        page = page.push(choice(
-            s,
-            ui,
-            title,
-            note,
-            At::Row(i),
-            on,
-            r.refusal().is_none(),
-        ));
-        if on {
-            page = page.push(container(details(s, ui, r)).padding(Padding::ZERO.left(12)));
-        }
+    let cards: Vec<El<'_>> = s
+        .rows()
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let (icon, name, note) = choice_words(s, r, &systems);
+            let refused = r
+                .refusal()
+                .map(|w| byhand::why(&w.code, &w.message, s.lang));
+            let possible = refused.is_none();
+            card(
+                s,
+                ui,
+                icon,
+                name,
+                refused.unwrap_or(note),
+                At::Row(i),
+                s.row == Some(i),
+                possible,
+            )
+        })
+        .collect();
+    let per = cards.len().clamp(3, 4);
+    page = page.push(grid(cards, per));
+    let now = model::before(disk);
+    page = page.push(bar(s, ui, s.t("Now", "இப்போது"), &now, &shares(&now)));
+    let (after, widths) = s.after_shown();
+    if !after.is_empty() {
+        page = page.push(bar(s, ui, s.t("After", "பிறகு"), &after, &widths));
+    }
+    if let Some(r) = s.chosen_row() {
+        page = page.push(details(s, ui, &r));
     }
     if s.row.is_some() {
         page = page.push(switch(
@@ -542,92 +709,506 @@ fn whereto(s: &Setup, ui: Ui) -> El<'_> {
                     ]
                     .spacing(8),
                 ]
-                .spacing(6),
+                .spacing(6)
+                .max_width(640),
             );
         }
     }
-    page.max_width(680).into()
+    page.into()
 }
 
-/// What the chosen way needs: a size, the disk's name, or partitions.
+fn choice_words(s: &Setup, r: &Row, systems: &[String]) -> (Icon, String, String) {
+    let name = match r {
+        Row::Choice(c) => c.name.clone(),
+        Row::Manual => String::new(),
+    };
+    match r.mode() {
+        Mode::AlongsideWindows | Mode::AlongsideLinux => {
+            let title = match s.lang {
+                Lang::English => format!("Beside {name}"),
+                Lang::Tamil => format!("{name} உடன்"),
+            };
+            let note = match s.lang {
+                Lang::English => format!("Takes some room from {name}. Your files stay."),
+                Lang::Tamil => format!("{name}-இலிருந்து சிறிது இடம் எடுக்கும். கோப்புகள் இருக்கும்."),
+            };
+            (Icon::Beside, title, note)
+        }
+        Mode::UseFreeSpace => (
+            Icon::Free,
+            s.t("In the free space", "காலி இடத்தில்").into(),
+            s.t(
+                "Uses room nobody uses. Nothing else changes.",
+                "யாரும் பயன்படுத்தாத இடம். வேறு எதுவும் மாறாது.",
+            )
+            .into(),
+        ),
+        Mode::EraseDisk => {
+            let note = if systems.is_empty() {
+                s.t(
+                    "Removes everything on the disk.",
+                    "வட்டிலுள்ள அனைத்தையும் நீக்கும்.",
+                )
+                .into()
+            } else {
+                match s.lang {
+                    Lang::English => format!("{} will be lost.", model::and_list(systems)),
+                    Lang::Tamil => format!("{} அழிந்துவிடும்.", systems.join(", ")),
+                }
+            };
+            (
+                Icon::Erase,
+                s.t("Erase this disk", "இந்த வட்டை அழி").into(),
+                note,
+            )
+        }
+        Mode::Manual => (
+            Icon::Hand,
+            s.t("By hand", "கைமுறை").into(),
+            s.t(
+                "Make, shrink, format or delete partitions yourself.",
+                "பகிர்வுகளை நீங்களே உருவாக்கி, சிறிதாக்கி, வடிவமைத்து, நீக்கலாம்.",
+            )
+            .into(),
+        ),
+    }
+}
+
+/// What the chosen way needs: a size, or the disk's name.
 fn details<'a>(s: &'a Setup, ui: Ui, r: &Row) -> El<'a> {
     let Some(disk) = s.chosen_disk() else {
         return Space::new().into();
     };
     if let Some((min, max)) = s.slider() {
-        return column![
-            ui.text(format!(
-                "{} {} GB",
-                s.t("Room for NexusOS:", "NexusOS-க்கான இடம்:"),
-                s.size
-            ))
-            .size(13),
-            ui.slider(min as u32..=max as u32, s.size as u32, Message::SizeTo),
+        let mut lines = column![
             row![
-                ui.muted(format!("{min} GB")).size(11).width(Length::Fill),
-                ui.muted(format!("{max} GB")).size(11)
-            ],
-        ]
-        .spacing(2)
-        .into();
-    }
-    match r.mode() {
-        Mode::EraseDisk => {
-            let name = model::short_name(disk);
-            let label = match s.lang {
-                Lang::English => format!("To erase it, type the disk's name: {name}"),
-                Lang::Tamil => format!("அழிக்க, வட்டின் பெயரைத் தட்டச்சு செய்யவும்: {name}"),
-            };
-            let input = ui
-                .text_field("", &s.erase_word)
-                .id(At::EraseWord.id())
-                .on_input(|v| Message::Typed(At::EraseWord, v))
-                .on_submit(Message::Go(At::Next));
-            column![ui.muted(label).size(12), input].spacing(4).into()
-        }
-        Mode::Manual => {
-            let pick = |label: &'a str, chosen: Option<usize>, at: fn(usize) -> At| -> El<'a> {
-                let mut line = row![ui.muted(label).size(12).width(130)].spacing(4);
-                for (i, p) in disk.partitions.iter().enumerate() {
-                    let name = format!(
-                        "{} {}",
-                        p.path.rsplit('/').next().unwrap_or(""),
-                        model::size(p.sectors * disk.sector)
-                    );
-                    line = line.push(ui.button(
-                        name,
-                        if chosen == Some(i) {
-                            Kind::Solid
-                        } else {
-                            Kind::Plain
-                        },
-                        Some(Message::Go(at(i))),
-                        s.focus == at(i),
-                    ));
-                }
-                line.align_y(Alignment::Center).wrap().into()
-            };
-            let mut lines = column![
-                pick(
-                    s.t("NexusOS (formatted)", "NexusOS (அழிக்கப்படும்)"),
-                    s.root,
-                    At::Root
-                ),
-                pick(s.t("EFI (kept)", "EFI (அப்படியே)"), s.esp, At::Esp),
+                ui.text(s.t("Room for NexusOS", "NexusOS-க்கான இடம்")).size(14),
+                ui.slider(min as u32..=max as u32, s.size as u32, Message::SizeTo),
+                ui.text(format!("{} GB", s.size)).size(14),
             ]
-            .spacing(6);
-            if s.encrypt {
-                lines = lines.push(pick(
-                    s.t("/boot (formatted)", "/boot (அழிக்கப்படும்)"),
-                    s.boot,
-                    At::Boot,
-                ));
-            }
-            lines.into()
+            .spacing(14)
+            .align_y(Alignment::Center),
+            ui.muted(format!("{min} – {max} GB")).size(12),
+        ]
+        .spacing(2);
+        if r.mode() == Mode::AlongsideWindows {
+            lines = lines.push(
+                ui.muted(s.t(
+                    "Safest: make the room in Windows itself (Disk Management, Shrink volume), then come back and choose the free space.",
+                    "மிகப் பாதுகாப்பானது: Windows-இலேயே இடம் ஒதுக்கி (Disk Management, Shrink volume), பின் இங்கு காலி இடத்தைத் தேர்ந்தெடுக்கவும்.",
+                ))
+                .size(12),
+            );
         }
-        _ => Space::new().into(),
+        return lines.into();
     }
+    if r.mode() == Mode::EraseDisk {
+        let name = model::short_name(disk);
+        let label = match s.lang {
+            Lang::English => format!(
+                "Everything on this disk will be lost. To go on, type the disk's name: {name}"
+            ),
+            Lang::Tamil => {
+                format!("இந்த வட்டிலுள்ள அனைத்தும் அழியும். தொடர, வட்டின் பெயரைத் தட்டச்சு செய்யவும்: {name}")
+            }
+        };
+        let input = ui
+            .text_field("", &s.erase_word)
+            .id(At::EraseWord.id())
+            .on_input(|v| Message::Typed(At::EraseWord, v))
+            .on_submit(Message::Go(At::Next));
+        return column![text(label).size(14).color(low(ui)), input]
+            .spacing(6)
+            .max_width(560)
+            .into();
+    }
+    Space::new().into()
 }
+
+// --- partitions by hand ---------------------------------------------------------
+
+fn by_hand(s: &Setup, ui: Ui) -> El<'_> {
+    let Some(g) = s.ground() else {
+        return Space::new().into();
+    };
+    let found = s.hand.preview(g);
+    let Some(chosen) = s.hand.chosen(&found) else {
+        return Space::new().into();
+    };
+    let shown = byhand::shown(&found, g.disk);
+    let look = |i: &hand::Item| match (i.free, i.new, i.mount) {
+        (true, ..) => Look::Free,
+        (_, true, Some(Use::Root)) => Look::Ours,
+        (_, true, Some(_)) => Look::Home,
+        _ => match g.part(i) {
+            Some(p) if p.windows || p.bitlocker => Look::Windows,
+            Some(p) if p.linux.is_some() => Look::Linux,
+            _ => Look::Data,
+        },
+    };
+    let sizes: Vec<Segment> = shown
+        .iter()
+        .map(|i| Segment {
+            look: look(i),
+            name: byhand::piece_name(g, i, s.lang),
+            bytes: i.sectors * g.disk.sector,
+            free: None,
+        })
+        .collect();
+    let mut picture = row![].spacing(3).height(64);
+    let mut list = column![].spacing(0);
+    for (n, ((i, x), share)) in shown.iter().zip(&sizes).zip(shares(&sizes)).enumerate() {
+        let (fill, ink) = colours(ui, x.look);
+        let at = At::Part(n);
+        let on = i.start == chosen.start;
+        let (ring, width) = if s.focus == at {
+            (ui.accent(), 3.0)
+        } else if on {
+            (ui.ink(), 3.0)
+        } else {
+            (Color::TRANSPARENT, 3.0)
+        };
+        picture = picture.push(
+            press(
+                container(words(x.name.clone(), model::size(x.bytes), ink))
+                    .padding([8, 9])
+                    .clip(true)
+                    .width(Length::Fill)
+                    .height(Length::Fill),
+            )
+            .padding(0)
+            .width(Length::FillPortion(share as u16))
+            .height(Length::Fill)
+            .on_press(Message::Go(at))
+            .style(move |_, _| press::Style {
+                background: Some(Background::Color(fill)),
+                text_color: ink,
+                border: Border {
+                    radius: 8.0.into(),
+                    width,
+                    color: ring,
+                },
+                ..press::Style::default()
+            }),
+        );
+        let device = if i.free {
+            String::new()
+        } else if i.new {
+            s.t("new", "புதியது").into()
+        } else {
+            hand::short(&i.path).to_string()
+        };
+        let file_system = match (i.format, g.part(i)) {
+            (Some(_), _) if i.mount == Some(Use::Swap) => "swap".into(),
+            (Some(f), _) => f.name().into(),
+            (None, Some(p)) => p.fstype.clone(),
+            _ => String::new(),
+        };
+        let used = i.mount.map_or(String::new(), |m| m.path().to_string());
+        let cell = |t: String, w: u16| text(t).size(12).width(Length::FillPortion(w));
+        list = list.push(
+            ui.row_button(
+                row![
+                    cell(device, 3),
+                    cell(x.name.clone(), 5),
+                    cell(model::size(x.bytes), 2),
+                    cell(file_system, 2),
+                    cell(used, 2),
+                ]
+                .spacing(8),
+                Some(Message::Go(at)),
+                on,
+                s.focus == at,
+            )
+            .height(24)
+            .width(Length::Fill),
+        );
+    }
+    let problems: Vec<String> = found
+        .missing
+        .iter()
+        .map(|r| byhand::why(r.code, &r.message, s.lang))
+        .collect();
+    let status = if let Some((code, message)) = &s.hand.note {
+        text(byhand::why(code, message, s.lang)).color(low(ui))
+    } else if !problems.is_empty() {
+        text(problems.join(" ")).color(low(ui))
+    } else {
+        let swap = found.layout.swap_mib > 0;
+        text(match (swap, s.lang) {
+            (true, Lang::English) => "Ready. A swap file is made in the system partition.",
+            (false, Lang::English) => "Ready.",
+            (true, Lang::Tamil) => "தயார். அமைப்புப் பகிர்வில் swap கோப்பு உருவாகும்.",
+            (false, Lang::Tamil) => "தயார்.",
+        })
+        .color(fine(ui))
+    };
+    let under = match s.lang {
+        Lang::English => format!(
+            "{}, {} ({}). Choose a part of the disk to change it. Nothing is written until the last question.",
+            g.disk.model,
+            model::size(g.disk.bytes),
+            model::short_name(g.disk)
+        ),
+        Lang::Tamil => format!(
+            "{}, {} ({}). மாற்ற, வட்டின் ஒரு பகுதியைத் தேர்ந்தெடுக்கவும். கடைசிக் கேள்வி வரை எதுவும் எழுதப்படாது.",
+            g.disk.model,
+            model::size(g.disk.bytes),
+            model::short_name(g.disk)
+        ),
+    };
+    column![
+        title(ui, s.t("Partitions by hand", "கைமுறைப் பகிர்வு"), under),
+        picture,
+        list,
+        row![
+            container(panel(ui, editor(s, ui, g, chosen))).width(Length::FillPortion(27)),
+            container(panel(ui, changes(s, ui, &found))).width(Length::FillPortion(20)),
+        ]
+        .spacing(10),
+        status.size(13),
+    ]
+    .spacing(8)
+    .into()
+}
+
+fn editor<'a>(s: &'a Setup, ui: Ui, g: byhand::Ground<'a>, item: &hand::Item) -> El<'a> {
+    let mut page = column![].spacing(8);
+    let heading = if item.free {
+        format!(
+            "{} {}",
+            model::size(item.sectors * g.disk.sector),
+            s.t("free", "காலி")
+        )
+    } else if item.new {
+        format!(
+            "{}, {}",
+            s.t("New partition", "புதிய பகிர்வு"),
+            byhand::piece_name(g, item, s.lang)
+        )
+    } else {
+        format!(
+            "{}, {}",
+            hand::short(&item.path),
+            byhand::piece_name(g, item, s.lang)
+        )
+    };
+    page = page.push(ui.heading(heading));
+    let part = g.part(item);
+    if let Some(p) = part
+        && let Some(r) = hand::protected(g.disk, p)
+    {
+        let words = if p.esp.is_some() {
+            s.t(
+                "NexusOS adds its boot files here, beside those of the other systems. It is never formatted or deleted.",
+                "NexusOS தன் தொடக்கக் கோப்புகளை மற்ற அமைப்புகளுடையவற்றுக்கு அருகில் சேர்க்கும். இது வடிவமைக்கப்படவோ நீக்கப்படவோ மாட்டாது.",
+            )
+            .to_string()
+        } else {
+            byhand::why(r.code, &r.message, s.lang)
+        };
+        return page.push(ui.muted(words).size(13)).into();
+    }
+    if item.auto.is_some() {
+        return page
+            .push(
+                ui.muted(s.t(
+                    "Made by the installer, because starting needs it.",
+                    "தொடங்குவதற்குத் தேவை என்பதால் நிறுவி உருவாக்குகிறது.",
+                ))
+                .size(13),
+            )
+            .into();
+    }
+    let size_label = match part.map(|p| hand::smallest(g.disk, p)) {
+        Some(Ok(least)) => Some(format!(
+            "{} ({} {})",
+            s.t("Size, GB", "அளவு, GB"),
+            least.div_ceil(1 << 30),
+            s.t("at least", "குறைந்தது")
+        )),
+        Some(Err(_)) => None,
+        None => item.free.then(|| s.t("Size, GB", "அளவு, GB").to_string()),
+    };
+    if let Some(label) = size_label {
+        let input = ui
+            .text_field("", &s.hand.size)
+            .id(At::HandSize.id())
+            .on_input(|v| Message::Typed(At::HandSize, v))
+            .on_submit(Message::Go(if item.free {
+                At::HandCreate
+            } else {
+                At::HandApply
+            }));
+        page = page.push(
+            row![ui.muted(label).size(13), container(input).width(110)]
+                .spacing(10)
+                .align_y(Alignment::Center),
+        );
+    }
+    let choose = |label: String, at: At, on: bool| {
+        let kind = if on { Kind::Solid } else { Kind::Plain };
+        button(s, ui, label, at, kind, true)
+    };
+    let mut uses = row![].spacing(6);
+    if part.is_some() {
+        uses = uses.push(choose(
+            byhand::use_name(None, s.lang).into(),
+            At::HandUse(0),
+            s.hand.mount.is_none(),
+        ));
+    }
+    for (i, u) in USES.into_iter().enumerate() {
+        uses = uses.push(choose(
+            byhand::use_name(Some(u), s.lang).into(),
+            At::HandUse(i + 1),
+            s.hand.mount == Some(u),
+        ));
+    }
+    page = page
+        .push(ui.muted(s.t("Use as", "பயன்பாடு")).size(13))
+        .push(uses.wrap().vertical_spacing(6));
+    let formats = s.formats(g, item);
+    if formats {
+        let mut systems = row![].spacing(6);
+        for (i, f) in FILE_SYSTEMS.into_iter().enumerate() {
+            if s.offered(f) {
+                systems = systems.push(choose(f.name().into(), At::HandFs(i), s.hand.fs == f));
+            }
+        }
+        page = page.push(
+            row![ui.muted(s.t("File system", "கோப்பு முறை")).size(13), systems]
+                .spacing(10)
+                .align_y(Alignment::Center),
+        );
+    }
+    let typed = |label: String| {
+        let input = ui
+            .text_field("", &s.hand.typed)
+            .id(At::HandTyped.id())
+            .on_input(|v| Message::Typed(At::HandTyped, v))
+            .on_submit(Message::Go(if s.hand.asking {
+                At::HandDelete
+            } else {
+                At::HandApply
+            }));
+        column![text(label).size(13).color(low(ui)), input].spacing(4)
+    };
+    if let Some(p) = part
+        && s.asks_name(g, item)
+    {
+        let name = hand::short(&p.path);
+        let what = byhand::piece_name(g, item, s.lang);
+        page = page.push(typed(match (s.hand.asking, s.lang) {
+            (true, Lang::English) => {
+                format!("This deletes {what} and its files. Type {name} to go on.")
+            }
+            (false, Lang::English) => {
+                format!("Everything on {name} will be lost. Type {name} to go on.")
+            }
+            (true, Lang::Tamil) => {
+                format!("{what} மற்றும் அதன் கோப்புகள் நீங்கும். தொடர {name} எனத் தட்டச்சு செய்யவும்.")
+            }
+            (false, Lang::Tamil) => {
+                format!("{name} இலுள்ள அனைத்தும் அழியும். தொடர {name} எனத் தட்டச்சு செய்யவும்.")
+            }
+        }));
+    } else if item.mount == Some(Use::Home) && item.format.is_none() {
+        page = page.push(
+            ui.muted(s.t("The files on it are kept.", "அதிலுள்ள கோப்புகள் இருக்கும்."))
+                .size(13),
+        );
+    }
+    let mut actions = row![].spacing(8);
+    if item.free {
+        actions = actions.push(button(
+            s,
+            ui,
+            s.t("Create partition", "பகிர்வை உருவாக்கு"),
+            At::HandCreate,
+            Kind::Solid,
+            true,
+        ));
+    } else {
+        actions = actions.push(button(
+            s,
+            ui,
+            s.t("Apply", "பொருத்து"),
+            At::HandApply,
+            Kind::Solid,
+            true,
+        ));
+        if part.is_some_and(|p| !byhand::must_format(s.hand.mount, p)) {
+            let label = if s.hand.format {
+                s.t("Do not format", "வடிவமைக்காதே")
+            } else {
+                s.t("Format it", "வடிவமை")
+            };
+            actions = actions.push(button(s, ui, label, At::HandFormat, Kind::Plain, true));
+        }
+        actions = actions.push(button(
+            s,
+            ui,
+            s.t("Delete partition", "பகிர்வை நீக்கு"),
+            At::HandDelete,
+            Kind::Plain,
+            true,
+        ));
+    }
+    page.push(actions.wrap().vertical_spacing(6)).into()
+}
+
+fn changes<'a>(s: &'a Setup, ui: Ui, found: &hand::Preview) -> El<'a> {
+    let mut list = column![ui.heading(s.t("What will change", "என்ன மாறும்"))].spacing(4);
+    let lines: Vec<_> = found
+        .lines
+        .iter()
+        .filter(|l| !matches!(l, hand::What::Esp { .. }))
+        .map(|l| byhand::line(l, s.lang))
+        .collect();
+    if lines.is_empty() {
+        list = list.push(ui.muted(s.t("Nothing yet.", "இன்னும் எதுவும் இல்லை.")).size(13));
+    }
+    for (lost, words) in lines {
+        let colour = if lost { low(ui) } else { ui.ink() };
+        list = list.push(text(words).size(12).color(colour));
+    }
+    list.push(Space::new().height(4))
+        .push(
+            row![
+                button(
+                    s,
+                    ui,
+                    s.t("Undo", "மீட்டு"),
+                    At::Undo,
+                    Kind::Plain,
+                    s.hand.can_undo()
+                ),
+                button(
+                    s,
+                    ui,
+                    s.t("Start again", "முதலிலிருந்து"),
+                    At::Reset,
+                    Kind::Plain,
+                    !s.hand.changes.is_empty()
+                ),
+                button(
+                    s,
+                    ui,
+                    s.t("Suggest for me", "எனக்குப் பரிந்துரை"),
+                    At::Suggest,
+                    Kind::Plain,
+                    true
+                ),
+            ]
+            .spacing(6)
+            .wrap()
+            .vertical_spacing(6),
+        )
+        .into()
+}
+
+// --- you, extras, check ---------------------------------------------------------
 
 fn you(s: &Setup, ui: Ui) -> El<'_> {
     let strength = model::strength(&s.password);
@@ -638,7 +1219,7 @@ fn you(s: &Setup, ui: Ui) -> El<'_> {
             container(Space::new())
                 .width(28)
                 .height(5)
-                .style(block(fill)),
+                .style(block(fill, 2.0)),
         );
     }
     let word = match strength {
@@ -650,30 +1231,22 @@ fn you(s: &Setup, ui: Ui) -> El<'_> {
     };
     let mut zones = row![].spacing(4);
     for (i, z) in s.found_zones().into_iter().enumerate() {
-        zones = zones.push(ui.button(
-            z.clone(),
-            if *z == s.zone {
-                Kind::Solid
-            } else {
-                Kind::Plain
-            },
-            Some(Message::Go(At::Zone(i))),
-            s.focus == At::Zone(i),
-        ));
+        let kind = if *z == s.zone {
+            Kind::Solid
+        } else {
+            Kind::Plain
+        };
+        zones = zones.push(button(s, ui, z.clone(), At::Zone(i), kind, true));
     }
     let hour = |i: usize, label: &'static str| {
-        ui.button(
-            label,
-            if s.h12 == (i == 1) {
-                Kind::Solid
-            } else {
-                Kind::Plain
-            },
-            Some(Message::Go(At::Hour(i))),
-            s.focus == At::Hour(i),
-        )
+        let kind = if s.h12 == (i == 1) {
+            Kind::Solid
+        } else {
+            Kind::Plain
+        };
+        button(s, ui, label, At::Hour(i), kind, true)
     };
-    column![
+    let form = column![
         field(
             ui,
             s.t("Your name", "உங்கள் பெயர்"),
@@ -736,20 +1309,32 @@ fn you(s: &Setup, ui: Ui) -> El<'_> {
         ),
         zones.wrap(),
         row![
-            ui.muted(s.t("Clock", "கடிகாரம்")).size(12),
+            ui.muted(s.t("Clock", "கடிகாரம்")).size(13),
             hour(0, "24 h"),
             hour(1, "12 h")
         ]
         .spacing(8)
         .align_y(Alignment::Center),
     ]
-    .spacing(10)
-    .max_width(640)
+    .spacing(9)
+    .max_width(640);
+    column![
+        title(
+            ui,
+            s.t(
+                "Who will use this computer?",
+                "இந்தக் கணினியை யார் பயன்படுத்துவார்?"
+            ),
+            ""
+        ),
+        form
+    ]
+    .spacing(12)
     .into()
 }
 
 fn extras(s: &Setup, ui: Ui) -> El<'_> {
-    let mut page = column![
+    let fonts = column![
         switch(
             s,
             ui,
@@ -767,63 +1352,126 @@ fn extras(s: &Setup, ui: Ui) -> El<'_> {
         )
         .size(12),
     ]
-    .spacing(10)
-    .max_width(600);
+    .spacing(8);
+    let mut page = column![
+        title(
+            ui,
+            s.t("Extras", "கூடுதல்"),
+            s.t("Both can be added later too.", "இரண்டையும் பின்னரும் சேர்க்கலாம்.")
+        ),
+        panel(ui, fonts)
+    ]
+    .spacing(12)
+    .max_width(720);
     if s.has_nvidia() {
-        page = page
-            .push(switch(
-                s,
-                ui,
-                s.t("NVIDIA's own graphics driver", "NVIDIA-வின் சொந்த இயக்கி"),
-                s.nvidia,
-                At::Nvidia,
-            ))
-            .push(
+        page = page.push(panel(
+            ui,
+            column![
+                switch(
+                    s,
+                    ui,
+                    s.t("NVIDIA's own graphics driver", "NVIDIA-வின் சொந்த இயக்கி"),
+                    s.nvidia,
+                    At::Nvidia,
+                ),
                 ui.muted(s.t(
                     "Downloaded while installing; needs internet. Without it the open driver is used.",
                     "நிறுவும்போது பதிவிறக்கப்படும்; இணையம் தேவை.",
                 ))
                 .size(12),
-            );
+            ]
+            .spacing(8),
+        ));
     }
     page.into()
 }
 
 fn check(s: &Setup, ui: Ui) -> El<'_> {
+    let mut page = column![title(
+        ui,
+        s.t("Check before installing", "நிறுவும் முன் சரிபார்க்கவும்"),
+        s.t(
+            "This is the last question. After it, the disk is changed.",
+            "இதுவே கடைசிக் கேள்வி. இதன்பின் வட்டு மாற்றப்படும்."
+        )
+    )]
+    .spacing(10);
     let plan = match &s.plan {
         None => {
-            return ui
-                .text(s.t("Working out the changes…", "மாற்றங்களைக் கணக்கிடுகிறது…"))
+            return page
+                .push(ui.text(s.t("Working out the changes…", "மாற்றங்களைக் கணக்கிடுகிறது…")))
                 .into();
         }
-        Some(Err(why)) => return ui.text(why.message.clone()).size(15).into(),
+        Some(Err(why)) => {
+            return page
+                .push(
+                    text(byhand::why(&why.code, &why.message, s.lang))
+                        .size(15)
+                        .color(low(ui)),
+                )
+                .into();
+        }
         Some(Ok(p)) => p,
     };
-    let mut page = column![].spacing(8).max_width(680);
     if let Some(disk) = s.chosen_disk() {
+        let now = model::before(disk);
+        let after = s.after_of(plan);
         page = page
-            .push(ui.muted(s.t("Now", "இப்போது")).size(12))
-            .push(picture(s, ui, &model::before(disk)))
-            .push(ui.muted(s.t("After", "பிறகு")).size(12))
-            .push(picture(s, ui, &model::after(disk, &plan.layout)));
+            .push(bar(
+                s,
+                ui,
+                s.t("The disk now", "இப்போதைய வட்டு"),
+                &now,
+                &shares(&now),
+            ))
+            .push(bar(
+                s,
+                ui,
+                s.t("The disk afterwards", "நிறுவிய பின் வட்டு"),
+                &after,
+                &shares(&after),
+            ));
     }
-    if !plan.erases.is_empty() {
-        page = page.push(ui.heading(format!(
-            "{} {}",
-            s.t("Will be lost:", "அழியும்:"),
-            plan.erases.join(", ")
-        )));
-    }
-    if !plan.keeps.is_empty() {
-        page = page.push(ui.heading(format!(
-            "{} {}",
-            s.t("Stays untouched:", "மாறாமல் இருக்கும்:"),
-            plan.keeps.join(", ")
-        )));
-    }
+    let mut will = column![ui.heading(s.t("What will change", "என்ன மாறும்"))].spacing(5);
     for change in &plan.changes {
-        page = page.push(row![ui.muted("•"), ui.text(change.clone()).size(13)].spacing(8));
+        let colour = if plan.losing.contains(change) {
+            low(ui)
+        } else {
+            ui.ink()
+        };
+        will = will.push(text(change.clone()).size(12).color(colour));
     }
+    let mut stays = column![].spacing(5);
+    if !plan.erases.is_empty() {
+        stays = stays.push(
+            text(s.t("Will be lost", "அழியும்"))
+                .size(15)
+                .font(nexus_ui::bold())
+                .color(low(ui)),
+        );
+        for name in &plan.erases {
+            stays = stays.push(text(name.clone()).size(13).color(low(ui)));
+        }
+    }
+    stays = stays.push(
+        text(s.t("Stays untouched", "மாறாமல் இருக்கும்"))
+            .size(15)
+            .font(nexus_ui::bold())
+            .color(fine(ui)),
+    );
+    if plan.keeps.is_empty() {
+        stays = stays.push(ui.muted(s.t("Nothing", "எதுவும் இல்லை")).size(13));
+    }
+    for name in &plan.keeps {
+        stays = stays.push(ui.text(name.clone()).size(13));
+    }
+    page = page.push(
+        row![
+            container(panel(ui, will)).width(Length::FillPortion(3)),
+            container(panel(ui, stays)).width(Length::FillPortion(2)),
+        ]
+        .spacing(12),
+    );
     for warning in &plan.warnings {
         page = page.push(
             row![
@@ -836,85 +1484,134 @@ fn check(s: &Setup, ui: Ui) -> El<'_> {
     page.into()
 }
 
-fn log_view(s: &Setup, ui: Ui) -> El<'_> {
-    let toggle = button(
-        s,
-        ui,
-        if s.show_log {
-            s.t("Hide the log", "பதிவை மறை")
-        } else {
-            s.t("Show the log", "பதிவைக் காட்டு")
-        },
-        At::Log,
-        Kind::Plain,
-        true,
-    );
-    let mut page = column![toggle].spacing(8);
-    if s.show_log {
-        page = page.push(
-            ui.well(
-                ui.scroll(
-                    text(s.log.clone())
-                        .size(11)
-                        .font(nexus_ui::mono())
-                        .color(ui.ink()),
-                )
-                .anchor_bottom()
-                .height(220)
-                .width(Length::Fill),
-                8.0,
-            )
-            .padding(10),
-        );
-    }
-    page.into()
-}
+// --- installing and the end -----------------------------------------------------
 
-fn installing(s: &Setup, ui: Ui) -> El<'_> {
-    let done = u16::from(s.percent.min(100));
-    let part = |share: u16, fill: Color| {
-        container(Space::new())
-            .width(Length::FillPortion(share))
-            .height(Length::Fill)
-            .style(block(fill))
-    };
-    let mut bar = row![].height(10);
-    if done > 0 {
-        bar = bar.push(part(done, ui.accent()));
+fn log_view(s: &Setup, ui: Ui) -> El<'_> {
+    if !s.show_log {
+        return Space::new().into();
     }
-    if done < 100 {
-        bar = bar.push(part(100 - done, ui.line()));
-    }
-    column![
-        ui.text(s.now.clone()).size(15),
-        bar,
-        ui.muted(format!("{done} %")).size(12),
-        ui.muted(s.t(
-            "Keep the charger plugged in. The computer will not sleep or lock until this ends.",
-            "மின்னூட்டியை இணைத்தே வைக்கவும். முடியும் வரை கணினி உறங்காது, பூட்டாது.",
-        ))
-        .size(13),
-        log_view(s, ui),
-    ]
-    .spacing(12)
+    ui.well(
+        ui.scroll(
+            text(s.log.clone())
+                .size(11)
+                .font(nexus_ui::mono())
+                .color(ui.ink()),
+        )
+        .anchor_bottom()
+        .height(130)
+        .width(Length::Fill),
+        10.0,
+    )
+    .padding(10)
     .max_width(640)
     .into()
 }
 
+fn log_button(s: &Setup, ui: Ui) -> El<'_> {
+    let label = if s.show_log {
+        s.t("Hide the log", "பதிவை மறை")
+    } else {
+        s.t("Show the log", "பதிவைக் காட்டு")
+    };
+    button(s, ui, label, At::Log, Kind::Plain, true)
+}
+
+const TIPS: [[&str; 4]; 4] = [
+    [
+        "Find anything with Alt + Space",
+        "Apps, files, settings and sums, from one box.",
+        "Alt + Space-ஆல் எதையும் தேடுங்கள்",
+        "செயலிகள், கோப்புகள், அமைப்புகள், கணக்குகள், ஒரே பெட்டியில்.",
+    ],
+    [
+        "Snip with Win + Shift + S",
+        "A part, a window or the whole screen. Draw on it at once.",
+        "Win + Shift + S-ஆல் திரைப்பிடிப்பு",
+        "ஒரு பகுதி, சாளரம் அல்லது முழுத்திரை. உடனே வரையலாம்.",
+    ],
+    [
+        "Swipe up with three fingers",
+        "See every window and workspace.",
+        "மூன்று விரல்களால் மேலே தேயுங்கள்",
+        "எல்லாச் சாளரங்களையும் பணியிடங்களையும் காணலாம்.",
+    ],
+    [
+        "Your other systems are safe",
+        "Choose one of them each time the computer starts.",
+        "உங்கள் மற்ற அமைப்புகள் பாதுகாப்பாக உள்ளன",
+        "கணினி தொடங்கும்போதெல்லாம் ஒன்றைத் தேர்ந்தெடுக்கலாம்.",
+    ],
+];
+
+fn installing(s: &Setup, ui: Ui) -> El<'_> {
+    let mut at = usize::from(s.percent / 25).min(TIPS.len() - 1);
+    // Nothing is said about other systems where there are none.
+    if at == 3 && !s.keeps_others() {
+        at = 0;
+    }
+    let [en, en_more, ta, ta_more] = TIPS[at];
+    let middle = column![
+        art::ring(ui, s.percent, false, 150.0),
+        text(format!("{} %", s.percent))
+            .size(30)
+            .font(nexus_ui::bold())
+            .color(ui.ink()),
+        ui.muted(s.now.clone()).size(15),
+        Space::new().height(10),
+        ui.heading(s.t(en, ta)),
+        ui.muted(s.t(en_more, ta_more)).size(14),
+        log_view(s, ui),
+    ]
+    .spacing(8)
+    .align_x(Alignment::Center);
+    column![
+        steps(s, ui),
+        container(middle)
+            .center_x(Length::Fill)
+            .center_y(Length::Fill)
+            .padding([0.0, SIDE]),
+        row![
+            container(
+                ui.muted(s.t(
+                    "Keep the charger plugged in. The computer will not sleep or lock until this ends.",
+                    "மின்னூட்டியை இணைத்தே வைக்கவும். முடியும் வரை கணினி உறங்காது, பூட்டாது.",
+                ))
+                .size(13)
+            )
+            .width(Length::Fill),
+            log_button(s, ui),
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center)
+        .padding(Padding::from([10.0, SIDE]).bottom(14)),
+    ]
+    .into()
+}
+
 fn done(s: &Setup, ui: Ui) -> El<'_> {
-    let mut page = column![].spacing(10).max_width(640);
+    let mut page: widget::Column<'_, Message> = column![].spacing(10).align_x(Alignment::Center);
+    let heading = |t: &str| {
+        text(t.to_string())
+            .size(32)
+            .font(nexus_ui::bold())
+            .color(ui.ink())
+    };
+    let mut actions = row![].spacing(10);
     match &s.outcome {
         Some(Outcome::Installed { warnings, others }) => {
-            page = page.push(
-                ui.text(s.t(
-                    "Restart the computer and take out the USB stick when the screen turns black.",
-                    "கணினியை மறுதொடக்கம் செய்து, திரை கருப்பானதும் USB-ஐ எடுக்கவும்.",
-                ))
-                .size(15),
-            );
+            page = page
+                .push(art::ring(ui, 100, true, 140.0))
+                .push(heading(s.t("NexusOS is installed", "NexusOS நிறுவப்பட்டது")))
+                .push(
+                    ui.muted(s.t(
+                        "Restart, and take out the USB stick when the screen turns black.",
+                        "மறுதொடக்கம் செய்து, திரை கருப்பானதும் USB-ஐ எடுக்கவும்.",
+                    ))
+                    .size(15),
+                );
             if others.iter().any(|o| !o.starts_with("Windows")) {
                 page = page.push(
-                    ui.text(s.t(
+                    ui.muted(s.t(
                         "NexusOS keeps the clock in local time, as Windows does. If another Linux now shows a wrong time, run this there:  timedatectl set-local-rtc 1",
                         "NexusOS, Windows போல உள்ளூர் நேரத்தை வைக்கிறது. மற்ற Linux தவறான நேரம் காட்டினால் அங்கு இயக்கவும்:  timedatectl set-local-rtc 1",
                     ))
@@ -924,26 +1621,38 @@ fn done(s: &Setup, ui: Ui) -> El<'_> {
             for w in warnings {
                 page = page.push(ui.muted(w.clone()).size(12));
             }
-            page = page.push(button(
-                s,
-                ui,
-                s.t("Restart now", "இப்போதே மறுதொடக்கம்"),
-                At::Restart,
-                Kind::Solid,
-                true,
-            ));
+            actions = actions
+                .push(button(
+                    s,
+                    ui,
+                    s.t("Restart now", "இப்போதே மறுதொடக்கம்"),
+                    At::Restart,
+                    Kind::Solid,
+                    true,
+                ))
+                .push(button(
+                    s,
+                    ui,
+                    s.t("Keep trying it", "தொடர்ந்து பயன்படுத்து"),
+                    At::Try,
+                    Kind::Plain,
+                    true,
+                ));
         }
         Some(Outcome::Failed {
             message,
             disk_state,
         }) => {
             page = page
+                .push(heading(
+                    s.t("The installation failed", "நிறுவல் தோல்வியடைந்தது"),
+                ))
                 .push(ui.text(message.clone()).size(15))
                 .push(ui.heading(disk_state.clone()));
         }
         None => {}
     }
-    page = page.push(log_view(s, ui)).push(button(
+    actions = actions.push(log_button(s, ui)).push(button(
         s,
         ui,
         s.t("Save the log", "பதிவைச் சேமி"),
@@ -951,8 +1660,12 @@ fn done(s: &Setup, ui: Ui) -> El<'_> {
         Kind::Plain,
         true,
     ));
+    page = page.push(actions).push(log_view(s, ui));
     if let Some(saved) = &s.saved {
         page = page.push(ui.muted(saved.clone()).size(12));
     }
-    page.into()
+    ui.scroll(container(page).center_x(Length::Fill).padding([30.0, SIDE]))
+        .id(PAGE)
+        .height(Length::Fill)
+        .into()
 }
