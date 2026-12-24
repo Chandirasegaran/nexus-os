@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>NexusOS settings and setup</title>
+<meta name="claude:search" content="Clickable prototype of the new NexusOS Settings app and its setup window. Browse categories and pages, search settings, change theme, accent and wallpaper, or walk through a pretend installation beside Windows and Pop!_OS. Deep green desktop look with animated icons, in dark and light. Also: system settings mock-up, installer mock-up.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap">
+<style>
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#0b1915;color:#dce9e2;font:15px/1.45 "Hanken Grotesk",system-ui,sans-serif;display:flex;flex-direction:column;--acc:#f4c430}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:none;padding:0;text-align:start}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+h1,h2,p{margin:0}
+#bar{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;padding:8px 16px}
+#bar h1{font-size:16px;font-weight:600;margin-inline-end:auto}
+.seg{display:flex;background:#1d342c;border-radius:10px;padding:3px}
+.seg button{padding:7px 14px;border-radius:8px;min-height:36px}
+.seg [aria-pressed=true]{background:var(--acc);color:#14261f;font-weight:600}
+#desk{flex:1;min-height:0;display:grid;place-items:center;padding:clamp(8px,2.4vw,30px);background:#153a30 center/cover}
+#win{--s:#14211c;--p:#1b2c26;--l:#31463e;--i:#e8f0ea;--m:#a3b8ae;--h:#e8f0ea1a;--w:#dce9e2;--low:#ff7a66;--ok:#4cd07d;
+ width:min(1120px,100%);height:min(740px,100%);display:flex;flex-direction:column;background:var(--s);color:var(--i);border-radius:14px;overflow:hidden;box-shadow:0 0 0 1px var(--l),0 24px 60px #0008}
+#win.light{--s:#fbfcfa;--p:#edf2ec;--l:#d3dcd3;--i:#14261f;--m:#4f6259;--h:#14261f14;--w:#8fa79b;--low:#c93a28;--ok:#1b7f43}
+#head{display:flex;align-items:center;height:42px;flex:none;padding-inline-start:16px;font-weight:600;font-size:14px}
+#head span{margin-inline-end:auto}#head i{width:44px;height:42px;display:grid;place-items:center}
+#head svg{width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:1.4}
+#body{flex:1;min-height:0;display:flex}
+#side,#page,#ask,pre{scrollbar-width:thin;scrollbar-color:var(--l) transparent}
+/* settings */
+#side{width:264px;flex:none;padding:4px 10px 14px;overflow-y:auto;display:flex;flex-direction:column;gap:2px}
+.me{display:flex;gap:12px;align-items:center;padding:6px 8px 12px;width:100%}.me b{display:block;font-weight:600}.me small{color:var(--m);font-size:13px}
+.pic{width:46px;height:46px;border-radius:50%;background:var(--acc);color:#14261f;display:grid;place-items:center;font-size:20px;font-weight:600;flex:none}
+#find{width:100%;height:40px;border-radius:10px;border:1px solid var(--l);background:var(--p);padding:0 12px;margin-bottom:8px;flex:none}
+#find::placeholder{color:var(--m)}
+.cat{display:flex;gap:12px;align-items:center;padding:7px 10px;border-radius:9px;min-height:42px;position:relative;flex:none}
+.cat:hover,.row:hover,.tile:hover{background:var(--h)}
+.cat[aria-current]{background:var(--p);font-weight:600}
+.cat[aria-current]::before{content:"";position:absolute;inset:12px auto 12px 0;width:3px;border-radius:3px;background:var(--acc)}
+.ic{width:26px;height:26px;flex:none;overflow:visible}.ic *{transform-box:fill-box;transform-origin:center}
+#page{flex:1;overflow-y:auto;padding:4px clamp(16px,3vw,34px) 34px}
+.path{display:flex;align-items:center;gap:10px;font-size:26px;font-weight:600;margin:4px 0 18px;line-height:1.15;flex-wrap:wrap}
+.path button{color:var(--m);font-weight:500;border-radius:6px}.path button:hover{color:var(--i)}.path .ic{width:34px;height:34px}
+.rows{display:grid;gap:4px}
+.row,.set{display:flex;align-items:center;gap:16px;background:var(--p);border-radius:10px;padding:12px 16px;min-height:66px;width:100%}
+.row .ic{width:32px;height:32px}.row>span:first-of-type,.set>span:first-child{flex:1}
+.row small,.set small{display:block;color:var(--m);font-size:13.5px}.row em{font-style:normal;color:var(--m);text-align:end;max-width:38%}
+.row:hover{background:color-mix(in srgb,var(--p),var(--i) 7%)}
+.go-to{width:8px;height:8px;border:solid var(--m);border-width:1.6px 1.6px 0 0;transform:rotate(45deg);flex:none}
+.set{min-height:58px}
+.sw{width:44px;height:24px;border-radius:12px;background:var(--l);position:relative;flex:none;transition:background .15s}
+.sw::after{content:"";position:absolute;width:18px;height:18px;border-radius:50%;background:var(--i);top:3px;left:3px;transition:transform .15s}
+.sw[aria-checked=true]{background:var(--acc)}.sw[aria-checked=true]::after{transform:translateX(20px);background:#14261f}
+input[type=range]{accent-color:var(--acc);width:min(230px,40%);height:28px}
+.set output{width:56px;text-align:end;color:var(--m);font-variant-numeric:tabular-nums}
+select,.btn{min-height:38px;border-radius:9px;border:1px solid var(--l);background:var(--s);padding:0 12px;max-width:52%}
+.btn{padding:0 18px;text-align:center;font-weight:500;max-width:none;white-space:nowrap}.btn:hover{background:var(--h)}
+.btn.y{background:var(--acc);border-color:var(--acc);color:#14261f;font-weight:600}.btn:disabled{opacity:.4;cursor:default}
+.hero{display:flex;gap:22px;align-items:center;margin-bottom:18px;flex-wrap:wrap}
+.hero h2{font-size:24px;line-height:1.15}.hero p{color:var(--m)}
+.shot{aspect-ratio:16/10;width:210px;border-radius:9px;background:center/cover;position:relative;overflow:hidden;flex:none;box-shadow:0 0 0 1px var(--l)}
+.shot.big{width:min(360px,100%)}
+.shot::before{content:"";position:absolute;inset:0 0 auto;height:5%;background:#0b1915}
+.shot u{position:absolute;inset:auto 0 0;height:9%;background:#0b1915;display:flex;gap:2.5%;align-items:center;justify-content:center;padding:0 3%}
+.shot u b{width:4%;aspect-ratio:1;border-radius:2px;background:#6fb398}.shot u b:first-child{border-radius:50%;background:none;border:2px solid #dce9e2}.shot u b:nth-child(3){background:var(--acc)}.shot u b:nth-child(4){background:#de6f52}
+.shot s{position:absolute;left:24%;top:20%;width:52%;height:52%;border-radius:5px;background:var(--s);box-shadow:0 4px 12px #0006}
+.shot s::before{content:"";position:absolute;left:8%;top:22%;width:46%;height:8%;border-radius:4px;background:var(--i);box-shadow:0 14px var(--m)}
+.shot s::after{content:"";position:absolute;right:8%;bottom:12%;width:28%;height:16%;border-radius:4px;background:var(--acc)}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:22px}
+.tile{background:var(--p);border-radius:12px;padding:14px 16px;display:grid;gap:3px}.tile .ic{width:36px;height:36px;margin-bottom:8px}.tile b{font-weight:600}.tile small{color:var(--m);font-size:13.5px}
+.sub{font-size:16px;font-weight:600;margin:20px 0 8px}
+.pick{display:flex;gap:10px;flex-wrap:wrap}#page>.pick{margin-bottom:16px}.pick button{width:36px;height:36px;border-radius:50%}.pick .w{width:116px;height:73px;border-radius:8px;background:center/cover}
+.pick [aria-pressed=true]{box-shadow:0 0 0 2px var(--s),0 0 0 4px var(--i)}
+.scr{display:flex;justify-content:center;align-items:flex-end;gap:6px;background:var(--p);border-radius:12px;padding:24px;margin-bottom:12px}
+.scr button{border-radius:8px;background:#24574a center/cover;color:#fff;display:grid;place-items:center;font-size:24px;font-weight:600;border:2px solid var(--l);width:150px;height:94px;text-shadow:0 1px 6px #000}.scr button+button{width:205px;height:116px}.scr [aria-pressed=true]{border-color:var(--acc)}
+.day{display:flex;align-items:flex-end;gap:3px;height:110px;background:var(--p);border-radius:12px;padding:14px 16px;margin-bottom:12px}.day i{flex:1;border-radius:3px 3px 0 0;background:#6fb398}.day i.c{background:var(--acc)}
+.note{color:var(--m);font-size:13.5px;margin:-4px 0 14px}
+/* setup */
+#set{flex:1;display:flex;flex-direction:column;position:relative}
+.line{display:flex;gap:6px;padding:2px clamp(16px,5vw,56px) 0;font-size:13px;color:var(--m);flex:none}
+.line div{flex:1}.line div::before{content:"";display:block;height:4px;border-radius:2px;background:var(--l);margin-bottom:6px}
+.line .d::before{background:var(--acc)}.line .n{color:var(--i);font-weight:600}
+#ask{flex:1;overflow-y:auto;padding:clamp(14px,2.2vw,24px) clamp(16px,5vw,56px) 16px}
+#ask h2{font-size:clamp(25px,3.4vw,34px);line-height:1.1;margin-bottom:8px}#ask>p{color:var(--m);max-width:62ch;margin-bottom:16px}
+.foot{display:flex;gap:10px;align-items:center;padding:12px clamp(16px,5vw,56px) 16px;flex:none}.foot .btn{min-height:44px}.foot span{flex:1;color:var(--m);font-size:13.5px}
+.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:16px}
+.card{background:var(--p);border-radius:14px;padding:14px 16px;border:2px solid transparent;display:flex;flex-direction:column;gap:4px}.card:hover{background:color-mix(in srgb,var(--p),var(--i) 6%)}
+.card .ic{width:46px;height:46px;margin-bottom:6px}.card b{font-weight:600;line-height:1.25}.card small{color:var(--m);font-size:13.5px}.card[aria-pressed=true]{border-color:var(--acc)}
+.disk{margin-bottom:14px}.disk>small{color:var(--m)}
+.parts{display:flex;gap:3px;height:54px;margin-top:3px}
+.parts div{border-radius:7px;padding:8px 10px;overflow:hidden;white-space:nowrap;font-size:13.5px;line-height:1.35;flex-basis:0;transition:flex-grow .25s ease-out;color:#fff}.parts b{display:block;font-weight:600}
+.pw{background:#1d63c4}.pp{background:#0b7a87}.pn{background:#f4c430;color:#14261f!important}.pf{background:repeating-linear-gradient(135deg,var(--l) 0 6px,var(--p) 6px 12px);color:var(--i)!important}
+.form{display:grid;gap:14px;max-width:460px}.form label{display:grid;gap:5px;font-weight:500}.form input,.type{display:block;height:46px;font-size:16px;border-radius:10px;border:1px solid var(--l);background:var(--p);padding:0 14px;width:100%}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}.two div{background:var(--p);border-radius:12px;padding:16px 18px}.two ul{margin:8px 0 0;padding:0;list-style:none;display:grid;gap:6px}
+.mid{height:100%;display:grid;align-content:center;justify-items:center;text-align:center;gap:10px}.mid p{color:var(--m);max-width:46ch}
+.mid .rg{width:clamp(130px,24vh,190px)}
+pre{margin:6px 0 0;background:#0b1915;color:#dce9e2;border-radius:10px;padding:12px 14px;font:13px/1.5 "Spline Sans Mono",ui-monospace,monospace;text-align:start;width:min(560px,100%);max-height:120px;overflow:auto}
+.wel{position:absolute;inset:0;background:center/cover;animation:open .9s cubic-bezier(.3,0,.1,1) both}
+.wel~.in{position:relative;flex:1;display:grid;align-content:end;justify-items:start;gap:14px;padding:clamp(20px,5vw,56px);color:#fff;background:linear-gradient(#0b191500 20%,#0b1915d9 78%)}
+.in h2{font-size:clamp(32px,5vw,52px);line-height:1.05}.in p{max-width:52ch;font-size:16px}.in .rg{width:104px}.in .btn{min-height:46px}.in .btn:not(.y){background:#0b1915b3;border-color:#dce9e266}
+@keyframes open{from{clip-path:circle(6% at 50% 45%)}to{clip-path:circle(120% at 50% 45%)}}
+#page>*,#ask>*{animation:in .16s ease-out both}@keyframes in{from{opacity:0;transform:translateY(6px)}}
+/* icon motion: once, when shown big, clicked or pointed at */
+.go .rise{animation:rise .4s both}.go .r2{animation-delay:.09s}.go .r3{animation-delay:.18s}
+@keyframes rise{from{opacity:.15;transform:translateY(5px)}}
+.go .pop{animation:pop .34s both}.go .p2{animation-delay:.05s}.go .p3{animation-delay:.1s}.go .p4{animation-delay:.15s}
+@keyframes pop{from{transform:scale(.2)}60%{transform:scale(1.14)}}
+.go .bell{transform-origin:50% 0;animation:bell .6s}@keyframes bell{20%{transform:rotate(18deg)}45%{transform:rotate(-14deg)}70%{transform:rotate(8deg)}}
+.go .turn{animation:turn .6s cubic-bezier(.3,0,.2,1)}@keyframes turn{from{transform:rotate(-360deg)}}
+.go .fill{transform-origin:0 50%;animation:fill .5s both}@keyframes fill{from{transform:scaleX(0)}}
+.go .slide{animation:slide .4s both}@keyframes slide{from{transform:translateX(-10px)}}
+.go .draw{stroke-dasharray:40;animation:draw .5s both}@keyframes draw{from{stroke-dashoffset:40}to{stroke-dashoffset:0}}
+.go .press{animation:press .4s}@keyframes press{40%{transform:translateY(2.5px)}}
+@media(max-width:820px){.tiles,.cards{grid-template-columns:1fr 1fr}#side{width:214px}.line div span{display:none}.line .n span{display:inline;white-space:nowrap}}
+@media(max-width:620px){#bar h1{width:100%}#desk{padding:0}#win{border-radius:0}#body.st{flex-direction:column}#side{width:auto;flex-direction:row;overflow-x:auto;padding:0 10px 8px;align-items:center}.me{display:none}#find{width:130px;margin:0}.cat{white-space:nowrap}.cat[aria-current]::before{display:none}.two{grid-template-columns:1fr}.row em{display:none}.parts{height:76px}.parts div{white-space:normal;padding:6px}.set{flex-wrap:wrap}.path{font-size:22px}.foot span{display:none}.foot .y{margin-inline-start:auto}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<div id="bar"><h1>New look for Settings and setup</h1>
+<div class="seg" id="which"><button data-w="settings">Settings</button><button data-w="setup">Setup window</button></div>
+<div class="seg" id="look"><button data-l="dark">Dark</button><button data-l="light">Light</button></div></div>
+<main id="desk"><div id="win"><div id="head"><span></span><i><svg viewBox="0 0 12 12"><path d="M1 9h10"/></svg></i><i><svg viewBox="0 0 12 12"><path d="M1.500 1.500h9v9h-9z"/></svg></i><i><svg viewBox="0 0 12 12"><path d="M1 1l10 10M11 1L1 11"/></svg></i></div><div id="body"></div></div></main>
+<script>
+{
+const $=(q,r=document)=>r.querySelector(q),all=(q,r=document)=>[...r.querySelectorAll(q)];
+/* our own wallpapers, the same lines as crates/nexus-ui/src/wall.rs */
+const CF='M-200 140C420 120 620 640 1700 560M-200 900C300 940 760 700 1700 560',wall=(d,c)=>'data:image/svg+xml,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice"><rect width="1440" height="900" fill="#${c[0]}"/><g fill="none" stroke-linecap="round">${[640,510,390,280,184,100,10].map((w,i)=>`<path d="${d}" stroke="#${c[i+1]}" stroke-width="${w}"/>`).join('')}</g></svg>`);
+const WALL={Confluence:wall(CF,'D5E4DF BBD5CB 97BFAF 6A9F8C 417A68 24574A 153A30 F4C430'.split(' ')),
+'Night water':wall(CF,'0B1915 0F241E 143129 1A4035 225345 2D6A58 3B8570 F4C430'.split(' ')),
+Delta:wall('M760 -160C760 260 220 420 -160 1000M760 -160C740 300 640 600 800 1100M760 -160C780 240 1180 420 1660 880','F4DCC8 F0C2A4 E39E80 C97567 9C4F58 6A3349 3D2036 FFD9A0'.split(' ')),
+Passage:wall('M-160 700C240 700 300 250 620 250S1000 700 1640 330M620 250C700 40 900 -40 1100 -160','DDE6F1 C2D2E6 9DB5D4 728FBA 4C6A9B 304A77 1B2D50 F2F6FB'.split(' '))};
+const ACC=['#f4c430','#8ac5ae','#7fafc4','#e8896f','#c9a3d6','#a9c46c'];
+let S={w:'settings',look:'dark',acc:ACC[0],wall:'Confluence',cat:'home',sub:'',q:'',v:{},scr:1,step:0,mode:'free',size:150,typed:'',prog:0,log:false};
+/* flat shapes in the style of our app icons; the class names say how a part moves */
+const ln=(d,c,w=3,k='')=>`<path class="${k}" d="${d}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`,f=(d,c,k='')=>`<path class="${k}" d="${d}" fill="${c}"/>`;
+const G='#6fb398',B='#7fafc4',Y='#edbb2a',R='#de6f52',W='var(--w)',D='#24574a',V='#b08cc4';
+const I={
+home:f('M8 18h24v18H8z',G)+f('M20 3l18 17H2z',R,'rise')+f('M16 25h8v11h-8z',D),
+system:f('M3 6h34v23H3z',B)+f('M7 10h26v15H7z',D)+f('M7 20h18v5H7z',Y,'fill')+f('M12 32h16v4H12z',W),
+devices:f('M20 3c9 0 13 7 13 17s-4 17-13 17S7 30 7 20 11 3 20 3z',B)+ln('M14 14l12 12-6 5V9l6 5-12 12','#f3f7f4',2.600,'draw'),
+mouse:f('M20 3c8 0 12 5 12 12v10c0 7-4 12-12 12S8 32 8 25V15C8 8 12 3 20 3z',W)+f('M18.500 9h3v8h-3z',R,'press')+f('M8 20h24v2H8z',D),
+buds:f('M12 5a8 8 0 1 0 .01 0z',W)+f('M10 18h6v16h-6z',W,'rise')+f('M28 5a8 8 0 1 0 .01 0z',G)+f('M24 18h6v16h-6z',G,'rise r2'),
+network:ln('M4 15a23 23 0 0 1 32 0',B,4,'rise r3')+ln('M10 22a14.500 14.500 0 0 1 20 0',G,4,'rise r2')+f('M20 26a4.500 4.500 0 1 0 .01 0z',Y,'rise'),
+look:f('M5 5h14v14H5z',G,'pop')+f('M21 5h14v14H21z',Y,'pop p2')+f('M5 21h14v14H5z',B,'pop p3')+f('M28 21a7 7 0 1 0 .01 0z',R,'pop p4'),
+apps:f('M4 12h32v24H4z',Y)+f('M4 12h32v6H4z',R)+f('M14 4h12v4h-8v4h-4zM26 4h-4v8h4z',R)+f('M14 24h12v4H14z',D,'fill'),
+accounts:f('M20 4a8 8 0 1 0 .01 0z',Y,'rise')+f('M5 36a15 14 0 0 1 30 0z',G),
+time:f('M20 3a17 17 0 1 0 .01 0z',W)+ln('M20 20V9',D,3)+ln('M20 20h8',R,3)+`<g class="turn">${f('M3 3h34v34H3z','#0000')}${ln('M20 20V9',D,3)}</g>`,
+access:f('M20 3a17 17 0 1 0 .01 0z',B)+f('M20 8a3.200 3.200 0 1 0 .01 0z','#f3f7f4','rise')+ln('M11 17l9 2 9-2M20 19v6l-4 7M20 25l4 7','#f3f7f4',3,'draw'),
+privacy:f('M20 3l15 5v11c0 9-6 15-15 18C11 34 5 28 5 19V8z',G)+ln('M13 20l5 5 9-10','#f3f7f4',4,'draw'),
+update:`<g class="turn">${ln('M33 20a13 13 0 0 1-23 8',G,4)+ln('M7 20a13 13 0 0 1 23-8',Y,4)+f('M32 4v10H22z',Y)+f('M8 36V26h10z',G)}</g>`,
+display:f('M3 7h34v22H3z',W)+f('M6 10h28v16H6z',D)+f('M20 12a6 6 0 1 0 .01 0z',Y,'pop')+f('M13 32h14v4H13z',W),
+sound:f('M4 14h7l10-9v30l-10-9H4z',B)+ln('M26 14a9 9 0 0 1 0 12',Y,3.500,'rise')+ln('M31 9a16 16 0 0 1 0 22',G,3.500,'rise r2'),
+bell:`<g class="bell">${f('M20 4c8 0 11 6 11 13v8l4 5H5l4-5v-8C9 10 12 4 20 4z',Y)}${f('M15 32h10a5 5 0 0 1-10 0z',R)}</g>`,
+power:f('M3 11h31v18H3z',W)+f('M35 16h3v8h-3z',W)+f('M6 14h25v12H6z',D)+f('M6 14h18v12H6z',G,'fill'),
+windows:f('M3 6h16v28H3z',B,'slide')+f('M21 6h16v13H21z',Y,'pop p2')+f('M21 21h16v13H21z',G,'pop p3'),
+keys:f('M2 10h36v21H2z',W)+f('M6 14h5v5H6zM13 14h5v5h-5zM27 14h7v5h-7z',D)+f('M20 14h5v5h-5z',R,'press')+f('M10 23h20v4H10z',D),
+about:f('M9 9h22v22H9z',G)+f('M15 15h10v10H15z',Y,'pop')+ln('M14 9V4M20 9V4M26 9V4M14 31v5M20 31v5M26 31v5M9 14H4M9 20H4M9 26H4M31 14h5M31 20h5M31 26h5',B,2.500),
+moon:f('M27 27A15 15 0 0 1 13 6a15 15 0 1 0 20 20 15 15 0 0 1-6 1z',Y,'turn')+f('M29 6l1.500 4 4 1.500-4 1.500L29 17l-1.500-4-4-1.500 4-1.500z',W,'pop p2'),
+cable:f('M12 4h16v14H12z',W)+f('M15 8h2v6h-2zM19 8h2v6h-2zM23 8h2v6h-2z',D)+ln('M20 18v9a6 6 0 0 1-12 0',G,4,'draw'),
+hotspot:f('M20 16a4 4 0 1 0 .01 0z',Y)+ln('M12 27a10 10 0 1 1 16 0',G,3.500,'rise r2')+ln('M7 33a17 17 0 1 1 26 0',B,3.500,'rise r3'),
+finger:ln('M9 24v-5a11 11 0 0 1 22 0v8',G,3,'draw')+ln('M15 31V20a5 5 0 0 1 10 0v13',Y,3,'draw')+ln('M20 20v15',R,3,'draw'),
+camera:f('M4 11h22v18H4z',B)+f('M28 17l9-5v16l-9-5z',G,'slide')+f('M9 16h5v5H9z',R,'pop'),
+beside:f('M3 12h20v18H3z','#1d63c4')+f('M25 12h12v18H25z',Y,'slide'),
+free:ln('M4 13h32v16H4z',W,2.500)+f('M22 11h16v20H22z',Y,'pop'),
+erase:f('M3 11h34v20H3z',Y,'fill')+f('M28 25a4 4 0 1 0 .01 0z',R),
+hand:f('M3 12h9v18H3z','#1d63c4')+f('M14 12h7v18h-7z',G)+f('M23 12h14v18H23z',Y)+f('M17 4h3v32h-3z',W,'slide')};
+const ic=(n,go)=>`<svg class="ic${go?' go':''}" viewBox="0 0 40 40" aria-hidden="true">${I[n]}</svg>`;
+/* row: id, icon, name, help, value, settings. setting: name, kind, value, more */
+const T=[1],s=(n,v=true,h='')=>[n,'s',v,h],r=(n,v,u='%')=>[n,'r',v,u],c=(n,...o)=>[n,'c',o[0],o],b=(n,t,h='')=>[n,'b',t,h];
+const C=[
+['home','home','Home',[]],
+['system','system','System',[
+ ['display','display','Display','Screens, scale, brightness, night light','2 screens',[r('Brightness',80),r('Brightness of the second screen',65),c('Scale','150 %','100 %','125 %','175 %','200 %'),c('Refresh rate','120 Hz','60 Hz','Match the content'),s('Night light',false,'Warmer colours, easier on the eyes'),s('Night light on a schedule',true,'From 19:00 to 06:30')]],
+ ['sound','sound','Sound','Output, input, volume of each app','Laptop speakers',[c('Output device','Laptop speakers','HDMI monitor','Headphones'),r('Volume',55),r('Input volume',70),s('System sounds'),s('Start-up sound',true,'Dawn'),b('Volume of each app','Open')]],
+ ['notifications','bell','Notifications','Pop-up messages, do not disturb','On',[s('Pop-up messages'),s('Do not disturb',false),s('Do not disturb on a schedule',false),r('How long messages stay',6,' s'),b('Notifications of each app','Choose')]],
+ ['power','power','Power and battery','Power mode, sleep, charge limit','72 %, 5 h left',[c('Power mode','Balanced','Saver','Performance'),c('Turn the screen off after','5 minutes','10 minutes','30 minutes','Never'),s('Stop charging at 80 %',true,'The battery stays healthy for longer'),s('Battery percentage')]],
+ ['windows','windows','Windows and workspaces','Snapping, gaps, hot corners','Snap on',[s('Snap to edges'),r('Gap between windows',8,' px'),c('Top left corner','Overview','Nothing','Start'),c('Bottom right corner','Show desktop','Nothing','Lock'),s('Workspace maps',false)]],
+ ['shortcuts','keys','Keyboard shortcuts','See, search and change every shortcut','58 shortcuts',[b('Search','Win + S'),b('Spotlight','Alt + Space'),b('Snipping tool','Win + Shift + S'),b('Record the screen','Win + Shift + R'),b('Clipboard history','Win + V'),b('Emoji panel','Win + .'),b('Lock','Win + L')]],
+ ['about','about','About','This computer, hardware, versions','NexusOS 0.1.0',[b('Computer name','Rename','nexus-laptop'),b('Processor','Copy','Intel Core Ultra 5 155H'),b('Memory','Copy','16 GB'),b('Details for support','Copy all')]]]],
+['devices','devices','Bluetooth and devices',[
+ ['bluetooth','devices','Bluetooth','Earphones, keyboards, phones','Earbuds, 80 %',[s('Bluetooth'),b('Earbuds','Disconnect','Connected, 80 % battery'),b('Add a device','Search')]],
+ ['touchpad','mouse','Touchpad and mouse','Speed, tapping, scrolling, gestures','Tap to click',[r('Touchpad speed',50),s('Tap to click'),s('Touchpad natural scrolling'),s('Ignore touchpad while typing'),r('Mouse speed',50),s('Swipe up for Overview')]],
+ ['keyboard','keys','Keyboard','Layouts, repeat speed','English, Tamil',[c('Keyboard layouts','English (US), Tamil','English (US)'),r('Key repeat speed',60)]],
+ ['printers','apps','Printers','Add and remove printers','None yet',[b('Add a printer','Search')]]]],
+['network','network','Network and internet',[
+ ['wifi','network','Wi-Fi','Networks near you, saved networks','Home 5G',[s('Wi-Fi'),b('Home 5G','Disconnect','Connected, very good signal'),b('Office','Connect','Saved'),b('Join a hidden network','Join')]],
+ ['ethernet','cable','Ethernet','Cable connection, IP address','Not connected',[c('IP address and DNS','Automatic','Manual')]],
+ ['hotspot','hotspot','Mobile hotspot','Share this connection with your phone','Off',[s('Mobile hotspot',false),b('Name and password','Change','nexus-laptop')]],
+ ['vpn','privacy','VPN','WireGuard and OpenVPN','None',[b('Add a VPN','Choose a file')]]]],
+['personalize','look','Personalize',[
+ ['colours','moon','Colours','Dark or light, accent colour','Dark',[]],
+ ['background','look','Background','Your wallpaper and how it fits','Confluence',[c('Picture fit','Fill','Fit','Stretch','Centre'),b('Your own picture','Choose')]],
+ ['taskbar','system','Task bar and Start','Position, size, search, weather','Centre',[c('Icon position','Centre','Left'),c('Size','Medium','Small','Large'),s('Hide automatically',false),s('Search on the task bar'),s('Weather on the task bar'),s('Task bar on every screen')]],
+ ['motion','windows','Animations','Speed of motion everywhere','Full',[c('Animations','Full','Quick','Off')]]]],
+['apps','apps','Apps',[
+ ['installed','apps','Installed apps','Update, repair or uninstall','24 apps',[b('Firefox','Uninstall','158 MB'),b('Photos','Reset','Comes with NexusOS'),b('Install from a file','Choose','.deb, AppImage or .tar')]],
+ ['defaults','home','Default apps','Which app opens what','Firefox, Photos',[c('Web browser','Firefox'),c('Pictures','Photos','Firefox'),c('Text files','Text editor')]],
+ ['startup','update','Apps at start-up','What opens when you sign in','2 on',[s('Earbuds helper'),s('Clipboard history')]]]],
+['accounts','accounts','Accounts',[
+ ['you','accounts','Your account','Name, picture, password','Administrator',[b('Picture','Change'),b('Password','Change')]],
+ ['signin','finger','Sign-in options','PIN, fingerprint, face','PIN, fingerprint',[s('PIN'),s('Fingerprint',true,'2 fingers saved'),s('Face',false,'Needs an infrared camera'),c('Ask for a password after','Closing the lid','5 minutes')]],
+ ['people','accounts','Other people','Add someone to this computer','Only you',[b('Add a person','Add')]]]],
+['time','time','Time and language',[
+ ['date','time','Date and time','Time zone, clock','Asia/Kolkata',[s('Set the time automatically'),c('Time zone','Asia/Kolkata','UTC'),s('Date beside the clock')]],
+ ['language','keys','Language and formats','Texts, dates, numbers','English (India)',[c('Language','English','தமிழ்'),c('Formats','India','United Kingdom')]]]],
+['access','access','Accessibility',[
+ ['see','display','Seeing','Text size, contrast, pointer','Normal',[r('Text size',100),c('Pointer size','Normal','Large','Very large'),s('High contrast',false)]],
+ ['move','windows','Motion','Fewer moving things','Normal',[s('Less motion',false)]],
+ ['type','keys','Typing','On-screen keyboard','Off',[s('On-screen keyboard',false)]]]],
+['privacy','privacy','Privacy and security',[
+ ['camera','camera','Camera, microphone, location','Which apps may use them','2 apps',[s('Camera'),s('Microphone'),s('Location',false),s('Screen sharing')]],
+ ['firewall','privacy','Firewall and encryption','Protection of this computer','On',[s('Firewall'),b('Disk encryption','Details','On'),b('Secure Boot','Details','On')]],
+ ['lock','finger','Lock screen','What it shows while locked','Count only',[s('Weather'),s('Music controls'),c('Notifications','Only how many','With their text','Nothing')]],
+ ['recent','time','Recently used','Files and programs in search','Kept',[s('Keep recently used files and programs'),b('Clear recently used','Clear')]]]],
+['update','update','Update',[
+ ['now','update','Updates','Security fixes and new versions','Up to date',[b('Checked today, 12:40','Check now'),s('Install security updates by themselves')]],
+ ['back','time','Go back','Return to the state before an update','3 states',[b('Before the update of 20 December','Go back')]]]]];
+const RG=(p,done)=>{const a=p*3.6,x=Math.PI/180*(a-90),px=16+11.09*Math.cos(x),py=16+11.09*Math.sin(x);return`<svg class="rg" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="11.090" fill="none" stroke="var(--l)" stroke-width="3"/><circle cx="16" cy="16" r="11.090" fill="none" stroke="${done?'var(--acc)':'var(--i)'}" stroke-width="4.160" stroke-linecap="round" pathLength="100" stroke-dasharray="${p} 100" transform="rotate(-90 16 16)"/>${done?'<g class="go"><path class="draw" d="M10.500 16.500l4 4 7.500-8.500" fill="none" stroke="var(--i)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></g>':`<circle cx="${px}" cy="${py}" r="3.800" fill="var(--acc)"/>`}</svg>`};
+const LOGO='<svg class="rg" viewBox="0 0 32 32" aria-hidden="true"><path d="M27.090 16A11.090 11.090 0 1 1 16 4.910" fill="none" stroke="#dce9e2" stroke-width="4.160" stroke-linecap="round"/><circle cx="24.320" cy="7.680" r="3.800" fill="#f4c430"/></svg>';
+const shot=k=>`<div class="shot ${k||''}" style="background-image:url(${WALL[S.wall]})"><s></s><u style="justify-content:${S.v['taskbar/Icon position']==='Left'?'flex-start':'center'}"><b></b><b></b><b></b><b></b></u></div>`;
+const row=(cat,x)=>`<button class="row" data-go="${cat}/${x[0]}">${ic(x[1])}<span>${x[2]}<small>${x[3]}</small></span><em>${val(x)}</em><i class="go-to"></i></button>`;
+const val=x=>x[0]==='colours'?(S.look==='dark'?'Dark':'Light'):x[0]==='background'?S.wall:x[4];
+function ctl(id,o){const k=id+'/'+o[0],v=S.v[k]??o[2],n=(h)=>`<span>${o[0]}${h?`<small>${h}</small>`:''}</span>`;
+ if(o[1]==='s')return`<div class="set">${n(o[3])}<button class="sw" role="switch" aria-label="${o[0]}" aria-checked="${v}" data-k="${k}"></button></div>`;
+ if(o[1]==='r'){const mx=o[3]==='%'?(o[2]>99?200:100):o[2]*3;return`<div class="set">${n()}<input type="range" aria-label="${o[0]}" min="0" max="${mx}" value="${v}" data-k="${k}" data-u="${o[3]}"><output>${v}${o[3]==='%'?' %':o[3]}</output></div>`}
+ if(o[1]==='c')return`<div class="set">${n()}<select aria-label="${o[0]}" data-k="${k}">${o[3].map(z=>`<option${z===v?' selected':''}>${z}</option>`).join('')}</select></div>`;
+ return`<div class="set">${n(o[3])}<button class="btn">${o[2]}</button></div>`}
+const LOOKS=()=>`<div class="hero">${shot('big')}<div><h2>${S.look==='dark'?'Dark':'Light'}, ${S.wall}</h2><p>Changes show here at once.</p></div></div>`;
+function home(){const pick=[['personalize','background'],['system','display'],['accounts','signin'],['system','sound'],['personalize','taskbar']];
+ return`<div class="hero">${shot()}<div><h2>nexus-laptop</h2><p>Lenovo Yoga Slim 7i</p><p>NexusOS 0.1.0</p></div></div>
+ <div class="tiles">${[['network/wifi','network','Home 5G','Connected'],['devices/bluetooth','buds','Earbuds','80 % battery'],['system/power','power','72 %','About 5 hours left'],['update/now','update','Up to date','Checked today, 12:40']].map(t=>`<button class="tile" data-go="${t[0]}">${ic(t[1],1)}<b>${t[2]}</b><small>${t[3]}</small></button>`).join('')}</div>
+ <div class="sub">Used most</div><div class="rows">${pick.map(([a,z])=>row(a,C.find(q=>q[0]===a)[3].find(q=>q[0]===z))).join('')}</div>`}
+function page(){
+ if(S.q){const q=S.q.toLowerCase(),hit=[];for(const k of C)for(const x of k[3])if([k[2],x[2],x[3],...x[5].map(o=>o[0])].join(' ').toLowerCase().includes(q))hit.push(row(k[0],x));
+  const d=document.createElement('i');d.textContent=S.q;return`<div class="path">Results for “${d.innerHTML}”</div>${hit.length?`<div class="rows">${hit.join('')}</div>`:'<p>No setting has this name. Try a shorter word, such as “sound”.</p>'}`}
+ const k=C.find(x=>x[0]===S.cat),x=k[3].find(z=>z[0]===S.sub);
+ if(S.cat==='home')return`<div class="path">Home</div>`+home();
+ if(!x)return`<div class="path">${ic(k[1],1)}${k[2]}</div>${S.cat==='personalize'?LOOKS():''}<div class="rows">${k[3].map(z=>row(k[0],z)).join('')}</div>`;
+ let top='';
+ if(x[0]==='display')top=`<div class="scr">${[1,2].map(n=>`<button data-scr="${n}" aria-pressed="${S.scr===n}" style="background-image:url(${WALL[S.wall]})">${n}</button>`).join('')}</div><p class="note">${S.scr===1?'1: laptop screen, 2880 × 1800':'2: monitor, 1920 × 1080'}. In the finished app you drag the screens into place.</p>`;
+ if(x[0]==='power')top=`<div class="day" role="img" aria-label="Battery through the day">${[92,88,83,77,70,64,58,66,78,80,80,80,79,76,74,72].map((h,i)=>`<i class="${i>6&&i<12?'c':''}" style="height:${h}%"></i>`).join('')}</div><p class="note">Battery today, 06:00 until now. Yellow: charging.</p>`;
+ if(x[0]==='colours')top=LOOKS()+`<div class="rows"><div class="set"><span>Dark mode</span><button class="sw" role="switch" aria-label="Dark mode" aria-checked="${S.look==='dark'}" data-dark></button></div><div class="set"><span>Accent colour</span><div class="pick">${ACC.map((a,i)=>`<button style="background:${a}" data-acc="${a}" aria-label="Accent ${i+1}" aria-pressed="${a===S.acc}"></button>`).join('')}</div></div></div>`;
+ if(x[0]==='background')top=LOOKS()+`<div class="pick">${Object.keys(WALL).map(w=>`<button class="w" data-wall="${w}" aria-label="${w}" aria-pressed="${w===S.wall}" style="background-image:url(${WALL[w]})"></button>`).join('')}</div>`;
+ if(x[0]==='taskbar')top=LOOKS();
+ return`<div class="path">${ic(x[1],1)}<button data-go="${k[0]}/">${k[2]}</button><i class="go-to"></i>${x[2]}</div>${top}<div class="rows">${x[5].map(o=>ctl(x[0],o)).join('')}</div>`}
+function side(){return`<button class="me" data-go="accounts/you"><span class="pic">N</span><span><b>nexus</b><small>Administrator</small></span></button><input id="find" type="search" placeholder="Search settings" aria-label="Search settings">${C.map(k=>`<button class="cat" data-go="${k[0]}/"${k[0]===S.cat&&!S.q?' aria-current="page"':''}>${ic(k[1])}${k[2]}</button>`).join('')}`}
+/* setup window */
+const ST=['Keyboard','Internet','Where','You','Check','Install'];
+const M={beside:['beside','Beside Windows','Takes some room from Windows. Your files stay.'],free:['free','In the free space','Uses the 150 GB nobody uses. Nothing else changes.'],erase:['erase','Erase this disk','Removes everything on the disk.'],hand:['hand','By hand','Choose the partitions yourself.']};
+const DN='SAMSUNG-1TB';
+const parts=m=>{const n=S.size,P={beside:[['pw','Windows',600-n],['pp','Pop!_OS',250],['pn','NexusOS',n],['pf','Free',150]],free:[['pw','Windows',600],['pp','Pop!_OS',250],['pn','NexusOS',n],['pf','Free',150-n]],erase:[['pn','NexusOS',1000]],now:[['pw','Windows',600],['pp','Pop!_OS',250],['pf','Free',150]]};P.hand=P.free;return P[m].filter(z=>z[2]>0)};
+const bar=(m,t)=>`<div class="disk"><small>${t}</small><div class="parts">${parts(m).map(z=>`<div class="${z[0]}" style="flex-grow:${Math.max(z[2],70)}"><b>${z[1]}</b>${z[2]} GB</div>`).join('')}</div></div>`;
+const TIPS=[['Find anything with Alt + Space','Apps, files, settings and sums, from one box.'],['Snip with Win + Shift + S','A part, a window or the whole screen. Draw on it at once.'],['Swipe up with three fingers','See every window and workspace.'],['Your other systems are safe','Choose Windows or Pop!_OS each time the computer starts.']];
+const LOG=['12:41:02 partition table checked, backup kept','12:41:05 /dev/nvme0n1p6 created, 150 GB','12:41:09 file system made (ext4)','12:41:10 copying the system','12:43:32 fonts and drivers','12:43:51 account made, clock set to local time','12:44:03 boot menu: NexusOS, Windows, Pop!_OS','12:44:10 every file checked'];
+const inst=()=>{const t=TIPS[Math.min(3,S.prog/25|0)],d=S.prog<8?'Preparing the disk':S.prog<78?'Copying NexusOS':S.prog<94?'Setting up your account':'Adding Windows and Pop!_OS to the boot menu';return`<div class="mid">${RG(S.prog)}<h2>${S.prog} %</h2><p>${d}</p><div style="margin-top:14px"><b>${t[0]}</b><p>${t[1]}</p></div>${S.log?`<pre>${LOG.slice(0,1+S.prog/14|0).join('\n')}</pre>`:''}</div>`};
+function setup(){const i=S.step;
+ if(i===0)return`<div id="set"><div class="wel" style="background-image:url(${WALL[S.wall]})"></div><div class="in">${LOGO}<h2>Welcome to NexusOS</h2><p>Look around first, or install it on this computer. Nothing on your disks changes until the last question.</p><div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn y" data-n="1">Install NexusOS</button><button class="btn">Try NexusOS</button><select id="lang" aria-label="Language" style="background:#0b1915b3;border-color:#dce9e266;max-width:none;min-height:46px"><option>English</option><option>தமிழ்</option></select></div></div></div>`;
+ let h='',next='Next',ok=true,hint='',back=true;
+ if(i===1)h=`<h2>Which keyboard?</h2><p>You can add more later.</p><div class="cards">${['English (US)','English (India)','Tamil','English (UK)'].map((k,n)=>`<button class="card" data-pick="kb" aria-pressed="${(S.v.kb??0)===n}" data-i="${n}">${ic('keys',(S.v.kb??0)===n)}<b>${k}</b><small>${['QWERTY','With ₹','Tamil99','With £'][n]}</small></button>`).join('')}</div><label for="try">Type here to try it</label><input class="type" id="try" style="margin-top:6px;max-width:460px">`;
+ if(i===2)h=`<h2>Connect to Wi-Fi</h2><p>Not needed: everything to install is on the stick. With internet, updates come along.</p><div class="rows" style="max-width:620px">${[['Home 5G','Very good signal'],['Office','Good signal'],['Cafe','Weak signal']].map((k,n)=>`<button class="row" data-pick="wf" data-i="${n}">${ic('network',S.v.wf===n)}<span>${k[0]}<small>${S.v.wf===n?'Connected':k[1]}</small></span></button>`).join('')}</div>`,next=S.v.wf==null?'Skip':'Next';
+ if(i===3){const mx=S.mode==='beside'?400:150;ok=S.mode!=='erase'||S.typed===DN;hint='Nothing is changed yet.';
+  h=`<h2>Where should NexusOS go?</h2><p>Samsung SSD, 1 TB. Windows and Pop!_OS are on it.</p><div class="cards">${Object.entries(M).map(([k,m])=>`<button class="card" data-mode="${k}" aria-pressed="${S.mode===k}">${ic(m[0],S.mode===k)}<b>${m[1]}</b><small>${m[2]}</small></button>`).join('')}</div>${bar('now','Now')}<div id="after">${bar(S.mode,'After')}</div>${S.mode==='erase'?`<label for="typed" style="display:block;color:var(--low);font-weight:600">Windows, Pop!_OS and all their files will be lost. To go on, type ${DN}</label><input class="type" id="typed" autocomplete="off" style="margin-top:6px;max-width:460px">`:`<div class="set"><span>Room for NexusOS<small>40 GB is enough to start</small></span><input type="range" id="size" aria-label="Room for NexusOS" min="40" max="${mx}" step="10" value="${S.size}"><output>${S.size} GB</output></div>`}`}
+ if(i===4)h=`<h2>Who will use this computer?</h2><p>Sample details. This prototype stores nothing.</p><div class="form"><label>Your name<input id="nm" value="Nexus" readonly></label><label>Computer name<input id="cn" value="nexus-laptop" readonly></label><label>Password<input id="sample" type="text" value="••••••••••" readonly></label></div><div class="rows" style="max-width:460px;margin-top:14px">${ctl('you',s('Encrypt NexusOS',false,'Asked at every start'))}${ctl('you',s('Ask for the password at start'))}</div>`;
+ if(i===5){const er=S.mode==='erase';next=er?'Erase and install':'Install now';h=`<h2>Check before installing</h2><p>This is the last question. After it, the disk is changed.</p>${bar(S.mode,'The disk afterwards')}<div class="two"><div><b>New</b><ul><li>NexusOS, ${er?1000:S.size} GB</li><li>Boot menu with ${er?'NexusOS':'all three systems'}</li><li>Account “Nexus”</li></ul></div><div><b style="color:var(--${er?'low':'ok'})">${er?'Will be lost':'Stays untouched'}</b><ul><li>Windows${S.mode==='beside'?`, ${S.size} GB smaller, files kept`:''}</li><li>Pop!_OS</li><li>${er?'All their files':'Your files in both'}</li></ul></div></div>`}
+ if(i===6)h=`<div id="prog" style="height:100%">${inst()}</div>`,back=false;
+ if(i===7)return`<div id="set"><div id="ask"><div class="mid">${RG(100,1)}<h2>NexusOS is ready</h2><p>Restart, and take out the USB stick when the screen turns black. The boot menu then shows NexusOS, ${S.mode==='erase'?'and nothing else':'Windows and Pop!_OS'}.</p><div style="display:flex;gap:10px;margin-top:12px"><button class="btn y" data-n="0">Restart</button><button class="btn">Keep trying it</button></div></div></div></div>`;
+ return`<div id="set"><div class="line">${ST.map((t,n)=>`<div class="${n<i?'d':''} ${n===i-1?'n':''}"><span>${t}</span></div>`).join('')}</div><div id="ask">${h}</div><div class="foot">${back?`<button class="btn" data-n="${i-1}">Back</button><span>${hint}</span><button class="btn y" id="next" data-n="${i+1}"${ok?'':' disabled'}>${next}</button>`:`<span>Keep the charger plugged in. The computer stays awake.</span><button class="btn" id="log">${S.log?'Hide the log':'Show the log'}</button>`}</div></div>`}
+let tick;
+function run(){clearInterval(tick);if(S.w==='setup'&&S.step===6)tick=setInterval(()=>{S.prog++;if(S.prog>100){clearInterval(tick);S.step=7;draw();return}const p=$('#prog');if(p)p.innerHTML=inst()},130)}
+function skin(){document.body.style.setProperty('--acc',S.acc);$('#win').className=S.look;$('#desk').style.backgroundImage=`url(${WALL[S.wall]})`;all('[data-w]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.w===S.w));all('[data-l]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.l===S.look))}
+function draw(){skin();$('#head span').textContent=S.w==='settings'?'Settings':'Install NexusOS';const B=$('#body');
+ if(S.w==='settings'){B.className='st';if(!$('#side'))B.innerHTML='<nav id="side" aria-label="Categories"></nav><section id="page"></section>';const y=$('#side').scrollLeft;$('#side').innerHTML=side();$('#side').scrollLeft=y;$('#find').value=S.q;$('#page').innerHTML=page();$('#page').scrollTop=0}
+ else{B.className='';B.innerHTML=setup();const t=$('#typed');if(t)t.value=S.typed}
+ run()}
+const wave=x=>{const i=x&&$('.ic',x);if(i){i.classList.remove('go');void i.getBoundingClientRect();i.classList.add('go')}};
+document.addEventListener('pointerover',e=>{const x=e.target.closest('.cat,.row,.card,.tile');if(x&&!x.contains(e.relatedTarget))wave(x)});
+document.addEventListener('click',e=>{const x=e.target.closest('button');if(!x)return;const d=x.dataset;
+ if(d.w){S.w=d.w;draw()}else if(d.l){S.look=d.l;draw()}
+ else if(d.go){[S.cat,S.sub]=d.go.split('/');S.q='';draw();const n=$(`.cat[data-go="${S.cat}/"]`);wave(n);n?.focus({preventScroll:true})}
+ else if(d.scr){S.scr=+d.scr;draw()}else if('dark'in d){S.look=S.look==='dark'?'light':'dark';draw()}
+ else if(d.acc){S.acc=d.acc;draw()}else if(d.wall){S.wall=d.wall;draw()}
+ else if(x.role==='switch'||x.classList.contains('sw')){const v=x.getAttribute('aria-checked')!=='true';x.setAttribute('aria-checked',v);S.v[d.k]=v}
+ else if(d.pick){S.v[d.pick]=+d.i;draw()}
+ else if(d.mode){S.mode=d.mode;S.size=d.mode==='free'||d.mode==='hand'?Math.min(S.size,150):S.size;draw()}
+ else if(d.n){S.step=+d.n;if(S.step===6)S.prog=0;draw()}
+ else if(x.id==='log'){S.log=!S.log;x.textContent=S.log?'Hide the log':'Show the log';$('#prog').innerHTML=inst()}});
+document.addEventListener('input',e=>{const t=e.target,k=t.dataset.k;
+ if(t.id==='find'){S.q=t.value;$('#page').innerHTML=page();all('.cat').forEach(n=>S.q?n.removeAttribute('aria-current'):n.dataset.go===S.cat+'/'&&n.setAttribute('aria-current','page'))}
+ else if(t.id==='size'){S.size=+t.value;t.nextElementSibling.textContent=S.size+' GB';const a=all('#after .parts div'),p=parts(S.mode);if(a.length!==p.length)$('#after').innerHTML=bar(S.mode,'After');else p.forEach((z,n)=>{a[n].style.flexGrow=Math.max(z[2],70);a[n].lastChild.textContent=z[2]+' GB'})}
+ else if(t.id==='typed'){S.typed=t.value;$('#next').disabled=S.typed!==DN}
+ else if(k){S.v[k]=t.type==='range'?+t.value:t.value;if(t.type==='range')t.nextElementSibling.textContent=t.value+(t.dataset.u==='%'?' %':t.dataset.u);if(k==='taskbar/Icon position')draw()}});
+const start=d=>{Object.assign(S,d||{});draw()},hot=window.claude?.hot;hot?.snapshot?.(()=>S);
+if(hot?.ready)hot.ready(start);else start(hot?.data);
+}
+</script></body></html>
