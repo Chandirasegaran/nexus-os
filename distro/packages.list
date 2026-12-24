@@ -263,3 +263,10 @@ unicode-data
 fastfetch
 curl
 libnotify-bin
+
+# --- archives: RAR, 7z, ARJ, LZH, ISO, DEB, RPM, CAB and PAR2 recovery
+libarchive-tools
+7zip
+unar
+par2
+xz-utils

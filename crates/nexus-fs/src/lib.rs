@@ -18,7 +18,9 @@ mod sys;
 mod transfer;
 
 pub use entry::{Entry, Kind, SortBy, list, sort};
-pub use job::{Answer, Control, Event, Op, Progress, Question, Report, Side, start};
+pub use job::{
+    Answer, Control, Event, Extra, Op, Progress, Question, Report, Side, start, start_with,
+};
 pub use undo::{Record, Step};
 
 use std::path::PathBuf;

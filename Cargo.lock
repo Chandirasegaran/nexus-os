@@ -2889,6 +2889,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-archive"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "iced",
+ "nexus-app",
+ "nexus-exchange",
+ "nexus-fs",
+ "nexus-ui",
+ "percent-encoding",
+ "serde",
+ "serde_json",
+ "shell-core",
+ "zbus",
+]
+
+[[package]]
 name = "nexus-ask"
 version = "0.1.0"
 dependencies = [

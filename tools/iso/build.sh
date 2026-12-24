@@ -38,6 +38,7 @@ args=(--rm --init --memory 3g ${NEXUS_CPUS:+--cpus "$NEXUS_CPUS"}
   -v "$root/apps/nexus-setup/data":/src/apps/nexus-setup/data:ro
   -v "$root/crates/nexus-portal/data":/src/crates/nexus-portal/data:ro
   -v "$root/apps/nexus-files/data":/src/apps/nexus-files/data:ro
+  -v "$root/apps/nexus-archive/data":/src/apps/nexus-archive/data:ro
   -v "$root/tools/iso":/src/tools/iso:ro
   -v nexusos-iso:/build
   -e VERSION="$version")

@@ -106,6 +106,12 @@ if [ -x "$root/usr/bin/nexus-setup" ]; then
   install -D -m 644 "$data/org.nexusos.Setup.desktop" "$root/usr/share/applications/org.nexusos.Setup.desktop"
   install -D -m 644 "$data/org.nexusos.Setup.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Setup.svg"
 fi
+# Our archive opener: menu entry and icon.
+if [ -x "$root/usr/bin/nexus-archive" ]; then
+  data="$src/apps/nexus-archive/data"
+  install -D -m 644 "$data/org.nexusos.Archive.desktop" "$root/usr/share/applications/org.nexusos.Archive.desktop"
+  install -D -m 644 "$data/org.nexusos.Archive.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Archive.svg"
+fi
 # Our file manager: menu entry, icon, folders open with it, and it answers
 # "show in folder".
 if [ -x "$root/usr/bin/nexus-files" ]; then
