@@ -748,7 +748,17 @@ impl Settings {
         for (i, c) in CATEGORIES.iter().enumerate() {
             let selected = i == chosen && self.query.is_empty();
             let motion = if selected { &self.side_motion } else { &still };
-            let mut line = row![anim_icon::view(icon(c.id), 24.0, &ui, motion)]
+            // The icons' own yellow and teal are lost on the accent colour, so the
+            // chosen one stands on a patch of the side bar's colour.
+            let patch = selected.then(|| ui.panel_fill());
+            let picture = container(anim_icon::view(icon(c.id), 24.0, &ui, motion)).style(
+                move |_| container::Style {
+                    background: patch.map(Into::into),
+                    border: iced::border::rounded(6),
+                    ..container::Style::default()
+                },
+            );
+            let mut line = row![picture]
                 .spacing(12)
                 .align_y(Alignment::Center);
             if !narrow {
