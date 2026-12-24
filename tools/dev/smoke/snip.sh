@@ -189,6 +189,40 @@ expect "nothing left but the clipboard holder" 0 sh -c 'pgrep -xc nexus-snip || 
 pass "editor: cover and blur destroy the pixels in the file"
 stop_comp
 
+# A delay: count first, then the picture.
+start_comp d
+open_foot 1 -o colors.background=203050
+open
+key d
+key f
+t0=$SECONDS
+key Return
+wait_for "$NEXUS_SNIP_TRACE" '^count 3'
+! grep -q '^taken' "$NEXUS_SNIP_TRACE" || fail "taken before the count"
+taken
+((SECONDS - t0 >= 2)) || fail "no delay"
+WAYLAND_DISPLAY="$sock" grim "$out/want-delay.png"
+same "$out/want-delay.png" "$file" "after the delay (the count must be gone)"
+pass "delay of 3 s"
+stop_comp
+
+# Two screens side by side, and a rectangle across both.
+pkill -x nexus-snip 2>/dev/null || true
+start_comp two NEXUS_OUTPUTS=2
+open_foot 1 -o colors.background=305020 --maximized
+WAYLAND_DISPLAY="$sock" grim -g "540,300 200x100" "$out/want-two.png"
+open
+key r
+drag 540 300 740 400
+taken
+same "$out/want-two.png" "$file" "across two screens"
+open --full
+key Return
+taken
+[[ $(size_of "$file") == 640x800 ]] || fail "one screen of two: $(size_of "$file")"
+pass "two screens"
+stop_comp
+
 # A scale that is not whole: the screen's own pixels.
 pkill -x nexus-snip 2>/dev/null || true
 start_comp scaled NEXUS_SCALE=1.25

@@ -929,7 +929,7 @@ impl Picker<'_> {
             }
         }
         // The size, under the selection's corner, on the screen that has it.
-        if let Some((a, label)) = size_label {
+        if let Some((a, label)) = size_label.filter(|_| self.marking.is_none()) {
             let corner = (a.x + a.w - 1.0, a.y + a.h - 1.0);
             if shot.area.contains(corner) || self.shape == Shape::Full && n == self.on {
                 let size = 13.0 * k32;
