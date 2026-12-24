@@ -53,7 +53,8 @@ pub(crate) fn finish(
     let (first, second) = (inside.next().transpose()?, inside.next().transpose()?);
     let (from, wanted) = match (first, second) {
         (None, _) => return Err(fail("There is nothing in it to unpack")),
-        (Some(one), None) if lift => (one.path(), one.file_name()),
+        // A lone plain file holds no links, so it may always come out.
+        (Some(one), None) if lift || one.file_type()?.is_file() => (one.path(), one.file_name()),
         _ => (part.to_owned(), stem.to_owned()),
     };
     place_with_policy(ctx, &from, dest, &wanted, ctx.overwrite)
