@@ -2877,6 +2877,7 @@ dependencies = [
  "iced",
  "nexus-config",
  "nexus-ipc",
+ "nexus-motion",
  "nexus-ui",
  "serde_json",
  "shell-core",

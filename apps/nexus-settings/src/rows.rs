@@ -496,6 +496,12 @@ fn surface<'a, M: 'a>(
     focused: bool,
 ) -> Element<'a, M> {
     let (fill, ring) = (ui.panel_fill(), ui.accent());
+    // A menu opened by key appears at the row that has the keyboard.
+    let content = if focused {
+        nexus_ui::marks::focus(content)
+    } else {
+        content.into()
+    };
     container(content)
         .width(Length::Fill)
         .height(height)

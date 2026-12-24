@@ -394,7 +394,7 @@ fn view<'a>(f: &'a Files, cx: &'a Cx<Msg>) -> Element<'a, Msg> {
             layers = layers.push(pin(field).x(x).y(y));
         }
     }
-    layers.into()
+    cx.arrive(layers)
 }
 
 /// The faded names: a copy that lives as long as the program, refreshed when

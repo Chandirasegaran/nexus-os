@@ -35,6 +35,7 @@ pub mod anim_icon;
 pub mod fonts;
 pub mod glyph;
 pub mod icons;
+pub mod marks;
 pub mod motion;
 pub mod nav;
 pub mod status;

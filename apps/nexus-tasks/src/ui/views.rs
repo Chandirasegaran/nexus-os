@@ -415,6 +415,12 @@ impl Tasks {
             text_color: Some(ink),
             ..container::Style::default()
         });
+        // The menu key opens the menu at the chosen row.
+        let line: Element<'a, Msg> = if on {
+            nexus_ui::marks::focus(line)
+        } else {
+            line.into()
+        };
         mouse_area(line)
             .on_press(Msg::Select(r.key.clone()))
             .on_right_press(Msg::RowMenu(r.key.clone()))
@@ -827,7 +833,7 @@ impl Tasks {
         };
         row![
             self.nav(cx.ui),
-            container(body).width(Length::Fill).height(Length::Fill)
+            cx.arrive(container(body).width(Length::Fill).height(Length::Fill))
         ]
         .into()
     }

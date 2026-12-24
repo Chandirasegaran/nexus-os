@@ -84,6 +84,12 @@ impl Ui {
     ) -> Button<'a, M> {
         let ring = ink;
         let border = self.border(radius, focused, ring);
+        // So that a menu opened by key appears here.
+        let content = if focused {
+            crate::marks::focus(content)
+        } else {
+            content.into()
+        };
         button(content)
             .padding(0)
             .on_press_maybe(message)
@@ -241,14 +247,17 @@ impl Ui {
         });
         let ink = self.ink();
         let border = self.border(14.0, focused, ink);
-        button(
-            container(dot)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .padding([0, 4])
-                .align_x(if on { Alignment::End } else { Alignment::Start })
-                .align_y(Alignment::Center),
-        )
+        let knob = container(dot)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding([0, 4])
+            .align_x(if on { Alignment::End } else { Alignment::Start })
+            .align_y(Alignment::Center);
+        button(if focused {
+            crate::marks::focus(knob)
+        } else {
+            knob.into()
+        })
         .padding(0)
         .width(46)
         .height(28)

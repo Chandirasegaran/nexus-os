@@ -10,6 +10,7 @@ shell-core = { path = "../shell-core" }
 nexus-config = { path = "../nexus-config" }
 nexus-ipc = { path = "../nexus-ipc" }
 nexus-ui = { path = "../nexus-ui" }
+nexus-motion = { path = "../nexus-motion" }
 iced = { version = "0.14", default-features = false, features = [
     "tiny-skia",
     "svg",

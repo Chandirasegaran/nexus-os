@@ -775,6 +775,13 @@ impl App for Photos {
         }
     }
 
+    /// The grid, the picture and the editor take each other's place; the next
+    /// picture does not.
+    fn page(&self) -> String {
+        let section = self.tabs().map_or(0, |t| t.selected);
+        format!("{} {section}", self.screen as u8)
+    }
+
     fn tabs(&self) -> Option<Tabs<Msg>> {
         (self.screen == Screen::Library).then(|| Tabs {
             labels: SECTIONS

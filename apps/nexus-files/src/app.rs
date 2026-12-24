@@ -609,6 +609,16 @@ impl App for Files {
         Some(self.tab().place.title(&self.env.home))
     }
 
+    fn page(&self) -> String {
+        use crate::tab::Place;
+        // Typing in the search does not make a new page each letter.
+        let place = match &self.tab().place {
+            Place::Search { base, .. } => format!("search {}", base.display()),
+            other => format!("{other:?}"),
+        };
+        format!("{} {place}", self.active)
+    }
+
     fn title_content<'a>(&'a self, cx: &'a Cx<Msg>) -> Option<Element<'a, Msg>> {
         Some(crate::bars::tabs(self, cx))
     }

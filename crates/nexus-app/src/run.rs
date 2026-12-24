@@ -1,6 +1,10 @@
 //! The program: every window, its overlays and what the desktop tells it.
 
-use crate::{App, Ask, Cx, Dialog, Info, Item, KeyPress, chrome, debug, ipc, probe, size};
+use crate::{
+    App, Ask, Cx, Dialog, Info, Item, KeyPress, chrome, debug, ipc,
+    moves::{self, Moves},
+    probe, size,
+};
 use iced::{
     Element, Point, Size, Subscription, Task, event,
     futures::channel::{mpsc::UnboundedReceiver, mpsc::UnboundedSender, mpsc::unbounded, oneshot},
@@ -10,7 +14,7 @@ use iced::{
     window,
 };
 use nexus_config::Appearance;
-use nexus_ui::{Ui, nav, tabs};
+use nexus_ui::{Ui, marks, nav, tabs};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -47,6 +51,10 @@ pub(crate) enum Msg<M> {
     Bar(window::Id, chrome::Act<M>),
     Key(window::Id, KeyPress),
     Back(window::Id),
+    /// A mouse button went down.
+    Pressed(window::Id),
+    /// Where the control with the keyboard is, for the menu just opened.
+    MenuAt(window::Id, Option<iced::Rectangle>),
     Frame(std::time::Instant),
     Opened(window::Id),
     Resized(window::Id, Size),
@@ -89,6 +97,12 @@ struct Window<A: App> {
     overlay: Option<Overlay<A::Message>>,
     toast: Option<(String, u64)>,
     pointer: Point,
+    /// The last thing done was a key, not a click.
+    by_key: bool,
+    moves: Moves,
+    /// What [`App::page`] and [`App::modal`] said last.
+    page: String,
+    modal: bool,
 }
 
 struct Runtime<A: App> {
@@ -126,6 +140,7 @@ fn events<M>(event: iced::Event, status: event::Status, id: window::Id) -> Optio
             Some(Msg::Pointer(id, position))
         }
         iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Back)) => Some(Msg::Back(id)),
+        iced::Event::Mouse(mouse::Event::ButtonPressed(_)) => Some(Msg::Pressed(id)),
         iced::Event::Window(e) => match e {
             window::Event::Resized(size) => Some(Msg::Resized(id, size)),
             window::Event::Focused => Some(Msg::Focus(id, true)),
@@ -159,6 +174,8 @@ impl<A: App> Runtime<A> {
             focused: true,
             reduce_motion: self.appearance.reduce_motion,
             asks: Vec::new(),
+            page: std::cell::Cell::new(1.0),
+            placed: Default::default(),
         }
     }
 
@@ -178,6 +195,8 @@ impl<A: App> Runtime<A> {
         });
         let mut cx = self.cx(id, size);
         let app = A::new(args, &mut cx);
+        let page = app.page();
+        let modal = app.modal(&cx).is_some();
         self.windows.insert(
             id,
             Window {
@@ -186,6 +205,10 @@ impl<A: App> Runtime<A> {
                 overlay: None,
                 toast: None,
                 pointer: Point::new(8.0, chrome::BAR),
+                by_key: false,
+                moves: Moves::default(),
+                page,
+                modal,
             },
         );
         let asks = self.asked(id);
@@ -204,6 +227,17 @@ impl<A: App> Runtime<A> {
             return Task::none();
         };
         let asks = std::mem::take(&mut w.cx.asks);
+        let reduce = w.cx.reduce_motion;
+        let page = w.app.page();
+        if page != w.page {
+            w.page = page;
+            w.moves.page.start(moves::PAGE, reduce);
+        }
+        let modal = w.app.modal(&w.cx).is_some();
+        if modal && !w.modal {
+            w.moves.sheet.start(moves::SHEET, reduce);
+        }
+        w.modal = modal;
         let mut tasks = Vec::new();
         let mut open = Vec::new();
         for ask in asks {
@@ -215,6 +249,7 @@ impl<A: App> Runtime<A> {
                     self.toasts += 1;
                     let n = self.toasts;
                     w.toast = Some((words, n));
+                    w.moves.toast.start(moves::TOAST, reduce);
                     tasks.push(after(Duration::from_secs(2)).map(move |()| Msg::ToastDone(id, n)));
                 }
                 Ask::Menu { items, search } => {
@@ -237,13 +272,18 @@ impl<A: App> Runtime<A> {
                         ring,
                         at: w.pointer,
                     });
+                    w.moves.menu.start(moves::MENU, reduce);
                     if search {
                         tasks.push(operation::focus(chrome::SEARCH_ID));
+                    }
+                    if w.by_key {
+                        tasks.push(marks::find(id).map(move |at| Msg::MenuAt(id, at)));
                     }
                 }
                 Ask::Dialog(d) => {
                     let focus = d.actions.len().saturating_sub(1);
                     w.overlay = Some(Overlay::Dialog(d, focus));
+                    w.moves.sheet.start(moves::SHEET, reduce);
                 }
                 // The app has decided: no second question.
                 Ask::Close => {
@@ -320,12 +360,14 @@ impl<A: App> Runtime<A> {
             ring: nav::Ring::default(),
             at: w.pointer,
         });
+        w.moves.menu.start(moves::MENU, w.cx.reduce_motion);
     }
 
     fn key(&mut self, id: window::Id, press: KeyPress) -> Task<Msg<A::Message>> {
         let Some(w) = self.windows.get_mut(&id) else {
             return Task::none();
         };
+        w.by_key = true;
         let named = match press.key {
             Key::Named(n) => Some(n),
             _ => None,
@@ -500,7 +542,24 @@ impl<A: App> Runtime<A> {
                     None => Task::none(),
                 };
             }
+            Msg::Pressed(id) => {
+                if let Some(w) = self.windows.get_mut(&id) {
+                    w.by_key = false;
+                }
+            }
+            Msg::MenuAt(id, found) => {
+                // Below the control, a little in from its edge.
+                if let Some(w) = self.windows.get_mut(&id)
+                    && let Some(Overlay::Menu { at, .. }) = &mut w.overlay
+                    && let Some(control) = found
+                {
+                    *at = Point::new(control.x + 12.0, control.y + control.height + 2.0);
+                }
+            }
             Msg::Frame(now) => {
+                for w in self.windows.values_mut() {
+                    w.moves.tick(now);
+                }
                 let moving: Vec<_> = self
                     .windows
                     .iter()
@@ -615,6 +674,11 @@ impl<A: App> Runtime<A> {
                             "overlay": overlay,
                             "rows": rows,
                             "toast": w.toast.as_ref().map(|t| t.0.clone()),
+                            "moving": w.moves.moving(),
+                            "menu_at": match &w.overlay {
+                                Some(Overlay::Menu { at, .. }) => Some([at.x, at.y]),
+                                _ => None,
+                            },
                             "app": w.app.debug(),
                         })
                     })
@@ -658,7 +722,13 @@ impl<A: App> Runtime<A> {
             w.cx.size.width,
         )
         .map(move |a| Msg::Bar(id, a));
-        let body = w.app.view(&w.cx).map(move |m| Msg::App(id, m));
+        // The view may say which part of it arrives; else all of it does.
+        let progress = w.moves.page.progress();
+        w.cx.page.set(progress);
+        w.cx.placed.set(false);
+        let view = w.app.view(&w.cx);
+        let whole = if w.cx.placed.get() { 1.0 } else { progress };
+        let body = crate::arriving(&ui, view, whole).map(move |m| Msg::App(id, m));
         let surface = ui.surface();
         let top = (!w.app.bare()).then_some(bar);
         let page = container(column![].push(top).push(body))
@@ -674,13 +744,21 @@ impl<A: App> Runtime<A> {
         })];
         if let Some((sheet, _)) = w.app.modal(&w.cx) {
             layers = layers.push(chrome::sheet(
+                ui,
                 sheet.map(move |m| Msg::App(id, m)),
+                w.moves.sheet.progress(),
                 Msg::Sheet(id),
             ));
         }
         if let Some((words, _)) = &w.toast {
-            layers = layers.push(chrome::toast(ui, words));
+            layers = layers.push(chrome::toast(ui, words, w.moves.toast.progress()));
         }
+        // Menus and dialogs have rings of their own, which do not count.
+        let under: Element<'_, Msg<A::Message>> = layers.into();
+        let mut layers = stack![
+            marks::mark(marks::Mark::Window(id), under),
+            marks::mark(marks::Mark::Over, iced::widget::Space::new()),
+        ];
         match &w.overlay {
             None => {}
             Some(Overlay::Menu {
@@ -703,6 +781,7 @@ impl<A: App> Runtime<A> {
                     ring.at,
                     *at,
                     w.cx.size,
+                    w.moves.menu.progress(),
                     move |i| Msg::Pick(id, i),
                     Msg::Dismiss(id),
                 ));
@@ -720,6 +799,7 @@ impl<A: App> Runtime<A> {
                     &d.body,
                     actions,
                     *focus,
+                    w.moves.sheet.progress(),
                     Msg::Dismiss(id),
                 ));
             }
@@ -736,7 +816,8 @@ impl<A: App> Runtime<A> {
     }
 
     fn subscription(&self) -> Subscription<Msg<A::Message>> {
-        let frames = if self.windows.values().any(|w| w.app.animating()) {
+        let moving = |w: &Window<A>| w.app.animating() || w.moves.moving();
+        let frames = if self.windows.values().any(moving) {
             window::frames().map(Msg::Frame)
         } else {
             Subscription::none()

@@ -1133,6 +1133,10 @@ impl App for Tasks {
         }
     }
 
+    fn page(&self) -> String {
+        format!("{:?}", self.page)
+    }
+
     fn opened(&mut self, _: &mut Cx<Msg>) -> Task<Msg> {
         // The search box is not focused: a blinking cursor would redraw the
         // window all the time. Typing searches all the same.

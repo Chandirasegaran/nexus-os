@@ -447,6 +447,10 @@ impl App for Forecasts {
         Task::none()
     }
 
+    fn page(&self) -> String {
+        self.selected.to_string()
+    }
+
     fn view<'a>(&'a self, cx: &'a Cx<Msg>) -> iced::Element<'a, Msg> {
         view::page(self, cx)
     }

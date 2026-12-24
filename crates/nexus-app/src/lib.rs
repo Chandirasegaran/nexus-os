@@ -32,6 +32,7 @@ mod chrome;
 pub use chrome::BAR;
 mod debug;
 mod ipc;
+mod moves;
 mod probe;
 mod run;
 mod size;
@@ -144,6 +145,10 @@ pub struct Cx<M> {
     pub focused: bool,
     pub reduce_motion: bool,
     pub(crate) asks: Vec<Ask<M>>,
+    /// How far the page on screen has arrived, and whether the app says which
+    /// part of it does.
+    pub(crate) page: std::cell::Cell<f32>,
+    pub(crate) placed: std::cell::Cell<bool>,
 }
 
 pub(crate) enum Ask<M> {
@@ -155,6 +160,13 @@ pub(crate) enum Ask<M> {
 }
 
 impl<M> Cx<M> {
+    /// The part of the view that is new when [`App::page`] changes. Without
+    /// this all of it moves in.
+    pub fn arrive<'a, T: 'a>(&self, content: impl Into<Element<'a, T>>) -> Element<'a, T> {
+        self.placed.set(true);
+        arriving(&self.ui, content, self.page.get())
+    }
+
     /// Words at the bottom of the window for a moment.
     pub fn toast(&mut self, text: impl Into<String>) {
         self.asks.push(Ask::Toast(text.into()));
@@ -214,6 +226,13 @@ pub trait App: Sized + 'static {
     /// menu or dialog are the framework's.
     fn key(&self, _press: &KeyPress) -> Option<Self::Message> {
         None
+    }
+    /// What is on screen, in a word or two. When it changes, the content
+    /// moves in. The tabs on the title line are enough for most.
+    fn page(&self) -> String {
+        self.tabs()
+            .map(|t| t.selected.to_string())
+            .unwrap_or_default()
     }
     /// Once the window exists, for work that begins with it.
     fn opened(&mut self, _cx: &mut Cx<Self::Message>) -> Task<Self::Message> {
@@ -282,4 +301,13 @@ pub trait App: Sized + 'static {
     fn debug(&self) -> serde_json::Value {
         serde_json::Value::Null
     }
+}
+
+fn arriving<'a, M: 'a>(
+    ui: &Ui,
+    content: impl Into<Element<'a, M>>,
+    progress: f32,
+) -> Element<'a, M> {
+    let rise = moves::PAGE.rise as f32;
+    nexus_ui::motion::arrive(content, progress, rise, ui.surface(), 0.0)
 }

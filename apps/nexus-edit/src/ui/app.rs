@@ -1762,6 +1762,11 @@ impl App for Editor {
         (!self.tabs.is_empty()).then(|| self.window_title())
     }
 
+    /// Another document takes this one's place.
+    fn page(&self) -> String {
+        self.tabs.get(self.active).map(|t| t.id.to_string()).unwrap_or_default()
+    }
+
     fn title_content<'a>(&'a self, cx: &'a Cx<Msg>) -> Option<iced::Element<'a, Msg>> {
         Some(self.tab_strip(cx))
     }

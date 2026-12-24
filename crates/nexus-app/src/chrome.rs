@@ -1,5 +1,6 @@
 //! The title line, menus, dialogs and toasts.
 
+use crate::moves;
 use crate::{BarButton, Info, Item, Tabs, Ui};
 use iced::{
     Alignment, Color, Element, Length, Padding, Size,
@@ -132,6 +133,7 @@ pub fn menu<'a, M: Clone + 'a, O: Clone + 'a>(
     focus: Option<usize>,
     at: iced::Point,
     window: Size,
+    progress: f32,
     pick: impl Fn(usize) -> O,
     dismiss: O,
 ) -> Element<'a, O> {
@@ -194,6 +196,7 @@ pub fn menu<'a, M: Clone + 'a, O: Clone + 'a>(
         .panel(content.padding(6), 12.0)
         .width(width)
         .max_height(height + 4.0);
+    let panel = arriving(ui, panel, progress, moves::MENU.rise as f32, 12.0);
     stack![
         mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
             .on_press(dismiss.clone())
@@ -209,15 +212,16 @@ pub fn dialog<'a, O: Clone + 'a>(
     body: &str,
     actions: Vec<(&'static str, O)>,
     focus: usize,
+    progress: f32,
     dismiss: O,
 ) -> Element<'a, O> {
     let veil = container(Space::new())
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(|_| container::Style {
+        .style(move |_| container::Style {
             background: Some(
                 Color {
-                    a: 0.45,
+                    a: 0.45 * progress,
                     ..Color::BLACK
                 }
                 .into(),
@@ -225,6 +229,7 @@ pub fn dialog<'a, O: Clone + 'a>(
             ..container::Style::default()
         });
     let card = ui.dialog(title.to_owned(), body.to_owned(), actions, focus);
+    let card = arriving(ui, card, progress, moves::SHEET.rise as f32, 16.0);
     stack![
         opaque(mouse_area(veil).on_press(dismiss)),
         container(opaque(card)).center(Length::Fill).padding(8),
@@ -233,14 +238,20 @@ pub fn dialog<'a, O: Clone + 'a>(
 }
 
 /// An app's own sheet, centred over a veil.
-pub fn sheet<'a, O: Clone + 'a>(card: Element<'a, O>, dismiss: O) -> Element<'a, O> {
+pub fn sheet<'a, O: Clone + 'a>(
+    ui: Ui,
+    card: Element<'a, O>,
+    progress: f32,
+    dismiss: O,
+) -> Element<'a, O> {
+    let card = arriving(ui, card, progress, moves::SHEET.rise as f32, 16.0);
     let veil = container(Space::new())
         .width(Length::Fill)
         .height(Length::Fill)
-        .style(|_| container::Style {
+        .style(move |_| container::Style {
             background: Some(
                 Color {
-                    a: 0.45,
+                    a: 0.45 * progress,
                     ..Color::BLACK
                 }
                 .into(),
@@ -254,10 +265,22 @@ pub fn sheet<'a, O: Clone + 'a>(card: Element<'a, O>, dismiss: O) -> Element<'a,
     .into()
 }
 
-pub fn toast<'a, O: 'a>(ui: Ui, words: &str) -> Element<'a, O> {
+/// A panel of the framework's on its way in.
+fn arriving<'a, O: 'a>(
+    ui: Ui,
+    panel: impl Into<Element<'a, O>>,
+    progress: f32,
+    rise: f32,
+    radius: f32,
+) -> Element<'a, O> {
+    nexus_ui::motion::arrive(panel, progress, rise, ui.panel_fill(), radius)
+}
+
+pub fn toast<'a, O: 'a>(ui: Ui, words: &str, progress: f32) -> Element<'a, O> {
     let pill = ui
         .panel(ui.text(words.to_owned()).size(13), 16.0)
         .padding([7, 14]);
+    let pill = arriving(ui, pill, progress, moves::TOAST.rise as f32, 16.0);
     container(pill)
         .width(Length::Fill)
         .height(Length::Fill)

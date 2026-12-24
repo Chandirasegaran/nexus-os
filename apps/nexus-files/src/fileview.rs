@@ -524,6 +524,25 @@ impl<M> Widget<M, iced::Theme, Renderer> for FileView<'_, M> {
         }
     }
 
+    fn operate(
+        &mut self,
+        _: &mut Tree,
+        layout: Layout<'_>,
+        _: &Renderer,
+        operation: &mut dyn iced::advanced::widget::Operation,
+    ) {
+        // Where the item with the keyboard lies, for its menu.
+        let b = layout.bounds();
+        let body = self.body(b);
+        let geo = self.tab.geometry(self.zoom, b.width);
+        if let Some(i) = self.tab.focus.filter(|i| *i < geo.count) {
+            let r = geo.rect(i);
+            let y = (body.y + r.y - self.tab.scroll).clamp(body.y, body.y + body.height);
+            let at = Rectangle::new(Point::new(body.x + r.x, y), r.size());
+            operation.custom(None, at, &mut nexus_ui::marks::Mark::Focus);
+        }
+    }
+
     fn draw(
         &self,
         tree: &Tree,
