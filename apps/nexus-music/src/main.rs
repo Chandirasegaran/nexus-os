@@ -1,0 +1,51 @@
+//! Music: the local audio player of NexusOS.
+#![forbid(unsafe_code)]
+
+mod actions;
+mod app;
+mod keys;
+mod view;
+mod worker;
+
+use app::MusicApp;
+use iced::Size;
+use iced::futures::StreamExt;
+use iced::futures::executor::block_on;
+use nexus_app::Info;
+use nexus_music::hub::{self, Update};
+use nexus_music::player::{self, Cmd};
+use nexus_music::{mpris, outputs, service};
+use shell_core::icons::IconId;
+
+fn watch_raise() {
+    let mut updates = hub::follow();
+    if let Err(e) = std::thread::Builder::new()
+        .name("music-raise".into())
+        .spawn(move || {
+            while let Some(u) = block_on(updates.next()) {
+                if matches!(u, Update::Raise) {
+                    nexus_app::open(Vec::new());
+                }
+            }
+        })
+    {
+        eprintln!("music: raise watcher not started: {e}");
+    }
+}
+
+fn main() -> std::process::ExitCode {
+    service::start();
+    player::start(nexus_app::quit);
+    mpris::start(hub::follow());
+    outputs::watch(|| player::send(Cmd::Pause));
+    watch_raise();
+
+    let mut info = Info::new("org.nexusos.Music", "music", "Music");
+    info.icon = Some(IconId::Music);
+    info.size = Size::new(1000.0, 700.0);
+    info.min_size = Size::new(360.0, 180.0);
+
+    let code = nexus_app::run::<MusicApp>(info);
+    player::send(Cmd::Quit);
+    code
+}

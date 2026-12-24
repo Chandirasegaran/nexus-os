@@ -23,6 +23,7 @@ use std::{
 #[derive(Debug, Clone)]
 pub(crate) enum Outside {
     Open(Vec<String>),
+    Quit,
     Config,
     Debug(String, std::sync::mpsc::Sender<String>),
 }
@@ -38,6 +39,16 @@ fn send(msg: Outside) {
     if let Some(s) = lock(&SENDER).as_ref() {
         let _ = s.unbounded_send(msg);
     }
+}
+
+/// Open or raise a window from a background thread inside this process.
+pub fn open(args: Vec<String>) {
+    send(Outside::Open(args));
+}
+
+/// Exit the process when background work finishes (and close any open windows).
+pub fn quit() {
+    send(Outside::Quit);
 }
 
 #[derive(Debug, Clone)]
@@ -94,6 +105,7 @@ struct Runtime<A: App> {
     appearance: Appearance,
     windows: BTreeMap<window::Id, Window<A>>,
     toasts: u64,
+    stay_alive: bool,
 }
 
 fn outside() -> impl iced::futures::Stream<Item = Outside> {
@@ -436,6 +448,17 @@ impl<A: App> Runtime<A> {
                     None => self.open(&args),
                 };
             }
+            Msg::Outside(Outside::Quit) => {
+                self.stay_alive = false;
+                if self.windows.is_empty() {
+                    if let Some(path) = ipc::socket_path(self.info.slug) {
+                        let _ = std::fs::remove_file(path);
+                    }
+                    return iced::exit();
+                }
+                let ids: Vec<_> = self.windows.keys().copied().collect();
+                return Task::batch(ids.into_iter().map(window::close));
+            }
             Msg::Outside(Outside::Config) => {
                 self.appearance = nexus_config::load().settings.appearance;
                 let ui = self.ui();
@@ -513,16 +536,22 @@ impl<A: App> Runtime<A> {
             }
             Msg::CloseRequested(id) => return self.request_close(id),
             Msg::Maximized(id, maximized) => {
-                if let Some(w) = self.windows.get(&id)
-                    && !maximized
-                {
-                    size::save(self.info.slug, w.cx.size);
+                if let Some(w) = self.windows.get(&id) {
+                    if !maximized {
+                        size::save(self.info.slug, w.cx.size);
+                    }
+                    self.stay_alive = self.windows.len() == 1 && w.app.keep_alive();
                 }
                 return window::close(id);
             }
             Msg::Gone(id) => {
-                self.windows.remove(&id);
-                if self.windows.is_empty() {
+                let keep = self
+                    .windows
+                    .remove(&id)
+                    .is_some_and(|w| w.app.keep_alive())
+                    || self.stay_alive;
+                self.stay_alive = false;
+                if self.windows.is_empty() && !keep {
                     if let Some(path) = ipc::socket_path(self.info.slug) {
                         let _ = std::fs::remove_file(path);
                     }
@@ -743,6 +772,7 @@ pub fn run<A: App>(info: Info) -> ExitCode {
             appearance: nexus_config::load().settings.appearance,
             windows: BTreeMap::new(),
             toasts: 0,
+            stay_alive: false,
         };
         let task = runtime.open(&args);
         (runtime, task)
