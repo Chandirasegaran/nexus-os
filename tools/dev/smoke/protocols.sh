@@ -50,7 +50,8 @@ wait_for "$out/events.log" '"name":"volume-up"'
 for a in start clipboard-history emoji snip search weather-test volume-up; do
     grep -q "\"name\":\"$a\"" "$out/events.log" || fail "no '$a' action"
 done
-[[ $(grep -c '"name":"snip"' "$out/events.log") == 2 ]] || fail "snip should fire twice"
+[[ $(grep -c '"name":"snip"' "$out/events.log") == 1 ]] || fail "Win+Shift+S should snip once"
+[[ $(grep -c '"name":"snip-screen"' "$out/events.log") == 1 ]] || fail "Print should snip the screen once"
 [[ $(grep -c '"name":"start"' "$out/events.log") == 1 ]] || fail "Win used with a key opened Start"
 pass "Win alone and phase 2+ shortcuts reach the shell; custom binding works"
 

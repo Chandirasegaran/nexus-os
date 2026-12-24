@@ -38,10 +38,12 @@ pub mod icons;
 pub mod motion;
 pub mod nav;
 pub mod status;
+mod steady;
 pub mod tabs;
 pub mod tokens;
 pub mod wall;
 mod widgets;
+pub use steady::steady;
 
 use iced::{Color, Font, font};
 use nexus_config::Appearance;

@@ -1,0 +1,34 @@
+[package]
+name = "nexus-snip"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "NexusOS Snipping Tool and screen recorder"
+
+[dependencies]
+shell-core = { path = "../../crates/shell-core" }
+nexus-app = { path = "../../crates/nexus-app" }
+nexus-config = { path = "../../crates/nexus-config" }
+nexus-ui = { path = "../../crates/nexus-ui" }
+nexus-ipc = { path = "../../crates/nexus-ipc" }
+# The one screen capture client, shared with the portal.
+nexus-portal = { path = "../../crates/nexus-portal" }
+iced = { version = "0.14", default-features = false, features = [
+    "tiny-skia",
+    "svg",
+    "image-without-codecs",
+    "smol",
+    "wayland",
+    "advanced",
+] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+cosmic-text = { version = "0.15", default-features = false, features = ["std", "swash", "fontconfig"] }
+tiny-skia = "0.11"
+image = { version = "0.25", default-features = false, features = ["png"] }
+rustix = { version = "1", features = ["event", "fs", "mm", "pipe", "process"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zbus = "5"

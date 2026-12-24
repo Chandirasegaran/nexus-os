@@ -50,7 +50,13 @@ pub fn top_bar_menu(x: f32) -> Kind {
     if apps::in_path("nexus-settings") {
         items.push(MenuItem::new(
             "Top bar settings",
-            run(&["nexus-settings", "--page", "personalize", "--row", "top-bar"]),
+            run(&[
+                "nexus-settings",
+                "--page",
+                "personalize",
+                "--row",
+                "top-bar",
+            ]),
         ));
     }
     if apps::in_path("nexus-taskman") {

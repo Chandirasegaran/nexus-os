@@ -970,7 +970,7 @@ def open_setup(vm, scale):
     """Starts the window from a terminal of the live session, as polkit only
     answers that session: the terminal's place on the task bar is clicked."""
     width, height, _ = vm.screen()
-    vm.click(width // 2 + 128 * scale, height - 30 * scale)
+    vm.click(width // 2 + 102 * scale, height - 30 * scale)
     time.sleep(6)
     vm.type("NEXUS_SETUP_DEBUG=$XDG_RUNTIME_DIR/setup.sock setsid -f nexus-setup >/tmp/setup.log 2>&1")
     vm.key("ret")

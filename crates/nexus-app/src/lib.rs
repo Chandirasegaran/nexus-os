@@ -248,6 +248,10 @@ pub trait App: Sized + 'static {
     ) -> Option<(Element<'a, Self::Message>, Self::Message)> {
         None
     }
+    /// No title line, for a full screen view.
+    fn bare(&self) -> bool {
+        false
+    }
     /// Shortcuts of the framework that the app handles itself this time.
     fn claims(&self, _press: &KeyPress) -> bool {
         false

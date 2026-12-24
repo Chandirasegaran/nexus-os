@@ -90,7 +90,7 @@ impl IconId {
             | "nexus-calculator"
             | "nexus-calc"
             | "accessories-calculator" => Self::Calculator,
-            "nexus-photos" => Self::Photos,
+            "org.nexusos.Photos" | "nexus-photos" => Self::Photos,
             "nexus-music" => Self::Music,
             "nexus-calendar" => Self::Calendar,
             "nexus-weather" => Self::Weather,

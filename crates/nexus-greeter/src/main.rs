@@ -162,7 +162,8 @@ impl Greeter {
     }
 
     fn view(&self, _: window::Id) -> Element<'_, Message> {
-        self.screen.view().map(Message::Screen)
+        // Clicks stay where they were made.
+        nexus_ui::steady(self.screen.view().map(Message::Screen))
     }
 
     fn subscription(&self) -> Subscription<Message> {

@@ -31,6 +31,7 @@ members = [
     "apps/nexus-files",
     "apps/nexus-terminal",
     "apps/nexus-calc",
+    "apps/nexus-snip",
     "apps/nexus-edit",
     "apps/nexus-tasks",
     "apps/nexus-settings",
@@ -38,6 +39,7 @@ members = [
     "apps/nexus-installer",
     "apps/nexus-setup",
     "apps/nexus-apps",
+    "apps/nexus-photos",
 ]
 
 [workspace.package]

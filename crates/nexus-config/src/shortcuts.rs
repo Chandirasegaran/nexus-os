@@ -46,7 +46,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("super+e", "files"),
     ("super+i", "settings"),
     ("super+shift+s", "snip"),
-    ("Print", "snip"),
+    ("Print", "snip-screen"),
     ("super+Print", "screenshot-screen"),
     ("super+shift+r", "record-screen"),
     ("super+plus", "magnifier-in"),

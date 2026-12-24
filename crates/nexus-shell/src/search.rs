@@ -2,9 +2,9 @@
 //! and last a command to run or a search on the web.
 
 use crate::{apps::Catalogue, effect::Effect, index::Index, session::Verb};
+use nexus_config::used::Kind;
 use nexus_ui::glyph;
 use shell_core::calc;
-use nexus_config::used::Kind;
 use std::path::Path;
 
 #[derive(Debug, Clone)]

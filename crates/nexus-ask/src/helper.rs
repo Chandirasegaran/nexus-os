@@ -122,13 +122,25 @@ mod tests {
 
     #[test]
     fn only_success_counts() {
-        assert_eq!(with("PAM_PROMPT_ECHO_OFF Password: \nSUCCESS\n"), (Outcome::Yes, b"pw\n".to_vec()));
-        for no in ["", "FAILURE\n", "success\n", "SUCCESS and more\n", "rubbish\n"] {
+        assert_eq!(
+            with("PAM_PROMPT_ECHO_OFF Password: \nSUCCESS\n"),
+            (Outcome::Yes, b"pw\n".to_vec())
+        );
+        for no in [
+            "",
+            "FAILURE\n",
+            "success\n",
+            "SUCCESS and more\n",
+            "rubbish\n",
+        ] {
             assert!(matches!(with(no).0, Outcome::No(_)), "{no:?}");
         }
         let (outcome, sent) = with("PAM_PROMPT_ECHO_OFF a\nPAM_PROMPT_ECHO_OFF b\nSUCCESS\n");
         assert!(matches!(outcome, Outcome::No(_)));
         assert_eq!(sent, b"pw\n", "sent once");
-        assert_eq!(with("PAM_ERROR_MSG Account locked\nFAILURE\n").0, Outcome::No("Account locked".into()));
+        assert_eq!(
+            with("PAM_ERROR_MSG Account locked\nFAILURE\n").0,
+            Outcome::No("Account locked".into())
+        );
     }
 }
