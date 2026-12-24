@@ -488,6 +488,7 @@ impl Asker {
         let who = match &self.app {
             Some(name) => plain(name, 60),
             None if self.program.is_empty() => "A program".into(),
+            None if !self.claimed && names::runs_scripts(&self.program) => "A script".into(),
             None if self.claimed => format!("{} (its own words)", plain(&self.program, 90)),
             None => plain(&self.program, 90),
         };

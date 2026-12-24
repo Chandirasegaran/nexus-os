@@ -29,6 +29,17 @@ pub fn application(program: &str) -> Option<Application> {
     paths.iter().find_map(|p| parse(&read(p)?, program, file))
 }
 
+/// A shell or Python: what asks is a script it runs, and only the program's
+/// file is certain, not which script.
+pub fn runs_scripts(program: &str) -> bool {
+    program.strip_prefix("/usr/bin/").is_some_and(|name| {
+        matches!(name, "dash" | "bash" | "zsh" | "sh")
+            || name
+                .strip_prefix("python3")
+                .is_some_and(|v| v.chars().all(|c| c == '.' || c.is_ascii_digit()))
+    })
+}
+
 fn read(path: &Path) -> Option<String> {
     let meta = std::fs::metadata(path).ok()?;
     (meta.is_file() && meta.len() <= LARGEST)
@@ -83,6 +94,16 @@ pub fn heading(message: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shell_is_called_a_script() {
+        for p in ["/usr/bin/dash", "/usr/bin/zsh", "/usr/bin/python3.13", "/usr/bin/python3"] {
+            assert!(runs_scripts(p), "{p}");
+        }
+        for p in ["/home/a/dash", "/usr/bin/dashboard", "/usr/bin/python3-config", ""] {
+            assert!(!runs_scripts(p), "{p}");
+        }
+    }
 
     #[test]
     fn headings_are_short_and_never_empty() {
