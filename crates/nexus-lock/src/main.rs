@@ -190,7 +190,12 @@ impl Lock {
                     nexus_auth::keep("0");
                     return Task::done(Message::UnLock);
                 }
-                _ => self.screen.wrong("Wrong password"),
+                _ => {
+                    self.screen.wrong("Wrong password");
+                    if self.screen.send_ahead() {
+                        return self.check();
+                    }
+                }
             },
             Message::Notice(notice) if self.shows.notices => self.notice(notice),
             Message::Music(now) => {
@@ -209,6 +214,9 @@ impl Lock {
                 self.screen.note = Some(why);
             }
             Message::Tick => {
+                if self.screen.send_ahead() {
+                    return self.check();
+                }
                 self.screen.signs = ui::Signs::read();
                 if self.shows.weather {
                     self.screen.cover.weather = weather::now();

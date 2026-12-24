@@ -84,8 +84,19 @@ def installed():
         time.sleep(4)
         s.check("login: a wrong password is refused",
                 vm.sh(f"pgrep -u {USER} -x nexus-comp")[0] != 0, vm.shot("login-wrong"))
-        vm.type("\n")
-        time.sleep(1)
+        # The right one typed while a wrong one is still checked arrives whole.
+        for pause in (0.3, 2):
+            vm.type(WRONG + "\n")
+            time.sleep(pause)
+            vm.type(PASSWORD + "\n")
+            s.check(f"login: the right password, typed {pause} s after a wrong one, opens the desktop",
+                    until(lambda: running(vm, "nexus-shell"), 40))
+            time.sleep(3)
+            vm.sh(f"loginctl terminate-user {USER}")
+            time.sleep(2)
+            s.check("the login screen is back after the session", vm.wait_screen(login_screen, 20),
+                    vm.shot("signed-out"))
+            time.sleep(1.5)
         vm.type(PASSWORD + "\n")
         s.check("login: the right password opens the desktop", until(lambda: running(vm, "nexus-shell"), 40))
         time.sleep(3)

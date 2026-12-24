@@ -39,7 +39,10 @@ use smithay::{
             },
             gles::GlesRenderer,
         },
-        session::{Event as SessionEvent, Session, libseat::LibSeatSession},
+        session::{
+            Event as SessionEvent, Session,
+            libseat::{LibSeatSession, LibSeatSessionNotifier},
+        },
         udev::{UdevBackend, UdevEvent, all_gpus, primary_gpu},
     },
     desktop::utils::OutputPresentationFeedback,
@@ -61,7 +64,7 @@ use smithay::{
     utils::{DeviceFd, Physical, Point, Transform},
     wayland::{dmabuf::DmabufFeedbackBuilder, presentation::Refresh},
 };
-use std::{path::PathBuf, time::Duration};
+use std::{os::fd::OwnedFd, path::PathBuf, time::Duration};
 
 type Manager = DrmOutputManager<
     GbmAllocator<DrmDeviceFd>,
@@ -144,21 +147,36 @@ fn take_over_from_splash() {
     }
 }
 
+/// The seat and its graphics card. When another session has just ended, logind
+/// gives the seat to us a moment after we start: wait for that.
+fn open_seat()
+-> Result<(LibSeatSession, LibSeatSessionNotifier, String, OwnedFd), Box<dyn std::error::Error>> {
+    const PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
+    let from = std::time::Instant::now();
+    loop {
+        let (mut session, events) = LibSeatSession::new()
+            .map_err(|err| format!("no seat (is logind or seatd running?): {err}"))?;
+        let seat = session.seat();
+        let path = find_gpu(&seat)?;
+        tracing::info!("using graphics card {}", path.display());
+        take_over_from_splash();
+        let flags = OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK;
+        match session.open(&path, flags) {
+            Ok(fd) => return Ok((session, events, seat, fd)),
+            Err(err) if from.elapsed() > PATIENCE => return Err(err.into()),
+            Err(err) => tracing::warn!("the seat is not ours yet: {err}"),
+        }
+        // Asked again from the start: the answer comes with a new connection.
+        drop((session, events));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 pub fn init(
     event_loop: &EventLoop<'static, Nexus>,
     state: &mut Nexus,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let (mut session, session_events) = LibSeatSession::new()
-        .map_err(|err| format!("no seat (is logind or seatd running?): {err}"))?;
-    let seat = session.seat();
-
-    let path = find_gpu(&seat)?;
-    tracing::info!("using graphics card {}", path.display());
-    take_over_from_splash();
-    let fd = session.open(
-        &path,
-        OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOCTTY | OFlags::NONBLOCK,
-    )?;
+    let (session, session_events, seat, fd) = open_seat()?;
     let fd = DrmDeviceFd::new(DeviceFd::from(fd));
     // Leave the connectors as they are: the boot splash is still on them.
     let (device, drm_events) = DrmDevice::new(fd.clone(), false)?;
