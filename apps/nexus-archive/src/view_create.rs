@@ -28,7 +28,7 @@ pub fn create_page<'a>(app: &'a Archives, cx: &'a Cx<Msg>) -> Element<'a, Msg> {
         cx.size.width - 32.0
     };
     let left = sources_section(app, ui, col_w);
-    let right = options_section(app, ui, col_w);
+    let right = options_section(app, ui);
     let content: Element<'a, Msg> = if wide {
         row![
             container(left).width(Length::FillPortion(1)),
@@ -145,7 +145,7 @@ fn source_rows<'a>(c: &'a crate::app::CreateState, ui: Ui, col_w: f32) -> Elemen
     list.into()
 }
 
-fn options_section<'a>(app: &'a Archives, ui: Ui, col_w: f32) -> Element<'a, Msg> {
+fn options_section<'a>(app: &'a Archives, ui: Ui) -> Element<'a, Msg> {
     let c = &app.create;
     let format = app.current_format();
     let mut col = column![
