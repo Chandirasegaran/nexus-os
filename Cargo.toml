@@ -31,6 +31,7 @@ members = [
     "apps/nexus-files",
     "apps/nexus-terminal",
     "apps/nexus-calc",
+    "apps/nexus-snip",
     "apps/nexus-edit",
     "apps/nexus-tasks",
     "apps/nexus-settings",

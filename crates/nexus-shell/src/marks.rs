@@ -28,6 +28,8 @@ const HEIGHT: f32 = 28.0;
 const CHIP: f32 = 22.0;
 const GAP: f32 = 4.0;
 const DOT: u32 = 10;
+/// Room for the recording's time.
+const TIME: f32 = 44.0;
 
 #[derive(Debug, Clone)]
 pub enum Msg {
@@ -90,6 +92,8 @@ pub struct Marks {
     /// The newest kind, named for a moment beside the icons.
     fresh: Option<(Kind, u64)>,
     serial: u64,
+    /// Numbers the clock of the recording's time, so that only one runs.
+    clock: u64,
     open: Option<String>,
     ring: Ring,
     past: Vec<Past>,
@@ -117,10 +121,31 @@ impl Marks {
         if self.uses.is_empty() {
             self.fresh = None;
         }
+        if self.recording().is_some() {
+            self.clock += 1;
+            ext::after(1000, Ext::MarkTick(self.clock));
+        }
         if self.open.is_some() {
             self.past = inuse::history();
             self.ring = Ring::default();
         }
+    }
+
+    /// When the screen recording began.
+    pub fn recording(&self) -> Option<u64> {
+        self.uses
+            .iter()
+            .find(|u| u.actions.contains(&Action::StopRecording))
+            .map(|u| u.since)
+    }
+
+    /// A second of the recording has passed; false once it has ended.
+    pub fn tick(&mut self, clock: u64) -> bool {
+        let on = clock == self.clock && self.recording().is_some();
+        if on {
+            ext::after(1000, Ext::MarkTick(clock));
+        }
+        on
     }
 
     pub fn shrink(&mut self, serial: u64) {
@@ -178,7 +203,8 @@ impl Marks {
         let label = self
             .fresh
             .map_or(0.0, |(k, _)| k.word().len() as f32 * 8.0 + 14.0);
-        let width = icons_width(kinds(&self.uses).len()) + label;
+        let time = self.recording().map_or(0.0, |_| TIME + CHIP + GAP);
+        let width = icons_width(kinds(&self.uses).len()) + label + time;
         let right = self.slots.get(output).copied().unwrap_or(8);
         Some(Shape::Pill(width as u32, right))
     }
@@ -321,6 +347,31 @@ impl Marks {
                 }),
             );
         }
+        if let Some(since) = self.recording() {
+            let secs = inuse::now().saturating_sub(since);
+            let time = text(format!("{}:{:02}", secs / 60, secs % 60))
+                .size(13)
+                .font(nexus_ui::bold())
+                .color(ui.rail_ink());
+            let square = container(Space::new())
+                .width(8)
+                .height(8)
+                .style(|_| container::Style {
+                    background: Some(Color::WHITE.into()),
+                    ..container::Style::default()
+                });
+            let stop = container(square)
+                .center_x(CHIP)
+                .center_y(CHIP)
+                .style(|_| container::Style {
+                    background: Some(colour(Kind::Screen).into()),
+                    border: iced::border::rounded(CHIP / 2.0),
+                    ..container::Style::default()
+                });
+            content = content
+                .push(container(time).center_x(TIME))
+                .push(mouse_area(stop).on_press(Message::Marks(Msg::Do(Action::StopRecording))));
+        }
         let rail = ui.rail();
         let pill = container(content.push(line))
             .padding([0.0, GAP])
@@ -393,6 +444,7 @@ impl Marks {
             for action in &u.actions {
                 let (label, kind) = match action {
                     Action::StopSharing { .. } => ("Stop sharing", Button::Solid),
+                    Action::StopRecording => ("Stop recording", Button::Solid),
                     Action::Mute { muted: false, .. } => ("Mute", Button::Plain),
                     Action::Mute { muted: true, .. } => ("Unmute", Button::Plain),
                     Action::Close { .. } => ("Close app", Button::Plain),

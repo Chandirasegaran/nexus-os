@@ -125,6 +125,11 @@ libspa-0.2-bluetooth
 alsa-ucm-conf
 alsa-utils
 rtkit
+# screen recorder (nexus-snip): VP8 or the graphics chip's VP9, Opus, WebM
+gstreamer1.0-tools
+gstreamer1.0-plugins-base
+gstreamer1.0-plugins-good
+gstreamer1.0-plugins-bad
 
 # --- power, disks, devices
 upower

@@ -1,0 +1,210 @@
+#!/usr/bin/env bash
+# The Snipping Tool: the frozen screen, every way of choosing, what lands on the
+# clipboard and in Pictures, and the lock ending it. Real keys and clicks.
+source "$(dirname "$0")/lib.sh"
+export XDG_DATA_HOME=$HOME/data NEXUS_SNIP_TRACE=$XDG_RUNTIME_DIR/snip.trace
+mkdir -p "$XDG_CONFIG_HOME/nexus"
+printf '[appearance]\ndark = true\n' >"$XDG_CONFIG_HOME/nexus/settings.toml"
+snip=$bin/nexus-snip
+shots=$HOME/Pictures/Screenshots
+trap 'pkill -x nexus-snip 2>/dev/null || true; kill $(jobs -p) 2>/dev/null || true' EXIT
+
+# open [args...]: start it and wait until the bar is drawn.
+open() {
+    : >"$NEXUS_SNIP_TRACE"
+    env WAYLAND_DISPLAY="$sock" "$snip" "$@" >>"$out/snip.log" 2>&1 &
+    snip_pid=$!
+    wait_for "$NEXUS_SNIP_TRACE" '^ready '
+    sleep 0.3
+}
+# The file of the snip just taken.
+taken() {
+    wait_for "$NEXUS_SNIP_TRACE" '^taken '
+    file=$(sed -n 's/^taken //p' "$NEXUS_SNIP_TRACE")
+    wait "$snip_pid" || fail "nexus-snip failed"
+}
+size_of() { identify -format '%wx%h' "$1"; }
+same() { # want.png got.png what
+    local n
+    n=$(compare -metric AE "$1" "$2" null: 2>&1) || true
+    [[ $n == 0 ]] || fail "$3: $n pixels differ"
+}
+
+start_comp a NEXUS_LOCKER="$bin/nexus-lock"
+open_foot 1 -o colors.background=203050 -o colors.foreground=f0d060
+WAYLAND_DISPLAY="$sock" grim -g "200,300 240x130" "$out/want.png"
+
+# By mouse.
+open
+grep -q '^dimmed' "$NEXUS_SNIP_TRACE" || fail "no first frame"
+shot picker-dark
+drag 200 300 440 430 selecting
+taken
+[[ $(size_of "$file") == 240x130 ]] || fail "rectangle is $(size_of "$file")"
+[[ $file == "$shots"/*.png ]] || fail "not saved in Pictures: $file"
+same "$out/want.png" "$file" "rectangle"
+# The clipboard is the file, byte for byte, after the picker is gone.
+WAYLAND_DISPLAY="$sock" timeout 10 wl-paste -t image/png >"$out/clip.png" || fail "nothing to paste"
+cmp "$out/clip.png" "$file" || fail "the clipboard is not the picture"
+holder=$(pgrep -x nexus-snip)
+[[ $(wc -w <<<"$holder") == 1 ]] || fail "one holder wanted: $holder"
+WAYLAND_DISPLAY="$sock" wl-copy something
+expect "holder gone after another copy" 0 pgrep -cx nexus-snip
+pass "rectangle by mouse: exact pixels, saved, copied, holder leaves ($(grep dimmed "$NEXUS_SNIP_TRACE"))"
+
+# Window.
+read -r x y w h < <(rect 1)
+open
+key w
+click $((x + w / 2)) $((y + h / 2))
+taken
+[[ $(size_of "$file") == "${w}x$h" ]] || fail "window is $(size_of "$file"), wanted ${w}x$h"
+pass "window"
+# The last shape is kept: a new start is at Window.
+grep -q '"shape":"window"' "$XDG_CONFIG_HOME/nexus/snip.json" || fail "shape not remembered"
+
+# By keyboard alone.
+open
+key r
+key Right
+key Right
+key shift+Down
+key Return
+taken
+[[ $(size_of "$file") == 640x410 ]] || fail "keyboard: $(size_of "$file")"
+WAYLAND_DISPLAY="$sock" grim -g "330,200 640x410" "$out/want-keys.png"
+same "$out/want-keys.png" "$file" "keyboard rectangle"
+# Tab reaches the bar; Enter presses (the fourth button: Window).
+open
+key Tab Tab Tab Tab
+key Return
+# An arrow leaves the bar; Enter then takes the window.
+key Right
+key Return
+taken
+[[ $(size_of "$file") == "${w}x$h" ]] || fail "Tab and Enter did not press Window: $(size_of "$file")"
+pass "keyboard alone"
+
+# Full screen, and Escape.
+open --full
+key Return
+taken
+[[ $(size_of "$file") == 1280x800 ]] || fail "full: $(size_of "$file")"
+before=$(ls "$shots" | wc -l)
+open
+key Escape
+wait "$snip_pid" || fail "Escape"
+[[ $(ls "$shots" | wc -l) == "$before" ]] || fail "Escape took a picture"
+pass "full screen and Escape"
+
+# The lock ends it.
+open
+msg action lock >/dev/null
+wait_for "$NEXUS_SNIP_TRACE" '^stopped'
+expect "picker gone at lock" gone sh -c "kill -0 $snip_pid 2>/dev/null && [ \"\$(cut -d' ' -f3 /proc/$snip_pid/stat)\" != Z ] || echo gone"
+[[ $(ls "$shots" | wc -l) == "$before" ]] || fail "a picture at lock"
+# And nothing starts while locked.
+: >"$NEXUS_SNIP_TRACE"
+env WAYLAND_DISPLAY="$sock" timeout 10 "$snip" >"$out/locked.log" 2>&1 || true
+! grep -q '^ready' "$NEXUS_SNIP_TRACE" || fail "a picker while locked"
+pass "lock ends it"
+
+# Quick markup: a pen stroke on the frozen screen, then Save.
+spot() { sed -n 's/^marking .*\b'"$1"'=\([0-9]*\),\([0-9]*\).*/\1 \2/p' "$NEXUS_SNIP_TRACE" | head -n 1; }
+# Not stop_comp: the lock program complains aloud when its compositor goes.
+kill -TERM "$comp_pid"
+wait "$comp_pid" || fail "compositor did not exit cleanly"
+pkill -x nexus-lock 2>/dev/null || true
+start_comp m
+open_foot 1 -o colors.background=203050 -o colors.foreground=f0d060
+rm -f "$XDG_CONFIG_HOME/nexus/snip.json"
+open
+key q
+key r
+drag 200 300 600 500
+wait_for "$NEXUS_SNIP_TRACE" '^marking '
+! grep -q '^taken' "$NEXUS_SNIP_TRACE" || fail "taken before it was finished"
+drag 250 420 500 420
+shot marking
+click $(spot Save)
+taken
+[[ $(size_of "$file") == 400x200 ]] || fail "marked up: $(size_of "$file")"
+[[ $(convert "$file" -format '%[hex:p{150,120}]' info: | cut -c1-6) == E53935 ]] || fail "no pen stroke in the file"
+grep -q '"markup":true' "$XDG_CONFIG_HOME/nexus/snip.json" || fail "markup not remembered"
+pass "quick markup"
+# The colour picker: a click copies the number.
+open
+key c
+click 900 600
+wait_for "$NEXUS_SNIP_TRACE" '^colour #[0-9A-F]{6}$'
+wait "$snip_pid" || fail "colour picker"
+want=$(WAYLAND_DISPLAY="$sock" grim -g "900,600 1x1" - | convert - -format '%[hex:p{0,0}]' info: | cut -c1-6)
+expect "colour on the clipboard" "#$want" env WAYLAND_DISPLAY="$sock" timeout 5 wl-paste -n
+WAYLAND_DISPLAY="$sock" wl-copy done
+pass "colour picker #$want"
+
+# The editor: the cover and the blur take the pixels out of the saved file.
+rm -f "$XDG_CONFIG_HOME/nexus/snip.json"
+export NEXUS_SNIP_DEBUG=$XDG_RUNTIME_DIR/snip.sock
+dbg() {
+    python3 -c 'import socket,os,sys
+s=socket.socket(socket.AF_UNIX); s.connect(os.environ["NEXUS_SNIP_DEBUG"]); s.sendall((sys.argv[1]+"\n").encode())
+sys.stdout.write(s.makefile().read())' "$1"
+}
+st() { dbg state | python3 -c 'import json,sys; a=json.load(sys.stdin)["windows"][-1]["app"]; print(eval(sys.argv[1]))' "$1"; }
+# Something to hide: lines of small print over the whole screen.
+open_foot 2 --maximized -o colors.background=ffffff -o colors.foreground=000000 \
+    sh -c 'for i in $(seq 60); do t="card 4111 $i secret words to be hidden"; echo "$t $t $t $t"; done; sleep 100'
+WAYLAND_DISPLAY="$sock" grim "$out/plain.png"
+# Save writes over the opened file: keep the original to compare with.
+cp "$out/plain.png" "$out/original.png"
+env WAYLAND_DISPLAY="$sock" "$snip" --standalone --open "$out/plain.png" >>"$out/editor.log" 2>&1 &
+editor=$!
+expect "editor open" 0 st 'a["marks"]'
+sleep 0.5
+shot editor-dark
+key x
+key Return
+expect "one mark" 1 st 'a["marks"]'
+key ctrl+s
+expect "saved" False st 'a["changed"]'
+file=$(st 'a["file"]')
+[[ $(convert "$file" -crop 400x200+440+300 +repage -format '%k %[hex:p{0,0}]' info: | cut -c1-8) == "1 101010" ]] || fail "cover leaves something"
+[[ $(size_of "$file") == 1280x800 ]] || fail "saved size"
+key ctrl+z
+key b
+key Return
+key ctrl+s
+expect "saved again" False st 'a["changed"]'
+convert "$out/original.png" -crop 640x400+320+200 +repage "$out/before-blur.png"
+convert "$file" -crop 640x400+320+200 +repage "$out/after-blur.png"
+darkest() { convert "$out/$1.png" -colorspace gray -format '%[fx:int(255*minima)]' info:; }
+(($(darkest before-blur) < 100)) || fail "nothing written where the blur goes"
+(($(darkest after-blur) > 150)) || fail "blurred print is still dark: $(darkest after-blur)"
+! compare -metric AE "$out/original.png" "$file" null: 2>/dev/null || fail "blur changed nothing"
+echo "   editor at 1280x800: PSS $(pss "$editor") MB"
+xdotool key ctrl+w
+wait "$editor" || fail "editor did not close"
+expect "nothing left but the clipboard holder" 0 sh -c 'pgrep -xc nexus-snip || true'
+pass "editor: cover and blur destroy the pixels in the file"
+stop_comp
+
+# A scale that is not whole: the screen's own pixels.
+pkill -x nexus-snip 2>/dev/null || true
+start_comp scaled NEXUS_SCALE=1.25
+open_foot 1 -o colors.background=402030
+open --full
+key Return
+taken
+[[ $(size_of "$file") == 1280x800 ]] || fail "full at 1.25: $(size_of "$file")"
+WAYLAND_DISPLAY="$sock" grim "$out/want-scaled.png"
+same "$out/want-scaled.png" "$file" "full screen at 1.25"
+open
+key r
+drag 100 100 300 200
+taken
+[[ $(size_of "$file") == 200x100 ]] || fail "rectangle at 1.25: $(size_of "$file")"
+convert "$out/want-scaled.png" -crop 200x100+100+100 +repage "$out/want-part.png"
+same "$out/want-part.png" "$file" "rectangle at 1.25"
+pass "scale 1.25"
+stop_comp
