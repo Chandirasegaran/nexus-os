@@ -526,14 +526,15 @@ mod tests {
     use super::*;
 
     fn test_map() -> CompiledMap {
-        let mut lookup = Vec::new();
         // Group 0: English, Group 1: Tamil
-        lookup.push((0, 0, 16, 'q'));
-        lookup.push((0, 1, 16, 'Q'));
-        lookup.push((0, 0, 32, 'd'));
-        lookup.push((0, 1, 32, 'D'));
-        lookup.push((0, 1, 26, '{'));
-        lookup.push((1, 0, 37, 'க'));
+        let lookup = vec![
+            (0, 0, 16, 'q'),
+            (0, 1, 16, 'Q'),
+            (0, 0, 32, 'd'),
+            (0, 1, 32, 'D'),
+            (0, 1, 26, '{'),
+            (1, 0, 37, 'க'),
+        ];
         CompiledMap {
             keymap_text: String::new(),
             layout_names: vec!["English (US)".into(), "Tamil".into()],
