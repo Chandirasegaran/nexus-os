@@ -582,7 +582,7 @@ async fn enrol(
 /// system's own program; nothing is written but into its input.
 fn change_password(old: &Secret, new: &Secret) -> Result<(), String> {
     let failed = |_| "`passwd` could not be run.".to_owned();
-    let mut child = Command::new("passwd")
+    let mut child = Command::new("/usr/bin/passwd")
         .env("LC_ALL", "C")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -618,7 +618,9 @@ fn change_password(old: &Secret, new: &Secret) -> Result<(), String> {
             new
         };
         text.push('\n');
-        let mut line = answer.as_bytes().to_vec();
+        // Room for the line end from the start: growing would leave a copy.
+        let mut line = Vec::with_capacity(answer.as_bytes().len() + 1);
+        line.extend_from_slice(answer.as_bytes());
         line.push(b'\n');
         let wrote = input.write_all(&line);
         let mut line = String::from_utf8(line).unwrap_or_default();
