@@ -602,7 +602,12 @@ impl<A: App> Runtime<A> {
         }
     }
 
+    /// What the window shows. The layer around it keeps clicks where they were made.
     fn view(&self, id: window::Id) -> Element<'_, Msg<A::Message>> {
+        nexus_ui::steady(self.parts(id))
+    }
+
+    fn parts(&self, id: window::Id) -> Element<'_, Msg<A::Message>> {
         let Some(w) = self.windows.get(&id) else {
             return iced::widget::Space::new().into();
         };
@@ -621,7 +626,8 @@ impl<A: App> Runtime<A> {
         .map(move |a| Msg::Bar(id, a));
         let body = w.app.view(&w.cx).map(move |m| Msg::App(id, m));
         let surface = ui.surface();
-        let page = container(column![bar, body])
+        let top = (!w.app.bare()).then_some(bar);
+        let page = container(column![].push(top).push(body))
             .width(iced::Length::Fill)
             .height(iced::Length::Fill)
             .style(move |_| container::Style {

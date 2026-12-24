@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Snipping Tool
+Name[ta]=திரைப்பிடிப்புக் கருவி
+GenericName=Screenshot and screen recorder
+Comment=Take a picture of the screen, mark it up, or record it
+Comment[ta]=திரையைப் படமெடுக்க, குறிக்க, பதிவு செய்ய
+Exec=nexus-snip
+TryExec=nexus-snip
+Icon=org.nexusos.Snip
+Terminal=false
+Categories=Utility;Graphics;
+Keywords=screenshot;snip;capture;record;screen;video;
+StartupNotify=false
+StartupWMClass=org.nexusos.Snip
+Actions=record;
+
+[Desktop Action record]
+Name=Record the screen
+Exec=nexus-snip --record

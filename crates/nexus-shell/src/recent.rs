@@ -132,8 +132,8 @@ fn thumbnail(data: &Data, path: &Path) -> Option<Picture> {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
-    let cache = std::env::var_os("XDG_CACHE_HOME")
-        .map_or_else(|| data.home.join(".cache"), PathBuf::from);
+    let cache =
+        std::env::var_os("XDG_CACHE_HOME").map_or_else(|| data.home.join(".cache"), PathBuf::from);
     ["normal", "large"].iter().find_map(|size| {
         let file = cache.join(format!("thumbnails/{size}/{name}.png"));
         let picture = image::open(file).ok()?.thumbnail(60, 60).into_rgba8();
@@ -304,6 +304,9 @@ mod tests {
           <bookmark href="file:///h/new.png" modified="2026-01-02T00:00:00Z"></bookmark>
           <bookmark href="http://example.com" modified="2027-01-01T00:00:00Z"></bookmark></xbel>"#;
         let found: Vec<PathBuf> = files_with_time(x).into_iter().map(|f| f.1).collect();
-        assert_eq!(found, [PathBuf::from("/h/new.png"), PathBuf::from("/h/a b.txt")]);
+        assert_eq!(
+            found,
+            [PathBuf::from("/h/new.png"), PathBuf::from("/h/a b.txt")]
+        );
     }
 }

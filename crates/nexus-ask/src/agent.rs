@@ -135,6 +135,9 @@ pub fn register(news: mpsc::UnboundedSender<News>) -> zbus::Result<Connection> {
         HashMap::from([("session-id", Value::from(session.as_str()))]),
     );
     let locale = std::env::var("LANG").unwrap_or_else(|_| "C".into());
-    authority.call_method("RegisterAuthenticationAgent", &(subject, locale.as_str(), PATH))?;
+    authority.call_method(
+        "RegisterAuthenticationAgent",
+        &(subject, locale.as_str(), PATH),
+    )?;
     Ok(connection)
 }

@@ -2370,7 +2370,8 @@ impl App {
     }
 
     pub fn view(&self, window: window::Id) -> Element<'_, Msg> {
-        chrome::view(self, window)
+        // Clicks stay where they were made.
+        nexus_ui::steady(chrome::view(self, window))
     }
 
     pub fn title(&self, window: window::Id) -> String {

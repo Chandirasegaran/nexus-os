@@ -287,7 +287,12 @@ impl App {
         .into()
     }
 
+    /// What the window shows. The layer around it keeps clicks where they were made.
     fn view(&self) -> Element<'_, Message> {
+        nexus_ui::steady(self.parts())
+    }
+
+    fn parts(&self) -> Element<'_, Message> {
         let ui = self.ui;
         let button = |label: &'static str, kind, message: Message, enabled: bool| {
             let focused = self.focused(&message);

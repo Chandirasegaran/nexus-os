@@ -1,0 +1,25 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Photos
+Name[ta]=புகைப்படங்கள்
+GenericName=Picture Viewer
+GenericName[ta]=படக் காட்டி
+Comment=Look through, sort and edit your pictures
+Comment[ta]=உங்கள் படங்களைப் பார்க்க, வரிசைப்படுத்த, திருத்த
+Exec=nexus-photos %F
+TryExec=nexus-photos
+Icon=org.nexusos.Photos
+Terminal=false
+Categories=Graphics;Viewer;Photography;
+MimeType=image/png;image/jpeg;image/webp;image/gif;image/bmp;image/tiff;image/svg+xml;image/avif;image/heic;image/heif;
+Keywords=picture;photo;image;gallery;album;view;
+Keywords[ta]=படம்;புகைப்படம்;ஆல்பம்;
+StartupNotify=true
+StartupWMClass=org.nexusos.Photos
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Name[ta]=புதிய சாளரம்
+Exec=nexus-photos --new-window

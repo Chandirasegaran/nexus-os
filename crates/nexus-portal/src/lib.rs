@@ -12,6 +12,25 @@ pub const SHARES_NAME: &str = "org.freedesktop.impl.portal.desktop.nexus";
 pub const SHARES_PATH: &str = "/org/nexusos/Portal";
 pub const SHARES_INTERFACE: &str = "org.nexusos.Portal";
 
+/// The screen recorder while it records: its bus name, path and what stops it.
+pub mod recorder {
+    pub const NAME: &str = "org.nexusos.Snip.Recording";
+    pub const PATH: &str = "/org/nexusos/Snip";
+    /// Its line in the in-use marks.
+    pub const KEY: &str = "recording";
+
+    pub fn stop() -> zbus::Result<()> {
+        zbus::blocking::Connection::session()?.call_method(
+            Some(NAME),
+            PATH,
+            Some(NAME),
+            "Stop",
+            &(),
+        )?;
+        Ok(())
+    }
+}
+
 /// One running share.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Share {

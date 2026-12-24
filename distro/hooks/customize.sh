@@ -65,12 +65,24 @@ if [ -x "$root/usr/bin/nexus-calc" ]; then
   install -D -m 644 "$data/org.nexusos.Calculator.desktop" "$root/usr/share/applications/org.nexusos.Calculator.desktop"
   install -D -m 644 "$data/org.nexusos.Calculator.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Calculator.svg"
 fi
+# The Snipping Tool and screen recorder.
+if [ -x "$root/usr/bin/nexus-snip" ]; then
+  data="$src/apps/nexus-snip/data"
+  install -D -m 644 "$data/org.nexusos.Snip.desktop" "$root/usr/share/applications/org.nexusos.Snip.desktop"
+  install -D -m 644 "$data/org.nexusos.Snip.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Snip.svg"
+fi
 # Our text editor and task manager: menu entry and icon; the helper that does
 # the few things needing the administrator, and what polkit asks for each.
 if [ -x "$root/usr/bin/nexus-edit" ]; then
   data="$src/apps/nexus-edit/data"
   install -D -m 644 "$data/org.nexusos.TextEditor.desktop" "$root/usr/share/applications/org.nexusos.TextEditor.desktop"
   install -D -m 644 "$data/org.nexusos.TextEditor.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.TextEditor.svg"
+fi
+# Our picture viewer: menu entry and icon.
+if [ -x "$root/usr/bin/nexus-photos" ]; then
+  data="$src/apps/nexus-photos/data"
+  install -D -m 644 "$data/org.nexusos.Photos.desktop" "$root/usr/share/applications/org.nexusos.Photos.desktop"
+  install -D -m 644 "$data/org.nexusos.Photos.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Photos.svg"
 fi
 if [ -x "$root/usr/bin/nexus-tasks" ]; then
   data="$src/apps/nexus-tasks/data"
