@@ -126,6 +126,10 @@ pub struct Screen {
     pub chosen: usize,
     /// Buttons at the bottom, such as "Restart".
     pub buttons: Vec<&'static str>,
+    /// The button that is filled with the accent: the one Enter stands for.
+    pub main: Option<&'static str>,
+    /// The field is as wide as its place, not a fixed width.
+    pub wide: bool,
     /// Which control Tab has reached. On the password step the field is 0.
     focus: Option<usize>,
     pub step: Step,
@@ -171,6 +175,8 @@ impl Screen {
             people,
             chosen: 0,
             buttons: Vec::new(),
+            main: None,
+            wide: false,
             focus: Some(0),
             step: Step::Password,
             has_cover: false,
@@ -800,7 +806,7 @@ impl Screen {
             left: 18.0,
             right: 4.0,
         })
-        .width(320)
+        .width(if self.wide { Length::Fill } else { 320.into() })
         .height(46)
         .style(move |_| container::background(surface).border(ring(focus)))
         .into()
@@ -854,11 +860,12 @@ impl Screen {
 
     /// Button `i` of [`Screen::buttons`], marked when Tab is on it.
     pub fn button(&self, i: usize) -> Element<'_, Message> {
+        let label = self.buttons.get(i).copied().unwrap_or_default();
         self.chip(
-            self.buttons.get(i).copied().unwrap_or_default().to_owned(),
+            label.to_owned(),
             Message::Act(Act::Button(i)),
             self.focused(Control::Button(i)),
-            false,
+            self.main == Some(label),
         )
     }
 

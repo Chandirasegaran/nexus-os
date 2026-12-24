@@ -15,6 +15,8 @@ open_foot 1 -o colors.background=ff00ff --maximized sh -c "stty -echo; exec cat 
 move 640 400
 sleep 1
 shot prompt
+# The picture of the prompt itself, short and with its details.
+shot prompt-card
 [[ $(magenta prompt) == 0 ]] || fail "the window is not dimmed"
 ! WAYLAND_DISPLAY=$sock timeout 5 grim "$out/grim.png" 2>/dev/null || fail "screen capture works"
 [[ $(msg close 1 2>&1 || true) == *"screen is locked"* ]] || fail "a window can be closed"
@@ -37,7 +39,7 @@ overlay=$!
 sleep 2
 shot covered
 if kill -0 "$overlay" 2>/dev/null; then
-    n=$(differ_in 300x40+490+200 prompt covered)
+    n=$(differ_in 300x40+490+320 prompt covered)
     ((n < 200)) || fail "the prompt was covered ($n pixels changed)"
     pass "an overlay of another program stays under it"
     kill "$overlay"
