@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Weather
+Name[ta]=வானிலை
+GenericName=Weather
+GenericName[ta]=வானிலை
+Comment=Now, the next hours and ten days, for places you choose
+Comment[ta]=நீங்கள் தேர்ந்த இடங்களின் வானிலை
+Exec=nexus-weather
+TryExec=nexus-weather
+Icon=org.nexusos.Weather
+Terminal=false
+Categories=Utility;
+Keywords=forecast;rain;temperature;wind;sun;
+Keywords[ta]=மழை;வெப்பம்;காற்று;
+StartupNotify=true
+StartupWMClass=org.nexusos.Weather

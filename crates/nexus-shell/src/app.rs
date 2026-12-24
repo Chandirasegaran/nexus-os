@@ -66,7 +66,7 @@ pub struct Data {
     pub home: PathBuf,
     /// The output whose search box has its panel open.
     pub searching: Option<String>,
-    pub forecast: Option<widgets::Forecast>,
+    pub forecast: Option<nexus_forecast::Forecast>,
     index: index::Shared,
 }
 
@@ -394,7 +394,7 @@ impl Shell {
             night_kelvin: 0,
             marks: marks::Marks::default(),
             now: chrono::Local::now(),
-            forecast: widgets::cached(),
+            forecast: nexus_forecast::glance(),
             index: index::start(home.clone(), || ext::send(Ext::IndexChanged)),
             searching: None,
             home,
@@ -788,17 +788,33 @@ impl Shell {
         Some(task)
     }
 
+    /// Read what the service cached, and start it if something is due.
     fn fetch_weather(&mut self) {
+        self.read_weather();
         let recently = self
             .weather_tried
             .is_some_and(|t| t.elapsed().as_secs() < 600);
-        if self.data.settings.weather.city.is_some() && !recently {
+        // Turned off: the service also forgets what it knew.
+        let off = self.data.settings.weather.city.is_none() && self.data.forecast.is_some();
+        if off || (!recently && nexus_forecast::stale(&self.data.settings.weather)) {
             self.weather_tried = Some(std::time::Instant::now());
-            widgets::refresh(
-                self.data.settings.weather.city.as_ref(),
-                self.data.forecast.as_ref(),
-            );
+            std::thread::spawn(|| {
+                nexus_forecast::ask();
+                ext::send(Ext::Weather);
+            });
         }
+    }
+
+    fn read_weather(&mut self) {
+        let old = |f: &nexus_forecast::Forecast| {
+            nexus_forecast::now().saturating_sub(f.at) > nexus_forecast::OLD
+        };
+        self.data.forecast = self.data.settings.weather.city.as_ref().and_then(|c| {
+            nexus_forecast::cache()
+                .of(c)
+                .filter(|f| !old(f))
+                .cloned()
+        });
     }
 
     /// Where the bars are now and what they should be.
@@ -2130,11 +2146,8 @@ impl Shell {
                 }
             }
             Ext::Cities(found) => self.with_panel(|p, d| p.input(Input::Cities(found), d)),
-            Ext::Weather(result) => {
-                match result {
-                    Ok(forecast) => self.data.forecast = Some(forecast),
-                    Err(err) => eprintln!("nexus-shell: weather: {err}"),
-                }
+            Ext::Weather => {
+                self.read_weather();
                 Do::none()
             }
             Ext::Hover(serial) => {

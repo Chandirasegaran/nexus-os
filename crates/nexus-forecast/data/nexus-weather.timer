@@ -1,0 +1,10 @@
+[Unit]
+Description=NexusOS weather, every half hour
+
+[Timer]
+OnStartupSec=20s
+OnUnitActiveSec=30min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
