@@ -2,6 +2,7 @@
 
 use crate::actions::{fallback_request, resolve_start_dir};
 use crate::fileview::ViewEvent;
+use crate::keys::Control;
 use crate::model::{Location, PickerModel};
 use crate::parent;
 use crate::store::{PickerPrefs, PlaceItem, PlaceTarget, ViewMode, places};
@@ -14,6 +15,7 @@ use iced::widget::operation;
 use iced::{Element, Rectangle, Task};
 use nexus_app::{App, BarButton, Cx, KeyPress};
 use nexus_portal::picker::{Choice, PickerMode, PickerRequest};
+use nexus_ui::nav::Ring;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -22,6 +24,8 @@ pub const PATH_ID: &str = "picker-path";
 pub const SEARCH_ID: &str = "picker-search";
 pub const SAVE_NAME_ID: &str = "picker-save-name";
 pub const NEW_FOLDER_ID: &str = "picker-new-folder";
+/// No field has this: focusing it takes the keyboard from the fields.
+pub const NO_FIELD: &str = "picker-no-field";
 
 static INITIAL_REQUEST: OnceLock<Mutex<Option<PickerRequest>>> = OnceLock::new();
 
@@ -87,7 +91,8 @@ pub struct PickerApp {
     pub choices: Vec<Choice>,
     pub new_folder: Option<(String, Option<String>)>,
     pub overwrite: Option<Vec<PathBuf>>,
-    pub list_focused: bool,
+    /// Where the keyboard is, as a place in [`PickerApp::controls`].
+    pub ring: Ring,
     pub answered: bool,
 }
 
@@ -104,6 +109,17 @@ impl PickerApp {
                 ..
             } | PickerMode::SaveFiles { .. }
         )
+    }
+
+    /// Saving, or choosing a folder, in a real folder.
+    pub fn makes_folders(&self) -> bool {
+        !matches!(
+            self.request.mode,
+            PickerMode::OpenFile {
+                directory: false,
+                ..
+            }
+        ) && self.model.location.folder().is_some()
     }
 
     pub fn is_multiple(&self) -> bool {
@@ -234,7 +250,7 @@ impl App for PickerApp {
             choices,
             new_folder: None,
             overwrite: None,
-            list_focused: false,
+            ring: Ring::default(),
             answered: false,
         }
     }
@@ -254,8 +270,10 @@ impl App for PickerApp {
             );
         }
         if matches!(self.request.mode, PickerMode::SaveFile { .. }) {
-            tasks.push(operation::focus(SAVE_NAME_ID));
+            tasks.push(self.focus_on(Control::Name));
             tasks.push(operation::select_all(SAVE_NAME_ID));
+        } else {
+            tasks.push(self.focus_on(Control::List));
         }
         let seq = self.model.generation;
         self.dispatch_load(seq);
@@ -292,10 +310,11 @@ impl App for PickerApp {
             }
             Msg::ToggleView => self.toggle_view(),
             Msg::ToggleHidden => self.toggle_hidden(),
-            Msg::OpenNewFolder => {
+            Msg::OpenNewFolder if self.makes_folders() => {
                 self.new_folder = Some((String::new(), None));
                 return operation::focus(NEW_FOLDER_ID);
             }
+            Msg::OpenNewFolder => {}
             Msg::NewFolderTyped(s) => self.new_folder = Some((s, None)),
             Msg::CreateFolder => self.submit_new_folder(cx),
             Msg::CancelModal => self.new_folder = None,
@@ -367,6 +386,7 @@ impl App for PickerApp {
             "hidden": self.model.hidden,
             "filter": self.active_filter,
             "save_name": self.save_name,
+            "focus": format!("{:?}", self.control()),
             "search": self.search_text,
             "loading": self.model.loading,
             "choices": self.choices.iter().map(|c| (&c.id, &c.selected)).collect::<Vec<_>>(),

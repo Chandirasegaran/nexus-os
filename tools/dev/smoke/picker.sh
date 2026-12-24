@@ -104,21 +104,19 @@ is "loaded folder" "$t" 'a["dir"]'
 is "hidden off by default" False "'.secret.txt' in a['names']"
 sleep 0.5
 shot open-dark
+echo "   first frame after $(dbg stats | python3 -c 'import json,sys;s=json.load(sys.stdin);print(s["first_draw_ms"],"ms, PSS",s["pss_kb"]//1024,"MB")')"
 
 key ctrl+h
 is "hidden shown" True "'.secret.txt' in a['names']"
 key ctrl+h
 
-# Switch to Grid view and verify thumbnails render cleanly.
-read -r wx wy ww _wh < <(msg windows | python3 -c 'import json,sys; r=json.load(sys.stdin)["windows"][-1]["rect"]; print(r["x"],r["y"],r["w"],r["h"])')
-move $((wx + ww - 216)) $((wy + 20))
-xdotool click 1
-sleep 0.8
+# Grid view with thumbnails, and back.
+key ctrl+1
 is "grid view" Grid 'a["view_mode"]'
+sleep 0.8
 shot grid-dark
-move $((wx + ww - 216)) $((wy + 20))
-xdotool click 1
-sleep 0.4
+key ctrl+2
+is "list view" List 'a["view_mode"]'
 
 # Type to jump to non-UTF-8 file and confirm.
 xdotool type --delay 40 "bad"
@@ -187,6 +185,13 @@ shot open-light
 key Return
 sleep 0.4
 shot save-overwrite
+# The keyboard starts on Cancel: Enter again replaces nothing.
+key Return
+sleep 0.3
+is "still open" "$t" 'a["dir"]'
+key Return
+sleep 0.4
+key Tab
 key Return
 wait "$client_pid"
 wait_closed
@@ -194,6 +199,25 @@ result_ok save1
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["results"]["uris"] == ["file://"+sys.argv[2]], d' \
     "$out/save1.json" "$t/notes.txt"
 pass "SaveFile overwrite prompt and light mode"
+
+# A name with a slash is refused, and Tab reaches Cancel.
+ask slash '{"method":"SaveFile","title":"Slash","current_name":"x"}'
+key ctrl+a
+xdotool type --delay 30 "/tmp/out"
+key Return
+sleep 0.3
+is "still asking" /tmp/out 'a["save_name"]'
+for _ in $(seq 20); do
+    key Tab
+    [[ $(st 'a["focus"]') == "Some(Cancel)" ]] && break
+done
+is "Tab reaches Cancel" "Some(Cancel)" 'a["focus"]'
+shot focus-cancel
+key Return
+wait "$client_pid" || true
+wait_closed
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["code"]==1, d' "$out/slash.json"
+pass "a slash in the name is refused; the keyboard reaches Cancel"
 
 # 7. SaveFiles + 640x480 layout screenshot.
 printf '{"width":640,"height":480}' >"$XDG_DATA_HOME/nexus/portal-files-window.json"
@@ -221,6 +245,63 @@ d = json.load(open("$out/save_many.json"))
 assert d["results"]["uris"] == ["file://$t/Projects/alpha.txt", "file://$t/Projects/beta.txt"], d
 PY
 pass "SaveFiles and 640x480 layout"
+
+# 8. The real Firefox opens and saves through this picker.
+printf '[appearance]\ndark = true\n' >"$XDG_CONFIG_HOME/nexus/settings.toml"
+cat >"$t/page.html" <<'NX_HTML_END'
+<!doctype html><title>pick a file</title>
+<body style="margin:0"><input type="file" style="width:100vw;height:80vh"
+ onchange="document.title='got '+this.files[0].name"></body>
+NX_HTML_END
+mkdir -p "$HOME/ff"
+cat >"$HOME/ff/user.js" <<'NX_JS_END'
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.aboutwelcome.enabled", false);
+user_pref("datareporting.policy.dataSubmissionEnabled", false);
+user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);
+user_pref("widget.use-xdg-desktop-portal.file-picker", 1);
+user_pref("widget.use-xdg-desktop-portal.settings", 1);
+NX_JS_END
+env WAYLAND_DISPLAY="$sock" MOZ_ENABLE_WAYLAND=1 GTK_USE_PORTAL=1 \
+    firefox-esr --no-remote --profile "$HOME/ff" "file://$t/page.html" >"$out/firefox.log" 2>&1 &
+ff=$!
+titles() { msg windows | python3 -c 'import json,sys; print(" | ".join(w.get("title","") for w in json.load(sys.stdin)["windows"]))'; }
+for _ in $(seq 600); do [[ $(titles) == *"pick a file"* ]] && break; sleep 0.1; done
+sleep 3
+read -r fx fy fw fh < <(msg windows | python3 -c 'import json,sys; r=json.load(sys.stdin)["windows"][0]["rect"]; print(r["x"],r["y"],r["w"],r["h"])')
+move $((fx + fw / 2)) $((fy + fh / 2))
+xdotool click 1
+wait_picker
+sleep 1
+shot firefox-open
+key ctrl+l
+xdotool type --delay 20 "$t"
+key Return
+is "typed path" "$t" 'a["dir"]'
+xdotool type --delay 40 "notes"
+key Return
+for _ in $(seq 100); do [[ $(titles) == *"got notes.txt"* ]] && break; sleep 0.1; done
+[[ $(titles) == *"got notes.txt"* ]] || fail "firefox did not get the file: $(titles)"
+pass "Firefox opens a file through the picker"
+sleep 0.5
+key ctrl+s
+wait_picker
+sleep 1
+shot firefox-save
+key ctrl+l
+xdotool type --delay 20 "$t/Projects"
+key Return
+is "typed path" "$t/Projects" 'a["dir"]'
+for _ in $(seq 20); do
+    [[ $(st 'a["focus"]') == "Some(Accept)" ]] && break
+    key Tab
+done
+saved=$(st 'a["save_name"]')
+key Return
+for _ in $(seq 100); do [[ -s "$t/Projects/$saved" ]] && break; sleep 0.1; done
+[[ -s "$t/Projects/$saved" ]] || fail "firefox did not save $saved: $(ls "$t/Projects")"
+pass "Firefox saves a file through the picker"
+kill "$ff" 2>/dev/null || true
 
 kill -0 "$portal_pid" || fail "nexus-portal died"
 stop_comp

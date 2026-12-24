@@ -173,7 +173,10 @@ impl PickerModel {
 
     pub fn arrange(&mut self, active_filter: Option<&Filter>, directory_mode: bool) {
         let prev_paths: Vec<PathBuf> = self.chosen().map(|i| i.path.clone()).collect();
-        let prev_focus = self.focus.and_then(|i| self.item(i)).map(|i| i.path.clone());
+        let prev_focus = self
+            .focus
+            .and_then(|i| self.item(i))
+            .map(|i| i.path.clone());
         let hidden = self.hidden;
         let sort = self.sort;
         let desc = self.descending;
@@ -270,9 +273,13 @@ impl PickerModel {
         }
         self.selected.clear();
         for i in 0..self.len() {
-            let ok = self
-                .item(i)
-                .is_some_and(|x| if dir_mode { x.entry.is_dir() } else { !x.entry.is_dir() });
+            let ok = self.item(i).is_some_and(|x| {
+                if dir_mode {
+                    x.entry.is_dir()
+                } else {
+                    !x.entry.is_dir()
+                }
+            });
             if ok {
                 self.selected.insert(i);
             }
@@ -356,7 +363,11 @@ impl PickerModel {
             .map(|i| i.path.clone())
             .collect();
         if !dirs.is_empty() {
-            return ConfirmOutcome::Accept(if multiple { dirs } else { vec![dirs[0].clone()] });
+            return ConfirmOutcome::Accept(if multiple {
+                dirs
+            } else {
+                vec![dirs[0].clone()]
+            });
         }
         if let Some(dir) = self.location.folder() {
             return ConfirmOutcome::Accept(vec![dir.to_path_buf()]);
@@ -543,7 +554,7 @@ mod tests {
         std::fs::create_dir_all(&base).unwrap();
         let existing = base.join("report.txt");
         std::fs::write(&existing, b"hi").unwrap();
-        let mut m = PickerModel::new(base.clone(), SortBy::Name, false, false);
+        let m = PickerModel::new(base.clone(), SortBy::Name, false, false);
         let r_save = req(PickerMode::SaveFile {
             current_name: "report.txt".into(),
         });

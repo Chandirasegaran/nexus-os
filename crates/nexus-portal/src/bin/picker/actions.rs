@@ -4,13 +4,16 @@
 use crate::app::{Msg, PATH_ID, PickerApp};
 use crate::error::PickerError;
 use crate::fileview::{self, ViewEvent};
+use crate::keys::Control;
 use crate::model::{ConfirmOutcome, Location};
 use crate::store::{ViewMode, load_last_folder, save_last_folder};
 use crate::worker::{WorkCmd, WorkResult, create_folder};
 use iced::Task;
 use iced::widget::operation;
 use nexus_app::{Cx, Dialog, Item};
-use nexus_portal::picker::{PickerAnswer, PickerMode, PickerRequest, bytes_from_path, path_from_bytes};
+use nexus_portal::picker::{
+    PickerAnswer, PickerMode, PickerRequest, bytes_from_path, path_from_bytes,
+};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -119,7 +122,8 @@ impl PickerApp {
         cx.dialog(Dialog {
             title: title.into(),
             body,
-            actions: vec![("Cancel", None), ("Replace", Some(Msg::ConfirmOverwrite))],
+            // The last button has the keyboard: Enter again must not replace.
+            actions: vec![("Replace", Some(Msg::ConfirmOverwrite)), ("Cancel", None)],
         });
     }
 
@@ -176,7 +180,7 @@ impl PickerApp {
             ViewEvent::Bounds(b) => self.view_bounds = b,
             ViewEvent::Scroll(s) => self.scroll = s,
             ViewEvent::Press { item, ctrl, shift } => {
-                self.list_focused = true;
+                let leave = self.focus_on(Control::List);
                 match item {
                     Some(i) => {
                         self.model.choose(i, ctrl, shift, multiple, dir_mode);
@@ -184,9 +188,9 @@ impl PickerApp {
                     }
                     None => self.model.selected.clear(),
                 }
+                return leave;
             }
             ViewEvent::Activate(i) => {
-                self.list_focused = true;
                 let Some(item) = self.model.item(i).cloned() else {
                     return Task::none();
                 };

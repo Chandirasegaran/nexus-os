@@ -25,8 +25,8 @@ pub fn type_of(ending: &str, is_dir: bool) -> (String, IconId) {
         "svg" => ("Drawing", Image),
         "mp3" | "ogg" | "oga" | "flac" | "wav" | "m4a" | "opus" | "aac" => ("Sound", Media),
         "mp4" | "mkv" | "webm" | "avi" | "mov" | "m4v" => ("Video", Media),
-        "zip" | "gz" | "tgz" | "bz2" | "xz" | "zst" | "7z" | "tar" | "rar" | "jar"
-        | "tar.gz" | "tar.xz" | "tar.zst" | "tar.bz2" => ("Archive", Archive),
+        "zip" | "gz" | "tgz" | "bz2" | "xz" | "zst" | "7z" | "tar" | "rar" | "jar" | "tar.gz"
+        | "tar.xz" | "tar.zst" | "tar.bz2" => ("Archive", Archive),
         "deb" => ("Software package", Archive),
         "iso" | "img" => ("Disc image", Archive),
         "exe" | "msi" => ("Windows program", Code),
@@ -185,7 +185,10 @@ fn match_class(slice: &[char], ch: char) -> Option<(bool, usize)> {
     let mut i = 0;
     while i < chars.len() {
         if i + 2 < chars.len() && chars[i + 1] == '-' {
-            let (lo, hi) = (chars[i].to_ascii_lowercase(), chars[i + 2].to_ascii_lowercase());
+            let (lo, hi) = (
+                chars[i].to_ascii_lowercase(),
+                chars[i + 2].to_ascii_lowercase(),
+            );
             let c = ch.to_ascii_lowercase();
             hit |= c >= lo && c <= hi;
             i += 3;

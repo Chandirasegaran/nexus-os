@@ -306,7 +306,13 @@ impl<M> FileView<'_, M> {
         };
         let border = focused.then_some((2.0, ui.accent()));
         if fill.is_some() || border.is_some() {
-            draw::quad(r, back, 8.0, fill.unwrap_or(iced::Color::TRANSPARENT), border);
+            draw::quad(
+                r,
+                back,
+                8.0,
+                fill.unwrap_or(iced::Color::TRANSPARENT),
+                border,
+            );
         }
         let alpha = if !item.selectable || item.entry.hidden() {
             0.45
@@ -421,7 +427,13 @@ impl<M> FileView<'_, M> {
                 Point::new(box_.x, box_.y + box_.height - s),
                 Size::new(s, s),
             );
-            draw::quad(r, badge, 4.0, self.ui.surface(), Some((1.0, self.ui.line())));
+            draw::quad(
+                r,
+                badge,
+                4.0,
+                self.ui.surface(),
+                Some((1.0, self.ui.line())),
+            );
             draw::symbol(r, "M8 16l8-8M10 8h6v6", badge, self.ui.ink(), clip);
         }
     }
@@ -554,7 +566,10 @@ impl<M> Widget<M, iced::Theme, Renderer> for FileView<'_, M> {
             for i in geo.visible_range(scroll, scroll + body.height, self.model.len()) {
                 let rect = geo.rect(i);
                 let moved = Rectangle::new(
-                    Point::new((body.x + rect.x).round(), (body.y + rect.y - scroll).round()),
+                    Point::new(
+                        (body.x + rect.x).round(),
+                        (body.y + rect.y - scroll).round(),
+                    ),
                     rect.size(),
                 );
                 self.draw_item(r, state, i, moved, body);

@@ -8,8 +8,7 @@ use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{wl_registry, wl_surface};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, delegate_noop};
 use wayland_protocols::xdg::foreign::zv2::client::{
-    zxdg_imported_v2::ZxdgImportedV2,
-    zxdg_importer_v2::ZxdgImporterV2,
+    zxdg_imported_v2::ZxdgImportedV2, zxdg_importer_v2::ZxdgImporterV2,
 };
 
 struct State;
@@ -67,7 +66,10 @@ fn try_attach(window: &dyn iced::window::Window, handle: &str) -> Option<ParentG
     let importer: ZxdgImporterV2 = globals.bind(&qh, 1..=1, ()).ok()?;
     // SAFETY: `win.surface` is the live `wl_surface` of this window on `conn`.
     let surface_id = unsafe {
-        ObjectId::from_ptr(wl_surface::WlSurface::interface(), win.surface.as_ptr().cast())
+        ObjectId::from_ptr(
+            wl_surface::WlSurface::interface(),
+            win.surface.as_ptr().cast(),
+        )
     }
     .ok()?;
     let surface = wl_surface::WlSurface::from_id(&conn, surface_id).ok()?;

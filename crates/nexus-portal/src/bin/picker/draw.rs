@@ -169,7 +169,13 @@ pub fn wrapped_centered(
         let pos = Point::new((at.center_x() - w / 2.0).round(), at.y + n as f32 * line_h);
         let bounds = Size::new(w.ceil() + 2.0, line_h);
         r.fill_text(
-            spec(head.to_owned(), size, bounds, shape(head), text::Alignment::Left),
+            spec(
+                head.to_owned(),
+                size,
+                bounds,
+                shape(head),
+                text::Alignment::Left,
+            ),
             pos,
             color,
             at,

@@ -8,11 +8,9 @@ use nexus_portal::picker::path_from_bytes;
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{SyncSender, sync_channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Instant;
 
-const QUEUE_BOUND: usize = 8;
 const MAX_SEARCH_RESULTS: usize = 2000;
 
 #[derive(Debug, Clone)]
@@ -41,38 +39,54 @@ pub enum WorkResult {
     Failed { seq: u64, error: PickerError },
 }
 
+/// One place for the newest wish: a newer one replaces an older one that has
+/// not been started, so the queue is bounded and the last folder never lost.
+#[derive(Default)]
+struct Mailbox {
+    next: Mutex<Option<WorkCmd>>,
+    ready: Condvar,
+}
+
 pub struct Worker {
-    tx: SyncSender<WorkCmd>,
+    post: Arc<Mailbox>,
     latest_gen: Arc<Mutex<u64>>,
     stop: Arc<AtomicBool>,
 }
 
+fn locked<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl Worker {
     pub fn spawn(sink: impl Fn(WorkResult) -> bool + Send + 'static) -> Self {
-        let (tx, rx) = sync_channel::<WorkCmd>(QUEUE_BOUND);
+        let post = Arc::new(Mailbox::default());
         let latest_gen = Arc::new(Mutex::new(0u64));
-        let worker_latest = latest_gen.clone();
-        std::thread::Builder::new()
+        let (inbox, latest) = (post.clone(), latest_gen.clone());
+        let spawned = std::thread::Builder::new()
             .name("picker-worker".into())
             .spawn(move || {
-                let mut pending: Vec<WorkCmd> = Vec::new();
-                while let Ok(first) = rx.recv() {
-                    pending.push(first);
-                    pending.extend(rx.try_iter());
-                    let Some(cmd) = pending.pop() else {
-                        continue;
+                loop {
+                    let mut slot = locked(&inbox.next);
+                    let cmd = loop {
+                        match slot.take() {
+                            Some(cmd) => break cmd,
+                            None => {
+                                slot = inbox
+                                    .ready
+                                    .wait(slot)
+                                    .unwrap_or_else(PoisonError::into_inner);
+                            }
+                        }
                     };
-                    pending.clear();
-                    let cur = *worker_latest.lock().unwrap_or_else(|e| e.into_inner());
-                    if cmd_seq(&cmd) < cur {
-                        continue;
-                    }
-                    run_cmd(cmd, &worker_latest, &sink);
+                    drop(slot);
+                    run_cmd(cmd, &latest, &sink);
                 }
-            })
-            .ok(); // Thread spawn failure only happens on OOM; channel drops cleanly.
+            });
+        if let Err(err) = spawned {
+            eprintln!("nexus-portal-files: folders cannot be read: {err}");
+        }
         Self {
-            tx,
+            post,
             latest_gen,
             stop: Arc::new(AtomicBool::new(false)),
         }
@@ -84,9 +98,9 @@ impl Worker {
             WorkCmd::Search { stop, .. } => stop.clone(),
             _ => Arc::new(AtomicBool::new(false)),
         };
-        *self.latest_gen.lock().unwrap_or_else(|e| e.into_inner()) = cmd_seq(&cmd);
-        // Bounded queue: drop oldest if full isn't needed because latest_gen supersedes old cmds.
-        let _ = self.tx.try_send(cmd);
+        *locked(&self.latest_gen) = cmd_seq(&cmd);
+        *locked(&self.post.next) = Some(cmd);
+        self.post.ready.notify_one();
     }
 }
 
@@ -217,7 +231,8 @@ pub fn create_folder(parent: &Path, name: &str) -> Result<PathBuf, PickerError> 
     let os = std::ffi::OsStr::new(trimmed);
     nexus_fs::name::check(os).map_err(PickerError::InvalidName)?;
     let target = parent.join(os);
-    std::fs::create_dir(&target).map_err(|e| PickerError::CreateFolder(nexus_fs::job::words(&e)))?;
+    std::fs::create_dir(&target)
+        .map_err(|e| PickerError::CreateFolder(nexus_fs::job::words(&e)))?;
     Ok(target)
 }
 

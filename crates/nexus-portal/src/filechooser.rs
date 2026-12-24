@@ -298,14 +298,9 @@ fn build_results(had_choices: bool, answer: PickerAnswer) -> Results {
 
 async fn handle_request(
     server: &ObjectServer,
-    bus: &zbus::Connection,
-    header: &Header<'_>,
     handle: &ObjectPath<'_>,
     request: PickerRequest,
 ) -> (u32, Results) {
-    if !frontend::from_portal(bus, header).await {
-        return (FAILED, Results::new());
-    }
     let had_choices = !request.choices.is_empty();
     let answer = frontend::with_request(server, handle, async |asking| {
         run_picker(&asking, &request).await
@@ -357,7 +352,7 @@ impl FileChooser {
             default_accept,
             &options,
         );
-        handle_request(server, bus, &header, &handle, req).await
+        handle_request(server, &handle, req).await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -391,7 +386,7 @@ impl FileChooser {
             "Save",
             &options,
         );
-        handle_request(server, bus, &header, &handle, req).await
+        handle_request(server, &handle, req).await
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -420,7 +415,7 @@ impl FileChooser {
             "Save",
             &options,
         );
-        handle_request(server, bus, &header, &handle, req).await
+        handle_request(server, &handle, req).await
     }
 
     #[zbus(property, name = "version")]

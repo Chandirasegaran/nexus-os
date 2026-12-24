@@ -92,8 +92,13 @@ pub fn clean_text(raw: &str, max_chars: usize) -> String {
         }
         match ch {
             '\n' | '\r' | '\t' => out.push(' '),
-            '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2028}'
-            | '\u{2029}' | '\u{2066}'..='\u{2069}' => out.push('\u{fffd}'),
+            '\u{061c}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{2066}'..='\u{2069}' => out.push('\u{fffd}'),
             c if c.is_control() => out.push('\u{fffd}'),
             c => out.push(c),
         }
@@ -147,11 +152,8 @@ pub fn sanitize_save_name(raw: &str) -> String {
 /// Extract a Wayland `xdg_foreign` handle from `parent_window`.
 pub fn sanitize_parent_window(raw: &str) -> Option<String> {
     let handle = raw.strip_prefix("wayland:")?;
-    let valid = !handle.is_empty()
-        && handle.len() <= 256
-        && handle
-            .bytes()
-            .all(|b| b.is_ascii_graphic());
+    let valid =
+        !handle.is_empty() && handle.len() <= 256 && handle.bytes().all(|b| b.is_ascii_graphic());
     valid.then(|| handle.to_owned())
 }
 
@@ -193,7 +195,10 @@ mod tests {
 
     #[test]
     fn untrusted_text_and_names_are_cleaned() {
-        assert_eq!(clean_text("Open\nfile\u{202e}exe", 50), "Open file\u{fffd}exe");
+        assert_eq!(
+            clean_text("Open\nfile\u{202e}exe", 50),
+            "Open file\u{fffd}exe"
+        );
         assert_eq!(clean_text(&"a".repeat(300), 10).chars().count(), 10);
         assert_eq!(sanitize_save_name("../etc/passwd"), "passwd");
         assert_eq!(sanitize_save_name(".."), "");
@@ -208,10 +213,7 @@ mod tests {
         let raw = b"/tmp/caf\xff/a b#1%\0";
         let folder = sanitize_folder_bytes(raw).unwrap();
         assert_eq!(folder, b"/tmp/caf\xff/a b#1%");
-        assert_eq!(
-            file_uri(&folder),
-            "file:///tmp/caf%FF/a%20b%231%25"
-        );
+        assert_eq!(file_uri(&folder), "file:///tmp/caf%FF/a%20b%231%25");
         assert_eq!(sanitize_folder_bytes(b"/tmp/../etc\0"), None);
         assert_eq!(sanitize_folder_bytes(b"relative/path"), None);
     }

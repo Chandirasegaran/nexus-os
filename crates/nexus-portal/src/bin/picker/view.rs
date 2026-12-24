@@ -1,11 +1,10 @@
 //! Views for `nexus-portal-files`: sidebar places, navigation bar, file list/grid,
 //! empty states, bottom controls, and new-folder modal.
 
-use crate::app::{
-    NEW_FOLDER_ID, PATH_ID, PickerApp, SAVE_NAME_ID, SEARCH_ID, Msg,
-};
+use crate::app::{Msg, NEW_FOLDER_ID, PATH_ID, PickerApp, SAVE_NAME_ID, SEARCH_ID};
 use crate::draw;
 use crate::fileview::FileView;
+use crate::keys::Control;
 use crate::model::Location;
 use crate::store::{PlaceIcon, PlaceItem, PlaceTarget, ViewMode};
 use iced::widget::{Space, column, container, mouse_area, row, text};
@@ -48,7 +47,7 @@ fn place_selected(place: &PlaceItem, loc: &Location) -> bool {
 
 pub fn title_buttons(app: &PickerApp) -> Vec<nexus_app::BarButton<Msg>> {
     let grid = app.prefs.view == ViewMode::Grid;
-    vec![
+    let mut all = vec![
         nexus_app::BarButton {
             glyph: if grid { LIST_ICON } else { glyph::OVERVIEW },
             label: if grid { "List view" } else { "Grid view" },
@@ -61,22 +60,23 @@ pub fn title_buttons(app: &PickerApp) -> Vec<nexus_app::BarButton<Msg>> {
             on: app.model.hidden,
             message: Msg::ToggleHidden,
         },
-        nexus_app::BarButton {
+    ];
+    if app.makes_folders() {
+        all.push(nexus_app::BarButton {
             glyph: glyph::PLUS,
             label: "New folder",
             on: false,
             message: Msg::OpenNewFolder,
-        },
-    ]
+        });
+    }
+    all
 }
 
 pub fn main_view<'a>(app: &'a PickerApp, cx: &'a Cx<Msg>) -> Element<'a, Msg> {
     let ui = cx.ui;
     let mut body = row![].height(Length::Fill);
     if cx.size.width >= 540.0 {
-        body = body
-            .push(sidebar(ui, &app.places, &app.model.location))
-            .push(v_rule(ui));
+        body = body.push(sidebar(app, ui)).push(v_rule(ui));
     }
     body = body.push(content_area(app, cx));
     column![
@@ -101,7 +101,8 @@ fn v_rule<'a>(ui: Ui) -> Element<'a, Msg> {
         .into()
 }
 
-fn sidebar<'a>(ui: Ui, places: &[PlaceItem], loc: &Location) -> Element<'a, Msg> {
+fn sidebar<'a>(app: &'a PickerApp, ui: Ui) -> Element<'a, Msg> {
+    let (places, loc, at) = (&app.places, &app.model.location, app.control());
     let mut col = column![].spacing(4).padding([8, 8]);
     for (i, place) in places.iter().enumerate() {
         if place.separator_above {
@@ -111,7 +112,10 @@ fn sidebar<'a>(ui: Ui, places: &[PlaceItem], loc: &Location) -> Element<'a, Msg>
         let label = draw::fitted(&place.label, 13.0, 112.0, 1);
         let line = row![
             glyph::line(place_glyph(place.icon), 16.0, ui.ink()),
-            text(label).size(13).wrapping(text::Wrapping::None).color(ui.ink()),
+            text(label)
+                .size(13)
+                .wrapping(text::Wrapping::None)
+                .color(ui.ink()),
         ]
         .spacing(8)
         .align_y(Alignment::Center);
@@ -120,7 +124,7 @@ fn sidebar<'a>(ui: Ui, places: &[PlaceItem], loc: &Location) -> Element<'a, Msg>
                 container(line).center_y(Length::Fill).padding([0, 8]),
                 Some(Msg::Place(i)),
                 false,
-                false,
+                at == Some(Control::Place(i)),
             )
             .width(Length::Fill)
             .height(32);
@@ -151,7 +155,12 @@ fn sidebar<'a>(ui: Ui, places: &[PlaceItem], loc: &Location) -> Element<'a, Msg>
         .into()
 }
 
-fn nav_button<'a>(ui: Ui, path: &'static str, msg: Option<Msg>, tip: &'static str) -> Element<'a, Msg> {
+fn nav_button<'a>(
+    ui: Ui,
+    path: &'static str,
+    msg: Option<Msg>,
+    tip: &'static str,
+) -> Element<'a, Msg> {
     let ink = if msg.is_some() {
         ui.ink()
     } else {
@@ -281,7 +290,7 @@ fn content_area<'a>(app: &'a PickerApp, cx: &'a Cx<Msg>) -> Element<'a, Msg> {
         view_mode: app.prefs.view,
         scroll: app.scroll,
         thumbs: &app.thumbs,
-        list_focused: app.list_focused,
+        list_focused: app.control() == Some(Control::List),
         on: Box::new(Msg::View),
     }
     .into()
@@ -302,17 +311,20 @@ fn empty_state<'a>(app: &'a PickerApp, ui: Ui) -> Element<'a, Msg> {
             Some(("Clear search", Msg::SearchClear)),
         )
     } else if matches!(m.location, Location::Recent) {
-        ("No recent files yet.".into(), Some(("Go to Home", Msg::GoHome)))
+        (
+            "No recent files yet.".into(),
+            Some(("Go to Home", Msg::GoHome)),
+        )
     } else if !m.all.is_empty() && app.active_filter.is_some() {
         (
             "No files match this filter.".into(),
             Some(("Show all files", Msg::ShowAllFiles)),
         )
     } else {
-        (
-            "This folder is empty.".into(),
-            Some(("New folder", Msg::OpenNewFolder)),
-        )
+        let new = app
+            .makes_folders()
+            .then_some(("New folder", Msg::OpenNewFolder));
+        ("This folder is empty.".into(), new)
     };
     let mut col = column![text(message).size(13).color(ui.mute())]
         .spacing(12)
@@ -335,12 +347,9 @@ fn bottom_bar<'a>(app: &'a PickerApp, cx: &'a Cx<Msg>) -> Element<'a, Msg> {
             .size(13)
             .width(Length::Fill);
         col = col.push(
-            row![
-                text("Name").size(13).color(ui.mute()).width(48),
-                name_input,
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
+            row![text("Name").size(13).color(ui.mute()).width(48), name_input,]
+                .spacing(8)
+                .align_y(Alignment::Center),
         );
     } else if let PickerMode::SaveFiles { files } = &app.request.mode {
         let summary = match files.len() {
@@ -380,10 +389,12 @@ fn extras_row<'a>(app: &'a PickerApp, ui: Ui) -> Element<'a, Msg> {
         bar = bar.push(
             ui.well(
                 ui.tile_button(
-                    container(btn_content).center_y(Length::Fill).padding([0, 12]),
+                    container(btn_content)
+                        .center_y(Length::Fill)
+                        .padding([0, 12]),
                     Some(Msg::PickFilterMenu),
                     false,
-                    false,
+                    app.control() == Some(Control::Filter),
                 )
                 .height(36),
                 8.0,
@@ -391,17 +402,18 @@ fn extras_row<'a>(app: &'a PickerApp, ui: Ui) -> Element<'a, Msg> {
         );
     }
     for (i, choice) in app.choices.iter().enumerate() {
-        bar = bar.push(choice_control(ui, i, choice));
+        let focused = app.control() == Some(Control::Choice(i));
+        bar = bar.push(choice_control(ui, i, choice, focused));
     }
     bar.into()
 }
 
-fn choice_control<'a>(ui: Ui, idx: usize, choice: &Choice) -> Element<'a, Msg> {
+fn choice_control<'a>(ui: Ui, idx: usize, choice: &Choice, focused: bool) -> Element<'a, Msg> {
     let label = draw::fitted(&choice.label, 13.0, 140.0, 1);
     if choice.options.is_empty() {
         let on = choice.selected == "true";
         return row![
-            ui.toggle(on, Some(Msg::ToggleChoice(idx)), false),
+            ui.toggle(on, Some(Msg::ToggleChoice(idx)), focused),
             text(label).size(13).color(ui.ink()),
         ]
         .spacing(8)
@@ -425,7 +437,7 @@ fn choice_control<'a>(ui: Ui, idx: usize, choice: &Choice) -> Element<'a, Msg> {
             container(inner).center_y(Length::Fill).padding([0, 12]),
             Some(Msg::PickChoiceMenu(idx)),
             false,
-            false,
+            focused,
         )
         .height(36),
         8.0,
@@ -441,23 +453,27 @@ fn actions_row<'a>(app: &'a PickerApp, ui: Ui, include_extras: bool) -> Element<
     let accept_msg = app.can_accept().then_some(Msg::Confirm);
     bar = bar
         .push(Space::new().width(Length::Fill))
-        .push(ui.button("Cancel", Kind::Plain, Some(Msg::Cancel), false))
+        .push(ui.button(
+            "Cancel",
+            Kind::Plain,
+            Some(Msg::Cancel),
+            app.control() == Some(Control::Cancel),
+        ))
         .push(ui.button(
             app.request.accept_label.as_str(),
             Kind::Solid,
             accept_msg,
-            false,
+            app.control() == Some(Control::Accept),
         ));
     bar.into()
 }
 
-pub fn new_folder_modal<'a>(
-    ui: Ui,
-    name: &str,
-    err: Option<&str>,
-) -> (Element<'a, Msg>, Msg) {
+pub fn new_folder_modal<'a>(ui: Ui, name: &str, err: Option<&str>) -> (Element<'a, Msg>, Msg) {
     let mut col = column![
-        text("New folder").size(15).font(nexus_ui::bold()).color(ui.ink()),
+        text("New folder")
+            .size(15)
+            .font(nexus_ui::bold())
+            .color(ui.ink()),
         ui.text_field("Folder name", name)
             .id(NEW_FOLDER_ID)
             .on_input(Msg::NewFolderTyped)
