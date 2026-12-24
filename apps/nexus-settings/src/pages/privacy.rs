@@ -19,6 +19,25 @@ pub struct Privacy {
     pub encrypted: Option<bool>,
     /// `None` on a computer that does not start with UEFI.
     pub secure_boot: Option<bool>,
+    /// What the lock screen may show.
+    pub lock: nexus_config::LockScreen,
+}
+
+/// The lock screen's switches: the row, the key in `[lock]`, the words.
+const LOCK: [(&str, &str, &str); 4] = [
+    ("lock-weather", "weather", "Weather"),
+    ("lock-music", "music", "Music that plays"),
+    ("lock-notices", "notices", "Number of notifications"),
+    ("lock-notice-text", "notice_text", "What notifications say"),
+];
+
+fn shown(lock: &nexus_config::LockScreen, key: &str) -> bool {
+    match key {
+        "weather" => lock.weather,
+        "music" => lock.music,
+        "notices" => lock.notices,
+        _ => lock.notice_text,
+    }
 }
 
 fn store(c: &Connection) -> zbus::Result<Proxy<'_>> {
@@ -110,6 +129,7 @@ fn read() -> Privacy {
         Some(state == "active")
     });
     Privacy {
+        lock: nexus_config::LockScreen::of(&nexus_config::load().table),
         apps: listed,
         firewall,
         encrypted: encrypted(),
@@ -157,6 +177,12 @@ pub fn groups(s: &Shared) -> Vec<Group> {
         out.push(group(*title, rows));
     }
     out.push(group(
+        "On the lock screen",
+        LOCK.iter()
+            .map(|(id, key, name)| Row::toggle(*id, *name, shown(&p.lock, key)))
+            .collect(),
+    ));
+    out.push(group(
         "Screen",
         vec![Row::info(
             "screen-share",
@@ -193,6 +219,18 @@ pub fn groups(s: &Shared) -> Vec<Group> {
 }
 
 pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {
+    if let Some((_, key, _)) = LOCK.iter().find(|row| row.0 == id) {
+        if value == Value::Flip
+            && let Some(p) = &s.privacy
+        {
+            let (key, on) = (*key, !shown(&p.lock, key));
+            fx.task(system::later(move || {
+                let done = nexus_config::LockScreen::keep(key, on);
+                Msg::Privacy(Box::new(read()), done.err().map(|e| e.to_string()))
+            }));
+        }
+        return;
+    }
     match id {
         "recent-keep" => return s.save(fx, |set| set.privacy.keep_recent ^= true),
         "recent-clear" => {

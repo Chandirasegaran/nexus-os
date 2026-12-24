@@ -1,22 +1,60 @@
 //! The clock, the user, one field. The lock screen and the login screen draw
-//! the same view and differ only in what they do with its [`Act`]s.
+//! the same view and differ only in what they do with its [`Act`]s. The lock
+//! screen has a cover before it.
+
+mod back;
+pub mod corner;
+pub mod cover;
+pub mod osk;
+pub mod sign;
+
+pub use corner::{Access, Power, Signs};
+pub use cover::{Cover, Media, Music, plain};
+use corner::{Kind, Menu};
+use sign::{Sensor, Sign, State};
 
 use crate::{look::Look, secret::Secret, wait::Wait};
 use iced::{
     Alignment, Background, Border, Color, ContentFit, Element, Length,
     font::Weight,
-    keyboard::{Key, Modifiers, key::Named},
-    widget::{button, column, container, image, row, space, stack, text},
+    keyboard::{
+        Key, Modifiers,
+        key::{Code, Named, Physical},
+    },
+    widget::{button, column, container, image, responsive, row, space, stack, text},
 };
-use nexus_config::Fit;
-use nexus_ui::{Ui, glyph, wall, weight};
-use std::time::Instant;
+use nexus_ui::{Ui, glyph, weight};
+use std::time::{Duration, Instant};
 
 const EYE: &str = "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12ZM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z";
 const EYE_OFF: &str = "M3 3l18 18M10.6 5.1A10.9 10.9 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.1M6.6 6.6C3.6 8.6 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 4.2-.9M9.9 9.9a3 3 0 0 0 4.2 4.2";
 const GO: &str = "M5 12h14M13 6l6 6-6 6";
 /// Dots drawn; a longer password shows no more of them.
 const DOTS: usize = 24;
+/// From the cover to the password and back.
+const TURN: Duration = Duration::from_millis(220);
+/// Without a key for this long the password step goes back to the cover.
+pub const IDLE: Duration = Duration::from_secs(30);
+/// "Larger text" draws everything this much bigger.
+pub const LARGER: f32 = 1.25;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Step {
+    Cover,
+    #[default]
+    Password,
+}
+
+/// Something Tab can reach beside the field, the eye, people and buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Control {
+    Field,
+    Eye,
+    Person(usize),
+    Button(usize),
+    Media(Media),
+    Menu(Kind),
+}
 
 /// What the person did that the program has to act on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +62,12 @@ pub enum Act {
     Submit,
     ChooseUser(usize),
     Button(usize),
+    /// A button of the music card.
+    Media(Media),
+    /// Sleep, restart or shut down, already confirmed where that is asked.
+    Power(Power),
+    /// An accessibility choice changed, to be kept.
+    Access,
 }
 
 #[derive(Debug, Clone)]
@@ -35,6 +79,19 @@ pub enum Message {
     },
     Eye,
     Act(Act),
+    /// A button of the mouse or a finger went down or up outside any button.
+    Pressed,
+    Released,
+    /// Open or close a corner menu.
+    Toggle(Kind),
+    /// An entry of the open menu.
+    Pick(usize),
+    Dismiss,
+    /// A key of the on-screen keyboard, named by its place only.
+    Osk(osk::Key),
+    /// The next picture of something that moves.
+    Frame,
+    Nothing,
 }
 
 /// Someone who can sign in.
@@ -69,15 +126,32 @@ pub struct Screen {
     pub chosen: usize,
     /// Buttons at the bottom, such as "Restart".
     pub buttons: Vec<&'static str>,
-    /// Which control Tab has reached; the field is 0.
-    focus: usize,
+    /// Which control Tab has reached. On the password step the field is 0.
+    focus: Option<usize>,
+    pub step: Step,
+    /// There is a cover to go back to: the lock screen.
+    pub has_cover: bool,
+    pub cover: Cover,
+    /// The corner buttons are shown.
+    pub corner: bool,
+    pub signs: Signs,
+    pub access: Access,
+    /// Restart and shut down ask first.
+    pub someone: bool,
+    menu: Option<Menu>,
+    osk: osk::Osk,
+    pub sign: Option<Sign>,
+    /// When the step last changed, while that still moves.
+    turn: Option<Instant>,
+    /// The last key or touch.
+    pub touched: Instant,
+    pressed: bool,
     ui: Ui,
     h24: bool,
     wallpaper: image::Handle,
+    blurred: image::Handle,
     face: Option<image::Handle>,
     /// What the field asks for.
-    /// A line under the date, such as "3 new messages".
-    pub news: String,
     pub prompt: String,
     /// The answer is not secret, so it is shown.
     pub visible: bool,
@@ -97,27 +171,46 @@ impl Screen {
             people,
             chosen: 0,
             buttons: Vec::new(),
-            focus: 0,
+            focus: Some(0),
+            step: Step::Password,
+            has_cover: false,
+            cover: Cover::default(),
+            corner: false,
+            signs: Signs::default(),
+            access: Access::default(),
+            someone: true,
+            menu: None,
+            osk: osk::Osk::default(),
+            sign: None,
+            turn: None,
+            touched: Instant::now(),
+            pressed: false,
             ui: Ui::new(&appearance),
             h24: look.h24,
-            wallpaper: wallpaper(&look.wallpaper),
+            wallpaper: image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
+            blurred: image::Handle::from_rgba(1, 1, vec![0, 0, 0, 255]),
             face: None,
-            news: String::new(),
             prompt: "Password".into(),
             visible: false,
         }
+        .with_wallpaper(&look.wallpaper)
+    }
+
+    fn with_wallpaper(mut self, choice: &str) -> Self {
+        (self.wallpaper, self.blurred) = back::wallpaper(choice);
+        self
     }
 
     /// Change colours and wallpaper, as when another user is chosen.
     pub fn set_look(&mut self, look: &Look) {
         self.ui = Ui::new(&look.appearance());
         self.h24 = look.h24;
-        self.wallpaper = wallpaper(&look.wallpaper);
+        (self.wallpaper, self.blurred) = back::wallpaper(&look.wallpaper);
     }
 
     /// A picture of the user, round. Without one their initial is shown.
     pub fn set_face(&mut self, path: Option<&std::path::Path>) {
-        self.face = path.and_then(face);
+        self.face = path.and_then(back::face);
     }
 
     pub fn person(&self) -> Option<&Person> {
@@ -126,7 +219,12 @@ impl Screen {
 
     pub fn keyboard(&mut self, news: Keyboard) {
         match news {
-            Keyboard::Layout(name) => self.layout = name,
+            Keyboard::Layout(name) => {
+                self.layout = name;
+                if self.access.keyboard {
+                    self.osk.follow(&self.layout);
+                }
+            }
             Keyboard::Caps(on) => self.caps = on,
         }
     }
@@ -153,9 +251,121 @@ impl Screen {
                 key,
                 modifiers,
                 text,
-            } => return self.key(key, modifiers, text.as_deref()),
+            } => {
+                self.stirred();
+                return self.key(key, modifiers, text.as_deref());
+            }
+            Message::Pressed => {
+                self.stirred();
+                self.pressed = true;
+            }
+            // A click or a swipe up, anywhere but on a button.
+            Message::Released => {
+                if std::mem::take(&mut self.pressed) && self.menu.is_none() {
+                    self.advance();
+                }
+            }
+            Message::Toggle(kind) => {
+                self.stirred();
+                self.toggle(kind);
+            }
+            Message::Pick(i) => {
+                self.stirred();
+                return self.pick(i);
+            }
+            Message::Dismiss => self.menu = None,
+            Message::Osk(key) => {
+                self.stirred();
+                return self.tap(key);
+            }
+            Message::Frame => self.frame(Instant::now()),
+            Message::Nothing => {}
         }
         None
+    }
+
+    /// Someone is there: start the idle time again, and the search with it.
+    fn stirred(&mut self) {
+        let now = Instant::now();
+        self.touched = now;
+        if let Some(sign) = self.sign
+            && sign.resting
+            && (sign.state == State::No || sign.sensor == Sensor::Face && sign.state == State::Looking)
+        {
+            let mut again = Sign::new(sign.sensor, State::Looking, now);
+            // A finger's lines are not drawn a second time.
+            again.resting = sign.sensor == Sensor::Finger || self.access.less_motion;
+            self.sign = Some(again);
+        }
+    }
+
+    /// Begin at the cover, as the lock screen does, with nothing focused.
+    pub fn cover_first(&mut self) {
+        self.has_cover = true;
+        self.step = Step::Cover;
+        self.focus = None;
+    }
+
+    /// From the cover to the password.
+    pub fn advance(&mut self) {
+        if self.step == Step::Cover {
+            self.step = Step::Password;
+            self.focus = Some(0);
+            self.touched = Instant::now();
+            if self.access.keyboard {
+                self.osk.follow(&self.layout);
+            }
+            self.begin_turn();
+        }
+    }
+
+    /// Back to the cover; what was typed is wiped.
+    pub fn back(&mut self) {
+        if self.has_cover && self.step == Step::Password && !self.checking {
+            self.secret.clear();
+            self.revealed = false;
+            self.menu = None;
+            self.focus = None;
+            self.step = Step::Cover;
+            self.begin_turn();
+        }
+    }
+
+    fn begin_turn(&mut self) {
+        self.turn = (!self.access.less_motion).then(Instant::now);
+    }
+
+    /// Show the sign of a reader or camera in `state`.
+    pub fn show_sign(&mut self, sensor: Sensor, state: State) {
+        let mut sign = Sign::new(sensor, state, Instant::now());
+        sign.resting = self.access.less_motion;
+        self.sign = Some(sign);
+    }
+
+    /// Something is moving: frames are needed.
+    pub fn animating(&self) -> bool {
+        self.turn.is_some() || self.sign.is_some_and(|s| !s.resting)
+    }
+
+    fn frame(&mut self, now: Instant) {
+        if self.turn.is_some_and(|t| now.duration_since(t) >= TURN) {
+            self.turn = None;
+        }
+        if let Some(sign) = &mut self.sign {
+            sign.advance(now);
+        }
+    }
+
+    /// How much of the password step is there: 0 the cover, 1 all of it.
+    fn shown(&self) -> f32 {
+        let p = self
+            .turn
+            .map_or(1.0, |t| (t.elapsed().as_secs_f32() / TURN.as_secs_f32()).min(1.0));
+        let eased = 1.0 - (1.0 - p).powi(3);
+        match self.step {
+            Step::Password => eased,
+            Step::Cover => 1.0 - eased,
+        }
     }
 
     fn act(&mut self, act: Act) -> Option<Act> {
@@ -175,41 +385,201 @@ impl Screen {
                 Some(Act::ChooseUser(i))
             }
             Act::ChooseUser(_) => None,
-            other => Some(other),
+            other => {
+                self.stirred();
+                Some(other)
+            }
         }
     }
 
-    /// Controls Tab goes through: field, eye, other users, buttons.
-    fn controls(&self) -> Vec<Message> {
-        let mut out = vec![Message::Act(Act::Submit), Message::Eye];
-        if self.people.len() > 1 {
-            out.extend((0..self.people.len()).map(|i| Message::Act(Act::ChooseUser(i))));
+    /// Controls Tab goes through, in order.
+    fn controls(&self) -> Vec<Control> {
+        let mut out = Vec::new();
+        if self.step == Step::Password {
+            out.extend([Control::Field, Control::Eye]);
+            if self.people.len() > 1 {
+                out.extend((0..self.people.len()).map(Control::Person));
+            }
+            out.extend((0..self.buttons.len()).map(Control::Button));
+        } else if self.cover.music.is_some() {
+            out.extend([Media::Previous, Media::PlayPause, Media::Next].map(Control::Media));
         }
-        out.extend((0..self.buttons.len()).map(|i| Message::Act(Act::Button(i))));
+        if self.corner {
+            out.extend([Control::Menu(Kind::Access), Control::Menu(Kind::Power)]);
+        }
         out
     }
 
-    fn key(&mut self, key: Key, modifiers: Modifiers, typed: Option<&str>) -> Option<Act> {
-        let controls = self.controls();
-        match key.as_ref() {
-            Key::Named(Named::Tab) => {
-                let n = controls.len();
-                let step = if modifiers.shift() { n - 1 } else { 1 };
-                self.focus = (self.focus + step) % n;
+    fn focused(&self, control: Control) -> bool {
+        self.focus.and_then(|i| self.controls().get(i).copied()) == Some(control)
+    }
+
+    fn activate(&mut self, control: Control) -> Option<Act> {
+        match control {
+            Control::Field => self.act(Act::Submit),
+            Control::Eye => self.update(Message::Eye),
+            Control::Person(i) => self.act(Act::ChooseUser(i)),
+            Control::Button(i) => self.act(Act::Button(i)),
+            Control::Media(m) => self.act(Act::Media(m)),
+            Control::Menu(kind) => {
+                self.toggle(kind);
+                None
             }
+        }
+    }
+
+    fn toggle(&mut self, kind: Kind) {
+        self.menu = match self.menu {
+            Some(m) if m.kind == kind => None,
+            _ => Some(Menu {
+                kind,
+                at: 0,
+                confirm: None,
+            }),
+        };
+    }
+
+    fn pick(&mut self, i: usize) -> Option<Act> {
+        let menu = self.menu?;
+        if let Some(power) = menu.confirm {
+            self.menu = None;
+            return (i == 1).then_some(Act::Power(power));
+        }
+        match menu.kind {
+            Kind::Access => {
+                if i >= self.access.listed().len() {
+                    return None;
+                }
+                self.access.flip(i);
+                self.menu = Some(Menu { at: i, ..menu });
+                self.accessed();
+                Some(Act::Access)
+            }
+            Kind::Power => {
+                let power = *Power::ALL.get(i)?;
+                if power != Power::Sleep && self.someone {
+                    // Cancel is where Enter lands.
+                    self.menu = Some(Menu {
+                        at: 0,
+                        confirm: Some(power),
+                        ..menu
+                    });
+                    None
+                } else {
+                    self.menu = None;
+                    Some(Act::Power(power))
+                }
+            }
+        }
+    }
+
+    /// Follow a change of the accessibility choices.
+    pub fn accessed(&mut self) {
+        if self.access.keyboard {
+            self.osk.follow(&self.layout);
+            // The keyboard types the password: bring its field.
+            self.advance();
+        }
+        if self.access.less_motion {
+            self.turn = None;
+            if let Some(sign) = &mut self.sign {
+                sign.resting = true;
+            }
+        }
+    }
+
+    fn menu_key(&mut self, menu: Menu, key: &Key, modifiers: Modifiers) -> Option<Act> {
+        let n = match (menu.confirm, menu.kind) {
+            (Some(_), _) => 2,
+            (None, Kind::Access) => self.access.listed().len(),
+            (None, Kind::Power) => Power::ALL.len(),
+        };
+        let step = match key.as_ref() {
+            Key::Named(Named::ArrowDown | Named::ArrowRight) => 1,
+            Key::Named(Named::ArrowUp | Named::ArrowLeft) => n - 1,
+            Key::Named(Named::Tab) => {
+                if modifiers.shift() {
+                    n - 1
+                } else {
+                    1
+                }
+            }
+            Key::Named(Named::Enter | Named::Space) => return self.pick(menu.at),
+            Key::Named(Named::Escape) => {
+                self.menu = None;
+                return None;
+            }
+            _ => return None,
+        };
+        self.menu = Some(Menu {
+            at: (menu.at + step) % n,
+            ..menu
+        });
+        None
+    }
+
+    fn key(&mut self, key: Key, modifiers: Modifiers, typed: Option<&str>) -> Option<Act> {
+        if let Some(menu) = self.menu {
+            return self.menu_key(menu, &key, modifiers);
+        }
+        let controls = self.controls();
+        let n = controls.len();
+        if key.as_ref() == Key::Named(Named::Tab) {
+            self.focus = match self.focus {
+                _ if n == 0 => None,
+                None => Some(if modifiers.shift() { n - 1 } else { 0 }),
+                Some(i) => Some((i + if modifiers.shift() { n - 1 } else { 1 }) % n),
+            };
+            return None;
+        }
+        let at = self.focus.and_then(|i| controls.get(i).copied());
+        if self.step == Step::Cover {
+            match key.as_ref() {
+                Key::Named(Named::Escape) => {
+                    self.focus = None;
+                    return None;
+                }
+                Key::Named(Named::Enter | Named::Space) => {
+                    if let Some(control) = at {
+                        return self.activate(control);
+                    }
+                    self.advance();
+                    return None;
+                }
+                // Held for another key, such as Shift+Tab: that one decides.
+                Key::Named(
+                    Named::Shift
+                    | Named::Control
+                    | Named::Alt
+                    | Named::AltGraph
+                    | Named::Super
+                    | Named::Meta
+                    | Named::CapsLock,
+                ) => {
+                    if key.as_ref() == Key::Named(Named::CapsLock) {
+                        self.caps = !self.caps;
+                    }
+                    return None;
+                }
+                // Any other key goes on, and what it types is not lost.
+                _ => self.advance(),
+            }
+        }
+        let at = self.focus.and_then(|i| self.controls().get(i).copied());
+        match key.as_ref() {
             Key::Named(Named::CapsLock) => self.caps = !self.caps,
             Key::Named(Named::Escape) => {
-                self.secret.clear();
-                self.focus = 0;
-                self.revealed = false;
+                if self.has_cover {
+                    self.back();
+                } else {
+                    self.secret.clear();
+                    self.focus = Some(0);
+                    self.revealed = false;
+                }
             }
-            Key::Named(Named::Enter) => {
-                let message = controls.get(self.focus).cloned()?;
-                return self.update(message);
-            }
-            Key::Named(Named::Space) if self.focus != 0 => {
-                let message = controls.get(self.focus).cloned()?;
-                return self.update(message);
+            Key::Named(Named::Enter) => return self.activate(at?),
+            Key::Named(Named::Space) if at != Some(Control::Field) && at.is_some() => {
+                return self.activate(at?);
             }
             _ if !self.open() => {}
             Key::Named(Named::Backspace) => {
@@ -229,56 +599,122 @@ impl Screen {
                     {
                         self.caps = c.is_ascii_uppercase() != modifiers.shift();
                     }
-                    self.focus = 0;
-                    if !self.secret.push(t) {
-                        self.note = Some("That is as long as a password can be".into());
-                    }
+                    self.enter_text(t);
                 }
             }
         }
         None
     }
 
-    /// The wallpaper alone, for monitors that show nothing else.
-    pub fn backdrop<'a, M: 'a>(&'a self) -> Element<'a, M> {
-        let shade = if self.ui.dark {
-            Color::from_rgba(0.0, 0.0, 0.0, 0.55)
+    fn enter_text(&mut self, text: &str) {
+        self.focus = Some(0);
+        if !self.secret.push(text) {
+            self.note = Some("That is as long as a password can be".into());
+        }
+    }
+
+    fn tap(&mut self, key: osk::Key) -> Option<Act> {
+        match key {
+            osk::Key::Char(row, at) => {
+                if self.open()
+                    && let Some(t) = self.osk.typed(row, at)
+                {
+                    self.enter_text(&t);
+                    self.osk.shift = false;
+                }
+            }
+            osk::Key::Space if self.open() => self.enter_text(" "),
+            osk::Key::Back if self.open() => self.secret.pop(),
+            osk::Key::Shift => self.osk.shift = !self.osk.shift,
+            osk::Key::Symbols => self.osk.symbols = !self.osk.symbols,
+            osk::Key::Enter => return self.act(Act::Submit),
+            osk::Key::Hide => {
+                self.access.keyboard = false;
+                return Some(Act::Access);
+            }
+            osk::Key::Space | osk::Key::Back => {}
+        }
+        None
+    }
+
+    /// The wallpaper, `t` of the way from sharp to blurred, under a shade that
+    /// keeps the words readable.
+    fn wall<'a, M: 'a>(&'a self, t: f32) -> Element<'a, M> {
+        let (tone, sharp, soft) = if self.ui.dark {
+            (Color::BLACK, 0.28, 0.55)
         } else {
-            Color::from_rgba(1.0, 1.0, 1.0, 0.45)
+            (Color::WHITE, 0.35, 0.5)
         };
-        stack![
-            image(self.wallpaper.clone())
+        let alpha = if self.access.contrast {
+            0.8
+        } else {
+            sharp + (soft - sharp) * t
+        };
+        let shade = Color { a: alpha, ..tone };
+        let picture = |handle: &image::Handle, opacity: f32| {
+            image(handle.clone())
                 .content_fit(ContentFit::Cover)
                 .width(Length::Fill)
-                .height(Length::Fill),
+                .height(Length::Fill)
+                .opacity(opacity)
+        };
+        let mut all = stack![].width(Length::Fill).height(Length::Fill);
+        if t < 1.0 {
+            all = all.push(picture(&self.wallpaper, 1.0));
+        }
+        if t > 0.0 {
+            all = all.push(picture(&self.blurred, t));
+        }
+        all.push(
             container(space())
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .style(move |_| container::background(shade)),
-        ]
+        )
         .into()
+    }
+
+    /// The wallpaper alone, for monitors that show nothing else.
+    pub fn backdrop<'a, M: 'a>(&'a self) -> Element<'a, M> {
+        self.wall(1.0)
     }
 
     /// Text and accent colours of this look.
     pub fn colours(&self) -> Colours {
         let ui = self.ui;
-        let ink = if ui.dark {
-            Color::from_rgb8(0xF3, 0xF7, 0xF5)
-        } else {
-            Color::from_rgb8(0x10, 0x1C, 0x18)
+        let strong = self.access.contrast;
+        let ink = match (ui.dark, strong) {
+            (true, false) => Color::from_rgb8(0xF3, 0xF7, 0xF5),
+            (true, true) => Color::WHITE,
+            (false, false) => Color::from_rgb8(0x10, 0x1C, 0x18),
+            (false, true) => Color::BLACK,
+        };
+        let card = match (ui.dark, strong) {
+            (true, false) => Color::from_rgb8(0x14, 0x1F, 0x1B),
+            (true, true) => Color::BLACK,
+            (false, false) => Color::from_rgb8(0xFB, 0xFC, 0xFA),
+            (false, true) => Color::WHITE,
+        };
+        let surface = Color {
+            a: match (strong, ui.dark) {
+                (true, _) => 1.0,
+                (false, true) => 0.78,
+                (false, false) => 0.85,
+            },
+            ..if ui.dark { Color::from_rgb8(0x0D, 0x14, 0x12) } else { Color::WHITE }
         };
         Colours {
             ink,
-            soft: Color { a: 0.75, ..ink },
-            surface: if ui.dark {
-                Color::from_rgba(0.05, 0.08, 0.07, 0.78)
-            } else {
-                Color::from_rgba(1.0, 1.0, 1.0, 0.85)
+            soft: Color {
+                a: if strong { 1.0 } else { 0.78 },
+                ..ink
             },
-            card: if ui.dark {
-                Color::from_rgb8(0x14, 0x1F, 0x1B)
+            surface,
+            card,
+            key: if ui.dark {
+                Color::from_rgba(1.0, 1.0, 1.0, if strong { 0.04 } else { 0.10 })
             } else {
-                Color::from_rgb8(0xFB, 0xFC, 0xFA)
+                Color::WHITE
             },
             accent: ui.accent(),
             on_accent: ui.on_accent(),
@@ -341,11 +777,12 @@ impl Screen {
                 })
         };
         let eye = if self.revealed { EYE_OFF } else { EYE };
-        let focus = self.focus;
+        let focus = self.focused(Control::Field);
+        let on_eye = self.focused(Control::Eye);
         container(
             row![
                 container(typed).width(Length::Fill).clip(true),
-                small(glyph::path_of(eye, 18.0, soft).into(), Message::Eye, focus == 1),
+                small(glyph::path_of(eye, 18.0, soft).into(), Message::Eye, on_eye),
                 small(
                     glyph::path_of(GO, 18.0, soft).into(),
                     Message::Act(Act::Submit),
@@ -363,7 +800,7 @@ impl Screen {
         })
         .width(320)
         .height(46)
-        .style(move |_| container::background(surface).border(ring(focus == 0)))
+        .style(move |_| container::background(surface).border(ring(focus)))
         .into()
     }
 
@@ -415,20 +852,65 @@ impl Screen {
 
     /// Button `i` of [`Screen::buttons`], marked when Tab is on it.
     pub fn button(&self, i: usize) -> Element<'_, Message> {
-        let first = 2 + if self.people.len() > 1 {
-            self.people.len()
-        } else {
-            0
-        };
         self.chip(
             self.buttons.get(i).copied().unwrap_or_default().to_owned(),
             Message::Act(Act::Button(i)),
-            self.focus == first + i,
+            self.focused(Control::Button(i)),
             false,
         )
     }
 
+    fn time(&self) -> String {
+        chrono::Local::now()
+            .format(if self.h24 { "%H:%M" } else { "%-I:%M" })
+            .to_string()
+    }
+
+    fn date() -> String {
+        chrono::Local::now().format("%A, %-d %B").to_string()
+    }
+
+    /// The whole screen.
     pub fn view(&self) -> Element<'_, Message> {
+        let t = self.shown();
+        responsive(move |size| {
+            let body = match self.step {
+                Step::Cover => self.cover_view(size),
+                Step::Password => self.password_view(size, t),
+            };
+            let tight = self.tight(size);
+            let mut all = stack![self.wall(t), body]
+                .width(Length::Fill)
+                .height(Length::Fill);
+            if self.corner {
+                let at = container(self.corner_view(!tight))
+                    .align_right(Length::Fill)
+                    .padding(iced::Padding {
+                        top: if tight { 12.0 } else { 0.0 },
+                        right: 20.0,
+                        bottom: if tight { 0.0 } else { 18.0 },
+                        left: 0.0,
+                    });
+                all = all.push(if tight { at } else { at.align_bottom(Length::Fill) });
+            }
+            if let Some(menu) = self.menu_view(tight) {
+                all = all.push(menu);
+            }
+            all.into()
+        })
+        .into()
+    }
+
+    /// The keyboard leaves so little room that the corner buttons move to the
+    /// top, so that the name and the field stay in view.
+    fn tight(&self, size: iced::Size) -> bool {
+        let beside = (size.width - keyboard_width(size.width)) / 2.0 >= 250.0;
+        self.step == Step::Password && self.access.keyboard && size.height < 600.0 && !beside
+    }
+
+    /// The person, the field and, when chosen, the keyboard. `t` rises from 0
+    /// to 1 as it comes in.
+    fn password_view(&self, size: iced::Size, t: f32) -> Element<'_, Message> {
         let Colours {
             ink,
             soft,
@@ -436,72 +918,113 @@ impl Screen {
             on_accent,
             ..
         } = self.colours();
-        let now = chrono::Local::now();
-        let time = now.format(if self.h24 { "%H:%M" } else { "%-I:%M" });
-        let clock = column![
-            text(time.to_string()).size(96).color(ink).font(weight(Weight::Light)),
-            text(now.format("%A, %-d %B").to_string()).size(22).color(soft),
-        ]
-        .align_x(Alignment::Center)
-        .spacing(2);
-        let clock = if self.news.is_empty() {
-            clock
-        } else {
-            clock.push(text(self.news.clone()).size(15).color(ink))
+        let keys = self.access.keyboard;
+        let high: f32 = if size.height < 700.0 { 44.0 } else { 48.0 };
+        // What is left above the keyboard decides what fits.
+        let tight = self.tight(size);
+        let room = size.height - if keys { osk::Osk::height(high) } else { 0.0 };
+        let (clock, picture) = match room {
+            r if r >= 620.0 => (60.0, 96.0),
+            r if r >= 480.0 => (44.0, 72.0),
+            r if r >= 340.0 => (32.0, 56.0),
+            _ => (0.0, 0.0),
         };
+        let mut all = column![].width(Length::Fill).align_x(Alignment::Center);
+        if clock > 0.0 {
+            // The clock moves up from the cover's place and gets smaller.
+            let from = (size.height * 0.15).clamp(56.0, 128.0);
+            let top = 24.0_f32.min(size.height * 0.04);
+            let cover_top = size.height * 0.11;
+            all = all
+                .push(space().height(cover_top + (top - cover_top) * t))
+                .push(
+                    text(self.time())
+                        .size(from + (clock - from) * t)
+                        .color(ink)
+                        .font(weight(Weight::Light)),
+                )
+                .push(text(Self::date()).size(16).color(soft));
+        }
+        all = all
+            .push(space().height(Length::FillPortion(2)))
+            .push(space().height((1.0 - t) * 90.0));
 
         let person = self.person().cloned().unwrap_or_default();
-        let initial: String = person.shown().chars().take(1).flat_map(char::to_uppercase).collect();
-        let picture: Element<'_, Message> = match &self.face {
-            Some(handle) => image(handle.clone()).width(96).height(96).into(),
-            None => container(text(initial).size(40).color(on_accent).font(weight(Weight::Semibold)))
-                .center(96)
-                .style(move |_| {
-                    container::background(accent).border(Border::default().rounded(48))
-                })
-                .into(),
-        };
-
-        let mut middle = column![
-            picture,
-            text(person.shown().to_owned()).size(24).color(ink).font(weight(Weight::Semibold)),
-            self.field(),
-            text(self.line()).size(14).color(ink).height(22),
-            text(self.layout.clone()).size(13).color(soft).height(20),
-        ]
-        .align_x(Alignment::Center)
-        .spacing(12);
-
+        let name = person.shown().to_owned();
+        let mut middle = column![]
+            .align_x(Alignment::Center)
+            .spacing(if tight { 4 } else { 10 });
+        if picture > 0.0 {
+            let first = name.split_whitespace().next().unwrap_or_default();
+            if let Some(sign) = self.sign {
+                middle = middle
+                    .push(sign.view(Instant::now(), self.access.less_motion, ink, accent))
+                    .push(text(sign.words(first)).size(14).color(ink));
+            } else if let Some(handle) = &self.face {
+                middle = middle.push(image(handle.clone()).width(picture).height(picture));
+            } else {
+                let initial: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
+                middle = middle.push(
+                    container(text(initial).size(picture * 0.42).color(on_accent).font(weight(Weight::Semibold)))
+                        .center(picture)
+                        .style(move |_| {
+                            container::background(accent).border(Border::default().rounded(picture / 2.0))
+                        }),
+                );
+            }
+        } else if let Some(sign) = self.sign {
+            middle = middle.push(text(sign.words(&name)).size(14).color(ink));
+        }
+        if room >= 110.0 {
+            middle = middle.push(text(name).size(if tight { 18 } else { 22 }).color(ink).font(weight(Weight::Semibold)));
+        }
+        middle = middle
+            .push(self.field())
+            .push(text(self.line()).size(14).color(ink).height(20));
+        if room >= 240.0 {
+            middle = middle.push(text(self.layout.clone()).size(13).color(soft).height(18));
+        }
         if self.people.len() > 1 {
             let mut others = row![].spacing(8);
             for (i, p) in self.people.iter().enumerate() {
                 others = others.push(self.chip(
                     p.shown().to_owned(),
                     Message::Act(Act::ChooseUser(i)),
-                    self.focus == 2 + i,
+                    self.focused(Control::Person(i)),
                     i == self.chosen,
                 ));
             }
             middle = middle.push(others.wrap());
         }
-        let mut bottom = row![].spacing(10);
-        for i in 0..self.buttons.len() {
-            bottom = bottom.push(self.button(i));
+        if !self.buttons.is_empty() {
+            let mut bottom = row![].spacing(10);
+            for i in 0..self.buttons.len() {
+                bottom = bottom.push(self.button(i));
+            }
+            middle = middle.push(bottom);
         }
-
-        let front = column![
-            space().height(Length::FillPortion(2)),
-            clock,
-            space().height(Length::FillPortion(2)),
-            middle,
-            space().height(Length::FillPortion(3)),
-            bottom,
-            space().height(24),
-        ]
-        .width(Length::Fill)
-        .align_x(Alignment::Center);
-        stack![self.backdrop(), front].into()
+        all = all.push(middle).push(space().height(Length::FillPortion(3)));
+        if keys {
+            let width = keyboard_width(size.width);
+            all = all.push(self.keyboard_view(width, high));
+            // Beside the corner where there is room, else above it.
+            let beside = (size.width - width) / 2.0 >= 250.0;
+            all = all.push(space().height(if beside {
+                16.0
+            } else if tight {
+                8.0
+            } else {
+                70.0
+            }));
+        } else {
+            all = all.push(space().height(24));
+        }
+        all.into()
     }
+}
+
+fn keyboard_width(screen: f32) -> f32 {
+    (screen - 16.0).min(780.0)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -511,6 +1034,8 @@ pub struct Colours {
     pub surface: Color,
     /// Behind a window.
     pub card: Color,
+    /// A key of the on-screen keyboard.
+    pub key: Color,
     pub accent: Color,
     pub on_accent: Color,
 }
@@ -596,43 +1121,60 @@ pub fn ticks(counting: bool) -> iced::Subscription<()> {
     })
 }
 
+/// About sixty pictures a second, subscribed to only while something moves.
+pub fn frames() -> iced::Subscription<()> {
+    iced::Subscription::run(|| {
+        let (mut send, receive) = iced::futures::channel::mpsc::channel(1);
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_millis(16));
+                if let Err(err) = send.try_send(())
+                    && err.is_disconnected()
+                {
+                    break;
+                }
+            }
+        });
+        receive
+    })
+}
+
+/// Keys, and clicks or touches that no button took.
+pub fn events(event: iced::Event, status: iced::event::Status) -> Option<Message> {
+    use iced::{mouse, touch};
+    let free = status == iced::event::Status::Ignored;
+    match event {
+        iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+        | iced::Event::Touch(touch::Event::FingerPressed { .. })
+            if free => Some(Message::Pressed),
+        iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+        | iced::Event::Touch(touch::Event::FingerLifted { .. })
+            if free => Some(Message::Released),
+        other => keys(other),
+    }
+}
+
 /// Key presses, as [`Message::Key`].
 pub fn keys(event: iced::Event) -> Option<Message> {
     match event {
         iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
             key,
+            physical_key,
             modifiers,
             text,
             ..
         }) => Some(Message::Key {
-            key,
+            // Shift+Tab arrives under another name; it is still Tab.
+            key: if physical_key == Physical::Code(Code::Tab) {
+                Key::Named(Named::Tab)
+            } else {
+                key
+            },
             modifiers,
             text: text.map(|t| t.to_string()),
         }),
         _ => None,
     }
-}
-
-fn wallpaper(choice: &str) -> image::Handle {
-    // Large enough for a 2880 pixel wide panel.
-    let (w, h) = (2880, 1800);
-    match wall::render(choice, w, h, Fit::Fill).0 {
-        Some(p) => image::Handle::from_rgba(w, h, p.take()),
-        None => image::Handle::from_rgba(1, 1, vec![0x15, 0x3A, 0x30, 0xFF]),
-    }
-}
-
-/// The picture at `path`, cut to a circle.
-fn face(path: &std::path::Path) -> Option<image::Handle> {
-    const SIZE: u32 = 192;
-    let mut pixels = wall::picture(path, SIZE, SIZE, Fit::Fill).ok()?.take();
-    let r = SIZE as f32 / 2.0;
-    for (i, p) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let (x, y) = ((i as u32 % SIZE) as f32 + 0.5, (i as u32 / SIZE) as f32 + 0.5);
-        let inside = (r - ((x - r).hypot(y - r))).clamp(0.0, 1.0);
-        p[3] = (inside * 255.0) as u8;
-    }
-    Some(image::Handle::from_rgba(SIZE, SIZE, pixels))
 }
 
 #[cfg(test)]
@@ -678,6 +1220,95 @@ mod tests {
         press(&mut s, Some(Named::Space), "");
         assert!(s.revealed);
         press(&mut s, None, "a");
-        assert_eq!(s.focus, 0, "typing goes back to the field");
+        assert_eq!(s.focus, Some(0), "typing goes back to the field");
+    }
+
+    fn lock_screen() -> Screen {
+        let mut s = screen();
+        s.cover_first();
+        s.corner = true;
+        s
+    }
+
+    #[test]
+    fn a_letter_on_the_cover_is_the_first_of_the_password() {
+        let mut s = lock_screen();
+        assert_eq!(press(&mut s, None, "k"), None);
+        assert_eq!(s.step, Step::Password);
+        assert_eq!(s.secret.as_str(), "k");
+        press(&mut s, Some(Named::Escape), "");
+        assert_eq!(s.step, Step::Cover);
+        assert!(s.secret.is_empty(), "going back wipes");
+        press(&mut s, Some(Named::Shift), "");
+        assert_eq!(s.step, Step::Cover, "Shift alone is held for another key");
+        for wake in [Named::Enter, Named::Space, Named::ArrowUp] {
+            press(&mut s, Some(wake), "");
+            assert_eq!(s.step, Step::Password, "{wake:?}");
+            assert!(s.secret.is_empty());
+            s.back();
+        }
+        s.update(Message::Released);
+        assert_eq!(s.step, Step::Cover, "a release nobody pressed");
+        s.update(Message::Pressed);
+        s.update(Message::Released);
+        assert_eq!(s.step, Step::Password);
+    }
+
+    #[test]
+    fn the_menus_work_by_keyboard_alone() {
+        let mut s = lock_screen();
+        // Tab, Tab: the power button.
+        press(&mut s, Some(Named::Tab), "");
+        press(&mut s, Some(Named::Tab), "");
+        press(&mut s, Some(Named::Enter), "");
+        assert_eq!(s.step, Step::Cover);
+        press(&mut s, Some(Named::ArrowDown), "");
+        assert_eq!(press(&mut s, Some(Named::Enter), ""), None, "restart asks first");
+        assert_eq!(press(&mut s, Some(Named::Enter), ""), None, "Enter cancels");
+        assert!(s.menu.is_none());
+        press(&mut s, Some(Named::Enter), "");
+        press(&mut s, Some(Named::ArrowUp), "");
+        press(&mut s, Some(Named::Enter), "");
+        press(&mut s, Some(Named::Tab), "");
+        assert_eq!(press(&mut s, Some(Named::Enter), ""), Some(Act::Power(Power::ShutDown)));
+        press(&mut s, Some(Named::Enter), "");
+        assert_eq!(press(&mut s, Some(Named::Enter), ""), Some(Act::Power(Power::Sleep)));
+        // Accessibility.
+        press(&mut s, Some(Named::Tab), "");
+        assert!(s.focused(Control::Menu(Kind::Access)));
+        press(&mut s, Some(Named::Enter), "");
+        press(&mut s, Some(Named::ArrowDown), "");
+        press(&mut s, Some(Named::ArrowDown), "");
+        assert_eq!(press(&mut s, Some(Named::Enter), ""), Some(Act::Access));
+        assert!(s.access.less_motion && !s.animating());
+        press(&mut s, None, "z");
+        assert_eq!(s.step, Step::Cover, "a menu takes the keys");
+        press(&mut s, Some(Named::Escape), "");
+        assert!(s.menu.is_none());
+    }
+
+    #[test]
+    fn nobody_signed_in_is_not_asked() {
+        let mut s = screen();
+        s.corner = true;
+        s.someone = false;
+        s.update(Message::Toggle(Kind::Power));
+        assert_eq!(s.update(Message::Pick(2)), Some(Act::Power(Power::ShutDown)));
+    }
+
+    #[test]
+    fn the_on_screen_keyboard_types_into_the_field() {
+        let mut s = lock_screen();
+        s.layout = "English (US)".into();
+        s.access.keyboard = true;
+        s.accessed();
+        assert_eq!(s.step, Step::Password);
+        s.update(Message::Osk(osk::Key::Shift));
+        s.update(Message::Osk(osk::Key::Char(1, 0)));
+        s.update(Message::Osk(osk::Key::Char(1, 0)));
+        s.update(Message::Osk(osk::Key::Back));
+        s.update(Message::Osk(osk::Key::Char(1, 1)));
+        assert_eq!(s.secret.as_str(), "Qw");
+        assert_eq!(s.update(Message::Osk(osk::Key::Enter)), Some(Act::Submit));
     }
 }

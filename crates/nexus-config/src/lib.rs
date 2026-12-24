@@ -482,6 +482,58 @@ pub struct Settings {
     pub privacy: Privacy,
 }
 
+/// `[lock]`: what the lock screen shows, and what was chosen on it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LockScreen {
+    pub weather: bool,
+    pub music: bool,
+    pub notices: bool,
+    /// What the notices say, not only how many there are.
+    pub notice_text: bool,
+    /// The on-screen keyboard is up.
+    pub keyboard: bool,
+    /// Its keys do not light up when pressed.
+    pub hide_keys: bool,
+}
+
+impl Default for LockScreen {
+    fn default() -> Self {
+        Self {
+            weather: true,
+            music: true,
+            notices: true,
+            notice_text: false,
+            keyboard: false,
+            hide_keys: false,
+        }
+    }
+}
+
+impl LockScreen {
+    /// Change one switch in the file, keeping everything else.
+    pub fn keep(key: &str, on: bool) -> io::Result<()> {
+        edit(|table| {
+            if let Some(t) = table
+                .entry("lock")
+                .or_insert_with(|| toml::Value::Table(Default::default()))
+                .as_table_mut()
+            {
+                t.insert(key.into(), on.into());
+            }
+        })
+    }
+
+    /// A section that cannot be read gives the defaults, which show nothing
+    /// private.
+    pub fn of(table: &toml::Table) -> Self {
+        table
+            .get("lock")
+            .and_then(|v| v.clone().try_into().ok())
+            .unwrap_or_default()
+    }
+}
+
 /// The file as read.
 #[derive(Debug, Clone, Default)]
 pub struct Loaded {
