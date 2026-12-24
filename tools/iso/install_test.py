@@ -953,7 +953,10 @@ for i in $(seq 90); do pgrep -u live -x nexus-shell >/dev/null && break; sleep 1
 [ -e /run/nxp/nexus-installer ] && mount --bind /run/nxp/nexus-installer /usr/bin/nexus-installer
 [ -e /run/nxp/nexus-setup ] && mount --bind /run/nxp/nexus-setup /usr/bin/nexus-setup
 pgrep -u live -x nexus-shell >/dev/null
-sleep 5
+# The start-up notice goes by itself.
+for i in $(seq 40); do pgrep -u live -f live-welcome >/dev/null || break; sleep 1; done
+sleep 3
+! pgrep -u live -f live-welcome
 """
 
 

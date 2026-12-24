@@ -1,5 +1,6 @@
 #!/bin/sh
-# LIVE SYSTEM ONLY. Says once that this can be installed.
+# LIVE SYSTEM ONLY. Says once that this can be installed, and goes away by
+# itself: a notice that stays covers the installer's own Next button.
 command -v nexus-setup >/dev/null || exit 0
 # The desktop's notices need a moment after the session starts.
 for _ in $(seq 30); do
@@ -7,7 +8,7 @@ for _ in $(seq 30); do
     -m org.freedesktop.Notifications.GetServerInformation >/dev/null 2>&1 && break
   sleep 1
 done
-answer=$(notify-send -a NexusOS -i org.nexusos.Setup -u critical -A install="Install NexusOS" \
+answer=$(notify-send -a NexusOS -i org.nexusos.Setup -t 20000 -A install="Install NexusOS" \
   "NexusOS is running from the stick" "Look around. Install it when you are ready.")
 [ "$answer" = install ] && exec nexus-setup
 exit 0
