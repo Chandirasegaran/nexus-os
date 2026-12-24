@@ -85,7 +85,7 @@ place 3; is "artists" Artists 'a["section"]'; shot artists
 place 4; is "genres" Genres 'a["section"]'; shot genres
 place 5; is "folders" Folders 'a["section"]'; shot folders
 place 6; is "favourites" Favourites 'a["section"]'; shot favourites-empty
-at 100 438; is "playlist page" Evening 'a["section"]'; is "its songs" 2 'a["shown_count"]'; sleep 0.5; shot playlist
+at 100 398; is "playlist page" Evening 'a["section"]'; is "its songs" 2 'a["shown_count"]'; sleep 0.5; shot playlist
 # Search answers while typing.
 key ctrl+f; text_in "harbour wall"; is "search" 1 'a["shown_count"]'; shot search
 key ctrl+a BackSpace; text_in "zzz"; is "no result" 0 'a["shown_count"]'; shot search-none
@@ -117,7 +117,7 @@ drag $((x + w - 200)) $((y + 40 + 49 + 20)) $((x + w - 200)) $((y + 40 + 49 + 10
 is "dragged to the end" 2 'a["queue_at"]'
 key e; is "sound panel" Sound 'a["side"]'; sleep 0.5; shot sound
 read -r x y w _h < <(winrect)
-click $((x + w - 190)) $((y + 40 + 100))
+click $((x + w - 140)) $((y + 40 + 106))
 is "a preset" true 'a["eq"] != [0.0] * 10'
 key Escape; is "panel closed" "" 'a["side"]'
 key ctrl+2; is "now playing" NowPlaying 'a["screen"]'; sleep 1; shot now
@@ -142,10 +142,8 @@ text_in "Morning"; key Return
 is "made" "['Evening', 'Morning']" 'a["playlists"]'
 [[ -f $m/Playlists/Morning.m3u8 ]] || fail "no playlist file"
 # Songs follow each other by themselves.
-key ctrl+f; text_in "paper"; key Tab
+key ctrl+f; text_in "paper"
 is "three found" 3 'a["shown_count"]'
-key Escape
-key ctrl+f; text_in "paper"; sleep 0.2
 read -r x y w _h < <(winrect)
 at 300 $((40 + 64 + 25 + 20))
 is "from the first" "Paper one" 'a["title"]'
