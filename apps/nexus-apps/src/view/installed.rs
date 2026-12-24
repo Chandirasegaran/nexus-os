@@ -57,9 +57,10 @@ pub fn view<'a>(
         };
     }
     let wide = cx.size.width >= 640.0;
+    let roomy = cx.size.width >= 720.0;
     let mut list = column![].spacing(4);
     for (at, &i) in visible.iter().enumerate() {
-        list = list.push(app_row(app, ui, at, i, &rows[i], wide));
+        list = list.push(app_row(app, ui, at, i, &rows[i], wide, roomy));
     }
     page.push(ui.scroll(list).height(Length::Fill))
 }
@@ -71,6 +72,7 @@ fn app_row<'a>(
     i: usize,
     row_data: &'a Row,
     wide: bool,
+    roomy: bool,
 ) -> Element<'a, Msg> {
     let source = match &row_data.source {
         Source::Deb { local: false, .. } => "Debian package",
@@ -79,7 +81,8 @@ fn app_row<'a>(
         Source::User { .. } => "Archive",
     };
     let mut detail = vec![row_data.version.clone(), source.to_owned()];
-    if wide {
+    // The date is the first to go when the line gets tight.
+    if roomy {
         detail.push(model::date(row_data.installed));
     }
     detail.retain(|d| !d.is_empty());

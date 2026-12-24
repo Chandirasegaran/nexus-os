@@ -76,12 +76,13 @@ pub fn row_card<'a>(
     left: Element<'a, Msg>,
     right: Element<'a, Msg>,
 ) -> Element<'a, Msg> {
+    // The ring goes round the whole row, buttons and all, not round its text.
     let clickable = ui
         .tile_button(
             container(left).center_y(Length::Fill),
             Some(Msg::Select(at)),
             false,
-            focused,
+            false,
         )
         .width(Length::Fill)
         .height(Length::Fill);
@@ -97,8 +98,12 @@ pub fn row_card<'a>(
             background: fill,
             border: iced::Border {
                 radius: 8.0.into(),
-                width: if selected && !focused { 1.0 } else { 0.0 },
-                color: ui.line(),
+                width: match (selected, focused) {
+                    (_, true) => 2.0,
+                    (true, false) => 1.0,
+                    _ => 0.0,
+                },
+                color: if focused { ui.ink() } else { ui.line() },
             },
             ..container::Style::default()
         })

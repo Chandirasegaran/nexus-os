@@ -8,7 +8,8 @@ use iced::{
 };
 use nexus_app::Cx;
 use nexus_apps::store::{Entry, GROUPS};
-use nexus_ui::{Kind, Ui, bold, glyph};
+use nexus_ui::{Kind, Ui, bold, icons::Picture};
+use shell_core::icons::IconId;
 
 pub fn view<'a>(
     app: &'a Apps,
@@ -86,9 +87,7 @@ fn groups_bar<'a>(app: &'a Apps, ui: Ui) -> Element<'a, Msg> {
 fn store_row<'a>(app: &'a Apps, ui: Ui, at: usize, e: &'a Entry, wide: bool) -> Element<'a, Msg> {
     let icon: Element<'a, Msg> = match app.store_icons.get(&e.package) {
         Some(pic) => pic.view(32.0, 1.0),
-        None => container(ui.symbol(glyph::ACTION, 18.0))
-            .center(32.0)
-            .into(),
+        None => Picture::of(IconId::Apps).view(32.0, 1.0),
     };
     let max_name = if wide { 48 } else { 26 };
     let left = row![icon, two_lines(ui, &e.name, &e.summary, max_name)]
