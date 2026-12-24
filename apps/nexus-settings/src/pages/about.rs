@@ -98,6 +98,25 @@ fn read() -> About {
     }
 }
 
+/// This computer in three lines, for the home page: its name, its model and
+/// the system on it.
+pub fn identity() -> [String; 3] {
+    let release = file("/etc/os-release");
+    let dmi = |f: &str| file(&format!("/sys/class/dmi/id/{f}"));
+    // Lenovo and others keep the name people know in the version.
+    let version = dmi("product_version");
+    let product = if version.contains(' ') {
+        version
+    } else {
+        dmi("product_name")
+    };
+    [
+        file("/proc/sys/kernel/hostname"),
+        format!("{} {product}", dmi("sys_vendor")).trim().to_owned(),
+        field(&release, "PRETTY_NAME", '=').unwrap_or_default(),
+    ]
+}
+
 pub fn enter(fx: &mut Fx) {
     fx.task(system::later(|| Msg::About(Box::new(read()), None)));
 }

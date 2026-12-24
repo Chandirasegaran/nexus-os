@@ -31,7 +31,7 @@ start_comp a
 start_shell
 expect "GTK is dark" 1 gtk dark
 expect "and says so to portals" "'prefer-dark'" scheme
-start --page personalize --row theme
+start --page colours --row theme
 key Right
 kept "Light" false appearance dark
 expect "GTK follows to light" 0 gtk dark

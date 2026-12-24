@@ -46,6 +46,8 @@ pub(crate) enum Msg<M> {
     App(window::Id, M),
     Bar(window::Id, chrome::Act<M>),
     Key(window::Id, KeyPress),
+    Back(window::Id),
+    Frame(std::time::Instant),
     Opened(window::Id),
     Resized(window::Id, Size),
     Sheet(window::Id),
@@ -121,6 +123,7 @@ fn events<M>(event: iced::Event, status: event::Status, id: window::Id) -> Optio
         iced::Event::Mouse(mouse::Event::CursorMoved { position }) => {
             Some(Msg::Pointer(id, position))
         }
+        iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Back)) => Some(Msg::Back(id)),
         iced::Event::Window(e) => match e {
             window::Event::Resized(size) => Some(Msg::Resized(id, size)),
             window::Event::Focused => Some(Msg::Focus(id, true)),
@@ -478,6 +481,26 @@ impl<A: App> Runtime<A> {
             }
             Msg::Bar(id, chrome::Act::WindowMenu) => self.window_menu(id),
             Msg::Key(id, press) => return self.key(id, press),
+            Msg::Back(id) => {
+                let back = self
+                    .windows
+                    .get(&id)
+                    .filter(|w| w.overlay.is_none())
+                    .and_then(|w| w.app.back());
+                return match back {
+                    Some(m) => self.app(id, m),
+                    None => Task::none(),
+                };
+            }
+            Msg::Frame(now) => {
+                let moving: Vec<_> = self
+                    .windows
+                    .iter()
+                    .filter(|(_, w)| w.app.animating())
+                    .filter_map(|(id, w)| Some((*id, w.app.frame(now)?)))
+                    .collect();
+                return Task::batch(moving.into_iter().map(|(id, m)| self.app(id, m)));
+            }
             Msg::Opened(id) => {
                 let Some(w) = self.windows.get_mut(&id) else {
                     return Task::none();
@@ -696,7 +719,13 @@ impl<A: App> Runtime<A> {
     }
 
     fn subscription(&self) -> Subscription<Msg<A::Message>> {
+        let frames = if self.windows.values().any(|w| w.app.animating()) {
+            window::frames().map(Msg::Frame)
+        } else {
+            Subscription::none()
+        };
         Subscription::batch([
+            frames,
             Subscription::run(outside).map(Msg::Outside),
             event::listen_with(events),
             window::close_requests().map(Msg::CloseRequested),

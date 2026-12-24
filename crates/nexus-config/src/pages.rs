@@ -1,36 +1,97 @@
-//! Every row of Settings that search can find, for the app and for the desktop
-//! search. `words` are other names people use for it.
+//! The categories and pages of Settings, and every row that search can find,
+//! for the app and for the desktop search. `words` are other names people use.
 
-/// A page of Settings.
+/// A category of the side bar, or a page under one. `id` is what
+/// `nexus-settings --page` takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Page {
-    /// What `nexus-settings --page` takes.
     pub id: &'static str,
     pub name: &'static str,
+    /// The category it is found under; a category names itself.
+    pub category: &'static str,
+    /// One line about what is on it.
+    pub help: &'static str,
 }
 
 /// In the order of the side bar.
-pub const PAGES: &[Page] = &[
-    page("network", "Network"),
-    page("devices", "Bluetooth and devices"),
-    page("display", "Display"),
-    page("sound", "Sound"),
-    page("notifications", "Notifications"),
-    page("power", "Power and battery"),
-    page("personalize", "Personalize"),
-    page("windows", "Windows and workspaces"),
-    page("time", "Time and language"),
-    page("privacy", "Privacy and security"),
-    page("accessibility", "Accessibility"),
-    page("about", "About"),
+pub const CATEGORIES: &[Page] = &[
+    category("home", "Home"),
+    category("system", "System"),
+    category("devices", "Bluetooth and devices"),
+    category("network", "Network and internet"),
+    category("personalize", "Personalize"),
+    category("accounts", "Accounts"),
+    category("time", "Time and language"),
+    category("accessibility", "Accessibility"),
+    category("privacy", "Privacy and security"),
 ];
 
-const fn page(id: &'static str, name: &'static str) -> Page {
-    Page { id, name }
+/// In the order shown in their category.
+#[rustfmt::skip]
+pub const PAGES: &[Page] = &[
+    page("display", "Display", "system", "Screens, scale, brightness, night light"),
+    page("sound", "Sound", "system", "Output, input, volume of each app"),
+    page("notifications", "Notifications", "system", "Pop-up messages, do not disturb"),
+    page("power", "Power and battery", "system", "Power mode, screen off, charge limit"),
+    page("windows", "Windows and workspaces", "system", "Snapping, gaps, hot corners"),
+    page("shortcuts", "Keyboard shortcuts", "system", "See and search every shortcut"),
+    page("about", "About", "system", "This computer, hardware, versions"),
+    page("bluetooth", "Bluetooth", "devices", "Earphones, keyboards, phones"),
+    page("mouse", "Touchpad and mouse", "devices", "Speed, tapping, scrolling, gestures"),
+    page("keyboard", "Keyboard", "devices", "Layouts, repeat speed"),
+    page("printers", "Printers", "devices", "Add and remove printers"),
+    page("wifi", "Wi-Fi", "network", "Networks near you, saved networks"),
+    page("ethernet", "Ethernet and IP", "network", "Cable connection, IP address"),
+    page("hotspot", "Mobile hotspot", "network", "Share this connection with your phone"),
+    page("vpn", "VPN", "network", "WireGuard and OpenVPN"),
+    page("proxy", "Proxy", "network", "A server in between"),
+    page("colours", "Colours", "personalize", "Dark or light, accent colour"),
+    page("background", "Background", "personalize", "Your wallpaper and how it fits"),
+    page("taskbar", "Task bar and Start", "personalize", "Position, size, search, weather, top bar"),
+    page("motion", "Animations", "personalize", "Motion everywhere"),
+    page("account", "Your account", "accounts", "Name and password"),
+    page("signin", "Sign-in options", "accounts", "PIN and fingerprint"),
+    page("date", "Date and time", "time", "Time zone, clock"),
+    page("language", "Language and formats", "time", "Texts, dates, numbers"),
+    page("seeing", "Seeing", "accessibility", "Text size, contrast, pointer"),
+    page("movement", "Motion", "accessibility", "Fewer moving things"),
+    page("camera", "Camera, microphone, location", "privacy", "Which apps may use them"),
+    page("firewall", "Firewall and encryption", "privacy", "Protection of this computer"),
+    page("lock", "Lock screen", "privacy", "What it shows while locked"),
+    page("recent", "Recently used", "privacy", "Files and programs in search"),
+];
+
+const fn category(id: &'static str, name: &'static str) -> Page {
+    Page {
+        id,
+        name,
+        category: id,
+        help: "",
+    }
+}
+
+const fn page(
+    id: &'static str,
+    name: &'static str,
+    category: &'static str,
+    help: &'static str,
+) -> Page {
+    Page {
+        id,
+        name,
+        category,
+        help,
+    }
+}
+
+/// The page or category with this id. The ids of the pages before there were
+/// categories are all still one of the two.
+pub fn find(id: &str) -> Option<&'static Page> {
+    PAGES.iter().chain(CATEGORIES).find(|p| p.id == id)
 }
 
 pub fn page_name(id: &str) -> Option<&'static str> {
-    PAGES.iter().find(|p| p.id == id).map(|p| p.name)
+    find(id).map(|p| p.name)
 }
 
 /// One row that can be searched for.
@@ -60,121 +121,121 @@ const fn e(
 pub const ENTRIES: &[Entry] = &[
     // Network
     e(
-        "network",
+        "wifi",
         "wifi",
         "Wi-Fi",
         "wireless internet networks wlan connect",
     ),
     e(
-        "network",
+        "wifi",
         "airplane",
         "Aeroplane mode",
         "airplane flight radios off",
     ),
     e(
-        "network",
+        "wifi",
         "wifi-hidden",
         "Join a hidden network",
         "ssid wifi",
     ),
-    e("network", "ethernet", "Ethernet", "cable wired lan"),
+    e("ethernet", "ethernet", "Ethernet", "cable wired lan"),
     e(
-        "network",
+        "hotspot",
         "hotspot",
         "Mobile hotspot",
         "share internet tethering access point",
     ),
-    e("network", "vpn", "VPN", "wireguard openvpn private network"),
-    e("network", "proxy", "Proxy", "http socks server"),
+    e("vpn", "vpn", "VPN", "wireguard openvpn private network"),
+    e("proxy", "proxy", "Proxy", "http socks server"),
     e(
-        "network",
+        "ethernet",
         "ip",
         "IP address and DNS",
         "ipv4 gateway router manual static dhcp",
     ),
     // Bluetooth and devices
     e(
-        "devices",
+        "bluetooth",
         "bluetooth",
         "Bluetooth",
         "wireless pair headphones",
     ),
     e(
-        "devices",
+        "bluetooth",
         "bt-pair",
         "Add a Bluetooth device",
         "pair new connect",
     ),
     e(
-        "devices",
+        "printers",
         "printers",
         "Printers",
         "print cups scanner add printer",
     ),
     e(
-        "devices",
+        "mouse",
         "mouse-speed",
         "Mouse speed",
         "pointer sensitivity",
     ),
     e(
-        "devices",
+        "mouse",
         "mouse-natural",
         "Mouse natural scrolling",
         "reverse scroll direction",
     ),
-    e("devices", "mouse-left", "Left handed mouse", "swap buttons"),
+    e("mouse", "mouse-left", "Left handed mouse", "swap buttons"),
     e(
-        "devices",
+        "mouse",
         "touchpad-speed",
         "Touchpad speed",
         "trackpad pointer sensitivity",
     ),
-    e("devices", "tap", "Tap to click", "touchpad trackpad tap"),
+    e("mouse", "tap", "Tap to click", "touchpad trackpad tap"),
     e(
-        "devices",
+        "mouse",
         "touchpad-natural",
         "Touchpad natural scrolling",
         "trackpad reverse scroll direction",
     ),
     e(
-        "devices",
+        "mouse",
         "dwt",
         "Ignore touchpad while typing",
         "trackpad palm disable",
     ),
     e(
-        "devices",
+        "mouse",
         "gesture-workspaces",
         "Swipe sideways for workspaces",
         "three finger gesture touchpad",
     ),
     e(
-        "devices",
+        "mouse",
         "gesture-overview",
         "Swipe up for Overview",
         "three finger gesture touchpad",
     ),
     e(
-        "devices",
+        "mouse",
         "gesture-desktop",
         "Swipe down to show desktop",
         "three finger gesture touchpad",
     ),
     e(
-        "devices",
+        "keyboard",
         "layouts",
         "Keyboard layouts",
         "language tamil input typing keyboard",
     ),
     e(
-        "devices",
+        "keyboard",
         "repeat-rate",
         "Key repeat speed",
         "keyboard held key",
     ),
     e(
-        "devices",
+        "keyboard",
         "repeat-delay",
         "Delay before a key repeats",
         "keyboard held key",
@@ -318,92 +379,92 @@ pub const ENTRIES: &[Entry] = &[
     ),
     // Personalize
     e(
-        "personalize",
+        "colours",
         "theme",
         "Dark mode",
         "light theme night mode appearance",
     ),
     e(
-        "personalize",
+        "colours",
         "theme-auto",
         "Dark mode by time",
         "automatic schedule sunset theme",
     ),
     e(
-        "personalize",
+        "colours",
         "accent",
         "Accent colour",
         "color highlight theme",
     ),
     e(
-        "personalize",
+        "background",
         "wallpaper",
         "Wallpaper",
         "background picture desktop image",
     ),
     e(
-        "personalize",
+        "background",
         "wallpaper-fit",
         "Picture fit",
         "fill stretch center wallpaper",
     ),
     e(
-        "personalize",
+        "taskbar",
         "taskbar-align",
         "Task bar icon position",
         "center left taskbar start",
     ),
     e(
-        "personalize",
+        "taskbar",
         "taskbar-size",
         "Task bar size",
         "height icons small large taskbar",
     ),
     e(
-        "personalize",
+        "taskbar",
         "taskbar-hide",
         "Hide the task bar automatically",
         "auto hide taskbar",
     ),
     e(
-        "personalize",
+        "taskbar",
         "taskbar-labels",
         "Names of open apps",
         "labels taskbar",
     ),
     e(
-        "personalize",
+        "taskbar",
         "taskbar-search",
         "Search on the task bar",
         "taskbar search box",
     ),
     e(
-        "personalize",
+        "taskbar",
         "taskbar-weather",
         "Weather on the task bar",
         "taskbar temperature",
     ),
     e(
-        "personalize",
+        "taskbar",
         "taskbar-all",
         "Task bar on every screen",
         "monitors taskbar",
     ),
     e(
-        "personalize",
+        "taskbar",
         "start-recent",
         "Recent files in Start",
         "start menu history",
     ),
-    e("personalize", "top-bar", "Top bar", "panel clock status"),
+    e("taskbar", "top-bar", "Top bar", "panel clock status"),
     e(
-        "personalize",
+        "taskbar",
         "clock-date",
         "Date beside the clock",
         "top bar show date",
     ),
     e(
-        "personalize",
+        "motion",
         "motion",
         "Animations",
         "motion effects reduce",
@@ -453,111 +514,126 @@ pub const ENTRIES: &[Entry] = &[
     ),
     // Time and language
     e(
-        "time",
+        "date",
         "auto-time",
         "Set the time automatically",
         "ntp network clock sync",
     ),
-    e("time", "timezone", "Time zone", "region city utc"),
-    e("time", "h24", "24-hour clock", "time format am pm"),
+    e("date", "timezone", "Time zone", "region city utc"),
+    e("date", "h24", "24-hour clock", "time format am pm"),
     e(
-        "time",
+        "language",
         "language",
         "Language",
         "locale tamil english translation",
     ),
     e(
-        "time",
+        "language",
         "formats",
         "Formats",
         "date number currency region locale",
     ),
     e(
-        "time",
+        "language",
         "keyboards",
         "Keyboards and input languages",
         "layout tamil typing",
     ),
     // Privacy and security
     e(
-        "privacy",
+        "recent",
         "recent-keep",
         "Keep recently used files and programs",
         "history recent search privacy",
     ),
     e(
-        "privacy",
+        "recent",
         "recent-clear",
         "Clear recently used",
         "history delete empty recent privacy",
     ),
     e(
-        "privacy",
+        "camera",
         "camera",
         "Camera",
         "webcam permission privacy apps",
     ),
     e(
-        "privacy",
+        "camera",
         "microphone",
         "Microphone",
         "mic permission privacy apps recording",
     ),
     e(
-        "privacy",
+        "camera",
         "location",
         "Location",
         "gps where permission privacy",
     ),
     e(
-        "privacy",
+        "camera",
         "screen-share",
         "Screen sharing",
         "record capture permission privacy",
     ),
     e(
-        "privacy",
+        "firewall",
         "firewall",
         "Firewall",
         "network security nftables",
     ),
     e(
-        "privacy",
+        "firewall",
         "encryption",
         "Disk encryption",
         "luks encrypted security",
     ),
     e(
-        "privacy",
+        "firewall",
         "secure-boot",
         "Secure Boot",
         "uefi security startup",
     ),
     // Accessibility
     e(
-        "accessibility",
+        "seeing",
         "text-size",
         "Text size",
         "larger font bigger letters",
     ),
     e(
-        "accessibility",
+        "seeing",
         "pointer-size",
         "Pointer size",
         "mouse cursor bigger",
     ),
     e(
-        "accessibility",
+        "seeing",
         "contrast",
         "High contrast",
         "visibility lines stronger",
     ),
     e(
-        "accessibility",
+        "movement",
         "less-motion",
         "Less motion",
         "animations reduce effects",
     ),
+    // Accounts and sign-in
+    e("account", "account-name", "Your name", "user full name account"),
+    e("account", "account-password", "Password", "change sign in account"),
+    e("signin", "pin", "PIN", "sign in unlock code number"),
+    e("signin", "finger", "Fingerprint", "sign in unlock reader biometric"),
+    // Camera, microphone, location
+    e("camera", "camera-allowed", "Camera on or off", "webcam privacy switch"),
+    e("camera", "microphone-allowed", "Microphone on or off", "mic mute privacy switch"),
+    e("camera", "location-allowed", "Location on or off", "gps privacy switch"),
+    // Lock screen
+    e("lock", "lock-weather", "Weather on the lock screen", "locked"),
+    e("lock", "lock-music", "Music on the lock screen", "locked media controls"),
+    e("lock", "lock-notices", "Notifications on the lock screen", "locked count text"),
+    // Shortcuts
+    e("shortcuts", "shortcut-search", "Keyboard shortcuts", "keys hotkeys win super"),
     // About
     e(
         "about",
@@ -598,8 +674,14 @@ pub fn search(query: &str) -> Vec<&'static Entry> {
         if q.split_whitespace().all(|w| begins(&name, w)) {
             return Some(1);
         }
-        let page = page_name(e.page).unwrap_or_default().to_lowercase();
-        let all = format!("{name} {} {page}", e.words);
+        let page = find(e.page);
+        let under = page.and_then(|p| page_name(p.category));
+        let all = format!(
+            "{name} {} {} {}",
+            e.words,
+            page.map_or("", |p| p.name).to_lowercase(),
+            under.unwrap_or_default().to_lowercase()
+        );
         q.split_whitespace().all(|w| begins(&all, w)).then_some(2)
     };
     let mut found: Vec<(u8, &Entry)> = ENTRIES.iter().filter_map(|e| Some((rank(e)?, e))).collect();
@@ -610,6 +692,20 @@ pub fn search(query: &str) -> Vec<&'static Entry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_page_is_in_a_category_and_old_ids_still_work() {
+        for p in PAGES {
+            assert!(CATEGORIES.iter().any(|c| c.id == p.category), "{}", p.id);
+            assert!(CATEGORIES.iter().all(|c| c.id != p.id), "{}", p.id);
+        }
+        for old in [
+            "network", "devices", "display", "sound", "notifications", "power",
+            "personalize", "windows", "time", "privacy", "accessibility", "about",
+        ] {
+            assert!(find(old).is_some(), "{old}");
+        }
+    }
 
     #[test]
     fn found_by_name_and_by_other_words() {

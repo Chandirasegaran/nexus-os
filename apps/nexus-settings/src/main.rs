@@ -1,26 +1,48 @@
-//! NexusOS Settings. A side bar of pages, each a column of groups of rows;
-//! every control changes the real setting at once.
+//! NexusOS Settings. A side bar of categories; a category is a page of large
+//! rows that open pages of settings. Every control changes the real setting at
+//! once.
 #![forbid(unsafe_code)]
 
+mod header;
+mod overview;
 mod pages;
 mod rows;
 mod sheet;
 
+use header::Head;
 use iced::{
     Alignment, Element, Length, Padding, Size, Task,
     keyboard::{Key, Modifiers, key::Named},
-    widget::{Id, Space, column, container, operation, row, scrollable, text},
+    widget::{Id, Space, column, container, image, operation, row, scrollable, text, text_input},
 };
 use nexus_app::{App, BAR, Cx, Info, Item, KeyPress};
-use nexus_config::pages::{ENTRIES, PAGES, page_name};
-use nexus_ui::{bold, glyph};
+use nexus_config::pages::{CATEGORIES, ENTRIES, PAGES, Page, find, page_name};
+use nexus_motion::Spec;
+use nexus_ui::{
+    Ui,
+    anim_icon::{self, Motion},
+    bold,
+    motion::Appear,
+};
+use overview::icon;
 use pages::{Fx, Msg, State};
 use rows::{Control, Group, Row, Value};
-use std::process::ExitCode;
+use std::{
+    collections::HashMap,
+    process::ExitCode,
+    time::{Duration, Instant},
+};
 
 const SEARCH: &str = "settings-search";
 const BODY: &str = "settings-body";
 const APP_ID: &str = "org.nexusos.Settings";
+/// A page arrives: up a little and into view.
+const ARRIVE: Spec = Spec {
+    duration: Duration::from_millis(150),
+    scale: 1.0,
+    rise: 8.0,
+    fade: true,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Focus {
@@ -32,7 +54,8 @@ enum Focus {
 
 struct Settings {
     state: State,
-    page: usize,
+    /// The category or page on screen.
+    at: &'static str,
     query: String,
     groups: Vec<Group>,
     focus: Focus,
@@ -41,10 +64,41 @@ struct Settings {
     scroll: f32,
     size: Size,
     sheet: Option<sheet::Sheet>,
+    /// Chosen when the home page opens.
+    most: Vec<&'static Page>,
+    /// This computer: name, model, system.
+    computer: [String; 3],
+    reduce: bool,
+    /// The pictures of the page, of the side bar, and of rows that changed.
+    motion: Motion,
+    side_motion: Motion,
+    changed: HashMap<String, Motion>,
+    values: HashMap<String, String>,
+    arrive: Option<Appear>,
+}
+
+/// The page a row is on, or the page or category asked for.
+fn locate(page: Option<&str>, row: Option<&str>) -> Option<&'static str> {
+    let page = page.and_then(find);
+    let entry = row.and_then(|r| ENTRIES.iter().find(|e| e.row == r));
+    if let Some(e) = entry {
+        return find(e.page).map(|p| p.id);
+    }
+    // Rows the services name.
+    let by_name = row.and_then(|r| match r.split_once(':')?.0 {
+        "printer" => Some("printers"),
+        "net" => Some("wifi"),
+        "vpn" => Some("vpn"),
+        "bt" => Some("bluetooth"),
+        "layout" => Some("keyboard"),
+        "ethernet" => Some("ethernet"),
+        _ => None,
+    });
+    by_name.or_else(|| page.map(|p| p.id))
 }
 
 /// What the command line asks for: `--page display --row scale`.
-fn asked(args: &[String]) -> (Option<usize>, Option<String>) {
+fn asked(args: &[String]) -> (Option<&'static str>, Option<String>) {
     let value = |flag: &str| {
         args.iter()
             .position(|a| a == flag)
@@ -54,44 +108,24 @@ fn asked(args: &[String]) -> (Option<usize>, Option<String>) {
     // A bare word is a page too.
     let page = value("--page").or_else(|| args.first().filter(|a| !a.starts_with('-')).cloned());
     let row = value("--row");
-    let page = page
-        .and_then(|p| PAGES.iter().position(|x| x.id == p))
-        .or_else(|| {
-            let entry = ENTRIES.iter().find(|e| Some(e.row) == row.as_deref())?;
-            PAGES.iter().position(|p| p.id == entry.page)
-        });
-    (page, row)
+    (locate(page.as_deref(), row.as_deref()), row)
 }
 
-/// For the search's list of what was used last.
+/// For the search's list of what was used last, and "Used most".
 fn used(page: &str) {
-    nexus_config::used::record(nexus_config::used::Kind::Page, page);
-}
-
-/// The icon of each page, as the prototype draws them.
-fn icon(id: &str) -> &'static str {
-    match id {
-        "network" => glyph::WIFI,
-        "devices" => glyph::BLUETOOTH,
-        "display" => glyph::MONITOR,
-        "sound" => glyph::SPEAKER,
-        "notifications" => glyph::BELL,
-        "power" => "M7 7h10v13H7zM10 4h4v3M10 13h4",
-        "personalize" => {
-            "M12 3a9 9 0 1 0 0 18c2 0 1-3 2.500-4H18a3 3 0 0 0 3-3c0-6-4-11-9-11zM8 9v.5M13 7v.5M7 14v.5"
-        }
-        "windows" => "M4 4h7v16H4zM15 4h5v6h-5zM15 14h5v6h-5z",
-        "time" => "M12 3a9 9 0 1 0 .01 0zM12 7v5l3 2",
-        "privacy" => glyph::SHIELD,
-        "accessibility" => "M12 3.500a1.500 1.500 0 1 0 .01 0zM4 8l8 2 8-2M12 10v5l-4 6M12 15l4 6",
-        _ => "M12 3a9 9 0 1 0 .01 0zM12 11v6M12 7.500v.5",
+    if PAGES.iter().any(|p| p.id == page) {
+        nexus_config::used::record(nexus_config::used::Kind::Page, page);
     }
 }
 
 impl Settings {
+    fn narrow(&self) -> bool {
+        self.size.width < 700.0
+    }
+
     /// Side bar width.
     fn side(&self) -> f32 {
-        if self.size.width < 700.0 { 56.0 } else { 228.0 }
+        if self.narrow() { 60.0 } else { 236.0 }
     }
 
     /// Width of the column of rows.
@@ -103,14 +137,34 @@ impl Settings {
         (self.size.height - BAR).max(100.0)
     }
 
-    fn page_id(&self) -> &'static str {
-        PAGES[self.page].id
+    fn head(&self) -> Head {
+        if self.query.trim().is_empty() {
+            Head::of(self.at, &self.state)
+        } else {
+            Head::None
+        }
+    }
+
+    fn places(&self) -> Vec<rows::Place> {
+        rows::offsets(&self.groups, self.width(), self.head().height())
+    }
+
+    fn category(&self) -> usize {
+        overview::category_at(self.at)
+    }
+
+    fn is_category(&self) -> bool {
+        CATEGORIES.iter().any(|c| c.id == self.at)
     }
 
     /// The rows of what is shown: the page, or what the search found.
     fn build(&self) -> Vec<Group> {
         if self.query.trim().is_empty() {
-            return pages::groups(&self.state, self.page_id());
+            return match self.at {
+                "home" => overview::home(&self.state, &self.most),
+                at if self.is_category() => overview::category(&self.state, at),
+                at => pages::groups(&self.state, at),
+            };
         }
         let found: Vec<Row> = nexus_config::pages::search(&self.query)
             .into_iter()
@@ -122,6 +176,7 @@ impl Settings {
                     e.name,
                     Control::Open(page_name(e.page).unwrap_or_default().to_owned()),
                 )
+                .icon(icon(e.page))
             })
             .collect();
         let title = if found.is_empty() {
@@ -145,13 +200,29 @@ impl Settings {
     }
 
     /// Build the rows again after anything changed; the keyboard stays on the
-    /// same row.
+    /// same row, and a picture whose value changed moves.
     fn refresh(&mut self) {
         let held = match self.focus {
             Focus::Row(i) => self.focusable().get(i).map(|r| r.id.clone()),
             _ => None,
         };
         self.groups = self.build();
+        let now = Instant::now();
+        let seen: Vec<(String, String)> = self
+            .rows()
+            .filter(|r| r.icon.is_some())
+            .map(|r| (r.id.clone(), r.shown()))
+            .collect();
+        for (id, value) in seen {
+            if self.values.get(&id).is_some_and(|old| *old != value) {
+                let mut m = Motion::new(self.reduce);
+                m.play(now);
+                if m.moving() {
+                    self.changed.insert(id.clone(), m);
+                }
+            }
+            self.values.insert(id, value);
+        }
         if let Some(id) = held {
             let rows = self.focusable();
             self.focus = match rows.iter().position(|r| r.id == id) {
@@ -166,12 +237,11 @@ impl Settings {
 
     /// Scroll so that the row is in view.
     fn reveal(&mut self, id: &str, middle: bool) -> Task<Msg> {
-        let width = self.width();
-        let offsets = rows::offsets(&self.groups, width);
+        let places = self.places();
         let Some(at) = self.rows().position(|r| r.id == id) else {
             return Task::none();
         };
-        let (top, height) = offsets[at];
+        let (top, height) = (places[at].y, places[at].h);
         let view = self.view_height();
         let mut to = self.scroll;
         if middle {
@@ -181,7 +251,7 @@ impl Settings {
         } else if top + height > self.scroll + view - 8.0 {
             to = top + height - view + 16.0;
         }
-        let total = offsets.last().map_or(0.0, |l| l.0 + l.1 + 32.0);
+        let total = places.last().map_or(0.0, |l| l.y + l.h + 32.0);
         let to = to.clamp(0.0, (total - view).max(0.0));
         self.scroll = to;
         operation::scroll_to(
@@ -193,15 +263,30 @@ impl Settings {
         )
     }
 
-    fn show(&mut self, page: usize, fx: &mut Fx) {
-        let old = self.page_id();
-        self.page = page;
+    /// The pictures start over and the page arrives.
+    fn play(&mut self) {
+        let now = Instant::now();
+        self.changed.clear();
+        self.values.clear();
+        self.motion.play(now);
+        self.arrive = self
+            .motion
+            .moving()
+            .then(|| Appear::new(ARRIVE, nexus_ui::motion::policy(self.reduce)));
+    }
+
+    fn show(&mut self, at: &'static str, fx: &mut Fx) {
+        let old = self.at;
+        let category = self.category();
+        self.at = at;
         self.query.clear();
-        if old != self.page_id() {
+        if old != at {
             pages::leave(&mut self.state, old);
+            if at == "home" {
+                self.most = overview::most(&self.state);
+            }
         }
-        let id = self.page_id();
-        pages::enter(&mut self.state, id, fx);
+        pages::enter(&mut self.state, at, fx);
         self.scroll = 0.0;
         fx.task(operation::scroll_to(
             Id::new(BODY),
@@ -211,15 +296,22 @@ impl Settings {
             },
         ));
         if let Focus::Row(_) = self.focus {
-            self.focus = Focus::Side(page);
+            self.focus = Focus::Side(self.category());
         }
         self.groups = self.build();
+        if old != at {
+            self.play();
+            if category != self.category() {
+                self.side_motion.play(Instant::now());
+            }
+            self.refresh();
+        }
     }
 
     /// Show a page with the keyboard on one of its rows.
-    fn jump(&mut self, page: usize, id: Option<&str>, fx: &mut Fx) {
-        self.show(page, fx);
-        used(self.page_id());
+    fn jump(&mut self, at: &'static str, id: Option<&str>, fx: &mut Fx) {
+        self.show(at, fx);
+        used(at);
         let Some(id) = id else { return };
         if let Some(i) = self.focusable().iter().position(|r| r.id == id) {
             self.focus = Focus::Row(i);
@@ -231,12 +323,63 @@ impl Settings {
         fx.wanted = Some(id);
     }
 
+    /// Open a page from a row or tile; the keyboard goes along.
+    fn open(&mut self, at: &'static str, fx: &mut Fx) {
+        let keys = matches!(self.focus, Focus::Row(_));
+        self.focus = Focus::None;
+        self.show(at, fx);
+        used(at);
+        if keys && !self.focusable().is_empty() {
+            self.focus = Focus::Row(0);
+        } else if keys {
+            self.focus = Focus::Side(self.category());
+        }
+    }
+
+    /// One level up: search, page, category, home.
+    fn back(&mut self, fx: &mut Fx) {
+        if !self.query.is_empty() {
+            self.query.clear();
+            self.groups = self.build();
+            self.focus = Focus::Side(self.category());
+            return;
+        }
+        let from = self.at;
+        if !self.is_category() {
+            let up = CATEGORIES[self.category()].id;
+            let keys = !matches!(self.focus, Focus::None);
+            self.focus = Focus::None;
+            self.show(up, fx);
+            // On the row that led here.
+            let id = format!("page:{from}");
+            if keys && let Some(i) = self.focusable().iter().position(|r| r.id == id) {
+                self.focus = Focus::Row(i);
+                let task = self.reveal(&id, false);
+                fx.task(task);
+            }
+        } else if from != "home" {
+            self.show("home", fx);
+            if matches!(self.focus, Focus::Side(_)) {
+                self.focus = Focus::Side(0);
+            }
+        }
+    }
+
     fn row_value(&mut self, id: String, value: Value, fx: &mut Fx) {
         if let Some(rest) = id.strip_prefix("go:") {
             if let Some((page, row)) = rest.split_once(':')
-                && let Some(page) = PAGES.iter().position(|p| p.id == page)
+                && let Some(page) = find(page)
             {
-                self.jump(page, Some(row), fx);
+                self.jump(page.id, Some(row), fx);
+            }
+            return;
+        }
+        if let Some(to) = id
+            .strip_prefix("page:")
+            .or_else(|| id.strip_prefix("tile:"))
+        {
+            if let Some(page) = find(to) {
+                self.open(page.id, fx);
             }
             return;
         }
@@ -248,16 +391,20 @@ impl Settings {
             fx.list = Some((id, options.clone(), *selected));
             return;
         }
-        let page = self.page_id();
-        used(page);
-        pages::act(&mut self.state, page, &id, value, fx);
+        if matches!(r.control, Control::Field(_)) && matches!(value, Value::Press(_)) {
+            fx.task(operation::focus(rows::FILTER));
+            return;
+        }
+        pages::act(&mut self.state, self.at, &id, value, fx);
     }
 
     fn move_to(&mut self, focus: Focus, fx: &mut Fx) {
         self.focus = focus;
         self.sub = 0;
         match focus {
-            Focus::Side(i) if i != self.page || !self.query.is_empty() => self.show(i, fx),
+            Focus::Side(i) if CATEGORIES[i].id != self.at || !self.query.is_empty() => {
+                self.show(CATEGORIES[i].id, fx);
+            }
             Focus::Row(i) => {
                 if let Some(id) = self.focusable().get(i).map(|r| r.id.clone()) {
                     let task = self.reveal(&id, false);
@@ -285,10 +432,17 @@ impl Settings {
             self.focus = Focus::None;
             return;
         }
+        if (named == Some(Named::ArrowLeft) && press.modifiers.alt())
+            || (named == Some(Named::Backspace) && !press.captured)
+        {
+            self.back(fx);
+            return;
+        }
         let rows = self.focusable().len();
-        let pages = PAGES.len();
+        let count = CATEGORIES.len();
+        let here = self.category();
         let step = |from: Focus, by: i32| -> Focus {
-            let total = pages + rows;
+            let total = count + rows;
             let at = match from {
                 Focus::None => {
                     return if by > 0 && rows > 0 {
@@ -298,13 +452,13 @@ impl Settings {
                     };
                 }
                 Focus::Side(i) => i,
-                Focus::Row(i) => pages + i,
+                Focus::Row(i) => count + i,
             };
             let next = (at as i64 + i64::from(by)).rem_euclid(total as i64) as usize;
-            if next < pages {
+            if next < count {
                 Focus::Side(next)
             } else {
-                Focus::Row(next - pages)
+                Focus::Row(next - count)
             }
         };
         let current = match self.focus {
@@ -313,36 +467,37 @@ impl Settings {
         };
         match named {
             Some(Named::Tab) => {
-                // Out of the search field, and past the side bar's other pages.
+                // Out of the search field, and past the side bar's other places.
                 fx.task(operation::focus(""));
                 let back = press.modifiers.shift();
                 let next = match (self.focus, back) {
                     (Focus::Side(_), false) if rows > 0 => Focus::Row(0),
                     (Focus::Side(_), true) if rows > 0 => Focus::Row(rows - 1),
-                    (Focus::Row(0), true) => Focus::Side(self.page),
-                    (Focus::Row(i), false) if i + 1 == rows => Focus::Side(self.page),
-                    (Focus::None, _) => Focus::Side(self.page),
+                    (Focus::Row(0), true) => Focus::Side(here),
+                    (Focus::Row(i), false) if i + 1 == rows => Focus::Side(here),
+                    (Focus::None, _) => Focus::Side(here),
                     (from, _) => step(from, if back { -1 } else { 1 }),
                 };
-                self.move_to(next, fx);
+                self.focus_only(next, fx);
             }
             Some(Named::PageUp | Named::PageDown) if ctrl => {
                 let by = if named == Some(Named::PageUp) {
-                    pages - 1
+                    count - 1
                 } else {
                     1
                 };
-                let next = (self.page + by) % pages;
-                self.show(next, fx);
+                let next = (here + by) % count;
+                self.focus = Focus::None;
+                self.show(CATEGORIES[next].id, fx);
                 self.focus = Focus::Side(next);
             }
             Some(Named::Escape) => {
                 if !self.query.is_empty() {
                     self.query.clear();
                     self.groups = self.build();
-                    self.focus = Focus::Side(self.page);
+                    self.focus = Focus::Side(here);
                 } else if let Focus::Row(_) = self.focus {
-                    self.focus = Focus::Side(self.page);
+                    self.focus = Focus::Side(here);
                 }
             }
             _ if press.captured => {}
@@ -353,9 +508,9 @@ impl Settings {
                     -1
                 };
                 let next = match self.focus {
-                    Focus::None => Focus::Side(self.page),
+                    Focus::None => Focus::Side(here),
                     Focus::Side(i) => {
-                        Focus::Side((i as i64 + by).clamp(0, pages as i64 - 1) as usize)
+                        Focus::Side((i as i64 + by).clamp(0, count as i64 - 1) as usize)
                     }
                     Focus::Row(i) => {
                         Focus::Row((i as i64 + by).clamp(0, rows.max(1) as i64 - 1) as usize)
@@ -379,11 +534,11 @@ impl Settings {
                     (Focus::Side(_), _) if by > 0 && rows > 0 => {
                         self.move_to(Focus::Row(0), fx);
                     }
-                    (Focus::Row(_), Some(r)) => match &r.control {
+                    (Focus::Row(i), Some(r)) => match &r.control {
                         Control::Buttons(labels) if labels.len() > 1 => {
                             let n = self.sub as i64 + i64::from(by);
                             if n < 0 {
-                                self.focus = Focus::Side(self.page);
+                                self.focus = Focus::Side(here);
                             } else {
                                 self.sub = (n as usize).min(labels.len() - 1);
                             }
@@ -397,7 +552,15 @@ impl Settings {
                                 self.row_value(r.id.clone(), v, fx);
                             }
                         }
-                        _ if by < 0 => self.focus = Focus::Side(self.page),
+                        // Tiles lie beside each other.
+                        Control::Tile { .. } if i as i64 + i64::from(by) >= 0 => {
+                            let next = (i as i64 + i64::from(by)) as usize;
+                            self.move_to(Focus::Row(next.min(rows - 1)), fx);
+                        }
+                        Control::Open(_) if by > 0 => {
+                            self.row_value(r.id.clone(), Value::Press(0), fx);
+                        }
+                        _ if by < 0 => self.focus = Focus::Side(here),
                         _ => {}
                     },
                     _ => {}
@@ -409,10 +572,27 @@ impl Settings {
                         self.row_value(r.id.clone(), v, fx);
                     }
                 }
-                (Focus::Side(_), _) if rows > 0 => self.move_to(Focus::Row(0), fx),
+                (Focus::Side(i), _) => {
+                    self.move_to(Focus::Side(i), fx);
+                    if !self.focusable().is_empty() {
+                        self.move_to(Focus::Row(0), fx);
+                    }
+                }
                 _ => {}
             },
             _ => {}
+        }
+    }
+
+    /// Tab moves the ring; the page only changes if it is another category.
+    fn focus_only(&mut self, next: Focus, fx: &mut Fx) {
+        if let Focus::Side(i) = next
+            && i == self.category()
+        {
+            self.focus = next;
+            self.sub = 0;
+        } else {
+            self.move_to(next, fx);
         }
     }
 
@@ -447,13 +627,161 @@ impl Settings {
             self.sheet = None;
         }
         if let Some((page, row)) = fx.go.take()
-            && let Some(page) = PAGES.iter().position(|p| p.id == page)
+            && let Some(page) = find(page)
         {
             let mut next = Fx::default();
-            self.jump(page, Some(row), &mut next);
+            self.jump(page.id, Some(row), &mut next);
             fx.tasks.push(self.settle(next, cx));
         }
         Task::batch(fx.tasks)
+    }
+
+    fn breadcrumb<'a>(&'a self, ui: Ui) -> Element<'a, Msg> {
+        let title = |words: &'a str| {
+            text(words)
+                .size(24)
+                .font(bold())
+                .color(ui.ink())
+                .wrapping(text::Wrapping::None)
+        };
+        let mut line = row![].spacing(12).align_y(Alignment::Center);
+        if !self.query.trim().is_empty() {
+            line = line.push(title("Search"));
+        } else if let Some(p) = find(self.at) {
+            line = line.push(anim_icon::view(icon(p.id), 34.0, &ui, &self.motion));
+            if !self.is_category() {
+                let up = &CATEGORIES[self.category()];
+                let back = iced::widget::mouse_area(
+                    text(up.name)
+                        .size(22)
+                        .color(ui.mute())
+                        .wrapping(text::Wrapping::None),
+                )
+                .interaction(iced::mouse::Interaction::Pointer)
+                .on_press(Msg::Back);
+                line = line.push(back).push(nexus_ui::glyph::line(
+                    nexus_ui::glyph::CHEVRON_RIGHT,
+                    16.0,
+                    ui.mute(),
+                ));
+            }
+            line = line.push(title(p.name));
+        }
+        container(line)
+            .width(Length::Fill)
+            .height(rows::HEADING)
+            .clip(true)
+            .into()
+    }
+
+    fn sidebar<'a>(&'a self, ui: Ui) -> Element<'a, Msg> {
+        let narrow = self.narrow();
+        let me = &self.state.me;
+        let size: f32 = if narrow { 34.0 } else { 40.0 };
+        let picture: Element<'a, Msg> = match &me.picture {
+            Some(handle) => image(handle.clone()).width(size).height(size).into(),
+            None => {
+                let (fill, ink) = (ui.accent(), ui.on_accent());
+                let letter: String = me.name().chars().take(1).flat_map(char::to_uppercase).collect();
+                container(text(letter).size(18).font(bold()).color(ink))
+                    .center_x(size)
+                    .center_y(size)
+                    .style(move |_| container::Style {
+                        background: Some(fill.into()),
+                        border: iced::Border {
+                            radius: (size / 2.0).into(),
+                            ..iced::Border::default()
+                        },
+                        ..container::Style::default()
+                    })
+                    .into()
+            }
+        };
+        let mut head = row![picture].spacing(12).align_y(Alignment::Center);
+        if !narrow {
+            head = head.push(
+                container(
+                    column![
+                        text(me.name())
+                            .size(14)
+                            .font(bold())
+                            .color(ui.ink())
+                            .wrapping(text::Wrapping::None),
+                        text(me.kind()).size(12).color(ui.mute()),
+                    ]
+                    .spacing(2),
+                )
+                .width(Length::Fill)
+                .clip(true),
+            );
+        }
+        let account = ui
+            .row_button(head, Some(Msg::Go("account")), false, false)
+            .height(52);
+        let mut list = column![account].spacing(2);
+        if !narrow {
+            let field = nexus_app::search(ui, SEARCH, "Search settings", &self.query, Msg::Query)
+                .on_submit(Msg::Submit)
+                .size(13)
+                .padding([7, 12]);
+            // On the side bar's fill the field needs an edge of its own.
+            let (fill, edge) = (ui.surface(), ui.line());
+            let boxed = container(field.style(move |_, status| {
+                let focused = matches!(status, text_input::Status::Focused { .. });
+                text_input::Style {
+                    background: fill.into(),
+                    border: iced::Border {
+                        radius: 10.0.into(),
+                        width: if focused { 2.0 } else { 1.0 },
+                        color: if focused { ui.accent() } else { edge },
+                    },
+                    icon: ui.mute(),
+                    placeholder: ui.mute(),
+                    value: ui.ink(),
+                    selection: edge,
+                }
+            }));
+            list = list.push(boxed.padding(Padding::ZERO.top(4).bottom(6)));
+        }
+        let chosen = self.category();
+        let still = Motion::default();
+        for (i, c) in CATEGORIES.iter().enumerate() {
+            let selected = i == chosen && self.query.is_empty();
+            let motion = if selected { &self.side_motion } else { &still };
+            let mut line = row![anim_icon::view(icon(c.id), 24.0, &ui, motion)]
+                .spacing(12)
+                .align_y(Alignment::Center);
+            if !narrow {
+                line = line.push(
+                    text(c.name)
+                        .size(13)
+                        .color(if selected { ui.on_accent() } else { ui.ink() })
+                        .wrapping(text::Wrapping::None),
+                );
+            }
+            let button = ui
+                .row_button(
+                    line,
+                    Some(Msg::Side(i)),
+                    selected,
+                    self.focus == Focus::Side(i),
+                )
+                .height(38);
+            list = list.push(if narrow {
+                ui.tooltip(button, c.name)
+            } else {
+                button.into()
+            });
+        }
+        let fill = ui.panel_fill();
+        container(ui.scroll(list.padding([8, if narrow { 6 } else { 10 }])))
+            .width(self.side())
+            .height(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(fill.into()),
+                ..container::Style::default()
+            })
+            .into()
     }
 }
 
@@ -464,12 +792,7 @@ impl App for Settings {
         let (page, row) = asked(args);
         let mut s = Self {
             state: State::new(),
-            page: page.unwrap_or_else(|| {
-                PAGES
-                    .iter()
-                    .position(|p| p.id == "personalize")
-                    .unwrap_or(0)
-            }),
+            at: page.unwrap_or("home"),
             query: String::new(),
             groups: Vec::new(),
             focus: Focus::None,
@@ -477,12 +800,21 @@ impl App for Settings {
             scroll: 0.0,
             size: cx.size,
             sheet: None,
+            most: Vec::new(),
+            computer: pages::about::identity(),
+            reduce: cx.reduce_motion,
+            motion: Motion::new(cx.reduce_motion),
+            side_motion: Motion::new(cx.reduce_motion),
+            changed: HashMap::new(),
+            values: HashMap::new(),
+            arrive: None,
         };
         s.state.wanted = row;
         // Opened at a page that was asked for: it was used.
         if let Some(page) = page {
-            used(PAGES[page].id);
+            used(page);
         }
+        s.most = overview::most(&s.state);
         s.groups = s.build();
         s
     }
@@ -491,12 +823,14 @@ impl App for Settings {
         self.size = cx.size;
         let mut fx = Fx::default();
         fx.task(self.state.follow());
-        let id = self.page_id();
-        pages::enter(&mut self.state, id, &mut fx);
+        let at = self.at;
+        pages::enter(&mut self.state, at, &mut fx);
         if let Some(id) = self.state.wanted.clone() {
-            let page = self.page;
-            self.jump(page, Some(&id), &mut fx);
+            self.jump(at, Some(&id), &mut fx);
         }
+        let now = Instant::now();
+        self.motion.play(now);
+        self.side_motion.play(now);
         self.settle(fx, cx)
     }
 
@@ -504,9 +838,26 @@ impl App for Settings {
         self.size = cx.size;
         let mut fx = Fx::default();
         match message {
+            Msg::Frame(now) => {
+                self.motion.tick(now);
+                self.side_motion.tick(now);
+                self.changed.retain(|_, m| m.tick(now));
+                if self.arrive.is_some_and(|a| a.done()) {
+                    self.arrive = None;
+                }
+                return Task::none();
+            }
             Msg::Side(i) => {
                 self.focus = Focus::None;
-                self.show(i, &mut fx);
+                self.show(CATEGORIES[i].id, &mut fx);
+            }
+            Msg::Go(id) => {
+                self.focus = Focus::None;
+                self.open(id, &mut fx);
+            }
+            Msg::Back => {
+                self.focus = Focus::None;
+                self.back(&mut fx);
             }
             Msg::Query(q) => {
                 self.query = q;
@@ -579,6 +930,13 @@ impl App for Settings {
 
     fn settings_changed(&mut self, cx: &mut Cx<Msg>) -> Task<Msg> {
         self.state.reload();
+        if self.reduce != cx.reduce_motion {
+            self.reduce = cx.reduce_motion;
+            self.motion = Motion::new(self.reduce);
+            self.side_motion = Motion::new(self.reduce);
+            self.changed.clear();
+            self.arrive = None;
+        }
         self.settle(Fx::default(), cx)
     }
 
@@ -600,71 +958,50 @@ impl App for Settings {
         Some(self.settle(fx, cx))
     }
 
+    fn back(&self) -> Option<Msg> {
+        self.sheet.is_none().then_some(Msg::Back)
+    }
+
+    fn animating(&self) -> bool {
+        self.motion.moving()
+            || self.side_motion.moving()
+            || !self.changed.is_empty()
+            || self.arrive.is_some()
+    }
+
+    fn frame(&self, now: Instant) -> Option<Msg> {
+        Some(Msg::Frame(now))
+    }
+
     fn title_content<'a>(&'a self, cx: &'a Cx<Msg>) -> Option<Element<'a, Msg>> {
-        let ui = cx.ui;
-        let field = nexus_app::search(ui, SEARCH, "Find a setting", &self.query, Msg::Query)
+        // Without the side bar's words the search field moves up here.
+        if !self.narrow() {
+            return None;
+        }
+        let field = nexus_app::search(cx.ui, SEARCH, "Search settings", &self.query, Msg::Query)
             .on_submit(Msg::Submit)
             .size(13)
             .padding([5, 14]);
-        let name_width = (self.side() - 12.0).max(0.0);
-        let mut line = row![].spacing(8).align_y(Alignment::Center);
-        if name_width > 100.0 {
-            line = line.push(
-                container(text("Settings").size(13).font(bold()).color(ui.ink()))
-                    .width(name_width)
-                    .padding(Padding::ZERO.left(12)),
-            );
-        }
-        let room = (cx.size.width - name_width - 180.0).clamp(160.0, 420.0);
-        Some(line.push(container(field).width(room)).into())
+        let room = (cx.size.width - 190.0).clamp(160.0, 420.0);
+        Some(
+            row![Space::new().width(8), container(field).width(room)]
+                .align_y(Alignment::Center)
+                .into(),
+        )
     }
 
     fn view<'a>(&'a self, cx: &'a Cx<Msg>) -> Element<'a, Msg> {
-        let ui = cx.ui;
-        let narrow = cx.size.width < 700.0;
-        let side = if narrow { 56.0 } else { 228.0 };
-        let mut list = column![].spacing(2);
-        for (i, page) in PAGES.iter().enumerate() {
-            let selected = i == self.page && self.query.is_empty();
-            let ink = if selected { ui.on_accent() } else { ui.ink() };
-            let mut line = row![glyph::line(icon(page.id), 18.0, ink)]
-                .spacing(12)
-                .align_y(Alignment::Center);
-            if !narrow {
-                line = line.push(text(page.name).size(13).wrapping(text::Wrapping::None));
-            }
-            let button = ui
-                .row_button(
-                    line,
-                    Some(Msg::Side(i)),
-                    selected,
-                    self.focus == Focus::Side(i),
-                )
-                .height(36);
-            list = list.push(if narrow {
-                ui.tooltip(button, page.name)
-            } else {
-                button.into()
-            });
+        let progress = self.arrive.map_or(1.0, |a| a.alpha());
+        let rise = self.arrive.map_or(0.0, |a| a.rise());
+        let ui = cx.ui.faded(0.35 + 0.65 * progress);
+        let width = self.width();
+        let mut body = column![self.breadcrumb(ui)];
+        let head = self.head();
+        if let Some(picture) = header::view(head, ui, &self.state, &self.computer, width) {
+            body = body
+                .push(picture)
+                .push(Space::new().height(rows::GROUP_GAP));
         }
-        let fill = ui.panel_fill();
-        let sidebar = container(ui.scroll(list.padding([8, if narrow { 6 } else { 10 }])))
-            .width(side)
-            .height(Length::Fill)
-            .style(move |_| container::Style {
-                background: Some(fill.into()),
-                ..container::Style::default()
-            });
-
-        let width = (cx.size.width - side - 48.0).clamp(240.0, 760.0);
-        let title = if self.query.trim().is_empty() {
-            page_name(PAGES[self.page].id).unwrap_or_default()
-        } else {
-            "Search"
-        };
-        let mut body = column![
-            container(text(title).size(24).font(bold()).color(ui.ink())).height(rows::HEADING)
-        ];
         let focused = match self.focus {
             Focus::Row(i) => self.focusable().get(i).map(|r| r.id.as_str()),
             _ => None,
@@ -679,14 +1016,37 @@ impl App for Settings {
                         .align_y(Alignment::Center),
                 );
             }
-            for (i, r) in g.rows.iter().enumerate() {
-                let focus = (focused == Some(r.id.as_str())).then_some(self.sub);
-                let id = r.id.clone();
-                body = body.push(rows::draw(ui, r, width, focus, move |v| {
-                    Msg::Row(id.clone(), v)
-                }));
-                if i + 1 < g.rows.len() {
-                    body = body.push(Space::new().height(rows::ROW_GAP));
+            if g.tiles {
+                let columns = rows::tile_columns(width);
+                let w = (width - rows::TILE_GAP * (columns - 1) as f32) / columns as f32;
+                let mut grid = column![].spacing(rows::TILE_GAP);
+                for chunk in g.rows.chunks(columns) {
+                    let mut line = row![].spacing(rows::TILE_GAP);
+                    for r in chunk {
+                        let motion = self.changed.get(&r.id).unwrap_or(&self.motion);
+                        line = line.push(rows::tile(
+                            ui,
+                            r,
+                            w,
+                            focused == Some(r.id.as_str()),
+                            motion,
+                            Msg::Row(r.id.clone(), Value::Press(0)),
+                        ));
+                    }
+                    grid = grid.push(line);
+                }
+                body = body.push(grid);
+            } else {
+                for (i, r) in g.rows.iter().enumerate() {
+                    let focus = (focused == Some(r.id.as_str())).then_some(self.sub);
+                    let id = r.id.clone();
+                    let motion = self.changed.get(&r.id).unwrap_or(&self.motion);
+                    body = body.push(rows::draw(ui, r, width, focus, motion, move |v| {
+                        Msg::Row(id.clone(), v)
+                    }));
+                    if i + 1 < g.rows.len() {
+                        body = body.push(Space::new().height(rows::ROW_GAP));
+                    }
                 }
             }
             if at + 1 < shown.len() {
@@ -700,14 +1060,14 @@ impl App for Settings {
         let page = container(body.width(width))
             .width(Length::Fill)
             .center_x(Length::Fill)
-            .padding(Padding::ZERO.top(rows::PAGE_TOP).bottom(32));
+            .padding(Padding::ZERO.top(rows::PAGE_TOP + rise).bottom(32));
         let content = ui
             .scroll(page)
             .id(Id::new(BODY))
             .on_scroll(|v| Msg::Scrolled(v.absolute_offset().y))
             .width(Length::Fill)
             .height(Length::Fill);
-        row![sidebar, content].into()
+        row![self.sidebar(cx.ui), content].into()
     }
 
     fn title(&self) -> Option<String> {
@@ -725,7 +1085,6 @@ impl App for Settings {
 
     fn debug(&self) -> serde_json::Value {
         let width = self.width();
-        let offsets = rows::offsets(&self.groups, width);
         let side = self.side();
         let left = side + ((self.size.width - side - width) / 2.0).max(0.0);
         let focused = match self.focus {
@@ -734,28 +1093,41 @@ impl App for Settings {
         };
         let rows: Vec<serde_json::Value> = self
             .rows()
-            .zip(&offsets)
-            .map(|(r, (top, height))| {
+            .zip(&self.places())
+            .map(|(r, p)| {
+                // The right end of a row, the middle of a tile.
+                let x = if matches!(r.control, Control::Tile { .. }) {
+                    p.x + p.w / 2.0
+                } else {
+                    p.x + p.w - 40.0
+                };
                 serde_json::json!({
                     "id": r.id,
                     "name": r.name,
                     "help": r.help,
                     "value": r.shown(),
                     "enabled": r.enabled,
-                    // The middle of the row and its right end, in the window.
-                    "x": (left + width - 40.0).round(),
-                    "y": (BAR + top + height / 2.0 - self.scroll).round(),
+                    "x": (left + x).round(),
+                    "y": (BAR + p.y + p.h / 2.0 - self.scroll).round(),
                 })
             })
             .collect();
         serde_json::json!({
-            "page": self.page_id(),
+            "page": self.at,
+            "category": CATEGORIES[self.category()].id,
             "query": self.query,
             "focus": focused,
-            "side": match self.focus { Focus::Side(i) => Some(PAGES[i].id), _ => None },
+            "side": match self.focus { Focus::Side(i) => Some(CATEGORIES[i].id), _ => None },
             "scroll": self.scroll,
             "rows": rows,
             "sheet": self.sheet.as_ref().map(sheet::Sheet::debug),
+            "head": format!("{:?}", self.head()),
+            "preview": pages::personalize::wall_name(&self.state),
+            "dark": self.state.settings().appearance.dark,
+            "narrow": self.narrow(),
+            "animating": self.animating(),
+            // The category in the path, to click.
+            "path": [left + 34.0 + 12.0 + 20.0, BAR + rows::PAGE_TOP + rows::HEADING / 2.0],
         })
     }
 }
@@ -771,24 +1143,38 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
-    #[test]
-    fn command_line_names_a_page_and_a_row() {
-        let a = |v: &[&str]| asked(&v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
-        let page = |id: &str| PAGES.iter().position(|p| p.id == id);
-        assert_eq!(a(&["--page", "display"]), (page("display"), None));
-        assert_eq!(a(&["sound"]), (page("sound"), None));
-        assert_eq!(
-            a(&["--row", "dnd"]),
-            (page("notifications"), Some("dnd".into()))
-        );
-        assert_eq!(a(&["--page", "nonsense"]).0, None);
+    fn ask(v: &[&str]) -> (Option<&'static str>, Option<String>) {
+        asked(&v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>())
     }
 
     #[test]
-    fn every_page_has_an_icon_and_a_known_name() {
+    fn command_line_names_a_page_and_a_row() {
+        assert_eq!(ask(&["--page", "display"]), (Some("display"), None));
+        assert_eq!(ask(&["sound"]), (Some("sound"), None));
+        assert_eq!(
+            ask(&["--row", "dnd"]),
+            (Some("notifications"), Some("dnd".into()))
+        );
+        assert_eq!(ask(&["--page", "nonsense"]).0, None);
+    }
+
+    #[test]
+    fn page_ids_from_before_the_categories_still_work() {
+        assert_eq!(ask(&["--page", "network"]).0, Some("network"));
+        assert_eq!(ask(&["--page", "personalize", "--row", "theme"]).0, Some("colours"));
+        assert_eq!(ask(&["--page", "devices", "--row", "tap"]).0, Some("mouse"));
+        assert_eq!(
+            ask(&["--page", "devices", "--row", "printer:Desk_HP"]).0,
+            Some("printers")
+        );
+        assert_eq!(ask(&["--page", "sound", "--row", "app:3"]).0, Some("sound"));
+    }
+
+    #[test]
+    fn every_page_has_a_name_and_a_module() {
         for p in PAGES {
-            assert!(!icon(p.id).is_empty());
-            assert!(page_name(p.id).is_some());
+            assert!(!pages::module(p.id).is_empty(), "{}", p.id);
+            assert_eq!(page_name(p.id), Some(p.name));
         }
     }
 }
