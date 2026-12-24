@@ -427,7 +427,7 @@ def test_follow(d):
     join_phone()
     d.events.clear()
     sh("ip netns exec upstream hostapd_cli -p /t/hapd -i wlan1 chan_switch 5 2462")
-    moved = d.event("hotspot", "moved", timeout=60)
+    moved = d.event("hotspot", "moved", timeout=90)
     state = d.wait("hotspot back", lambda d: d.state["hotspot"]["on"] and d.state["hotspot"]["frequency"] == 2462
                    and d.state["hotspot"], 30)
     assert moved["channel"] == 11 and state["channel"] == 11, (moved, state)
@@ -456,6 +456,15 @@ def exposed():
 def kill_demo():
     sh(f"kill -9 {demo_pid()}")
     time.sleep(1)
+
+
+def reconnect():
+    """`nmcli device connect`, once a scan has found the network again."""
+    for _ in range(30):
+        if subprocess.run("nmcli device connect wlan0", shell=True, capture_output=True).returncode == 0:
+            return
+        time.sleep(2)
+    sh("nmcli device connect wlan0")
 
 
 def test_survive(d):
@@ -497,7 +506,7 @@ def test_survive(d):
         if "systemctl" in ending:
             sh("systemctl start NetworkManager")
             time.sleep(3)
-        sh("nmcli device connect wlan0")
+        reconnect()
         assert not exposed(), f"port 8080 is open to the joined network after: {ending}"
         print(f"   {ending.split(' ')[0]} {'stop NetworkManager' if 'systemctl' in ending else 'connection down'} "
               "with the service killed: rules gone, port 8080 closed to the network joined next")
@@ -596,7 +605,7 @@ def test_hotspot(d):
 def phone_sees():
     """The names the phone finds by listening."""
     for _ in range(5):
-        done = subprocess.run("ip netns exec phone ip link set wlan2 up; ip netns exec phone iw dev wlan2 scan",
+        done = subprocess.run("ip netns exec phone ip link set wlan2 up; ip netns exec phone iw dev wlan2 scan flush",
                               shell=True, capture_output=True, text=True)
         if done.returncode == 0 and "SSID:" in done.stdout:
             return done.stdout
@@ -638,8 +647,11 @@ def test_extras(d):
 
     d.wait("says online", lambda d: d.state["hotspot"]["online"], 20)
     sh("pkill -f hostapd.conf", check=False)
-    d.wait("says no internet", lambda d: not d.state["hotspot"]["online"], 60)
-    assert d.state["hotspot"]["on"] and rules(), "the hotspot went with the upstream"
+    # It may step aside for up to half a minute, in case the network only moved.
+    time.sleep(5)
+    d.wait("on without internet", lambda d: d.state["hotspot"]["on"] and not d.state["hotspot"]["online"], 90)
+    time.sleep(2)
+    assert rules(), "no rules"
     start_access_point()
     d.wait("says online again", lambda d: d.state["hotspot"]["online"], 90)
     print("   lost upstream: stays on and says so; back: says online")

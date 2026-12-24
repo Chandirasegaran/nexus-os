@@ -28,6 +28,8 @@ use crate::{
 pub use crate::helper::AP_IFACE;
 
 const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
+/// How long the Wi-Fi may be gone before the hotspot gets out of its way.
+const BLIP: Duration = Duration::from_secs(8);
 const LOGIN: &str = "org.freedesktop.login1";
 /// How often the data counters are read while somebody is joined.
 const TICK: Duration = Duration::from_secs(5);
@@ -369,6 +371,8 @@ struct Running {
     used_before: u64,
     /// The last internet connection seen.
     online: bool,
+    /// Since when the station we share the radio with has had no channel.
+    lost: Option<Instant>,
     /// Holds back sleep until the hotspot is off.
     _awake: Option<zbus::zvariant::OwnedFd>,
 }
@@ -384,7 +388,7 @@ impl Running {
     }
 }
 
-/// The hotspot to turn on again after sleep.
+/// The hotspot to turn on again, after sleep or when the Wi-Fi moved.
 struct Resume {
     settings: Settings,
     /// Wait for Wi-Fi to be connected again first.
@@ -392,6 +396,9 @@ struct Resume {
     /// Try at this time at the latest; `None` while still asleep.
     at: Option<Instant>,
     tries: u8,
+    /// Where it was, if the Wi-Fi does not come back: (station, channel's
+    /// frequency).
+    before: Option<(String, u32)>,
 }
 
 struct Service {
@@ -463,13 +470,18 @@ pub fn start() -> Handle<State, Command, Event> {
         let mut buffer = vec![0; 8192];
         loop {
             let command = async { commands.recv().await.map_or(Input::Closed, Input::Command) };
+            // Only while the hotspot is on: a weak signal alone makes the
+            // chip report a lost beacon every second.
+            let watching = service.running.is_some() || service.resume.is_some();
             let radio = async {
                 match &events {
-                    Some(fd) => {
+                    Some(fd) if watching => {
                         let _ = fd.read_with(|fd| netlink::receive(fd, &mut buffer)).await;
+                        // What piled up meanwhile is one piece of news.
+                        while netlink::receive(fd.get_ref(), &mut buffer).is_ok() {}
                         Input::Radio
                     }
-                    None => std::future::pending().await,
+                    _ => std::future::pending().await,
                 }
             };
             // Only listened to while the hotspot is on.
@@ -524,7 +536,10 @@ pub fn start() -> Handle<State, Command, Event> {
                     }
                     service.publish(false);
                 }
-                Input::Tick => service.count().await,
+                Input::Tick => {
+                    service.follow().await;
+                    service.count().await;
+                }
                 Input::Sleep(true) => service.suspend().await,
                 Input::Sleep(false) => service.wake(),
                 Input::Closed => break,
@@ -580,6 +595,9 @@ impl Service {
             return Some(at);
         }
         let running = self.running.as_ref()?;
+        if let Some(lost) = running.lost {
+            return Some(lost + BLIP);
+        }
         if !running.joined.is_empty() {
             return Some(Instant::now() + TICK);
         }
@@ -592,7 +610,7 @@ impl Service {
         let mut state = State {
             available: self.nl.is_some() && self.manager,
             capability: capability(&radios),
-            starting,
+            starting: starting || self.resume.as_ref().is_some_and(|r| r.at.is_some()),
             ..State::default()
         };
         if let Some(r) = &self.running {
@@ -650,7 +668,7 @@ impl Service {
                     self.stop().await;
                 }
                 self.publish(true);
-                if let Err(e) = self.begin(settings).await {
+                if let Err(e) = self.begin(settings, None).await {
                     self.failed(e);
                     self.cleanup().await;
                 }
@@ -661,6 +679,7 @@ impl Service {
             }
             Command::Block { mac } => self.block(&mac, true).await,
             Command::Unblock { mac } => self.block(&mac, false).await,
+            // The panel opens: the chip is asked again by `publish`.
             Command::Refresh => {}
         }
         self.publish(false);
@@ -693,7 +712,13 @@ impl Service {
         }
     }
 
-    async fn begin(&mut self, settings: Settings) -> Result<(), String> {
+    /// `before` puts it beside that station on that frequency although the
+    /// station is not connected.
+    async fn begin(
+        &mut self,
+        settings: Settings,
+        before: Option<(String, u32)>,
+    ) -> Result<(), String> {
         if self.wifi_off().await {
             return Err("Wi-Fi is off (aeroplane mode?). Switch it on first.".into());
         }
@@ -703,7 +728,13 @@ impl Service {
             .upstream
             .as_ref()
             .is_some_and(|u| !radios.iter().any(|r| r.name == *u));
-        let (iface, parent, frequency) = match plan(&radios, other) {
+        let planned = match before {
+            Some((parent, frequency)) if radios.iter().all(|r| r.connected.is_none()) => {
+                Plan::Virtual { parent, frequency }
+            }
+            _ => plan(&radios, other),
+        };
+        let (iface, parent, frequency) = match planned {
             Plan::Refuse {
                 reason,
                 alternatives,
@@ -742,6 +773,7 @@ impl Service {
             empty_since: Instant::now(),
             used_before: 0,
             online: false,
+            lost: None,
             _awake: None,
         });
         self.settle().await;
@@ -832,6 +864,7 @@ impl Service {
             empty_since: Instant::now(),
             used_before: saved.used,
             online: false,
+            lost: None,
             _awake: None,
         });
         self.settle().await;
@@ -1132,6 +1165,7 @@ impl Service {
             was_connected: running.parent.is_some(),
             at: None,
             tries: 0,
+            before: None,
         });
         // Dropping the inhibitor lets the computer sleep.
         self.stop().await;
@@ -1161,7 +1195,8 @@ impl Service {
             return;
         };
         self.publish(true);
-        if let Err(e) = self.begin(resume.settings.clone()).await {
+        let settings = resume.settings.clone();
+        if let Err(e) = self.begin(settings, resume.before.clone()).await {
             self.cleanup().await;
             resume.tries += 1;
             if resume.tries < 3 {
@@ -1170,8 +1205,40 @@ impl Service {
             } else {
                 self.failed(format!("The hotspot could not be turned on again: {e}"));
             }
+        } else if let Some((_, old)) = resume.before
+            && let Some(running) = &self.running
+            && let Some(now) = running.frequency
+            && now != old
+            && let Some((channel, _)) = channel_of(now)
+        {
+            self.hub.event(Event::Moved { channel });
         }
         self.publish(false);
+    }
+
+    /// The station beside a one-channel hotspot has lost its network. If the
+    /// network moved to another channel, the hotspot is what keeps the station
+    /// from following: after a moment it steps aside until the station is back.
+    async fn make_way(&mut self) {
+        let Some(running) = &mut self.running else {
+            return;
+        };
+        let since = *running.lost.get_or_insert_with(Instant::now);
+        if since.elapsed() < BLIP {
+            return;
+        }
+        let (Some(parent), Some(frequency)) = (running.parent.clone(), running.frequency) else {
+            return;
+        };
+        self.resume = Some(Resume {
+            settings: running.settings.clone(),
+            was_connected: true,
+            at: Some(Instant::now() + Duration::from_secs(30)),
+            tries: 0,
+            before: Some((parent, frequency)),
+        });
+        self.stop().await;
+        self.publish(true);
     }
 
     /// Move to the channel the connected network is on now.
@@ -1184,8 +1251,13 @@ impl Service {
             return;
         };
         let Some(now) = nl.interface(parent).and_then(|i| i.frequency) else {
+            self.make_way().await;
             return;
         };
+        if let Some(r) = &mut self.running {
+            r.lost = None;
+        }
+        let Some(running) = &self.running else { return };
         if Some(now) == running.frequency {
             return;
         }
