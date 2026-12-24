@@ -45,6 +45,9 @@ pub struct WindowInfo {
     pub x11: bool,
     /// Whether we draw its title bar.
     pub decorated: bool,
+    /// The process it belongs to, 0 when unknown.
+    #[serde(default)]
+    pub pid: i32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

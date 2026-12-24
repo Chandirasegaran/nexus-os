@@ -100,10 +100,10 @@ fn bar_menu(data: &Data, x: f32) -> Kind {
             Effect::Exec(vec!["nexus-settings".into(), "taskbar".into()]),
         ));
     }
-    if crate::apps::in_path("nexus-taskman") {
+    if crate::apps::in_path("nexus-tasks") {
         items.push(MenuItem::new(
             "Task manager",
-            Effect::Exec(vec!["nexus-taskman".into()]),
+            Effect::Exec(vec!["nexus-tasks".into()]),
         ));
     }
     items.push(match s.align {

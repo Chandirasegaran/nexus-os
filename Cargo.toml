@@ -30,7 +30,7 @@ members = [
     "apps/nexus-terminal",
     "apps/nexus-calc",
     "apps/nexus-edit",
-    "apps/nexus-taskman",
+    "apps/nexus-tasks",
     "apps/nexus-settings",
     "apps/nexus-accessories",
     "apps/nexus-installer",

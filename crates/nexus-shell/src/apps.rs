@@ -366,6 +366,7 @@ pub mod tests {
             above: false,
             x11: false,
             decorated: true,
+            pid: 0,
         }
     }
 

@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Task Manager
+Name[ta]=பணி மேலாளர்
+GenericName=Task Manager
+GenericName[ta]=பணி மேலாளர்
+Comment=What is running, how busy the computer is, start-up and services
+Comment[ta]=இயங்குபவை, கணினியின் சுமை, தொடக்கம், சேவைகள்
+Exec=nexus-tasks
+TryExec=nexus-tasks
+Icon=org.nexusos.TaskManager
+Terminal=false
+Categories=System;Monitor;
+Keywords=process;cpu;memory;kill;end;service;startup;
+Keywords[ta]=செயல்முறை;நினைவகம்;சேவை;
+StartupNotify=true
+StartupWMClass=org.nexusos.TaskManager

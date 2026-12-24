@@ -1,8 +1,0 @@
-[package]
-name = "nexus-taskman"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-
-[dependencies]
-shell-core = { path = "../../crates/shell-core" }

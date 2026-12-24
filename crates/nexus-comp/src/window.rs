@@ -182,6 +182,18 @@ impl Window {
         self.inner.wl_surface().map(|s| s.into_owned())
     }
 
+    /// The process behind the window, 0 when it cannot be told.
+    pub fn pid(&self, dh: &smithay::reexports::wayland_server::DisplayHandle) -> i32 {
+        use smithay::reexports::wayland_server::Resource;
+        if let Some(x) = self.inner.x11_surface() {
+            return x.pid().and_then(|p| i32::try_from(p).ok()).unwrap_or(0);
+        }
+        self.surface()
+            .and_then(|s| s.client())
+            .and_then(|c| c.get_credentials(dh).ok())
+            .map_or(0, |c| c.pid)
+    }
+
     pub fn is_x11(&self) -> bool {
         self.inner.x11_surface().is_some()
     }

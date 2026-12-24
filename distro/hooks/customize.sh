@@ -38,12 +38,17 @@ if [ -x "$root/usr/bin/nexus-calc" ]; then
   install -D -m 644 "$data/org.nexusos.Calculator.desktop" "$root/usr/share/applications/org.nexusos.Calculator.desktop"
   install -D -m 644 "$data/org.nexusos.Calculator.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Calculator.svg"
 fi
-# Our text editor: menu entry and icon; the helper that does
+# Our text editor and task manager: menu entry and icon; the helper that does
 # the few things needing the administrator, and what polkit asks for each.
 if [ -x "$root/usr/bin/nexus-edit" ]; then
   data="$src/apps/nexus-edit/data"
   install -D -m 644 "$data/org.nexusos.TextEditor.desktop" "$root/usr/share/applications/org.nexusos.TextEditor.desktop"
   install -D -m 644 "$data/org.nexusos.TextEditor.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.TextEditor.svg"
+fi
+if [ -x "$root/usr/bin/nexus-tasks" ]; then
+  data="$src/apps/nexus-tasks/data"
+  install -D -m 644 "$data/org.nexusos.TaskManager.desktop" "$root/usr/share/applications/org.nexusos.TaskManager.desktop"
+  install -D -m 644 "$data/org.nexusos.TaskManager.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.TaskManager.svg"
 fi
 if [ -x "$root/usr/bin/nexus-admin-helper" ]; then
   install -D -m 755 "$root/usr/bin/nexus-admin-helper" "$root/usr/libexec/nexusos/nexus-admin-helper"

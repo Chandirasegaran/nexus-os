@@ -1719,6 +1719,9 @@ impl Shell {
                 return self.effect(Effect::Exec(vec!["nexus-calc".into()]));
             }
             "files" => return self.effect(Effect::Exec(vec!["nexus-files".into()])),
+            "task-manager" => {
+                return self.effect(Effect::Exec(vec!["nexus-tasks".into()]));
+            }
             "power-menu" | "secure-menu" => Kind::Power,
             "snap-layouts" => Kind::Snap,
             "focus-taskbar" => return self.focus_bar(Role::TaskBar),

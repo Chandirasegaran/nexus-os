@@ -42,6 +42,12 @@ impl Menu {
         for verb in [Verb::SignOut, Verb::Sleep, Verb::Restart, Verb::ShutDown] {
             items.push(MenuItem::new(verb.label(), Effect::Session(verb)));
         }
+        if crate::apps::in_path("nexus-tasks") {
+            items.push(MenuItem::new(
+                "Task manager",
+                Effect::Exec(vec!["nexus-tasks".into()]),
+            ));
+        }
         items.push(MenuItem::new(
             "Show desktop",
             Effect::Action("show-desktop".into()),

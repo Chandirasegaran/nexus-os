@@ -403,6 +403,7 @@ impl Nexus {
                     above: w.above,
                     x11: w.is_x11(),
                     decorated: w.decorated(),
+                    pid: w.pid(&self.display),
                 }
             })
             .collect()
