@@ -84,6 +84,16 @@ if [ -x "$root/usr/bin/nexus-photos" ]; then
   install -D -m 644 "$data/org.nexusos.Photos.desktop" "$root/usr/share/applications/org.nexusos.Photos.desktop"
   install -D -m 644 "$data/org.nexusos.Photos.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Photos.svg"
 fi
+# Weather: the app, and the one program that asks for it, every half hour.
+if [ -x "$root/usr/bin/nexus-weather" ]; then
+  data="$src/apps/nexus-weather/data"
+  install -D -m 644 "$data/org.nexusos.Weather.desktop" "$root/usr/share/applications/org.nexusos.Weather.desktop"
+  install -D -m 644 "$data/org.nexusos.Weather.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Weather.svg"
+  data="$src/crates/nexus-forecast/data"
+  install -D -m 644 "$data/nexus-weather.service" "$root/usr/lib/systemd/user/nexus-weather.service"
+  install -D -m 644 "$data/nexus-weather.timer" "$root/usr/lib/systemd/user/nexus-weather.timer"
+  chroot "$root" systemctl --global enable nexus-weather.timer
+fi
 if [ -x "$root/usr/bin/nexus-tasks" ]; then
   data="$src/apps/nexus-tasks/data"
   install -D -m 644 "$data/org.nexusos.TaskManager.desktop" "$root/usr/share/applications/org.nexusos.TaskManager.desktop"

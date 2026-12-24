@@ -11,7 +11,7 @@ for u in asha:4242 bala:4243; do
     echo "${u%:*}:$pw" | chpasswd
 done
 install -m 644 "${CARGO_TARGET_DIR:-$root/target}/release/libpam_nexus_pin.so" /usr/lib/x86_64-linux-gnu/security/pam_nexus_pin.so
-for f in nexus-lock nexus-authd; do install -m 644 "$root/distro/overlay/etc/pam.d/$f" "/etc/pam.d/$f"; done
+for f in nexus-lock nexus-authd polkit-1; do install -m 644 "$root/distro/overlay/etc/pam.d/$f" "/etc/pam.d/$f"; done
 mkdir -p /tmp/pin-bin && cp "$bin/nexus-lock" /tmp/pin-bin/ && chmod -R 755 /tmp/pin-bin
 
 state=/var/lib/nexus-authd-test run=/run/nexus-authd-test
@@ -50,6 +50,13 @@ pass "set with the password only; others can neither read, set nor test it"
 is "$(unlock 2468)" "NEXUS-PAM YES" "the PIN unlocks"
 is "$(unlock "$pw")" "NEXUS-PAM YES" "the password unlocks"
 is "$(unlock 1111)" "NEXUS-PAM NO" "a wrong PIN"
+# The same for administrator actions, with polkit's own service file.
+cp "$root/tools/dev/smoke/pam_ask.py" /tmp/pin-bin/
+admin() { as asha python3 -I /tmp/pin-bin/pam_ask.py polkit-1 asha "$1" 2>/dev/null; }
+is "$(admin 2468)" YES "the PIN for an administrator action"
+is "$(admin "$pw")" YES "the password for an administrator action"
+is "$(admin nonsense-word)" NO "a wrong word for an administrator action"
+is "$(admin "")" NO "nothing at all for an administrator action"
 for i in 2 3; do unlock 1111 >/dev/null; done
 # The service is ended between tries: the count is on disk.
 kill -KILL "$authd"; wait "$authd" 2>/dev/null || true

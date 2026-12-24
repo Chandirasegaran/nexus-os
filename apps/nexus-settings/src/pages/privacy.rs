@@ -1,5 +1,10 @@
 use super::{Fx, Msg, State as Shared, system};
 use crate::rows::{Group, Row, Value, group};
+use iced::Task;
+use nexus_system::{
+    Update,
+    privacy::{self as switches, Device},
+};
 use std::{collections::HashMap, path::Path};
 use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::OwnedValue;
@@ -137,8 +142,41 @@ fn read() -> Privacy {
     }
 }
 
-pub fn enter(fx: &mut Fx) {
+pub fn enter(s: &mut Shared, fx: &mut Fx) {
     fx.task(system::later(|| Msg::Privacy(Box::new(read()), None)));
+    s.switches.get_or_insert_with(|| {
+        let handle = switches::start();
+        fx.task(Task::run(handle.updates(), Msg::Switches));
+        handle
+    });
+}
+
+pub fn switched(update: Update<switches::State, switches::Event>, fx: &mut Fx) {
+    if let Update::Event(switches::Event::Failed { message }) = update {
+        fx.say(message);
+    }
+}
+
+/// The off switches: the row, the store's row it goes before, the device.
+const SWITCHES: [(&str, &str, Device); 3] = [
+    ("camera-allowed", "camera", Device::Camera),
+    ("microphone-allowed", "microphone", Device::Microphone),
+    ("location-allowed", "location", Device::Location),
+];
+
+/// The switch of one device, on while it may be used.
+fn switch(s: &Shared, entry: &str) -> Option<Row> {
+    let state = s.switches.as_ref()?.state();
+    if !state.available {
+        return None;
+    }
+    let (id, _, device) = SWITCHES.iter().find(|x| x.1 == entry)?;
+    let (name, off) = match device {
+        Device::Camera => ("Camera", state.camera_off),
+        Device::Microphone => ("Microphone", state.microphone_off),
+        Device::Location => ("Location", state.location_off),
+    };
+    Some(Row::toggle(*id, name, !off).help("Off means off for every app."))
 }
 
 pub fn groups(s: &Shared) -> Vec<Group> {
@@ -159,8 +197,8 @@ pub fn groups(s: &Shared) -> Vec<Group> {
     let mut out = vec![recent];
     for (i, (entry, _, _, title)) in STORES.iter().enumerate() {
         let apps = p.apps.get(i).cloned().unwrap_or_default();
-        let rows = if apps.is_empty() {
-            vec![Row::info(*entry, *title, "No app has asked")]
+        let mut rows = if apps.is_empty() {
+            vec![Row::info(*entry, "Apps", "No app has asked")]
         } else {
             apps.iter()
                 .enumerate()
@@ -174,6 +212,9 @@ pub fn groups(s: &Shared) -> Vec<Group> {
                 })
                 .collect()
         };
+        if let Some(row) = switch(s, entry) {
+            rows.insert(0, row);
+        }
         out.push(group(*title, rows));
     }
     out.push(group(
@@ -241,6 +282,23 @@ pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {
             return;
         }
         _ => {}
+    }
+    if let Some((_, _, device)) = SWITCHES.iter().find(|x| x.0 == id) {
+        if value == Value::Flip
+            && let Some(h) = &s.switches
+        {
+            let state = h.state();
+            let off = !match device {
+                Device::Camera => state.camera_off,
+                Device::Microphone => state.microphone_off,
+                Device::Location => state.location_off,
+            };
+            h.send(switches::Command::Set {
+                device: *device,
+                off,
+            });
+        }
+        return;
     }
     let (entry, app) = match id.split_once(':') {
         Some((e, a)) => (e, Some(a.to_owned())),

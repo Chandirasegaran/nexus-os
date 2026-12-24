@@ -20,6 +20,7 @@ fake logind
 for n in timedate1 locale1 hostname1; do
     python3 -m dbusmock --system "org.freedesktop.$n" "/org/freedesktop/$n" "org.freedesktop.$n" >>"$out/mock-$n.log" 2>&1 &
 done
+python3 -m dbusmock --system org.freedesktop.Accounts /org/freedesktop/Accounts org.freedesktop.Accounts >>"$out/mock-accounts.log" 2>&1 &
 p=org.freedesktop.impl.portal.PermissionStore
 python3 -m dbusmock --session "$p" /org/freedesktop/impl/portal/PermissionStore "$p" >>"$out/mock-store.log" 2>&1 &
 python3 -B "$dir/shell-quick-mocks.py" setup

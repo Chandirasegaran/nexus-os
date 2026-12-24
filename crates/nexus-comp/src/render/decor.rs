@@ -65,8 +65,7 @@ pub struct Look {
     pub active: bool,
     pub title: String,
     pub app_id: String,
-    /// Which set of app icons to use.
-    pub dark: bool,
+    pub theme: Theme,
     pub maximized: bool,
     pub radius: i32,
     pub hover: Option<Button>,
@@ -193,7 +192,7 @@ impl Painter {
         let width = look.width.clamp(1, 8192);
         let mut pm = Pixmap::new((width * look.scale) as u32, (TITLEBAR * look.scale) as u32)?;
         let t = SkTransform::from_scale(k, k);
-        let theme = Theme::LIGHT;
+        let theme = look.theme;
         let (bg, ink) = if look.active {
             (theme.surface, theme.ink)
         } else {
@@ -207,7 +206,7 @@ impl Painter {
             t,
         );
         // The app's own icon; a tile with its initial only when it has none.
-        let app = self.apps.look(&look.app_id, look.dark);
+        let app = self.apps.look(&look.app_id, look.theme.is_dark());
         if let Some(icon) = &app.icon {
             let fit = 20.0 * k / icon.width().max(icon.height()) as f32;
             pm.draw_pixmap(
@@ -271,7 +270,7 @@ impl Painter {
             let lit = if look.pressed == Some(button) {
                 Some(theme.line)
             } else if look.hover == Some(button) {
-                Some(Color::rgba(0x14261F, 28))
+                Some(theme.hover)
             } else {
                 None
             };
@@ -440,7 +439,7 @@ mod tests {
                 active: true,
                 title: title.into(),
                 app_id: String::new(),
-                dark: false,
+                theme: Theme::LIGHT,
                 maximized: false,
                 radius: 12,
                 hover: Some(Button::Close),

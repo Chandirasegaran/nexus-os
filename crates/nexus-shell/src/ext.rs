@@ -1,6 +1,6 @@
 //! Everything that happens outside iced's own events, on one channel.
 
-use crate::{clipboard::Entry, flyouts::widgets::Forecast};
+use crate::clipboard::Entry;
 use iced::futures::{SinkExt, Stream, StreamExt, channel::mpsc};
 use nexus_notifications as notes;
 use std::sync::{Mutex, OnceLock};
@@ -26,7 +26,8 @@ pub enum Ext {
     /// Who would be cut off by ending the session: (verb, blockers).
     Blockers(crate::session::Verb, Vec<String>),
     Cities(Result<Vec<nexus_config::City>, String>),
-    Weather(Result<Forecast, String>),
+    /// The weather service has run.
+    Weather,
     /// The pointer has rested on a task button.
     Hover(u64),
     /// The preview or the shown auto-hidden bar may close now.

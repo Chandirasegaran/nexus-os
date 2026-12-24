@@ -93,7 +93,10 @@ kill -KILL "$(cat "$out/lock.pid")"
 sleep 0.7
 shot lock-died
 expect "still locked" true stat_of locked
-[[ $(pixel lock-died 100 100) == 153A30* && $(pixel lock-died 640 400) == 153A30* ]] || fail "content visible after the lock client died: $(pixel lock-died 640 400)"
+# Nothing but the dark bars' colour on the whole screen, the pointer aside.
+other=$(convert "$out/lock-died.png" -depth 8 -fill black -opaque "#0B1915" -fill white +opaque black \
+    -format '%[fx:int(mean*w*h+0.5)]' info:)
+((other < 1500)) || fail "content visible after the lock client died: $other pixels, $(pixel lock-died 640 400)"
 alive "lock client died"
 pass "session lock holds, and stays when the lock client is killed"
 stop_comp

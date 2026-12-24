@@ -8,7 +8,7 @@ use crate::{
     clock, desktop,
     effect::Effect,
     ext::{self, Ext},
-    flyouts::{self, Input, Kind, Panel, Press, Room, quick, widgets},
+    flyouts::{self, Input, Kind, Panel, Press, Room, quick},
     index, link, marks,
     notice::{self, Notice, Pill},
     screens, search,
@@ -66,7 +66,7 @@ pub struct Data {
     pub home: PathBuf,
     /// The output whose search box has its panel open.
     pub searching: Option<String>,
-    pub forecast: Option<widgets::Forecast>,
+    pub forecast: Option<nexus_forecast::Forecast>,
     index: index::Shared,
 }
 
@@ -161,6 +161,11 @@ struct Open {
     /// When it was asked for, until its first picture is timed.
     asked: Option<Instant>,
 }
+
+/// The text size where none is given.
+pub const TEXT: f32 = 14.0;
+/// Between a toast's edge and its card.
+const TOAST_EDGE: f32 = 6.0;
 
 struct Toast {
     serial: u32,
@@ -394,7 +399,7 @@ impl Shell {
             night_kelvin: 0,
             marks: marks::Marks::default(),
             now: chrono::Local::now(),
-            forecast: widgets::cached(),
+            forecast: nexus_forecast::glance(),
             index: index::start(home.clone(), || ext::send(Ext::IndexChanged)),
             searching: None,
             home,
@@ -788,17 +793,34 @@ impl Shell {
         Some(task)
     }
 
+    /// Read what the service cached, and start it if something is due.
     fn fetch_weather(&mut self) {
+        self.read_weather();
         let recently = self
             .weather_tried
             .is_some_and(|t| t.elapsed().as_secs() < 600);
-        if self.data.settings.weather.city.is_some() && !recently {
+        // Turned off: the service also forgets what it knew.
+        let off = self.data.settings.weather.city.is_none() && self.data.forecast.is_some();
+        if off || (!recently && nexus_forecast::stale(&self.data.settings.weather)) {
             self.weather_tried = Some(std::time::Instant::now());
-            widgets::refresh(
-                self.data.settings.weather.city.as_ref(),
-                self.data.forecast.as_ref(),
-            );
+            std::thread::spawn(|| {
+                nexus_forecast::ask();
+                ext::send(Ext::Weather);
+            });
         }
+    }
+
+    fn read_weather(&mut self) {
+        let old = |f: &nexus_forecast::Forecast| {
+            nexus_forecast::now().saturating_sub(f.at) > nexus_forecast::OLD
+        };
+        self.data.forecast = self
+            .data
+            .settings
+            .weather
+            .city
+            .as_ref()
+            .and_then(|c| nexus_forecast::cache().of(c).filter(|f| !old(f)).cloned());
     }
 
     /// Where the bars are now and what they should be.
@@ -1524,20 +1546,11 @@ impl Shell {
         self.sync_toasts()
     }
 
-    fn toast_height(note: &Note) -> u32 {
-        let lines = |s: &str, per: usize| {
-            s.lines()
-                .map(|l| l.chars().count().div_ceil(per).max(1))
-                .sum::<usize>()
-        };
-        let mut h = 34 + 20 * lines(&note.summary, 30).min(2);
-        if !note.body.is_empty() {
-            h += 19 * lines(&note.body, 36).min(4);
-        }
-        if note.actions.iter().any(|a| a.0 != "default") {
-            h += 36;
-        }
-        h.max(64) as u32
+    /// The panel around the card, as tall as the card needs.
+    fn toast_height(&self, note: &Note) -> u32 {
+        let room = surfaces::TOAST_WIDTH as f32 - 2.0 * TOAST_EDGE;
+        let card = flyouts::calendar::toast_height(note, self.data.ui, room);
+        (card + 2.0 * TOAST_EDGE) as u32
     }
 
     fn sync_toasts(&mut self) -> Do<Message> {
@@ -1547,7 +1560,7 @@ impl Shell {
             .toasts
             .iter()
             .filter_map(|t| notes.get(t.note))
-            .map(|n| Self::toast_height(n) + 8)
+            .map(|n| self.toast_height(n) + 8)
             .sum();
         match (self.toast_surface, height) {
             (None, 0) => Do::none(),
@@ -2130,11 +2143,8 @@ impl Shell {
                 }
             }
             Ext::Cities(found) => self.with_panel(|p, d| p.input(Input::Cities(found), d)),
-            Ext::Weather(result) => {
-                match result {
-                    Ok(forecast) => self.data.forecast = Some(forecast),
-                    Err(err) => eprintln!("nexus-shell: weather: {err}"),
-                }
+            Ext::Weather => {
+                self.read_weather();
                 Do::none()
             }
             Ext::Hover(serial) => {
@@ -2492,10 +2502,10 @@ impl Shell {
         for toast in &self.toasts {
             if let Some(note) = self.data.notes.get(toast.note) {
                 list = list.push(
-                    ui.panel(flyouts::calendar::note_card(note, ui, false), 12.0)
-                        .padding(6)
+                    ui.panel(flyouts::calendar::note_card(note, ui, false, true), 12.0)
+                        .padding(TOAST_EDGE)
                         .width(Length::Fill)
-                        .height(Self::toast_height(note)),
+                        .height(self.toast_height(note)),
                 );
             }
         }
@@ -2629,7 +2639,7 @@ pub fn run() -> Result<(), iced_layershell::Error> {
         },
         fonts: vec![nexus_ui::FONT_UI.into(), nexus_ui::FONT_MONO.into()],
         default_font: nexus_ui::ui_font(),
-        default_text_size: 14.0.into(),
+        default_text_size: TEXT.into(),
         antialiasing: true,
         ..LayerSettings::default()
     })

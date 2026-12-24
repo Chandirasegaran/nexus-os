@@ -12,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 pub mod pages;
+pub mod shortcuts;
 pub mod used;
 pub use toml;
 
@@ -313,6 +314,10 @@ pub struct City {
 pub struct Weather {
     pub city: Option<City>,
     pub fahrenheit: bool,
+    /// Wind in `kmh` (also when empty), `mph`, `ms` or `kn`.
+    pub wind: String,
+    /// Other places the Weather app shows.
+    pub places: Vec<City>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

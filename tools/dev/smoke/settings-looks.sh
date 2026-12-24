@@ -3,7 +3,7 @@
 NEXUS_SMOKE_SCREEN=1440x900x24
 source "$(dirname "$0")/lib.sh"
 source "$(dirname "$0")/settings.bash"
-pages=(${NEXUS_SETTINGS_PAGES:-network devices display sound notifications power personalize windows time privacy accessibility about})
+pages=(${NEXUS_SETTINGS_PAGES:-home system devices network personalize accounts time accessibility privacy display colours background power shortcuts about account signin wifi})
 if [[ -f "$(dirname "$0")/settings-mocks.bash" ]] && python3 -c 'import dbusmock' 2>/dev/null; then
     source "$(dirname "$0")/settings-mocks.bash"
 fi

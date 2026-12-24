@@ -27,7 +27,8 @@ fingerprint and face states go.
 - PAM runs in a child process. A module that hangs or crashes costs that child,
   not the screen. Only the exact success result counts; end of file, a crash, a
   signal or a timeout is a no.
-- **PIN:** 4 to 32 characters, offered after a password login; never for `sudo`,
+- **PIN:** 4 to 32 characters, offered after a password login, also in the
+  password window (decided by the user, 24 December 2026); never for `sudo`,
   SSH or the text console. `nexus-authd` stores argon2id hashes in a root-only
   directory, bound to the TPM through `systemd-creds` where there is one. The
   attempt counter is written to disk **before** the check. Five wrong PINs switch
@@ -43,9 +44,9 @@ fingerprint and face states go.
 - Wrong passwords: a growing wait (0, 0, 1, 2, 5, 10, then 30 s) shown as a
   countdown. Never a permanent lockout, which others could abuse. `nexus-comp`
   keeps the count, so ending the lock program does not reset it.
-- As built: the fingerprint reader is used on the lock screen only (greetd holds
-  one conversation at a time), not yet at login or in the password window, and
-  never by `sudo`. The longest password Debian can set is 511 bytes.
+- As built: the fingerprint reader is used on the lock screen and in the password
+  window, not yet at login (greetd holds one conversation at a time), and never
+  by `sudo`. The longest password Debian can set is 511 bytes.
 - Live system: signs in by itself and never locks by itself; Win+L says why.
 
 ## Lock screen
@@ -154,8 +155,10 @@ cover draws one frame a minute, and none for the music's position.
 - Shows: what will be done (polkit's text), the program that asks with its path
   and icon, the account used. "Details" shows the action id. A program's own
   words are marked as such and never replace ours.
-- Password goes to `polkit-agent-helper-1`, as in every polkit agent. PIN never;
-  fingerprint when set up; face only when turned on for this.
+- Password or PIN goes to `polkit-agent-helper-1`, as in every polkit agent. The
+  fingerprint reader is a second helper for the same request, opened with an empty
+  answer (`/etc/pam.d/polkit-1`). PIN and finger count only once the password was
+  used since start-up. Face, later, only when turned on for this.
 - One prompt at a time, others wait. A cancelled program can ask again only after
   a second; three cancels in a row offer "Block for now".
 - polkit's defaults stay. No rule of ours says yes without a password, except for
