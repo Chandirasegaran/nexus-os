@@ -12,14 +12,13 @@ use iced_layershell::{
 };
 use nexus_auth::{
     look::{Look, SHARED},
-    ui::{self, Act, Keyboard, Person, Screen},
+    ui::{self, Act, Keyboard, Person, Screen, corner},
     user::{self, User},
 };
 use std::{os::unix::net::UnixStream, path::Path};
 
 /// What greetd runs once signed in.
 const SESSION: &str = "/usr/libexec/nexus/start-session";
-const BUTTONS: [(&str, &str); 2] = [("Restart", "reboot"), ("Shut down", "poweroff")];
 
 #[to_layer_message]
 #[derive(Debug, Clone)]
@@ -28,6 +27,7 @@ enum Message {
     Keyboard(Keyboard),
     Answered(Option<(Step, bool)>),
     Tick,
+    Powered(Option<Result<(), String>>),
 }
 
 struct Greeter {
@@ -72,7 +72,9 @@ impl Greeter {
             .collect();
         let mut screen = Screen::new(&look(users[chosen].uid), people);
         screen.chosen = chosen;
-        screen.buttons = BUTTONS.iter().map(|b| b.0).collect();
+        screen.corner = true;
+        screen.signs = ui::Signs::read();
+        screen.someone = corner::someone_signed_in(Path::new("/run/systemd/sessions"));
         face(&mut screen, users[chosen].uid);
         (
             Self {
@@ -98,14 +100,19 @@ impl Greeter {
                     self.screen.set_look(&look(uid));
                     face(&mut self.screen, uid);
                 }
-                Some(Act::Button(i)) => {
-                    if let Some((_, verb)) = BUTTONS.get(i) {
-                        let _ = std::process::Command::new("systemctl").arg(verb).status();
-                    }
+                Some(Act::Power(power)) => {
+                    return Task::perform(ui::blocking(move || power.perform()), Message::Powered);
                 }
-                None => {}
+                // What is chosen here holds for this screen only.
+                Some(Act::Access) => self.screen.accessed(),
+                _ => {}
             },
             Message::Keyboard(news) => self.screen.keyboard(news),
+            Message::Powered(Some(Err(why))) => self.screen.note = Some(why),
+            Message::Tick => {
+                self.screen.signs = ui::Signs::read();
+                self.screen.someone = corner::someone_signed_in(Path::new("/run/systemd/sessions"));
+            }
             Message::Answered(answer) => {
                 let (step, waiting) = answer.unwrap_or((Step::Broken, false));
                 self.asked = waiting;
@@ -159,13 +166,17 @@ impl Greeter {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        Subscription::batch([
-            iced::event::listen_with(|event, _, _: window::Id| {
-                ui::keys(event).map(Message::Screen)
+        let mut all = vec![
+            iced::event::listen_with(|event, status, _: window::Id| {
+                ui::events(event, status).map(Message::Screen)
             }),
             ui::keyboard().map(Message::Keyboard),
             ui::ticks(!self.screen.open()).map(|()| Message::Tick),
-        ])
+        ];
+        if self.screen.animating() {
+            all.push(ui::frames().map(|()| Message::Screen(ui::Message::Frame)));
+        }
+        Subscription::batch(all)
     }
 }
 
@@ -202,6 +213,13 @@ fn main() -> Result<(), iced_layershell::Error> {
     // A daemon, so that there is one surface on every monitor.
     iced_layershell::daemon(Greeter::boot, || "nexus-greeter".into(), Greeter::update, Greeter::view)
         .subscription(Greeter::subscription)
+        .scale_factor(|greeter: &Greeter, _| {
+            if greeter.screen.access.larger {
+                ui::LARGER
+            } else {
+                1.0
+            }
+        })
         .settings(Settings {
             layer_settings: LayerShellSettings {
                 anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
