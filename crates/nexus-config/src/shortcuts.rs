@@ -1,5 +1,5 @@
 //! The keyboard shortcuts: what the window manager binds unless the person's
-//! settings say otherwise, and the same in words for Settings.
+//! settings say otherwise, the same in words, and how Settings changes them.
 
 use crate::toml::Table;
 
@@ -78,119 +78,403 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("XF86WLAN", "airplane-mode"),
 ];
 
-/// What a person can read for each action that does something today. Hardware
-/// keys are not listed, and neither are actions nothing answers to yet.
-const WORDS: &[(&str, &str)] = &[
-    ("search", "Search"),
-    ("search-centre", "Search in the middle of the screen"),
-    ("settings", "Open Settings"),
-    ("files", "Open Files"),
-    ("run", "Run a command"),
-    ("lock", "Lock the screen"),
-    ("secure-menu", "Power and sign-out menu"),
-    ("task-manager", "Task manager"),
-    ("power-menu", "Quick menu"),
-    ("quick-settings", "Quick settings"),
-    ("notifications", "Notifications and calendar"),
-    ("widgets", "Widgets"),
-    ("clipboard-history", "Clipboard history"),
-    ("emoji", "Emoji panel"),
-    ("snip", "Snipping tool"),
-    ("snip-screen", "Picture of the screen"),
-    ("record-screen", "Record the screen"),
-    ("close-window", "Close the window"),
-    ("snap-left", "Snap the window to the left"),
-    ("snap-right", "Snap the window to the right"),
-    ("snap-up", "Maximize the window"),
-    ("snap-down", "Restore or minimize the window"),
-    ("snap-layouts", "Choose a snap layout"),
-    ("window-to-left-output", "Move the window to the screen on the left"),
-    ("window-to-right-output", "Move the window to the screen on the right"),
-    ("fullscreen", "Full screen"),
-    ("always-on-top", "Keep the window on top"),
-    ("show-desktop", "Show the desktop"),
-    ("minimize-all", "Minimize all windows"),
-    ("restore-all", "Restore all windows"),
-    ("switch-next", "Next window"),
-    ("switch-previous", "Previous window"),
-    ("overview", "Overview of windows"),
-    ("workspace-new", "New workspace"),
-    ("workspace-close", "Close the workspace"),
-    ("workspace-left", "Workspace on the left"),
-    ("workspace-right", "Workspace on the right"),
-    ("next-layout", "Next keyboard layout"),
-    ("project-screen", "Choose how to use a second screen"),
-    ("in-use", "What is using the camera or microphone"),
-    ("focus-taskbar", "Keyboard to the task bar"),
-    ("focus-status", "Keyboard to the status bar"),
-    ("taskbar-1", "Open the first app of the task bar (1 to 9)"),
+/// Keys that cannot be moved, taken or switched off: the way to lock the
+/// screen and to the secure menu.
+pub const FIXED: &[(&str, &str)] = &[("super+l", "lock"), ("ctrl+alt+Delete", "secure-menu")];
+
+/// An action of its own that starts the program with this desktop id.
+pub const APP: &str = "app:";
+
+/// Everything that does something today, in groups and in words.
+pub const GROUPS: &[(&str, &[(&str, &str)])] = &[
+    (
+        "Windows",
+        &[
+            ("close-window", "Close the window"),
+            ("snap-left", "Snap the window to the left"),
+            ("snap-right", "Snap the window to the right"),
+            ("snap-up", "Maximize the window"),
+            ("snap-down", "Restore or minimize the window"),
+            ("snap-layouts", "Choose a snap layout"),
+            ("fullscreen", "Full screen"),
+            ("always-on-top", "Keep the window on top"),
+            ("window-to-left-output", "Move the window to the screen on the left"),
+            ("window-to-right-output", "Move the window to the screen on the right"),
+            ("show-desktop", "Show the desktop"),
+            ("minimize-all", "Minimize all windows"),
+            ("restore-all", "Restore all windows"),
+        ],
+    ),
+    (
+        "Switching and workspaces",
+        &[
+            ("switch-next", "Next window"),
+            ("switch-previous", "Previous window"),
+            ("overview", "Overview of windows"),
+            ("workspace-new", "New workspace"),
+            ("workspace-close", "Close the workspace"),
+            ("workspace-left", "Workspace on the left"),
+            ("workspace-right", "Workspace on the right"),
+        ],
+    ),
+    (
+        "Search and panels",
+        &[
+            ("search", "Search"),
+            ("search-centre", "Search in the middle of the screen"),
+            ("run", "Run a command"),
+            ("quick-settings", "Quick settings"),
+            ("notifications", "Notifications and calendar"),
+            ("widgets", "Widgets"),
+            ("clipboard-history", "Clipboard history"),
+            ("emoji", "Emoji panel"),
+            ("power-menu", "Quick menu"),
+            ("in-use", "What is using the camera or microphone"),
+            ("focus-taskbar", "Keyboard to the task bar"),
+            ("focus-status", "Keyboard to the status bar"),
+            ("project-screen", "Choose how to use a second screen"),
+        ],
+    ),
+    (
+        "Programs and system",
+        &[
+            ("settings", "Open Settings"),
+            ("files", "Open Files"),
+            ("task-manager", "Task manager"),
+            ("calculator", "Calculator"),
+            ("lock", "Lock the screen"),
+            ("secure-menu", "Power and sign-out menu"),
+            ("next-layout", "Next keyboard layout"),
+        ],
+    ),
+    (
+        "Screen pictures",
+        &[
+            ("snip", "Snipping tool"),
+            ("snip-screen", "Picture of the screen"),
+            ("record-screen", "Record the screen"),
+        ],
+    ),
+    (
+        "Task bar",
+        &[
+            ("taskbar-1", "First app of the task bar"),
+            ("taskbar-2", "Second app of the task bar"),
+            ("taskbar-3", "Third app of the task bar"),
+            ("taskbar-4", "Fourth app of the task bar"),
+            ("taskbar-5", "Fifth app of the task bar"),
+            ("taskbar-6", "Sixth app of the task bar"),
+            ("taskbar-7", "Seventh app of the task bar"),
+            ("taskbar-8", "Eighth app of the task bar"),
+            ("taskbar-9", "Ninth app of the task bar"),
+        ],
+    ),
+    (
+        "Special keys",
+        &[
+            ("volume-up", "Volume up"),
+            ("volume-down", "Volume down"),
+            ("volume-mute", "Mute the sound"),
+            ("volume-mic-mute", "Mute the microphone"),
+            ("brightness-up", "Brighter screen"),
+            ("brightness-down", "Darker screen"),
+            ("media-play-pause", "Play or pause"),
+            ("media-pause", "Pause"),
+            ("media-stop", "Stop"),
+            ("media-next", "Next track"),
+            ("media-previous", "Previous track"),
+            ("airplane-mode", "Airplane mode"),
+        ],
+    ),
 ];
 
+/// The words of an action, or `None` for one that is not listed.
+pub fn words(action: &str) -> Option<&'static str> {
+    GROUPS
+        .iter()
+        .flat_map(|g| g.1)
+        .find(|a| a.0 == action)
+        .map(|a| a.1)
+}
+
 /// `super+shift+s` as people read it: `Win + Shift + S`.
-fn shown(combo: &str) -> String {
+pub fn shown(combo: &str) -> String {
     combo
         .split('+')
-        .map(|part| match part.trim().to_ascii_lowercase().as_str() {
-            "super" | "logo" | "win" => "Win".to_owned(),
-            "ctrl" | "control" => "Ctrl".to_owned(),
-            "alt" => "Alt".to_owned(),
-            "shift" => "Shift".to_owned(),
-            "period" => ".".to_owned(),
-            "space" => "Space".to_owned(),
-            "print" => "Print Screen".to_owned(),
-            k if k.chars().count() == 1 => k.to_uppercase(),
-            _ => part.trim().to_owned(),
+        .map(|part| {
+            let part = part.trim();
+            match part.to_ascii_lowercase().as_str() {
+                "super" | "logo" | "win" => "Win".to_owned(),
+                "ctrl" | "control" => "Ctrl".to_owned(),
+                "alt" => "Alt".to_owned(),
+                "shift" => "Shift".to_owned(),
+                "period" => ".".to_owned(),
+                "comma" => ",".to_owned(),
+                "slash" => "/".to_owned(),
+                "minus" => "-".to_owned(),
+                "equal" => "=".to_owned(),
+                "plus" => "Plus".to_owned(),
+                "space" => "Space".to_owned(),
+                "print" => "Print Screen".to_owned(),
+                k if k.chars().count() == 1 => k.to_uppercase(),
+                k if k.starts_with("xf86") => part
+                    .get(4..)
+                    .unwrap_or_default()
+                    .replace("Audio", "Audio ")
+                    .replace("MonBrightness", "Brightness ")
+                    + " key",
+                _ => part.to_owned(),
+            }
         })
         .collect::<Vec<_>>()
         .join(" + ")
 }
 
-/// Each shortcut in use: what it does and its keys. `table` is the settings
-/// file, whose `[bindings]` go over the defaults.
-pub fn list(table: &Table) -> Vec<(String, String)> {
+/// Two spellings of the same keys give the same text.
+pub fn norm(combo: &str) -> String {
+    let (mut mods, mut key) = ([false; 4], String::new());
+    for part in combo.split('+').map(|p| p.trim().to_ascii_lowercase()) {
+        match part.as_str() {
+            "super" | "logo" | "win" => mods[0] = true,
+            "ctrl" | "control" => mods[1] = true,
+            "alt" => mods[2] = true,
+            "shift" => mods[3] = true,
+            _ => key = part,
+        }
+    }
+    let mut out = String::new();
+    for (on, name) in mods.iter().zip(["super+", "ctrl+", "alt+", "shift+"]) {
+        if *on {
+            out.push_str(name);
+        }
+    }
+    out + &key
+}
+
+fn fixed(combo: &str) -> Option<&'static str> {
+    FIXED
+        .iter()
+        .find(|f| norm(f.0) == norm(combo))
+        .map(|f| f.1)
+}
+
+/// Why these keys cannot be a shortcut, in words, or `None` when they can.
+pub fn refused(combo: &str) -> Option<String> {
+    let n = norm(combo);
+    let parts: Vec<&str> = n.split('+').collect();
+    let (key, mods) = parts.split_last().map_or(("", &[][..]), |(k, m)| (*k, m));
+    let function = key
+        .strip_prefix('f')
+        .is_some_and(|d| d.parse::<u8>().is_ok());
+    if let Some(action) = fixed(combo) {
+        return Some(format!(
+            "{} stays with \u{201c}{}\u{201d}.",
+            shown(combo),
+            words(action).unwrap_or(action)
+        ));
+    }
+    if function && mods.contains(&"ctrl") && mods.contains(&"alt") {
+        return Some(format!("{} switches text consoles.", shown(combo)));
+    }
+    let alone = function
+        || key.starts_with("xf86")
+        || matches!(key, "print" | "pause" | "menu" | "scroll_lock");
+    let held = mods.iter().any(|m| *m != "shift");
+    (!held && !alone).then(|| {
+        format!(
+            "{} alone would stop you typing. Hold Win, Ctrl or Alt.",
+            shown(combo)
+        )
+    })
+}
+
+/// The keys in use and what they do: the defaults with the person's
+/// `[bindings]` over them.
+pub fn effective(table: &Table) -> Vec<(String, String)> {
     let mut bound: Vec<(String, String)> = DEFAULTS
         .iter()
         .map(|(k, a)| ((*k).to_owned(), (*a).to_owned()))
         .collect();
-    let same = |a: &str, b: &str| shown(a) == shown(b);
     if let Some(own) = table.get("bindings").and_then(|b| b.as_table()) {
         for (combo, action) in own {
             let Some(action) = action.as_str() else {
                 continue;
             };
-            bound.retain(|(k, _)| !same(k, combo));
+            // The window manager refuses these lines too.
+            if fixed(combo).is_some_and(|f| f != action) {
+                continue;
+            }
+            let n = norm(combo);
+            bound.retain(|(k, _)| norm(k) != n);
             if action != "none" {
                 bound.push((combo.clone(), action.to_owned()));
             }
         }
     }
-    let mut out = vec![("Open Start".to_owned(), "Win".to_owned())];
-    for (action, words) in WORDS {
-        let keys: Vec<String> = bound
-            .iter()
-            .filter(|(_, a)| a == action)
-            .map(|(k, _)| shown(k))
-            .collect();
-        if !keys.is_empty() {
-            out.push(((*words).to_owned(), keys.join(", ")));
+    bound
+}
+
+/// The keys of one action.
+pub fn keys_of(bound: &[(String, String)], action: &str) -> Vec<String> {
+    bound
+        .iter()
+        .filter(|(_, a)| a == action)
+        .map(|(k, _)| k.clone())
+        .collect()
+}
+
+/// What the keys do now.
+pub fn taken<'a>(bound: &'a [(String, String)], combo: &str) -> Option<&'a str> {
+    let n = norm(combo);
+    bound
+        .iter()
+        .find(|(k, _)| norm(k) == n)
+        .map(|(_, a)| a.as_str())
+}
+
+/// Give `action` the keys `combo` in place of its own. With `swap`, whatever
+/// had them gets the old keys of `action`. Fixed keys are never touched.
+pub fn assign(bound: &mut Vec<(String, String)>, action: &str, combo: &str, swap: bool) {
+    if fixed(combo).is_some() {
+        return;
+    }
+    let victim = taken(bound, combo)
+        .filter(|a| *a != action)
+        .map(str::to_owned);
+    let old: Vec<String> = keys_of(bound, action)
+        .into_iter()
+        .filter(|k| fixed(k).is_none())
+        .collect();
+    let n = norm(combo);
+    bound.retain(|(k, a)| norm(k) != n && (a != action || fixed(k).is_some()));
+    bound.push((combo.to_owned(), action.to_owned()));
+    if swap
+        && let Some(victim) = victim
+        && let Some(back) = old.iter().find(|k| norm(k) != n)
+    {
+        bound.push((back.clone(), victim));
+    }
+}
+
+/// Take all keys from `action`, the fixed ones excepted.
+pub fn off(bound: &mut Vec<(String, String)>, action: &str) {
+    bound.retain(|(k, a)| a != action || fixed(k).is_some());
+}
+
+/// Back to the keys `action` has out of the box, from whatever holds them now.
+pub fn reset(bound: &mut Vec<(String, String)>, action: &str) {
+    off(bound, action);
+    for (combo, a) in DEFAULTS.iter().filter(|d| d.1 == action) {
+        if fixed(combo).is_some() {
+            continue;
+        }
+        let n = norm(combo);
+        bound.retain(|(k, _)| norm(k) != n);
+        bound.push(((*combo).to_owned(), (*a).to_owned()));
+    }
+}
+
+/// Write `bound` to the settings file's `[bindings]`: only what differs from
+/// the defaults, and no section at all when nothing does.
+pub fn store(table: &mut Table, bound: &[(String, String)]) {
+    let mut own = Table::new();
+    for (combo, _) in DEFAULTS {
+        if taken(bound, combo).is_none() {
+            own.insert((*combo).to_owned(), "none".into());
         }
     }
-    out
+    for (combo, action) in bound {
+        let default = DEFAULTS
+            .iter()
+            .any(|d| d.1 == action && norm(d.0) == norm(combo));
+        if !default {
+            own.insert(combo.clone(), action.clone().into());
+        }
+    }
+    if own.is_empty() {
+        table.remove("bindings");
+    } else {
+        table.insert("bindings".to_owned(), own.into());
+    }
+}
+
+/// How many actions have keys.
+pub fn count(table: &Table) -> usize {
+    let mut actions: Vec<String> = effective(table).into_iter().map(|b| b.1).collect();
+    actions.sort();
+    actions.dedup();
+    actions.len()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn own(text: &str) -> Table {
+        text.parse().unwrap_or_default()
+    }
+
     #[test]
-    fn listed_in_words_and_the_users_own_lines_win() {
-        let all = list(&Table::new());
-        let keys = |t: &[(String, String)], w: &str| t.iter().find(|r| r.0 == w).map(|r| r.1.clone());
-        assert_eq!(keys(&all, "Snipping tool").as_deref().map(|k| k.starts_with("Win + Shift + S")), Some(true));
-        assert_eq!(keys(&all, "Search").as_deref(), Some("Win + S, Win + Q"));
-        let own: Table = "[bindings]\n\"super+l\" = \"none\"\n\"super+g\" = \"lock\"\n"
-            .parse()
-            .unwrap_or_default();
-        assert_eq!(keys(&list(&own), "Lock the screen").as_deref(), Some("Win + G"));
+    fn every_listed_action_has_words_once_and_defaults_read() {
+        let mut seen: Vec<&str> = GROUPS.iter().flat_map(|g| g.1).map(|a| a.0).collect();
+        let n = seen.len();
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), n);
+        assert_eq!(shown("super+shift+s"), "Win + Shift + S");
+        assert_eq!(shown("XF86AudioMute"), "Audio Mute key");
+        assert_eq!(norm("Shift+CTRL+super+T"), "super+ctrl+shift+t");
+    }
+
+    #[test]
+    fn the_users_own_lines_win_but_lock_stays() {
+        let t = own("[bindings]\n\"super+l\" = \"none\"\n\"super+g\" = \"lock\"\n\
+                     \"ctrl+alt+Delete\" = \"files\"\n\"super+d\" = \"none\"\n");
+        let b = effective(&t);
+        assert_eq!(keys_of(&b, "lock"), ["super+l", "super+g"]);
+        assert_eq!(taken(&b, "ctrl+alt+Delete"), Some("secure-menu"));
+        assert_eq!(taken(&b, "super+d"), None);
+        let mut b = b;
+        off(&mut b, "lock");
+        assert_eq!(keys_of(&b, "lock"), ["super+l"]);
+        assign(&mut b, "files", "super+l", true);
+        assert_eq!(taken(&b, "super+l"), Some("lock"));
+    }
+
+    #[test]
+    fn change_swap_off_reset_and_only_the_difference_is_stored() {
+        let mut table = Table::new();
+        let mut b = effective(&table);
+        store(&mut table, &b);
+        assert!(table.is_empty());
+        // Files takes Settings' keys, Settings gets Files' in return.
+        assign(&mut b, "files", "super+i", true);
+        assert_eq!(keys_of(&b, "files"), ["super+i"]);
+        assert_eq!(keys_of(&b, "settings"), ["super+e"]);
+        off(&mut b, "overview");
+        assign(&mut b, "app:firefox-esr", "super+g", false);
+        store(&mut table, &b);
+        let read = effective(&table);
+        assert_eq!(keys_of(&read, "files"), ["super+i"]);
+        assert_eq!(keys_of(&read, "settings"), ["super+e"]);
+        assert!(keys_of(&read, "overview").is_empty());
+        assert_eq!(taken(&read, "super+g"), Some("app:firefox-esr"));
+        assert_eq!(table["bindings"].as_table().map(|t| t.len()), Some(4));
+        let mut b = read;
+        for a in ["files", "settings", "overview", "app:firefox-esr"] {
+            reset(&mut b, a);
+        }
+        store(&mut table, &b);
+        assert!(table.is_empty(), "{table:?}");
+    }
+
+    #[test]
+    fn keys_that_would_stop_typing_are_refused() {
+        for bad in ["a", "shift+a", "Return", "super+l", "ctrl+alt+Delete", "ctrl+alt+F2"] {
+            assert!(refused(bad).is_some(), "{bad}");
+        }
+        for good in ["super+a", "ctrl+alt+t", "F9", "Print", "XF86Mail", "alt+F4"] {
+            assert!(refused(good).is_none(), "{good}");
+        }
     }
 }

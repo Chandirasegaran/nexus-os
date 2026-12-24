@@ -3251,6 +3251,7 @@ dependencies = [
  "nexus-auth",
  "nexus-config",
  "nexus-ipc",
+ "nexus-launcher",
  "nexus-motion",
  "nexus-system",
  "nexus-ui",

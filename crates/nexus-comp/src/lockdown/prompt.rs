@@ -93,6 +93,7 @@ impl Nexus {
 
     fn enter_secure(&mut self, surface: WlSurface) {
         tracing::info!("secure prompt open");
+        self.end_recording(None);
         self.release_input();
         self.overview.set(0.0);
         self.gestures = Default::default();

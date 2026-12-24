@@ -9,6 +9,7 @@ description = "NexusOS Settings"
 shell-core = { path = "../../crates/shell-core" }
 nexus-app = { path = "../../crates/nexus-app" }
 nexus-config = { path = "../../crates/nexus-config" }
+nexus-launcher = { path = "../../crates/nexus-launcher" }
 nexus-ui = { path = "../../crates/nexus-ui" }
 nexus-ipc = { path = "../../crates/nexus-ipc" }
 nexus-system = { path = "../../crates/nexus-system" }

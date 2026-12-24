@@ -12,13 +12,14 @@ mod notifications;
 pub mod personalize;
 pub mod power;
 pub mod privacy;
+pub mod shortcuts;
 pub mod sound;
 mod system;
 pub mod time;
 mod windows;
 
 use crate::{
-    rows::{Control, Group, Row, Value, group},
+    rows::{Group, Value},
     sheet::{self, Sheet},
 };
 use iced::Task;
@@ -77,6 +78,8 @@ pub enum Msg {
     Thumb(PathBuf, iced::widget::image::Handle),
     /// One second of the countdown.
     Tick,
+    /// The keys the window manager handed over, for the wait of this number.
+    Captured(u32, Result<Option<String>, String>),
     /// The window is closing with a screen change not yet kept.
     Closing,
 }
@@ -104,6 +107,8 @@ pub enum Then {
     PinAtStart(bool),
     FingerAdd,
     FingerRemove,
+    Shortcut(Box<shortcuts::Change>),
+    ShortcutReset,
 }
 
 /// What a page asks of the window.
@@ -153,6 +158,7 @@ pub struct State {
     pub history: Vec<power::Point>,
     /// What filters the shortcuts.
     pub filter: String,
+    pub shortcuts: shortcuts::Keys,
 }
 
 impl State {
@@ -176,6 +182,7 @@ impl State {
             switches: None,
             history: Vec::new(),
             filter: String::new(),
+            shortcuts: shortcuts::Keys::default(),
         }
     }
 
@@ -391,7 +398,7 @@ pub fn groups(state: &State, page: &str) -> Vec<Group> {
         "privacy" => privacy::groups(state),
         "accessibility" => access::groups(state),
         "accounts" => accounts::groups(state, page),
-        "shortcuts" => shortcuts(state),
+        "shortcuts" => shortcuts::groups(state),
         "about" => about::groups(state),
         _ => Vec::new(),
     };
@@ -405,24 +412,6 @@ pub fn groups(state: &State, page: &str) -> Vec<Group> {
         only.title.clear();
     }
     all
-}
-
-/// The shortcuts in use that match what was typed.
-fn shortcuts(state: &State) -> Vec<Group> {
-    let wanted = state.filter.trim().to_lowercase();
-    let mut rows = vec![Row::new(
-        "shortcut-search",
-        "Search the shortcuts",
-        Control::Field(state.filter.clone()),
-    )];
-    rows.extend(
-        nexus_config::shortcuts::list(&state.loaded.table)
-            .into_iter()
-            .enumerate()
-            .filter(|(_, (what, keys))| format!("{what} {keys}").to_lowercase().contains(&wanted))
-            .map(|(i, (what, keys))| Row::new(format!("shortcut:{i}"), what, Control::Keys(keys))),
-    );
-    vec![group("", rows)]
 }
 
 /// Start what the page, category or home page needs.
@@ -458,6 +447,7 @@ pub fn enter(state: &mut State, at: &'static str, fx: &mut Fx) {
             "time" => time::enter(fx),
             "privacy" => privacy::enter(state, fx),
             "about" => about::enter(fx),
+            "shortcuts" => shortcuts::enter(state),
             "display" => display::enter(state, fx),
             "sound" => sound::enter(state, fx),
             "notifications" => notifications::enter(state),
@@ -473,7 +463,7 @@ pub fn leave(state: &mut State, page: &str) {
     match page {
         "sound" => sound::leave(state),
         "bluetooth" => devices::leave(state),
-        "shortcuts" => state.filter.clear(),
+        "shortcuts" => shortcuts::leave(state),
         _ => {}
     }
 }
@@ -492,11 +482,7 @@ pub fn act(state: &mut State, page: &str, id: &str, value: Value, fx: &mut Fx) {
         "privacy" => privacy::act(state, id, value, fx),
         "accessibility" => access::act(state, id, value, fx),
         "accounts" => accounts::act(state, id, value, fx),
-        "shortcuts" => {
-            if let Value::Typed(words) = value {
-                state.filter = words.as_str().to_owned();
-            }
-        }
+        "shortcuts" => shortcuts::act(state, id, value, fx),
         "about" => about::act(state, id, value, fx),
         _ => {}
     }
@@ -505,6 +491,7 @@ pub fn act(state: &mut State, page: &str, id: &str, value: Value, fx: &mut Fx) {
 pub fn message(state: &mut State, msg: Msg, fx: &mut Fx) {
     match msg {
         Msg::Task(back) => fx.task(sheet::tab(back)),
+        Msg::Captured(wait, got) => shortcuts::captured(state, wait, got, fx),
         Msg::Outputs(list) => state.display.outputs = list,
         // Asking monitors over the cable is done unasked; a computer without
         // `ddcutil` has nothing to be told.
@@ -598,6 +585,7 @@ pub fn submit(
         | Then::PinAtStart(_)
         | Then::FingerAdd
         | Then::FingerRemove => accounts::submit(state, then, values, fx),
+        Then::Shortcut(_) | Then::ShortcutReset => shortcuts::submit(state, then, fx),
     }
 }
 

@@ -5,7 +5,8 @@ use crate::{
     gestures::Step,
     layout::{self, ArrowResult, Direction, Snap},
     pointer::{BTN_LEFT, BTN_RIGHT, Hit},
-    shortcuts::{Action, Mods},
+    recorder,
+    shortcuts::{Action, Mods, combo_name},
     state::Nexus,
     window::Place,
 };
@@ -491,9 +492,15 @@ impl Nexus {
         } else {
             self.held_keys.remove(&raw);
         }
+        let recording = self.recording_now();
+        if recording {
+            // Win let go after a recorded shortcut must not open Start.
+            self.win_tap.cancel();
+        }
         // The client saw Win go down, so it must see the release: run the action
         // on the side and forward the key.
-        if self.win_tap.key(is_super, pressed, others) && !inhibited && !self.guarded() {
+        if !recording
+            && self.win_tap.key(is_super, pressed, others) && !inhibited && !self.guarded() {
             tracing::info!(name = "start", "action");
             self.ipc.action("start");
         }
@@ -503,6 +510,28 @@ impl Nexus {
             } else {
                 FilterResult::Forward
             };
+        }
+        if recording {
+            // Locking and the secure menu work even now; they end the wait.
+            let kept = self
+                .config
+                .shortcuts
+                .get(mods, sym)
+                .is_some_and(Action::beats_inhibit);
+            match recorder::read_key(sym, mods) {
+                recorder::Key::Modifier => return FilterResult::Forward,
+                _ if kept => self.end_recording(None),
+                recorder::Key::Cancel => {
+                    self.end_recording(None);
+                    self.suppressed_keys.insert(raw);
+                    return FilterResult::Intercept(None);
+                }
+                recorder::Key::Take => {
+                    self.end_recording(Some(combo_name(mods, sym)));
+                    self.suppressed_keys.insert(raw);
+                    return FilterResult::Intercept(None);
+                }
+            }
         }
         let mut action = None;
         if sym == Keysym::Escape && self.switcher.is_some() {

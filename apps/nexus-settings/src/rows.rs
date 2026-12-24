@@ -291,7 +291,9 @@ impl Row {
                 (selected.map_or(0, |s| s + 1)) % options.len().max(1),
             )),
             Control::Buttons(labels) => Some(Value::Press(sub.min(labels.len().saturating_sub(1)))),
-            Control::Open(_) | Control::Tile { .. } | Control::Field(_) => Some(Value::Press(0)),
+            Control::Open(_) | Control::Tile { .. } | Control::Field(_) | Control::Keys(_) => {
+                Some(Value::Press(0))
+            }
             _ => None,
         }
     }
@@ -663,11 +665,13 @@ pub fn draw<'a, M: Clone + 'a>(
                 focused,
             )
         }
-        Control::Keys(keys) => beside(
+        Control::Keys(keys) => mouse_area(beside(
             container(text(keys).size(13).color(ui.mute()))
                 .max_width((width * 0.55).max(180.0))
                 .into(),
-        ),
+        ))
+        .on_press(act(Value::Press(0)))
+        .into(),
         Control::Tile { .. } => tile(ui, r, width, focused, motion, act(Value::Press(0))),
         Control::Swatches { colours, selected } => {
             let mut dots = row![].spacing(14);

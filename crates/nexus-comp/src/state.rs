@@ -235,6 +235,8 @@ pub struct Nexus {
     pub dnd_icon: Option<smithay::reexports::wayland_server::protocol::wl_surface::WlSurface>,
 
     pub locked: bool,
+    /// Settings is waiting for a new shortcut.
+    pub recording: Option<crate::recorder::Recording>,
     /// Idle for a while: a shade lies over the desktop until the next input.
     pub dimmed: bool,
     pub locker: Option<SessionLocker>,
@@ -433,6 +435,7 @@ impl Nexus {
             last_click: None,
             dnd_icon: None,
             locked: false,
+            recording: None,
             dimmed: false,
             locker: None,
             guard: Default::default(),

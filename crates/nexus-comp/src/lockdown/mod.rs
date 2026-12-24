@@ -266,6 +266,7 @@ impl Nexus {
             return;
         }
         tracing::info!("locked");
+        self.end_recording(None);
         self.locked = true;
         self.guard.epoch += 1;
         self.guard.confirmed = false;

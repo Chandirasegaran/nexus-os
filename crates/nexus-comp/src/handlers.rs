@@ -163,6 +163,8 @@ impl SeatHandler for Nexus {
     }
 
     fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&Focus>) {
+        let surface = focused.and_then(|f| f.wl_surface());
+        self.recording_focus(surface.as_deref());
         let client = focused
             .and_then(|f| f.wl_surface())
             .and_then(|s| self.display.get_client(s.id()).ok());

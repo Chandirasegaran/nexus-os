@@ -101,6 +101,14 @@ impl Ipc {
         }
     }
 
+    /// One line to one connection.
+    pub fn reply(&mut self, id: u64, reply: &Reply) {
+        if let Ok(mut out) = serde_json::to_vec(reply) {
+            out.push(b'\n');
+            self.send(id, &out);
+        }
+    }
+
     /// Forward a shortcut to the shell.
     pub fn action(&mut self, name: &str) {
         self.action_on(name, None);
@@ -184,6 +192,7 @@ impl Nexus {
                     Err(_) => {}
                 }
                 state.ipc.peers.remove(&id);
+                state.recording_gone(id);
                 Ok(PostAction::Remove)
             },
         );
@@ -225,15 +234,27 @@ impl Nexus {
                 let pid = self.ipc.peers.get(&id).map(|p| p.pid);
                 self.present(pid, &title)
             }
+            Ok(Request::CaptureKeys { on }) => {
+                let Some(pid) = self.ipc.peers.get(&id).map(|p| p.pid) else {
+                    return;
+                };
+                if on {
+                    match self.start_recording(id, pid) {
+                        // Answered when the keys are pressed or the wait ends.
+                        Ok(()) => return,
+                        Err(reply) => reply,
+                    }
+                } else {
+                    self.stop_recording(pid);
+                    Reply::Ok
+                }
+            }
             Ok(request) => self.ipc_request(request),
             Err(err) => Reply::Error {
                 message: err.to_string(),
             },
         };
-        if let Ok(mut out) = serde_json::to_vec(&reply) {
-            out.push(b'\n');
-            self.ipc.send(id, &out);
-        }
+        self.ipc.reply(id, &reply);
     }
 
     fn ipc_request(&mut self, request: Request) -> Reply {
@@ -342,7 +363,7 @@ impl Nexus {
                 Reply::Ok
             }
             // Answered in `ipc_line`, which knows who asks.
-            Request::Present { .. } => Reply::Ok,
+            Request::Present { .. } | Request::CaptureKeys { .. } => Reply::Ok,
             Request::Pass => {
                 let data = XdgActivationTokenData::default();
                 data.user_data.insert_if_missing_threadsafe(|| Passed);

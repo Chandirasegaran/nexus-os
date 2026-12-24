@@ -125,6 +125,8 @@ pub enum Sheet {
     },
     /// A finger being saved: what the reader asks now.
     Finger(String),
+    /// Waiting for new shortcut keys: what they are for.
+    Record(String),
 }
 
 impl Sheet {
@@ -134,7 +136,7 @@ impl Sheet {
                 // Blind Enter on a dark screen must not keep it.
                 Self::Keep(_) => Act::Keep(false),
                 Self::Form(_) => Act::Ok,
-                Self::Picture { .. } | Self::Finger(_) => Act::Cancel,
+                Self::Picture { .. } | Self::Finger(_) | Self::Record(_) => Act::Cancel,
             })),
             Key::Named(Named::Tab) => Some(Msg::Task(press.modifiers.shift())),
             Key::Character(ref c) if matches!(self, Self::Keep(_)) && c.as_str() == "k" => {
@@ -190,6 +192,10 @@ impl Sheet {
                 }
                 None
             }
+            (Self::Record(_), Act::Cancel | Act::Ok) => {
+                pages::shortcuts::stop(state);
+                None
+            }
             (sheet, _) => Some(sheet),
         }
     }
@@ -203,6 +209,10 @@ impl Sheet {
             Self::Form(f) => (f.title.clone(), f.body.clone()),
             Self::Picture { title, body, .. } => (title.clone(), body.clone()),
             Self::Finger(words) => ("Add a fingerprint".to_owned(), words.clone()),
+            Self::Record(what) => (
+                "Press the new keys".to_owned(),
+                format!("{what} Esc cancels; waits 10 seconds."),
+            ),
         };
         let mut content = column![text(title).size(18).font(bold()).color(ui.ink())].spacing(12);
         if !body.is_empty() {
@@ -246,7 +256,7 @@ impl Sheet {
                     .push(ui.button(f.ok, Kind::Solid, Some(Msg::Sheet(Act::Ok)), false));
             }
             Self::Picture { .. } => {}
-            Self::Finger(_) => {
+            Self::Finger(_) | Self::Record(_) => {
                 buttons = buttons.push(ui.button(
                     "Cancel",
                     Kind::Plain,
@@ -274,6 +284,7 @@ impl Sheet {
             Self::Keep(left) => serde_json::json!({ "kind": "keep", "left": left }),
             Self::Picture { title, .. } => serde_json::json!({ "kind": "picture", "title": title }),
             Self::Finger(words) => serde_json::json!({ "kind": "finger", "words": words }),
+            Self::Record(what) => serde_json::json!({ "kind": "record", "words": what }),
             Self::Form(f) => serde_json::json!({
                 "kind": "form",
                 "title": f.title,

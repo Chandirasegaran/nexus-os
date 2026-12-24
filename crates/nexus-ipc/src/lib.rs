@@ -159,6 +159,13 @@ pub enum Request {
     Present {
         title: String,
     },
+    /// Hand the next key combination to the asking program instead of acting
+    /// on it: only while its Settings window has the keyboard and nothing is
+    /// locked, for 10 seconds at most. Answered when it ends, with
+    /// [`Reply::Keys`]. `on: false` ends it early.
+    CaptureKeys {
+        on: bool,
+    },
     /// A token that lets the program about to be started come forward once.
     Pass,
     Close {
@@ -223,6 +230,9 @@ pub enum Reply {
     Outputs { outputs: Vec<OutputInfo> },
     Stats { stats: Stats },
     Pass { token: String },
+    /// The combination pressed, such as `super+shift+s`; none when the wait
+    /// ended without one.
+    Keys { combo: Option<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

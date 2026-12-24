@@ -19,6 +19,7 @@ mod layout;
 mod lockdown;
 mod monitors;
 mod pointer;
+mod recorder;
 mod render;
 mod screencopy;
 mod shell;

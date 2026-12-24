@@ -102,7 +102,7 @@ pub fn value(state: &State, id: &str) -> String {
         "windows" => format!("Snap {}", on(state.get_bool("windows", "snap", true)).to_lowercase()),
         "shortcuts" => format!(
             "{} shortcuts",
-            nexus_config::shortcuts::list(&state.loaded.table).len()
+            nexus_config::shortcuts::count(&state.loaded.table)
         ),
         "about" => pages::about::identity()[2].clone(),
         "bluetooth" => network_like(state).1,

@@ -1912,6 +1912,10 @@ impl Shell {
             "focus-status" => return self.focus_bar(Role::TopBar),
             "lock" if session::can_lock() => return self.effect(Effect::Session(Verb::Lock)),
             _ => {
+                // A shortcut of the person's own that starts a program.
+                if let Some(id) = name.strip_prefix(nexus_config::shortcuts::APP) {
+                    return self.effect(Effect::Launch(id.to_owned()));
+                }
                 if let Some(done) = self.hardware_key(name, under) {
                     return done;
                 }

@@ -64,6 +64,15 @@ const OWN: &[(&str, Action)] = &[
 
 impl Action {
     pub fn parse(name: &str) -> Option<Self> {
+        if let Some(id) = name.strip_prefix(nexus_config::shortcuts::APP) {
+            // A desktop file's name, never a path: the shell starts it.
+            let fine = !id.is_empty()
+                && !id.starts_with('.')
+                && id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+            return fine.then(|| Action::Shell(name.to_owned()));
+        }
         if name.is_empty()
             || !name
                 .chars()
@@ -136,6 +145,22 @@ pub fn parse_combo(text: &str) -> Option<(Mods, Keysym)> {
     key.map(|k| (mods, k))
 }
 
+/// The keys as the settings file and Settings write them.
+pub fn combo_name(mods: Mods, sym: Keysym) -> String {
+    let mut out = String::new();
+    for (on, name) in [
+        (mods.logo, "super+"),
+        (mods.ctrl, "ctrl+"),
+        (mods.alt, "alt+"),
+        (mods.shift, "shift+"),
+    ] {
+        if on {
+            out.push_str(name);
+        }
+    }
+    out + &xkb::keysym_get_name(lower(sym))
+}
+
 /// Letters match whether or not Shift or Caps Lock is on.
 pub fn lower(sym: Keysym) -> Keysym {
     match sym.raw() {
@@ -177,6 +202,14 @@ impl Table {
                 errors.push(format!("unknown keys {combo:?}"));
                 continue;
             };
+            // Lock and the secure menu cannot be lost, whatever the file says.
+            if nexus_config::shortcuts::FIXED
+                .iter()
+                .any(|f| f.1 != action && parse_combo(f.0) == Some(key))
+            {
+                errors.push(format!("{combo:?} stays as it is"));
+                continue;
+            }
             if action == "none" {
                 self.bindings.remove(&key);
             } else if let Some(a) = Action::parse(&action) {
@@ -261,6 +294,30 @@ mod tests {
         );
         assert!(Action::Shell("lock".into()).beats_inhibit());
         assert!(!Action::Close.beats_inhibit());
+    }
+
+    #[test]
+    fn programs_lock_and_names() {
+        assert_eq!(
+            Action::parse("app:org.nexusos.Files"),
+            Some(Action::Shell("app:org.nexusos.Files".into()))
+        );
+        for bad in ["app:", "app:../x", "app:a b", "app:/bin/sh"] {
+            assert_eq!(Action::parse(bad), None, "{bad}");
+        }
+        let mut t = Table::default();
+        let errors = t.apply([
+            ("super+l".into(), "none".into()),
+            ("ctrl+alt+Delete".into(), "files".into()),
+        ]);
+        assert_eq!(errors.len(), 2);
+        assert_eq!(
+            t.get(m(true, false, false, false), Keysym::l),
+            Some(&Action::Shell("lock".into()))
+        );
+        let name = combo_name(m(true, false, false, true), Keysym::S);
+        assert_eq!(name, "super+shift+s");
+        assert_eq!(parse_combo(&name).map(|c| c.1), Some(Keysym::s));
     }
 
     #[test]
