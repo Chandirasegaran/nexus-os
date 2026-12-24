@@ -109,3 +109,19 @@ ended
 (($(frames "$file") >= 10)) || fail "nothing before the lock"
 [[ -z $(mine nexus-snip) ]] || fail "still running after the lock"
 pass "lock ends it"
+
+# The tile in quick settings starts the recorder as the keys do.
+mkdir -p "$XDG_CONFIG_HOME/nexus"
+printf '[quick_settings]\ntiles = [{ name = "record", wide = true }]\n' >"$XDG_CONFIG_HOME/nexus/settings.toml"
+: >"$NEXUS_SNIP_TRACE"
+stop_comp
+start_comp tile
+start_shell PATH="$bin:$PATH" NEXUS_SNIP_TRACE="$NEXUS_SNIP_TRACE"
+msg action quick-settings >/dev/null
+sleep 1.5
+shot tile
+key Right
+key Return
+wait_for "$NEXUS_SNIP_TRACE" '^ready '
+key Escape
+pass "the Screen recording tile opens the recorder"
