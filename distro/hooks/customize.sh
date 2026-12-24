@@ -94,6 +94,27 @@ if [ -x "$root/usr/bin/nexus-weather" ]; then
   install -D -m 644 "$data/nexus-weather.timer" "$root/usr/lib/systemd/user/nexus-weather.timer"
   chroot "$root" systemctl --global enable nexus-weather.timer
 fi
+
+# Our music player: menu entry and icon.
+if [ -x "$root/usr/bin/nexus-music" ]; then
+  data="$src/apps/nexus-music/data"
+  install -D -m 644 "$data/org.nexusos.Music.desktop" "$root/usr/share/applications/org.nexusos.Music.desktop"
+  install -D -m 644 "$data/org.nexusos.Music.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Music.svg"
+fi
+# Calendar and Clock, and the one program that rings for both.
+for app in Calendar:nexus-calendar Clock:nexus-clock; do
+  name=org.nexusos.${app%:*} program=${app#*:}
+  [ -x "$root/usr/bin/$program" ] || continue
+  data="$src/apps/$program/data"
+  install -D -m 644 "$data/$name.desktop" "$root/usr/share/applications/$name.desktop"
+  install -D -m 644 "$data/$name.svg" "$root/usr/share/icons/hicolor/scalable/apps/$name.svg"
+done
+if [ -x "$root/usr/bin/nexus-remind" ]; then
+  data="$src/crates/nexus-agenda/data"
+  install -D -m 644 "$data/nexus-remind.service" "$root/usr/lib/systemd/user/nexus-remind.service"
+  install -D -m 644 "$data/nexus-remind.timer" "$root/usr/lib/systemd/user/nexus-remind.timer"
+  chroot "$root" systemctl --global enable nexus-remind.timer
+fi
 if [ -x "$root/usr/bin/nexus-tasks" ]; then
   data="$src/apps/nexus-tasks/data"
   install -D -m 644 "$data/org.nexusos.TaskManager.desktop" "$root/usr/share/applications/org.nexusos.TaskManager.desktop"
@@ -129,6 +150,12 @@ if [ -x "$root/usr/bin/nexus-setup" ]; then
   data="$src/apps/nexus-setup/data"
   install -D -m 644 "$data/org.nexusos.Setup.desktop" "$root/usr/share/applications/org.nexusos.Setup.desktop"
   install -D -m 644 "$data/org.nexusos.Setup.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Setup.svg"
+fi
+# Our archive opener: menu entry and icon.
+if [ -x "$root/usr/bin/nexus-archive" ]; then
+  data="$src/apps/nexus-archive/data"
+  install -D -m 644 "$data/org.nexusos.Archive.desktop" "$root/usr/share/applications/org.nexusos.Archive.desktop"
+  install -D -m 644 "$data/org.nexusos.Archive.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Archive.svg"
 fi
 # Our file manager: menu entry, icon, folders open with it, and it answers
 # "show in folder".
@@ -208,4 +235,12 @@ if awk -F: '$2 !~ /^[!*]/ {print $1; bad=1} END{exit !bad}' "$root/etc/shadow"; 
 fi
 if grep -rsn NOPASSWD "$root/etc/sudoers" "$root/etc/sudoers.d"; then
   echo "ERROR: password-free sudo rule in the image"; exit 1
+fi
+
+# GParted starts through our helper, or root could not open its window. The
+# copy in /usr/local goes before the package's own and survives its updates.
+if [ -f "$root/usr/share/applications/gparted.desktop" ]; then
+  mkdir -p "$root/usr/local/share/applications"
+  sed 's|^Exec=.*|Exec=/usr/libexec/nexus/gparted %f|' "$root/usr/share/applications/gparted.desktop" \
+    >"$root/usr/local/share/applications/gparted.desktop"
 fi

@@ -6,7 +6,12 @@ use crate::{
     probe, size,
 };
 use iced::{
-    Element, Point, Size, Subscription, Task, event,
+    Element, Point, Size, Subscription, Task,
+    advanced::widget::{
+        operate,
+        operation::focusable::{find_focused, unfocus},
+    },
+    event,
     futures::channel::{mpsc::UnboundedReceiver, mpsc::UnboundedSender, mpsc::unbounded, oneshot},
     keyboard::{self, Key, Modifiers, key::Named},
     mouse,
@@ -27,6 +32,7 @@ use std::{
 #[derive(Debug, Clone)]
 pub(crate) enum Outside {
     Open(Vec<String>),
+    Quit,
     Config,
     Debug(String, std::sync::mpsc::Sender<String>),
 }
@@ -42,6 +48,16 @@ fn send(msg: Outside) {
     if let Some(s) = lock(&SENDER).as_ref() {
         let _ = s.unbounded_send(msg);
     }
+}
+
+/// Open or raise a window from a background thread inside this process.
+pub fn open(args: Vec<String>) {
+    send(Outside::Open(args));
+}
+
+/// Exit the process when background work finishes (and close any open windows).
+pub fn quit() {
+    send(Outside::Quit);
 }
 
 #[derive(Debug, Clone)]
@@ -61,6 +77,7 @@ pub(crate) enum Msg<M> {
     Sheet(window::Id),
     Focus(window::Id, bool),
     Pointer(window::Id, Point),
+    FileDropped(window::Id, std::path::PathBuf),
     CloseRequested(window::Id),
     Maximized(window::Id, bool),
     Gone(window::Id),
@@ -68,6 +85,7 @@ pub(crate) enum Msg<M> {
     Query(window::Id, String),
     Answer(window::Id, usize),
     Dismiss(window::Id),
+    Field(window::Id, iced::widget::Id),
     ToastDone(window::Id, u64),
 }
 
@@ -95,6 +113,8 @@ struct Window<A: App> {
     app: A,
     cx: Cx<A::Message>,
     overlay: Option<Overlay<A::Message>>,
+    /// The field that had the keyboard before the open dialog.
+    field: Option<iced::widget::Id>,
     toast: Option<(String, u64)>,
     pointer: Point,
     /// The last thing done was a key, not a click.
@@ -103,6 +123,8 @@ struct Window<A: App> {
     /// What [`App::page`] and [`App::modal`] said last.
     page: String,
     modal: bool,
+    /// Whether its size is the one to open at next time.
+    keep_size: bool,
 }
 
 struct Runtime<A: App> {
@@ -112,6 +134,9 @@ struct Runtime<A: App> {
     /// The one that had the keyboard last.
     last: Option<window::Id>,
     toasts: u64,
+    stay_alive: bool,
+    /// Told to end: nothing keeps it alive.
+    quitting: bool,
 }
 
 fn outside() -> impl iced::futures::Stream<Item = Outside> {
@@ -145,6 +170,7 @@ fn events<M>(event: iced::Event, status: event::Status, id: window::Id) -> Optio
             window::Event::Resized(size) => Some(Msg::Resized(id, size)),
             window::Event::Focused => Some(Msg::Focus(id, true)),
             window::Event::Unfocused => Some(Msg::Focus(id, false)),
+            window::Event::FileDropped(path) => Some(Msg::FileDropped(id, path)),
             _ => None,
         },
         _ => None,
@@ -181,7 +207,10 @@ impl<A: App> Runtime<A> {
 
     fn open(&mut self, args: &[String]) -> Task<Msg<A::Message>> {
         let info = self.info;
-        let size = size::load(info.slug, info.min_size).unwrap_or(info.size);
+        let fixed = A::window_size(args);
+        let size = fixed
+            .or_else(|| size::load(info.slug, info.min_size))
+            .unwrap_or(info.size);
         let (id, task) = window::open(window::Settings {
             size,
             min_size: Some(info.min_size),
@@ -203,12 +232,14 @@ impl<A: App> Runtime<A> {
                 app,
                 cx,
                 overlay: None,
+                field: None,
                 toast: None,
                 pointer: Point::new(8.0, chrome::BAR),
                 by_key: false,
                 moves: Moves::default(),
                 page,
                 modal,
+                keep_size: fixed.is_none(),
             },
         );
         let asks = self.asked(id);
@@ -284,6 +315,13 @@ impl<A: App> Runtime<A> {
                     let focus = d.actions.len().saturating_sub(1);
                     w.overlay = Some(Overlay::Dialog(d, focus));
                     w.moves.sheet.start(moves::SHEET, reduce);
+                    w.field = None;
+                    // No field below the dialog takes its keys meanwhile.
+                    tasks.push(
+                        operate(find_focused())
+                            .map(move |field| Msg::Field(id, field))
+                            .chain(operate(unfocus())),
+                    );
                 }
                 // The app has decided: no second question.
                 Ask::Close => {
@@ -316,6 +354,16 @@ impl<A: App> Runtime<A> {
         Task::batch([task, self.asked(id)])
     }
 
+    /// Take the overlay away for nothing: a field that was typed in before a
+    /// dialog is typed in again.
+    fn dismiss(&mut self, id: window::Id) -> Task<Msg<A::Message>> {
+        let Some(w) = self.windows.get_mut(&id) else {
+            return Task::none();
+        };
+        w.overlay = None;
+        w.field.take().map_or_else(Task::none, operation::focus)
+    }
+
     /// Take the overlay away and run what its row or button stood for.
     fn choose(&mut self, id: window::Id, at: usize) -> Task<Msg<A::Message>> {
         let Some(w) = self.windows.get_mut(&id) else {
@@ -335,7 +383,7 @@ impl<A: App> Runtime<A> {
             Some(Choice::Window(e)) => tabs::window_task(e, id),
             Some(Choice::NewWindow) => self.open(&[]),
             Some(Choice::Close) => self.request_close(id),
-            None => Task::none(),
+            None => self.dismiss(id),
         }
     }
 
@@ -405,6 +453,8 @@ impl<A: App> Runtime<A> {
                         }
                     }
                 }
+                // The Enter that made a field open the dialog is not its answer.
+                Overlay::Dialog(..) if press.captured && named == Some(Named::Enter) => None,
                 Overlay::Dialog(d, focus) => {
                     let mut ring = nav::Ring { at: Some(*focus) };
                     let act = ring.key(&press.key, press.modifiers, d.actions.len(), 1);
@@ -418,10 +468,7 @@ impl<A: App> Runtime<A> {
             };
             return match chosen {
                 Some(Some(i)) => self.choose(id, i),
-                Some(None) => {
-                    w.overlay = None;
-                    Task::none()
-                }
+                Some(None) => self.dismiss(id),
                 None => Task::none(),
             };
         }
@@ -488,6 +535,17 @@ impl<A: App> Runtime<A> {
                     Some((id, m)) => Task::batch([self.front(id), self.app(id, m)]),
                     None => self.open(&args),
                 };
+            }
+            Msg::Outside(Outside::Quit) => {
+                self.quitting = true;
+                if self.windows.is_empty() {
+                    if let Some(path) = ipc::socket_path(self.info.slug) {
+                        let _ = std::fs::remove_file(path);
+                    }
+                    return iced::exit();
+                }
+                let ids: Vec<_> = self.windows.keys().copied().collect();
+                return Task::batch(ids.into_iter().map(window::close));
             }
             Msg::Outside(Outside::Config) => {
                 self.appearance = nexus_config::load().settings.appearance;
@@ -604,18 +662,28 @@ impl<A: App> Runtime<A> {
                     w.pointer = at;
                 }
             }
+            Msg::FileDropped(id, path) => {
+                let msg = self.windows.get(&id).and_then(|w| w.app.file_dropped(path));
+                if let Some(m) = msg {
+                    return self.app(id, m);
+                }
+            }
             Msg::CloseRequested(id) => return self.request_close(id),
             Msg::Maximized(id, maximized) => {
-                if let Some(w) = self.windows.get(&id)
-                    && !maximized
-                {
-                    size::save(self.info.slug, w.cx.size);
+                if let Some(w) = self.windows.get(&id) {
+                    if !maximized && w.keep_size {
+                        size::save(self.info.slug, w.cx.size);
+                    }
+                    self.stay_alive = self.windows.len() == 1 && w.app.keep_alive();
                 }
                 return window::close(id);
             }
             Msg::Gone(id) => {
-                self.windows.remove(&id);
-                if self.windows.is_empty() {
+                let keep =
+                    self.windows.remove(&id).is_some_and(|w| w.app.keep_alive()) || self.stay_alive;
+                let keep = keep && !self.quitting;
+                self.stay_alive = false;
+                if self.windows.is_empty() && !keep {
                     if let Some(path) = ipc::socket_path(self.info.slug) {
                         let _ = std::fs::remove_file(path);
                     }
@@ -631,9 +699,12 @@ impl<A: App> Runtime<A> {
                     ring.at = Some(0);
                 }
             }
-            Msg::Dismiss(id) => {
-                if let Some(w) = self.windows.get_mut(&id) {
-                    w.overlay = None;
+            Msg::Dismiss(id) => return self.dismiss(id),
+            Msg::Field(id, field) => {
+                if let Some(w) = self.windows.get_mut(&id)
+                    && matches!(w.overlay, Some(Overlay::Dialog(..)))
+                {
+                    w.field = Some(field);
                 }
             }
             Msg::ToastDone(id, n) => {
@@ -865,6 +936,8 @@ pub fn run<A: App>(info: Info) -> ExitCode {
             windows: BTreeMap::new(),
             last: None,
             toasts: 0,
+            stay_alive: false,
+            quitting: false,
         };
         let task = runtime.open(&args);
         (runtime, task)

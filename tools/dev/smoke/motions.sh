@@ -24,16 +24,16 @@ print(str(v).lower() if isinstance(v,bool) else "" if v is None else v)' "$1"
 is() { expect "$1" "$2" st "$3"; }
 draws() { dbg stats | python3 -c 'import json,sys; print(json.load(sys.stdin)["draws"])'; }
 # At rest: two seconds without a frame come soon (what was read from the disk
-# may still arrive first).
+# may still arrive first). Asking for the count draws one itself.
 rest() {
     sleep 1.5
     local before n=1 i
-    for ((i = 0; i < 4 && n != 0; i++)); do
+    for ((i = 0; i < 4 && n > 0; i++)); do
         before=$(draws)
         sleep 2
-        n=$(($(draws) - before))
+        n=$(($(draws) - before - 1))
     done
-    ((n == 0)) || fail "$1: $n frames in 2 s while idle"
+    ((n <= 0)) || fail "$1: $n frames in 2 s while idle"
     is "$1: nothing moving" false 'w["moving"]'
 }
 # frames KEY: how many are drawn after it.

@@ -387,6 +387,11 @@ pub fn enter(s: &mut State) {
 
 pub fn leave(s: &mut State) {
     stop(s);
+    show_all(s);
+}
+
+/// Forget the search.
+pub fn show_all(s: &mut State) {
     s.filter.clear();
     s.shortcuts.pressed = None;
 }

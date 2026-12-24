@@ -134,8 +134,8 @@ impl Default for Taskbar {
                 "org.nexusos.Terminal",
                 "firefox",
                 "org.nexusos.Photos",
-                "nexus-music",
-                "nexus-calendar",
+                "org.nexusos.Music",
+                "org.nexusos.Calendar",
                 "org.nexusos.Settings",
             ]
             .map(String::from)
@@ -174,8 +174,8 @@ impl Default for Start {
                 "org.nexusos.Calculator",
                 "org.nexusos.Settings",
                 "org.nexusos.Photos",
-                "nexus-music",
-                "nexus-calendar",
+                "org.nexusos.Music",
+                "org.nexusos.Calendar",
                 "nexus-notes",
             ]
             .map(String::from)

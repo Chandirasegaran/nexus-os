@@ -313,6 +313,11 @@ impl Settings {
         self.show(at, fx);
         used(at);
         let Some(id) = id else { return };
+        // A search left on the shortcuts page may hide the row asked for.
+        if !self.state.filter.is_empty() && !self.rows().any(|r| r.id == id) {
+            pages::shortcuts::show_all(&mut self.state);
+            self.groups = self.build();
+        }
         if let Some(i) = self.focusable().iter().position(|r| r.id == id) {
             self.focus = Focus::Row(i);
         }

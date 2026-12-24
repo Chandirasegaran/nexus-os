@@ -1,0 +1,23 @@
+[package]
+name = "nexus-clock"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "NexusOS Clock: world clock, alarms, timers, stopwatch"
+
+[dependencies]
+nexus-agenda = { path = "../../crates/nexus-agenda" }
+nexus-app = { path = "../../crates/nexus-app" }
+nexus-config = { path = "../../crates/nexus-config" }
+nexus-ui = { path = "../../crates/nexus-ui" }
+shell-core = { path = "../../crates/shell-core" }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+chrono-tz = "0.10"
+iced = { version = "0.14", default-features = false, features = [
+    "tiny-skia",
+    "smol",
+    "wayland",
+    "advanced",
+] }
+nexus-system = { path = "../../crates/nexus-system" }
+serde_json = "1"

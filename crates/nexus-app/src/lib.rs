@@ -41,7 +41,7 @@ mod widgets;
 use iced::{Element, Size, Task, keyboard};
 pub use nexus_ui::{Kind, Ui};
 pub use probe::draws;
-pub use run::run;
+pub use run::{open, quit, run};
 use shell_core::icons::IconId;
 pub use widgets::{search, sidebar};
 
@@ -234,6 +234,10 @@ pub trait App: Sized + 'static {
             .map(|t| t.selected.to_string())
             .unwrap_or_default()
     }
+    /// A file was dropped onto this window.
+    fn file_dropped(&self, _path: std::path::PathBuf) -> Option<Self::Message> {
+        None
+    }
     /// Once the window exists, for work that begins with it.
     fn opened(&mut self, _cx: &mut Cx<Self::Message>) -> Task<Self::Message> {
         Task::none()
@@ -296,6 +300,15 @@ pub trait App: Sized + 'static {
     /// A frame's time, while [`App::animating`].
     fn frame(&self, _now: std::time::Instant) -> Option<Self::Message> {
         None
+    }
+    /// The size a window made with these arguments opens at, in place of the
+    /// kept one; such a window's size is not kept.
+    fn window_size(_args: &[String]) -> Option<Size> {
+        None
+    }
+    /// Stay alive after the last window closes, for background playback.
+    fn keep_alive(&self) -> bool {
+        false
     }
     /// What the tests read through the debug socket.
     fn debug(&self) -> serde_json::Value {
