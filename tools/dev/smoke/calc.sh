@@ -180,6 +180,25 @@ read -r x y w h < <(winrect)
 drag $((x + w - 3)) $((y + h - 3)) $((x + 637)) $((y + 477))
 expect "640x480" true st '630 <= w["width"] <= 650 and 470 <= w["height"] <= 490'
 shot size-640x480
+# At this size the number above the keys is whole: the last rows of its area,
+# below the digits, are plain background.
+whole() { # name area-bottom
+    local x y _w _h colours
+    read -r x y _w _h < <(winrect)
+    sleep 0.3; shot "$1"
+    colours=$(convert "$out/$1.png" -crop "390x3+$((x + 20))+$((y + $2 - 3))" +repage -format %k info:)
+    [[ "$colours" == 1 ]] || fail "$1: the number is cut ($colours colours at its foot)"
+    colours=$(convert "$out/$1.png" -crop "390x50+$((x + 20))+$((y + $2 - 53))" +repage -format %k info:)
+    ((colours > 1)) || fail "$1: no number where it was looked for"
+}
+for page in "1 standard 132" "2 scientific 132" "3 programmer 120"; do
+    read -r n name foot <<<"$page"
+    key "ctrl+$n"; key Escape
+    whole "$name-empty-small" "$foot"
+    run '12345*6789'; key Return
+    whole "$name-answer-small" "$foot"
+done
+key ctrl+1; key Escape
 key ctrl+1; sleep 0.2; shot standard-light
 key ctrl+2; sleep 0.2; shot scientific-light
 key ctrl+3; sleep 0.2; shot programmer-light

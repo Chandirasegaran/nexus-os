@@ -21,6 +21,8 @@ const HISTORY: f32 = 210.0;
 const GAP: f32 = 4.0;
 /// Below this height the programmer page is packed closer.
 const SHORT: f32 = 540.0;
+/// The line above, the gap and a short window's number, with room to spare.
+const SHORT_DISPLAY: f32 = 80.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Look {
@@ -330,17 +332,11 @@ impl Calculator {
         let c = &self.calc;
         let chars = &c.entry.chars;
         if chars.is_empty() {
-            return row![caret(ui, 44.0), text("0").size(44).color(ui.mute())]
-                .align_y(Alignment::Center)
-                .into();
+            // No caret beside the resting 0: it would read as something typed.
+            let size = number_size(1, short);
+            return text("0").size(size).color(ui.mute()).into();
         }
-        let size: f32 = match chars.len() {
-            0..=13 if c.mode == Mode::Programmer && short => 32.0,
-            0..=13 => 44.0,
-            14..=20 => 32.0,
-            21..=60 => 24.0,
-            _ => 16.0,
-        };
+        let size = number_size(chars.len(), short);
         let apart = group_positions(chars, c.mode != Mode::Programmer, &c.style);
         let per_line = ((width / (size * 0.62)) as usize).max(8);
         let mut lines = column![].align_x(Alignment::End);
@@ -369,7 +365,13 @@ impl Calculator {
         lines.push(line).into()
     }
 
-    fn display<'a>(&self, ui: Ui, width: f32, height: Length) -> Element<'a, Msg> {
+    fn display<'a>(
+        &self,
+        ui: Ui,
+        width: f32,
+        height: Length,
+        short: bool,
+    ) -> Element<'a, Msg> {
         let c = &self.calc;
         let states = ui.states();
         let (above, colour) = if let Some(e) = &c.error {
@@ -397,11 +399,7 @@ impl Calculator {
         let main: Element<'a, Msg> = match &c.done {
             Some((_, v)) => {
                 let shown = v.show(&c.style).replace('-', "−");
-                let size = match shown.chars().count() {
-                    0..=14 => 44.0,
-                    15..=22 => 32.0,
-                    _ => 22.0,
-                };
+                let size = number_size(shown.chars().count(), short);
                 let (alpha, rise) = self
                     .appear
                     .map_or((1.0, 0.0), |a| (a.alpha(), a.rise()));
@@ -410,7 +408,7 @@ impl Calculator {
                     .padding(Padding::ZERO.top(rise))
                     .into()
             }
-            None => self.sum_line(ui, width, matches!(height, Length::Fixed(_))),
+            None => self.sum_line(ui, width, short),
         };
         let shown = column![top, main].spacing(4).align_x(Alignment::End);
         mouse_area(
@@ -431,12 +429,12 @@ impl Calculator {
         let keys = container(self.draw_keys(ui, first, 280.0));
         let (display, keys) = if short {
             let keys = keys.height(Length::Fill).align_y(Alignment::End);
-            (Length::Fixed(72.0), keys)
+            (Length::Fixed(SHORT_DISPLAY), keys)
         } else {
             (Length::Fill, keys.height(Length::FillPortion(3)))
         };
         column![
-            self.display(ui, room - 16.0, display),
+            self.display(ui, room - 16.0, display, short),
             programmer::view(self, ui, room, short),
             keys,
         ]
@@ -468,7 +466,7 @@ impl Calculator {
                     self.programmer_page(ui, room, size.height < SHORT)
                 } else {
                     column![
-                        self.display(ui, room - 16.0, Length::FillPortion(2)),
+                        self.display(ui, room - 16.0, Length::FillPortion(2), size.height < SHORT),
                         container(self.draw_keys(ui, 0, f32::INFINITY))
                             .height(Length::FillPortion(7)),
                     ]
@@ -489,6 +487,18 @@ impl Calculator {
                 }
             }
         }
+    }
+}
+
+/// The size of the big number: smaller for long ones and in short windows.
+fn number_size(chars: usize, short: bool) -> f32 {
+    match (short, chars) {
+        (false, 0..=14) => 44.0,
+        (false, 15..=22) => 32.0,
+        (false, 23..=60) => 24.0,
+        (true, 0..=20) => 30.0,
+        (true, 21..=28) => 22.0,
+        _ => 16.0,
     }
 }
 

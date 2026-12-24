@@ -57,13 +57,13 @@ fn chip_row<'a>(
     let mut line = row![].spacing(8);
     for (label, val) in options {
         let on = current.trim() == *val;
-        let color = if on { ui.ink() } else { ui.mute() };
+        let color = if on { ui.on_accent() } else { ui.ink() };
         let face = container(text(*label).size(12).color(color)).center(Length::Fill);
         let btn = ui
-            .tile_button(face, Some(Msg::MoneyText(field, (*val).into())), false, false)
+            .tile_button(face, Some(Msg::MoneyText(field, (*val).into())), on, false)
             .width(Length::Fill)
             .height(32);
-        line = line.push(if on { ui.well(btn, 8.0).into() } else { Element::from(btn) });
+        line = line.push(if on { Element::from(btn) } else { ui.well(btn, 8.0).into() });
     }
     line.into()
 }
