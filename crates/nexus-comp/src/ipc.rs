@@ -281,7 +281,18 @@ impl Nexus {
         };
         // While locked, only what a lock screen may need: looking, the screens'
         // power and layout, night light and the settings file.
+        // Test fingers stand for hardware, which a lock does not take away.
+        let hardware = self.config.test_input
+            && matches!(
+                request,
+                Request::Test {
+                    input: TestInput::TouchDown { .. }
+                        | TestInput::TouchMotion { .. }
+                        | TestInput::TouchUp { .. }
+                }
+            );
         if self.guarded()
+            && !hardware
             && !matches!(
                 request,
                 Request::Windows
