@@ -15,6 +15,7 @@ nexus-ipc = { path = "../../crates/nexus-ipc" }
 nexus-system = { path = "../../crates/nexus-system" }
 nexus-auth = { path = "../../crates/nexus-auth", default-features = false }
 nexus-motion = { path = "../../crates/nexus-motion" }
+nexus-print = { path = "../../crates/nexus-print" }
 iced = { version = "0.14", default-features = false, features = [
     "tiny-skia",
     "smol",

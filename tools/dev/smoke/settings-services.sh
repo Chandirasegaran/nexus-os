@@ -60,18 +60,7 @@ kept "tap to click off" false touchpad tap
 go mouse mouse-left
 key space
 kept "left handed" true pointer left_handed
-go printers printers
-is "the printer is listed" true '"printer:Desk_HP" in r'
-env WAYLAND_DISPLAY="$sock" "$settings" --page devices --row printer:Desk_HP
-is "on the printer" printer:Desk_HP 'a["focus"]'
-key Right Return
-expect "test page" 1 told "testprint"
-key Right Return
-is "asks before removing" true 'a["sheet"] is not None'
-key Return
-expect "removed" 1 told "lpadmin -x Desk_HP"
-is "gone from the list" false '"printer:Desk_HP" in r'
-pass "devices: touchpad, mouse, printers"
+pass "devices: touchpad, mouse"
 ! grep -qE 'unknown field|using defaults' "$log" || fail "the compositor did not take the settings"
 
 go date timezone
@@ -120,9 +109,9 @@ for page, row in re.findall(r'e\(\s*"([a-z]+)",\s*"([a-z0-9-]+)",', s):
 PY
 # Not on this made-up computer: no sound service, one screen, no fingerprint
 # reader, PIN service or helper for the off switches; nor a Wi-Fi card that can
-# be a hotspot, a battery with a charge limit, installed locales, a firewall or
-# an encrypted disk to report.
-absent=" arrange projection volume input input-volume meter app-volumes test system-sounds startup-sound pin finger camera-allowed microphone-allowed location-allowed hotspot charge-limit language formats firewall encryption "
+# be a hotspot, a battery with a charge limit, installed locales, a firewall, a print
+# service or an encrypted disk to report.
+absent=" arrange projection volume input input-volume meter app-volumes test system-sounds startup-sound pin finger camera-allowed microphone-allowed location-allowed hotspot charge-limit language formats firewall encryption printer-add "
 total=0 missing=""
 while read -r page row; do
     env WAYLAND_DISPLAY="$sock" "$settings" --page "$page" --row "$row" >>"$out/settings.log" 2>&1

@@ -1,11 +1,12 @@
 //! `xdg-desktop-portal-nexus`: the desktop's side of the portals for screen
-//! sharing, screenshots, the look settings and permission questions. The
+//! sharing, screenshots, printing, the look settings and permission questions. The
 //! frontend starts it on demand; it draws nothing itself.
 
 mod access;
 mod cast;
 mod filechooser;
 mod frontend;
+mod print;
 mod screencast;
 mod screenshot;
 mod settings;
@@ -25,6 +26,7 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .serve_at(PORTAL_PATH, settings::Settings)?
         .serve_at(PORTAL_PATH, access::Access)?
         .serve_at(PORTAL_PATH, filechooser::FileChooser)?
+        .serve_at(PORTAL_PATH, print::Print::default())?
         .serve_at(SHARES_PATH, shares::Shares(shares.clone()))?
         .name(SHARES_NAME)?
         .build()?;

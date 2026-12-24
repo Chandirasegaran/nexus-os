@@ -30,7 +30,7 @@ Rules:
 |---|---|
 | Home | This computer, tiles, used most |
 | System | Display, Sound, Notifications, Power and battery, Windows and workspaces, Keyboard shortcuts, About |
-| Bluetooth and devices | Bluetooth, Touchpad and mouse, Keyboard, Printers |
+| Bluetooth and devices | Bluetooth, Touchpad and mouse, Keyboard, Printers and scanners |
 | Network and internet | Wi-Fi, Ethernet and IP, Mobile hotspot, VPN, Proxy |
 | Personalize | Colours, Background, Task bar and Start, Animations |
 | Accounts | Your account (name, password), Sign-in options (PIN, fingerprint) |

@@ -39,7 +39,7 @@ pub const PAGES: &[Page] = &[
     page("bluetooth", "Bluetooth", "devices", "Earphones, keyboards, phones"),
     page("mouse", "Touchpad and mouse", "devices", "Speed, tapping, scrolling, gestures"),
     page("keyboard", "Keyboard", "devices", "Layouts, repeat speed"),
-    page("printers", "Printers", "devices", "Add and remove printers"),
+    page("printers", "Printers and scanners", "devices", "Add printers, waiting pages, ink"),
     page("wifi", "Wi-Fi", "network", "Networks near you, saved networks"),
     page("ethernet", "Ethernet and IP", "network", "Cable connection, IP address"),
     page("hotspot", "Mobile hotspot", "network", "Share this connection with your phone"),
@@ -168,9 +168,9 @@ pub const ENTRIES: &[Entry] = &[
     ),
     e(
         "printers",
-        "printers",
-        "Printers",
-        "print cups scanner add printer",
+        "printer-add",
+        "Add a printer",
+        "printers print cups scanners ink queue",
     ),
     e(
         "mouse",

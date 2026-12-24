@@ -176,7 +176,8 @@ accountsservice
 cups
 cups-client
 cups-filters
-cups-browsed
+# cups-browsed is left out on purpose (it has had serious holes): CUPS finds
+# printers itself. customize.sh refuses an image that has it.
 ipp-usb
 printer-driver-all
 printer-driver-cups-pdf

@@ -44,6 +44,7 @@ members = [
     "crates/nexus-forecast",
     "apps/nexus-weather",
     "apps/nexus-music",
+    "crates/nexus-print",
     "crates/nexus-agenda",
     "apps/nexus-calendar",
     "apps/nexus-clock",

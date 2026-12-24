@@ -3475,6 +3475,7 @@ dependencies = [
  "nexus-config",
  "nexus-fs",
  "nexus-launcher",
+ "nexus-print",
  "nexus-ui",
  "percent-encoding",
  "pipewire",
@@ -3489,6 +3490,13 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "zbus",
+]
+
+[[package]]
+name = "nexus-print"
+version = "0.1.0"
+dependencies = [
+ "rustix 1.1.7",
 ]
 
 [[package]]
@@ -3514,6 +3522,7 @@ dependencies = [
  "nexus-ipc",
  "nexus-launcher",
  "nexus-motion",
+ "nexus-print",
  "nexus-system",
  "nexus-ui",
  "qrcode",

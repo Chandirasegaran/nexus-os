@@ -200,7 +200,7 @@ fn app_key_of(who: &asker::Asker) -> String {
     }
 }
 
-fn build_request(
+pub fn build_request(
     mode: PickerMode,
     who: &asker::Asker,
     parent_window: &str,
@@ -234,7 +234,7 @@ fn build_request(
     }
 }
 
-async fn run_picker(asking: &Asking, request: &PickerRequest) -> Option<PickerAnswer> {
+pub async fn run_picker(asking: &Asking, request: &PickerRequest) -> Option<PickerAnswer> {
     let json = serde_json::to_vec(request).ok()?;
     let asking = asking.clone();
     blocking::unblock(move || {

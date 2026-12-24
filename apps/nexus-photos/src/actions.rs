@@ -153,7 +153,15 @@ fn page(key: &loader::Key, out: std::fs::File) -> Result<(), String> {
 fn portal(title: &str, file: std::fs::File) -> Result<(), String> {
     use zbus::zvariant::{Fd, Value};
     let gone = |e: zbus::Error| format!("Printing is not ready here: {e}");
-    let bus = zbus::blocking::Connection::session().map_err(gone)?;
+    // Kept: the desktop asks the bus who is printing after this returns.
+    static BUS: std::sync::OnceLock<zbus::blocking::Connection> = std::sync::OnceLock::new();
+    let bus = match BUS.get() {
+        Some(bus) => bus,
+        None => {
+            let made = zbus::blocking::Connection::session().map_err(gone)?;
+            BUS.get_or_init(|| made)
+        }
+    };
     let options: std::collections::HashMap<&str, Value<'_>> =
         std::collections::HashMap::from([("modal", Value::from(true))]);
     let fd = Fd::from(std::os::fd::OwnedFd::from(file));

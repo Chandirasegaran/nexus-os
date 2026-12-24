@@ -10,6 +10,7 @@ shell-core = { path = "../shell-core" }
 nexus-app = { path = "../nexus-app" }
 nexus-config = { path = "../nexus-config" }
 nexus-fs = { path = "../nexus-fs" }
+nexus-print = { path = "../nexus-print" }
 nexus-ui = { path = "../nexus-ui" }
 nexus-launcher = { path = "../nexus-launcher" }
 serde = { version = "1", features = ["derive"] }
