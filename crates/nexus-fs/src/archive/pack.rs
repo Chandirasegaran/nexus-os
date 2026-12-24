@@ -272,10 +272,6 @@ impl Packer {
                     entry.has_last_modified_date = true;
                     entry.last_modified_date = t;
                 }
-                // sevenz-rust2 0.20 writes this flag inverted: left unset, every
-                // folder and empty file would be a "delete this" marker. Set,
-                // the marker table is not written at all.
-                entry.is_anti_item = true;
                 s.push_archive_entry(entry, feed)
                     .map_err(|e| fail(e.to_string()))?;
             }

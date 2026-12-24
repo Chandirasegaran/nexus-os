@@ -55,6 +55,15 @@ pub(crate) fn zip_error(e: zip::result::ZipError) -> Fail {
     Fail::Io(e.into())
 }
 
+/// An entry's name as the archive gives it, not checked yet. One that is not
+/// the text it says it is keeps its raw bytes.
+pub(crate) fn zip_name<R: std::io::Read + ?Sized>(f: &zip::read::ZipFile<'_, R>) -> Vec<u8> {
+    match f.name() {
+        Ok(name) => name.as_bytes().to_vec(),
+        Err(_) => f.name_raw().to_vec(),
+    }
+}
+
 pub(crate) fn zip_time(t: zip::DateTime) -> Option<i64> {
     use chrono::TimeZone;
     chrono::Local

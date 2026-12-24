@@ -278,7 +278,7 @@ fn zip_entries(u: &mut Unpack<'_, '_>) -> Result<(), Fail> {
             false => zip.by_index(i),
         }
         .map_err(zip_error)?;
-        let raw = f.name().as_bytes().to_vec();
+        let raw = safety::zip_name(&f);
         let Some(rel) = u.entry(&raw)? else { continue };
         if f.is_dir() {
             u.folder(&rel)?;

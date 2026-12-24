@@ -213,7 +213,7 @@ fn list_zip(volumes: &[PathBuf], all: &mut Listing) -> Result<(), ListError> {
             dir: f.is_dir(),
             encrypted,
         };
-        if !all.add(f.name().as_bytes(), item) {
+        if !all.add(&safety::zip_name(&f), item) {
             break;
         }
     }

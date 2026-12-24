@@ -281,7 +281,7 @@ fn modify_zip(ctx: &mut Ctx<'_>, archive: &Path, part: &Path, edit: &EditOp) -> 
     let mut names = Vec::with_capacity(old.len());
     for i in 0..old.len() {
         let f = old.by_index_raw(i).map_err(zip_error)?;
-        let name = inside(f.name().as_bytes()).ok_or_else(|| fail(UNSAFE_NAME))?;
+        let name = inside(&super::safety::zip_name(&f)).ok_or_else(|| fail(UNSAFE_NAME))?;
         names.push((name, f.is_dir()));
     }
     check_against(&names, edit)?;
