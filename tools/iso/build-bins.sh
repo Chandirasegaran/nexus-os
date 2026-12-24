@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Build our programs for the ISO: tools/iso/build-bins.sh OUT
+# An explicit list, so that nothing is forgotten and no old stub slips in.
+set -euo pipefail
+out="$(realpath -m "${1:?where to}")"
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+programs=(
+  admin-helper ask authd calc comp drivers edit files greeter installer lock msg portal
+  portal-chooser session settings setup shell splash system-helper tasks terminal
+)
+rm -rf "$out.new"
+mkdir -p "$out.new"
+docker run --rm --init --cpus "${NEXUS_CPUS:-8}" --memory 6g \
+  -v "$root:/src:ro" -v nexusos-registry:/opt/cargo/registry \
+  -v "${NEXUS_TARGET_VOLUME:-nexusos-target}:/target" -v "$out.new:/out" \
+  -e CARGO_TARGET_DIR=/target -w /src "${NEXUS_BUILD_IMAGE:-nexusos-marks-test}" \
+  bash -ec 'cargo build -q --locked --release --workspace --bins --lib
+    for p; do install -s -m 755 "/target/release/nexus-$p" /out/; done
+    install -s -m 644 /target/release/libpam_nexus_pin.so /out/' _ "${programs[@]}"
+rm -rf "$out"
+mv "$out.new" "$out"
+ls "$out" | wc -l
