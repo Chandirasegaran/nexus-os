@@ -67,7 +67,7 @@ is "lists them" true 'len(a["rows"]) > 30'
 key Return
 xdotool type --delay 20 "lock the"
 is "filtered" "Win + L" '[x["value"] for x in a["rows"] if x["name"] == "Lock the screen"][0]'
-is "to what matches" 2 'len(a["rows"])'
+is "to what matches" "['key:lock']" '[x for x in r if x.startswith("key:")]'
 key Tab
 key alt+Left
 pass "keyboard shortcuts: listed and searched"

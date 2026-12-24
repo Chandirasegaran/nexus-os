@@ -51,7 +51,7 @@ print(s.makefile().readline().strip())' "$1"
 
 go shortcuts shortcut-search
 is "every shortcut" true 'len(a["rows"]) > 55'
-value key:lock "Win + L"
+value "keys of lock" "Win + L" key:lock
 shot list-dark
 key Return
 xdotool type --delay 20 "lock the"
@@ -68,7 +68,7 @@ key super+g
 closed "taken"
 binds "new keys" super+g overview
 binds "old keys" super+Tab none
-value key:overview "Win + G"
+value "keys of overview" "Win + G" key:overview
 key super+g
 expect "works at once" true stat_of overview
 key super+g
@@ -83,8 +83,8 @@ is "warns" "Win + I is taken" 'a["sheet"]["title"]'
 shot taken
 key Return
 closed "swapped"
-value key:files "Win + I"
-value key:settings "Win + E"
+value "keys of files" "Win + I" key:files
+value "keys of settings" "Win + E" key:settings
 # Cancelled: nothing changes.
 choose key:files 0
 waiting
@@ -92,19 +92,19 @@ key super+e
 is "warns again" form 'a["sheet"]["kind"]'
 key Escape
 closed "cancelled"
-value key:files "Win + I"
+value "keys of files" "Win + I" key:files
 pass "taken keys: swap or cancel"
 
 choose key:files 0
 waiting
 key Escape
 closed "Esc gives up"
-value key:files "Win + I"
+value "keys of files" "Win + I" key:files
 choose key:files 0
 waiting
 key a
 closed "a letter alone"
-value key:files "Win + I"
+value "keys of files" "Win + I" key:files
 # The secure menu works even while recording, and ends it.
 choose key:files 0
 waiting
@@ -112,15 +112,15 @@ key ctrl+alt+Delete
 closed "the secure menu keys"
 sleep 1
 key Escape
-value key:files "Win + I"
-value key:secure-menu "Ctrl + Alt + Delete"
+value "keys of files" "Win + I" key:files
+value "keys of secure-menu" "Ctrl + Alt + Delete" key:secure-menu
 pass "Esc, unusable keys and kept keys change nothing"
 
 choose key:show-desktop 2
-value key:show-desktop Off
+value "keys of show-desktop" Off key:show-desktop
 binds "switched off" super+d none
 choose key:show-desktop 1
-value key:show-desktop "Win + D"
+value "keys of show-desktop" "Win + D" key:show-desktop
 binds "back" super+d ""
 pass "switched off and reset"
 
@@ -193,7 +193,7 @@ wait_for "$log" 'recording keys ended' "$waits"
 [[ $(request '{"cmd":"capture-keys","on":true}') == *"locked"* ]] || fail "records beside a password window"
 key Escape
 wait_for "$log" 'secure prompt closed'
-value key:files "Win + E"
+value "keys of files" "Win + E" key:files
 pass "password window: ends it and refuses it"
 
 # A locked screen: the same. Last, since nothing here unlocks it.
