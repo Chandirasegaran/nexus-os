@@ -309,7 +309,8 @@ mod tests {
         let lib = Library::build((0..20_000).map(made).collect(), Vec::new());
         assert_eq!((lib.albums.len(), lib.artists.len()), (500, 100));
         let at = std::time::Instant::now();
-        assert_eq!(lib.search("SONG 1999 artist").len(), 11);
+        // 1999, 11999 and 19990 to 19999.
+        assert_eq!(lib.search("SONG 1999 artist").len(), 12);
         assert!(at.elapsed().as_millis() < 100, "{:?}", at.elapsed());
         assert_eq!(lib.recent[0], 19_999);
         assert!(lib.search("  ").is_empty() && lib.search("zzz").is_empty());
