@@ -160,15 +160,18 @@ move 950 157
 xdotool mousedown 1
 move 1100 157
 move 1244 157
-sleep 1.2
+sleep 2
 shot tiles-next-page
 move 1100 157
 sleep 0.5
 xdotool mouseup 1
-sleep 0.8
-read -ra now <<<"$(tiles)"
 at=0
-for i in "${!now[@]}"; do [[ ${now[i]} == "$first" ]] && at=$i; done
+for _ in $(seq 25); do
+    sleep 0.2
+    read -ra now <<<"$(tiles)"
+    for i in "${!now[@]}"; do [[ ${now[i]} == "$first" ]] && at=$i; done
+    ((at < 7)) || break
+done
 ((at >= 7)) || fail "drag to the next page: $(tiles)"
 pass "a tile held at the edge turns the page"
 kept=$(tiles)

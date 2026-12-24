@@ -24,7 +24,9 @@ for program in nexus-lock nexus-ask nexus-greeter; do
     as_user "/tmp/secrets-bin/$program" >"$out/$program.log" 2>&1 &
     pid=$!
     expect "$program is not dumpable" 0 owner "$pid"
-    grep -qE '^Max core file size +0 +0' "/proc/$pid/limits" || fail "$program may leave a core file"
+    # The owner is root's for a moment after the change of user too, before
+    # the program has done anything, so wait for its limit.
+    expect "$program leaves no core file" yes sh -c "grep -qE '^Max core file size +0 +0' /proc/$pid/limits && echo yes"
     kill "$pid"
 done
 # The PAM helper, waiting for a password on its input.
