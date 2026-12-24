@@ -44,7 +44,24 @@ nothing behind it on this computer is not shown.
 Not built yet, so not shown: Apps and Update (with the app manager, the program
 `nexus-apps`) and their tile, other users, going back an update, on-screen
 keyboard in Accessibility, face sign-in, "ask for the password after", changing
-the account picture, the magnifier and connect-device shortcuts.
+the account picture, shortcuts for a magnifier and for connecting a device.
+
+## Keyboard shortcuts
+
+Every shortcut of the window manager, in groups, found by words or by pressing
+its keys. A row opens a menu: change, add other keys, switch off, back to the
+usual keys. Keys another action has are only taken after asking (swap or
+cancel). A shortcut of one's own starts an installed program (`app:<desktop id>`
+in `[bindings]`). The `[bindings]` table of `settings.toml` is the only store and
+holds only what differs from the defaults; the window manager reads it at once.
+`Win + L` and `Ctrl + Alt + Delete` cannot be moved or switched off, also not by
+editing the file; `Ctrl + Alt + F1`...`F12` cannot be taken.
+
+The window manager would act on the pressed keys itself, so it lends the next
+combination to Settings (`capture-keys` on its socket): only to the Settings
+window that has the keyboard, for 10 seconds at most, ending at once when the
+keyboard goes elsewhere, and never on a locked screen or beside a password
+window. Locking and the secure menu work also during the wait.
 
 Tests: each control changes the real setting and shows a change made elsewhere;
 mocked services as in the quick settings tests; a refused password changes

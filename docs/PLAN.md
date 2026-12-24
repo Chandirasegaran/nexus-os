@@ -117,6 +117,14 @@ The animation must never lengthen boot. If startup finishes early, it jumps to t
 - Hand full-screen video and games straight to the display when the hardware can.
 - If frames are missed repeatedly, switch to simple fades. "Reduce motion" does the same on request.
 
+In our apps the motions live in `nexus-app` and `nexus-ui`, so no app has its
+own: pages and tabs (170 ms), dialogs and sheets (180 ms), menus and toasts
+(160 ms) rise 8 pixels into place under a clearing veil. An app says what is on
+screen with `App::page` (the title line's tabs by default) and may name the part
+that moves with `Cx::arrive`. Input is never held back, no frame is drawn at
+rest, and with "reduce motion" nothing moves. A menu opened by key appears at the
+control that has the keyboard (`nexus_ui::marks`).
+
 ## Keyboard shortcuts
 
 Windows shortcuts work the same way here. The window manager owns them, so they work in every app, and Settings can change them. On the lock screen only volume, brightness and accessibility keys work.
