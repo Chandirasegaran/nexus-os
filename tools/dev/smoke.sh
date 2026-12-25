@@ -12,9 +12,19 @@ if [[ -n ${SMOKE_CRATES:-} ]]; then
     read -ra names <<<"$SMOKE_CRATES"
     cargo build -q --release -p nexus-shell -p nexus-comp -p nexus-ipc -p nexus-portal "${names[@]/#/-p}"
 else
-cargo build -q --release -p nexus-shell -p nexus-comp -p nexus-ipc -p nexus-portal -p nexus-print -p nexus-calc -p nexus-snip -p nexus-files -p nexus-edit -p nexus-tasks -p nexus-admin -p nexus-lock -p nexus-greeter -p nexus-ask -p nexus-settings -p nexus-authd -p nexus-pam-pin -p nexus-setup -p nexus-photos -p nexus-forecast -p nexus-weather -p nexus-apps -p nexus-appd -p nexus-update -p nexus-music -p nexus-agenda -p nexus-calendar -p nexus-clock -p nexus-archive -p nexus-castd -p nexus-remote -p nexus-terminal -p nexus-tray -p nexus-session -p nexus-system
+cargo build -q --release -p nexus-shell -p nexus-comp -p nexus-ipc -p nexus-portal -p nexus-print -p nexus-calc -p nexus-snip -p nexus-files -p nexus-edit -p nexus-tasks -p nexus-admin -p nexus-lock -p nexus-greeter -p nexus-ask -p nexus-settings -p nexus-authd -p nexus-pam-pin -p nexus-setup -p nexus-photos -p nexus-forecast -p nexus-weather -p nexus-apps -p nexus-appd -p nexus-update -p nexus-music -p nexus-agenda -p nexus-calendar -p nexus-clock -p nexus-archive -p nexus-castd -p nexus-remote -p nexus-terminal -p nexus-tray -p nexus-session -p nexus-system -p nexus-remoted
 fi
 cargo build -q --release -p nexus-portal --example inuse
+# Our remote desktop client, driven by the scenarios against nexus-remoted.
+if [[ -z ${SMOKE_CRATES:-} || " $SMOKE_CRATES " == *" nexus-remote "* ]]; then
+    drive=$(cargo test --release -p nexus-remote --no-run --message-format=json |
+        python3 -c 'import json,sys
+for line in sys.stdin:
+    m = json.loads(line)
+    if m.get("executable") and m["profile"]["test"]:
+        print(m["executable"])')
+    cp "$drive" "${CARGO_TARGET_DIR:-target}/release/nexus-remote-drive"
+fi
 # The location question is asked by the program watching: here the example.
 cp "${CARGO_TARGET_DIR:-target}/release/nexus-portal-chooser" "${CARGO_TARGET_DIR:-target}/release/examples/"
 cargo build -q --release -p nexus-comp --example chaos --example probe --example colour
