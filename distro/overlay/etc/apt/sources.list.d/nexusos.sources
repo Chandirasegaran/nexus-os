@@ -1,0 +1,6 @@
+# Updates of NexusOS itself. Only an index signed with our key is used, and
+# only our own packages are taken from it (preferences.d/nexusos).
+Types: deb
+URIs: mirror+file:/usr/share/nexusos/apt/mirrors.list
+Suites: apt-index/
+Signed-By: /usr/share/keyrings/nexusos-archive-keyring.gpg

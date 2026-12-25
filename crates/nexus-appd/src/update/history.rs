@@ -57,10 +57,10 @@ pub fn parse(log: &str) -> Vec<Entry> {
                         entry.packages.push(name);
                     }
                 }
-            } else if let Some(list) = line.strip_prefix("Install: ") {
-                if let Some((_, v)) = items(list).into_iter().find(|i| i.0 == PACKAGE) {
-                    entry.system = v.first().cloned();
-                }
+            } else if let Some(list) = line.strip_prefix("Install: ")
+                && let Some((_, v)) = items(list).into_iter().find(|i| i.0 == PACKAGE)
+            {
+                entry.system = v.first().cloned();
             }
         }
         if entry.system.is_some() || !entry.packages.is_empty() {

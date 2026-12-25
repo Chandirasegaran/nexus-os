@@ -13,6 +13,23 @@ pub mod tonight;
 /// The package that is NexusOS itself.
 pub const PACKAGE: &str = "nexusos";
 
+/// What the desktop reads to draw the dot and "Update and restart": a file in
+/// the person's runtime folder, gone at sign-out.
+pub fn waiting_file() -> Option<std::path::PathBuf> {
+    Some(std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR")?).join("nexus-update"))
+}
+
+/// Tell the desktop whether an update waits.
+pub fn say_waiting(waiting: bool) {
+    let Some(path) = waiting_file() else { return };
+    // Best-effort: without it there is no dot, and the page still says it.
+    let _ = if waiting {
+        crate::write_atomic(&path, b"")
+    } else {
+        crate::work::remove_if_exists(&path)
+    };
+}
+
 /// Where the root side keeps what it learnt; anybody may read it.
 pub fn state_dir() -> std::path::PathBuf {
     std::env::var_os("NEXUS_UPDATE_STATE")

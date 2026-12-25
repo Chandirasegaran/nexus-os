@@ -1,0 +1,15 @@
+# Installs what was set for "Tonight", and fixes when they install by
+# themselves. It does nothing in the hours the person uses the computer.
+[Unit]
+# Not on the live system.
+ConditionKernelCommandLine=!boot=live
+Description=NexusOS updates at a quiet hour
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/nexus-appd tonight
+# Stopping must not cut dpkg off.
+KillMode=mixed
+TimeoutStopSec=15min
+TimeoutStartSec=infinity

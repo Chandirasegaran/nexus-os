@@ -110,6 +110,7 @@ impl Work {
             return Ok(String::new());
         }
         progress(0, "Finishing an install that was interrupted");
+        self.unpack_again();
         let out = crate::apt::command("/usr/bin/dpkg")
             .args(["--configure", "-a", "--force-confdef", "--force-confold"])
             .output()?;
@@ -142,6 +143,45 @@ impl Work {
         // Best-effort persistence of repair notice for the window.
         let _ = write_atomic(&self.state.join("repaired"), words.as_bytes());
         Ok(words)
+    }
+
+    /// A power cut while NexusOS was being unpacked leaves it half there, and
+    /// only its own file can mend that. Only copies that root made are used:
+    /// apt's cache and ours.
+    fn unpack_again(&self) {
+        let half = read(
+            "/usr/bin/dpkg-query",
+            &["-W", "-f=${db:Status-Status} ${db:Status-Eflag}", crate::update::PACKAGE],
+        )
+        .is_ok_and(|s| s.starts_with("half-installed") || s.ends_with("reinstreq"));
+        if !half {
+            return;
+        }
+        let mut files: Vec<_> = [
+            Path::new("/var/cache/apt/archives").to_path_buf(),
+            self.incoming(),
+        ]
+        .iter()
+        .filter_map(|d| fs::read_dir(d).ok())
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension().is_some_and(|x| x == "deb")
+                && p.to_str().is_some_and(|f| {
+                    read("/usr/bin/dpkg-deb", &["-f", f, "Package"])
+                        .is_ok_and(|n| n.trim() == crate::update::PACKAGE)
+                })
+        })
+        .collect();
+        files.sort_by_key(|p| p.metadata().and_then(|m| m.modified()).ok());
+        if let Some(newest) = files.pop() {
+            // What fails here shows in the configure step that follows.
+            let _ = crate::apt::command("/usr/bin/dpkg")
+                .args(["--unpack", "--force-confdef", "--force-confold", "--"])
+                .arg(newest)
+                .output();
+        }
     }
 
     fn unfinished_packages(&self) -> bool {

@@ -1,0 +1,19 @@
+# Finishes an update that a power cut interrupted. It lives in /usr/lib and is
+# switched on by the package's own link, so that it is there as soon as the
+# files are unpacked, before the package has been set up.
+[Unit]
+Description=Finish an interrupted update
+ConditionPathExists=|/var/lib/nexus/apps/busy
+ConditionDirectoryNotEmpty=|/var/lib/dpkg/updates
+ConditionPathExists=|/var/lib/nexusos/takeover
+ConditionPathExists=|/var/lib/nexusos/unfinished
+ConditionKernelCommandLine=!nexus.undo=1
+After=local-fs.target nexus-appd-repair.service
+
+[Service]
+Type=oneshot
+# Stopping must not cut dpkg off.
+KillMode=mixed
+TimeoutStopSec=15min
+ExecStart=/usr/libexec/nexus-appd repair
+TimeoutStartSec=infinity

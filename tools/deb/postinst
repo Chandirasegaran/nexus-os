@@ -10,6 +10,12 @@ lib=/var/lib/nexusos
 share=/usr/share/nexusos
 mkdir -p "$lib/shipped"
 takeover=; [ -e "$lib/takeover" ] && takeover=1
+# What "NexusOS x is installed" at the next sign-in is said after.
+if [ -n "$takeover" ]; then
+  echo 0.1.0 >"$lib/updated-from"
+elif [ -n "$2" ] && [ "$2" != "@PACKAGE_VERSION@" ]; then
+  echo "$2" >"$lib/updated-from"
+fi
 # A new image: never configured, and no 0.1.0 before it.
 fresh=; [ -z "$2" ] && [ -z "$takeover" ] && fresh=1
 running=; [ -d /run/systemd/system ] && running=1
@@ -114,12 +120,12 @@ for unit in nftables.service apparmor.service greetd.service nexus-privacy.servi
   nexus-charge.service nexus-authd.socket nexus-appd-repair.service nexus-boot-good.service \
   nexus-splash-local-fs.service nexus-splash-sysinit.service nexus-splash-basic.service \
   nexus-splash-user-sessions.service nexus-splash-quit.service nexus-splash-fail.service \
-  nexus-splash-shutdown.service nexus-splash-end.service; do
+  nexus-splash-shutdown.service nexus-splash-end.service nexus-update-tonight.timer; do
   grep -qx "$unit" "$had" && continue
   systemctl enable "$unit"
   echo "$unit" >>"$had"
 done
-for unit in nexus-weather.timer nexus-remind.timer; do
+for unit in nexus-weather.timer nexus-remind.timer nexus-update-notify.timer; do
   grep -qx "$unit" "$had" && continue
   systemctl --global enable "$unit"
   echo "$unit" >>"$had"
@@ -148,7 +154,8 @@ if [ -n "$running" ]; then
   # The splash and the slimmed start-up files are inside the initramfs.
   update-initramfs -u
   [ ! -f /boot/grub/grub.cfg ] || update-grub || true
+  systemctl start --no-block nexus-update-tonight.timer || true
   touch /run/reboot-required
   echo "nexusos @PACKAGE_VERSION@ is installed. Restart the computer to finish."
 fi
-rm -f "$lib/takeover"
+rm -f "$lib/takeover" "$lib/unfinished"

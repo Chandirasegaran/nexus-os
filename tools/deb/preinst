@@ -1,15 +1,22 @@
 #!/bin/sh
 # 0.1.0 put its files on the disk without a package. The first package takes
-# them over; settings the person changed under /etc are set aside here and put
-# back by postinst.
+# them over. Files under /etc that differ from ours are set aside here, or dpkg
+# would ask about each of them; postinst puts back those the person changed.
+# The ones that are the same stay in place, so that a power cut now takes
+# nothing away that the computer needs to start.
 set -e
 kept=/var/lib/nexusos/kept
+mkdir -p /var/lib/nexusos
+# Until postinst has finished, a start of the computer finishes the job.
+case $1 in install | upgrade) : >/var/lib/nexusos/unfinished ;; esac
 if [ "$1" = install ] && [ -z "$2" ] && [ -e /usr/bin/nexus-comp ] &&
   ! dpkg -S /usr/bin/nexus-comp >/dev/null 2>&1; then
   mkdir -p "$kept"
   : >/var/lib/nexusos/takeover
-  for file in @CONFFILES@; do
+  for item in @CONFFILES@; do
+    new="${item%%:*}" file="${item#*:}"
     [ -f "$file" ] || continue
+    [ "$(md5sum "$file" | cut -d' ' -f1)" != "$new" ] || continue
     mkdir -p "$kept$(dirname "$file")"
     mv "$file" "$kept$file"
   done

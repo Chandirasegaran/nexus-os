@@ -1,0 +1,8 @@
+# Nothing comes from the NexusOS source but NexusOS's own packages.
+Package: *
+Pin: release o=NexusOS
+Pin-Priority: -1
+
+Package: nexusos nexus-*
+Pin: release o=NexusOS
+Pin-Priority: 500

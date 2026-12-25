@@ -392,8 +392,11 @@ pub fn serve() -> Result<(), String> {
         });
         let work = Work::default();
         work.prepare().map_err(|e| e.to_string())?;
-        // Copies left over from an earlier run are nobody's.
-        let _ = std::fs::remove_dir_all(work.state.join("incoming"));
+        // Copies left over from an earlier run are nobody's, unless one is
+        // still needed to mend an install that was cut off.
+        if !work.unfinished() {
+            let _ = std::fs::remove_dir_all(work.state.join("incoming"));
+        }
         work.prepare().map_err(|e| e.to_string())?;
         let conn = Connection::system().await.map_err(|e| e.to_string())?;
         conn.object_server()

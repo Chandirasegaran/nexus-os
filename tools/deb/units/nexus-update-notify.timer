@@ -1,0 +1,13 @@
+[Unit]
+Description=Look for NexusOS updates
+
+[Timer]
+# Soon, so that "NexusOS was updated" is said at sign-in; the first look at the
+# network waits until the computer has been up for five minutes.
+OnStartupSec=30s
+# A time of day, so that one that passed while the computer slept comes on waking.
+OnCalendar=00/4:00:00
+RandomizedDelaySec=25min
+
+[Install]
+WantedBy=timers.target

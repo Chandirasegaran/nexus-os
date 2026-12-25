@@ -1,0 +1,11 @@
+[Unit]
+Description=NexusOS updates at a quiet hour
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=20min
+# A timer that was due while the computer was off runs after it starts.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
