@@ -17,6 +17,19 @@ use std::{
 pub const FLAG: &str = "tonight";
 /// What went wrong with the last install nobody was watching.
 pub const FAILED: &str = "update-failed";
+/// Which version that was, and when.
+const TRIED: &str = "update-tried";
+const DAY: u64 = 24 * 3600;
+
+/// Whether `version` failed less than a day ago. It is not tried again every
+/// hour of the night.
+fn failed_lately(tried: &str, version: &str, time: u64) -> bool {
+    tried
+        .trim()
+        .split_once(' ')
+        .and_then(|(when, what)| Some((when.parse::<u64>().ok()?, what)))
+        .is_some_and(|(when, what)| what == version && time >= when && time - when < DAY)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Do {
@@ -150,6 +163,13 @@ impl Work {
             },
             &offer,
         );
+        let version = offer.system.as_ref().map_or("", |s| s.version.as_str());
+        let tried = self.state.join(TRIED);
+        if what == Do::System
+            && failed_lately(&fs::read_to_string(&tried).unwrap_or_default(), version, time)
+        {
+            return Ok(Do::Nothing);
+        }
         let job = match what {
             Do::Nothing => return Ok(what),
             Do::All => Job::Update(Vec::new()),
@@ -161,8 +181,14 @@ impl Work {
             Ok(()) => {
                 self.schedule(false)?;
                 crate::work::remove_if_exists(&failed)?;
+                crate::work::remove_if_exists(&tried)?;
             }
-            Err(e) => write_atomic(&failed, e.to_string().as_bytes())?,
+            Err(e) => {
+                write_atomic(&failed, e.to_string().as_bytes())?;
+                write_atomic(&tried, format!("{time} {version}").as_bytes())?;
+                // The person is told, and may choose "Tonight" again.
+                self.schedule(false)?;
+            }
         }
         done.map(|()| what)
     }
@@ -183,6 +209,17 @@ mod tests {
             }),
             ..Offer::default()
         }
+    }
+
+    #[test]
+    fn a_failed_version_is_left_alone_for_a_day() {
+        let tried = "1000 0.1.2";
+        assert!(failed_lately(tried, "0.1.2", 1000 + 3600));
+        assert!(!failed_lately(tried, "0.1.2", 1000 + DAY));
+        assert!(!failed_lately(tried, "0.1.3", 1000 + 3600));
+        // A clock set back must not hold it for ever.
+        assert!(!failed_lately(tried, "0.1.2", 10));
+        assert!(!failed_lately("", "0.1.2", 10) && !failed_lately("x y", "y", 10));
     }
 
     #[test]

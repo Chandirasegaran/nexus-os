@@ -144,6 +144,8 @@ pub struct Row {
     pub dropdown: bool,
     /// Large rows and tiles have a moving picture.
     pub icon: Option<Icon>,
+    /// Its first button is the one thing to press on the page.
+    pub main: bool,
 }
 
 impl Row {
@@ -156,7 +158,13 @@ impl Row {
             enabled: true,
             dropdown: false,
             icon: None,
+            main: false,
         }
+    }
+
+    pub fn main(mut self, main: bool) -> Self {
+        self.main = main;
+        self
     }
 
     pub fn icon(mut self, icon: Icon) -> Self {
@@ -638,7 +646,11 @@ pub fn draw<'a, M: Clone + 'a>(
             for (i, label) in labels.iter().enumerate() {
                 buttons = buttons.push(ui.button(
                     label.as_str(),
-                    Kind::Plain,
+                    if r.main && i == 0 {
+                        Kind::Solid
+                    } else {
+                        Kind::Plain
+                    },
                     message(Value::Press(i)),
                     focus == Some(i) && labels.len() > 1,
                 ));

@@ -83,13 +83,9 @@ pub fn due(f: &Facts<'_>, said: &Said) -> Option<Kind> {
     } else {
         &[]
     };
-    // Once, and once more after three days.
-    match shown {
-        [] => true,
-        [first] => f.now >= first + 3 * DAY,
-        _ => false,
-    }
-    .then(|| Kind::Version {
+    // At once, and again every three days while it waits: a computer that is off
+    // at night never installs by itself.
+    shown.last().is_none_or(|t| f.now >= t + 3 * DAY).then(|| Kind::Version {
         version: s.version.clone(),
         security: false,
     })
@@ -145,15 +141,15 @@ mod tests {
     }
 
     #[test]
-    fn a_version_twice_a_security_fix_daily() {
+    fn a_version_every_three_days_a_security_fix_daily() {
         let normal = offer(false);
         let mut f = Facts {
             offer: Some(&normal),
             ..Facts::default()
         };
         assert_eq!(
-            times(&mut f, &[0, DAY, 3 * DAY, 4 * DAY, 30 * DAY]),
-            [true, false, true, false, false]
+            times(&mut f, &[0, DAY, 3 * DAY, 4 * DAY, 6 * DAY]),
+            [true, false, true, false, true]
         );
         let secure = offer(true);
         f.offer = Some(&secure);

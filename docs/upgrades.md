@@ -229,7 +229,8 @@ costs a few hundred bytes while nothing has changed (`If-Modified-Since`).
 
 - **New version:** "NexusOS 0.1.2 is ready", the top line of What's new, and the
   buttons "Update now", "Tonight" and "What's new". It stays in the notification
-  centre. Shown once for each version, and once more after three days.
+  centre. Shown for each new version, and again every three days while it waits. An
+  install that failed at night is told, and not tried again for a day.
 - **Security fix that matters:** the same, marked "Security". It comes at once,
   and again each day until it is installed.
 - **Installed, restart needed:** "Restart to finish", with "Restart now" and "Later".

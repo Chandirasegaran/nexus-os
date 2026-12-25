@@ -130,6 +130,33 @@ serve
 a check
 pass "no network is said, and the next check is fine"
 
+# The second address alone is enough: with our server gone, and with one that
+# has the index and not the packages, as the real one. On another host: apt
+# gives up on a whole host at once.
+second=$((port + 300))
+mkdir -p "$work/srv2"
+cp -r "$srv/apt" "$work/srv2/"
+python3 -I -m http.server "$second" --bind 127.0.0.2 --directory "$work/srv2" >"$out/http2.log" 2>&1 &
+other=$!
+printf 'http://127.0.0.1:%s/apt\tpriority:1\nhttp://127.0.0.2:%s/apt\tpriority:2\n' "$port" "$second" >/usr/share/nexusos/apt/mirrors.list
+mv "$srv/apt/v0.1.2" "$work/away"
+apt-get clean
+a download || fail "a package the first address does not have"
+grep -q 'GET /apt/v0.1.2/.* 200' "$out/http2.log" || fail "it did not come from the second address"
+kill "$http" && wait "$http" 2>/dev/null || true
+apt-get clean
+rm -rf /var/lib/apt/lists/*apt-index*
+a check
+[[ $(ours) == Fine && $(offered) == "0.1.2 0" ]] || fail "first address gone: $(ours), $(offered)"
+a download || fail "no download with the first address gone"
+pass "index and package come from the second address when the first lacks them"
+kill "$other"
+apt-get clean
+mv "$work/away" "$srv/apt/v0.1.2"
+printf 'http://127.0.0.1:%s/apt\tpriority:1\n' "$port" >/usr/share/nexusos/apt/mirrors.list
+serve
+a check
+
 # 6. Slow start and stop.
 again --version 0.1.2 --phase 0
 a check

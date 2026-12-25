@@ -318,7 +318,8 @@ fn system_card(u: &State, d: &Data, o: &offer::Offer) -> Option<Group> {
     rows.push(
         Row::new("card", format!("NexusOS {}", s.version), buttons)
             .help(help)
-            .icon(Icon::Update),
+            .icon(Icon::Update)
+            .main(true),
     );
     if let Some(first) = between.first() {
         if !first.top.is_empty() {
@@ -503,6 +504,7 @@ fn past(u: &State, d: &Data) -> Group {
 pub fn groups(s: &Shared) -> Vec<Group> {
     let u = &s.update;
     let (title, under, button) = headline(u, now());
+    let main = button == Some("Restart now");
     let control = button.map_or_else(
         || Control::Info(String::new()),
         |b| Control::Buttons(vec![b.to_owned()]),
@@ -510,7 +512,8 @@ pub fn groups(s: &Shared) -> Vec<Group> {
     let mut top = vec![
         Row::new("state", title, control)
             .help(under)
-            .icon(Icon::Update),
+            .icon(Icon::Update)
+            .main(main),
     ];
     let Some(d) = &u.data else {
         return vec![group("", top)];
