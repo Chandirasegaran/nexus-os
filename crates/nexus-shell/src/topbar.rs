@@ -173,6 +173,8 @@ pub fn view<'a>(
 ) -> Element<'a, Message> {
     let ui = data.ui;
     let ink = ui.rail_ink();
+    // The tray's places come first.
+    let own = focus.and_then(|f| f.checked_sub(data.tray.stops(&data.settings)));
     let open = |kind: Kind| Some(Message::Open(output.name.clone(), kind));
     let name = current(data, &output.name)
         .map_or_else(|| "NexusOS".to_owned(), |w| data.apps.name_of(&w.app_id));
@@ -242,7 +244,7 @@ pub fn view<'a>(
         glyph::line(glyph::OVERVIEW, 18.0, ink).into(),
         Some(Message::Do(Effect::Action("overview".into()))),
         false,
-        focus == Some(0),
+        own == Some(0),
     );
     let mut status = row![].spacing(8).align_y(Alignment::Center);
     for icon in data.status.view(ui, ink, data.settings.battery.percent) {
@@ -254,7 +256,7 @@ pub fn view<'a>(
     if data.settings.notifications.do_not_disturb {
         status = status.push(glyph::bell_off(19.0, ink));
     }
-    let quick = small(status.into(), open(Kind::Quick), false, focus == Some(1));
+    let quick = small(status.into(), open(Kind::Quick), false, own == Some(1));
 
     let mut clock = row![].spacing(8).align_y(Alignment::Center);
     if data.notes.unread() > 0 {
@@ -271,7 +273,7 @@ pub fn view<'a>(
         clock = clock.push(text(data.now.format("%a %-d %b").to_string()));
     }
     clock = clock.push(text(data.time()).font(nexus_ui::bold()));
-    let clock = small(clock.into(), open(Kind::Calendar), false, focus == Some(2));
+    let clock = small(clock.into(), open(Kind::Calendar), false, own == Some(2));
 
     let rail = ui.rail();
     let slot = Element::new(crate::marks::Slot {
@@ -279,9 +281,12 @@ pub fn view<'a>(
         output_width: output.rect.w as f32,
         width: data.marks.slot_width(),
     });
+    let stops = data.tray.stops(&data.settings);
     let sides = row![
         app,
         Space::new().width(Length::Fill),
+        data.tray
+            .view(data, &output.name, focus.filter(|f| *f < stops), true),
         slot,
         overview,
         quick,

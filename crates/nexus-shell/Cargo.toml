@@ -24,6 +24,7 @@ nexus-ipc = { path = "../nexus-ipc" }
 nexus-launcher = { path = "../nexus-launcher" }
 nexus-notifications = { path = "../nexus-notifications" }
 nexus-system = { path = "../nexus-system" }
+nexus-tray = { path = "../nexus-tray" }
 nexus-portal = { path = "../nexus-portal" }
 # The QR code to join the hotspot.
 qrcode = { version = "0.14", default-features = false }

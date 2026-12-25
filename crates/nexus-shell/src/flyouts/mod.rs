@@ -18,6 +18,7 @@ pub mod spot;
 pub mod start;
 pub mod strip;
 pub mod tiles;
+pub mod tray;
 pub mod widgets;
 
 use crate::{app::Data, app::Message, effect::Effect, session::Verb};
@@ -58,6 +59,10 @@ pub enum Kind {
     Snap,
     Widgets,
     Confirm(Verb, Vec<String>),
+    /// The apps behind the tray's arrow.
+    Tray,
+    /// A tray program's menu, at this place.
+    TrayMenu(f32),
 }
 
 impl Kind {
@@ -93,6 +98,8 @@ impl Kind {
             Kind::Snap => "snap",
             Kind::Widgets => "widgets",
             Kind::Confirm(..) => "confirm",
+            Kind::Tray => "tray",
+            Kind::TrayMenu(_) => "tray-menu",
         }
     }
 }
@@ -219,6 +226,8 @@ pub fn build(kind: &Kind, data: &Data) -> Box<dyn Panel> {
         Kind::Emoji => Box::new(emoji::Emoji::new(data)),
         Kind::Snap => Box::new(snap::Layouts::default()),
         Kind::Widgets => Box::new(widgets::Widgets::default()),
+        Kind::Tray => Box::new(tray::More::default()),
+        Kind::TrayMenu(x) => Box::new(tray::Menu::new(*x)),
         Kind::Confirm(verb, blockers) => Box::new(menus::Confirm::new(*verb, blockers.clone())),
     }
 }

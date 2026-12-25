@@ -60,6 +60,8 @@ pub enum Ext {
     Countdown(u64),
     /// What the cast daemon says now.
     Cast(crate::cast::View),
+    /// From the programs with an icon in the bar.
+    Tray(nexus_tray::Event),
     /// Files asks where to play this.
     CastOffer(std::path::PathBuf),
     /// Initial keyboard layout name reported by the compositor.

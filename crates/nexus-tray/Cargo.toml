@@ -6,6 +6,7 @@ license.workspace = true
 description = "NexusOS app tray: the watcher, the host and the menus of programs that run without a window. No drawing."
 
 [dependencies]
+nexus-config = { path = "../nexus-config" }
 nexus-launcher = { path = "../nexus-launcher" }
 serde = "1"
 zbus = "5"

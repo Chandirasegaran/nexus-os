@@ -81,7 +81,7 @@ pub fn layout(data: &Data, width: f32, count: usize) -> Layout {
         + if data.settings.top_bar.show {
             0.0
         } else {
-            CLOCK
+            CLOCK + data.tray.width(&data.settings)
         };
     let weather_x = weather.map(|w| match s.align {
         Align::Center => 8.0,
@@ -510,6 +510,14 @@ pub fn view<'a>(data: &'a Data, output: &'a OutputInfo, state: State<'_>) -> Ele
                 .on_release(open(Kind::Calendar))
                 .on_right_release(open(Kind::Quick))
                 .interaction(iced::mouse::Interaction::Pointer),
+        ));
+    }
+    let apps = data.tray.width(&data.settings);
+    if !data.settings.top_bar.show && apps > 0.0 {
+        layers.push(at(
+            width - DESKTOP_SLIVER - CLOCK - apps,
+            (l.height - 30.0) / 2.0,
+            data.tray.view(data, &output.name, None, false),
         ));
     }
     let line = container(dot(2.0, 22.0, ink.scale_alpha(0.35)))

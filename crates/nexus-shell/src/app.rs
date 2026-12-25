@@ -1,6 +1,7 @@
 //! The state of the shell and what happens to it.
 
 use crate::toolkit;
+use crate::tray::Then;
 use crate::{
     apps::{self, Catalogue, Click, Task},
     bar::{self, Pointer},
@@ -63,6 +64,7 @@ pub struct Data {
     pub night_kelvin: u32,
     pub marks: marks::Marks,
     pub cast: crate::cast::View,
+    pub tray: crate::tray::Tray,
     pub now: chrono::DateTime<chrono::Local>,
     pub home: PathBuf,
     /// The output whose search box has its panel open.
@@ -278,6 +280,7 @@ pub enum Message {
     Map(Option<(String, usize)>),
     Sys(sys::Msg),
     Marks(marks::Msg),
+    Tray(crate::tray::Msg),
     Osk(osk::Msg),
     /// A click that must go no further.
     Ignore,
@@ -497,6 +500,7 @@ impl Shell {
             night_kelvin: 0,
             marks: marks::Marks::default(),
             cast: Default::default(),
+            tray: Default::default(),
             now: chrono::Local::now(),
             forecast: nexus_forecast::glance(),
             index: index::start(home.clone(), || ext::send(Ext::IndexChanged)),
@@ -516,6 +520,7 @@ impl Shell {
         .map_err(|e| eprintln!("nexus-shell: no wallpaper or clipboard: {e}"))
         .ok();
         link::start();
+        data.tray.start(&data.settings);
         std::thread::spawn(|| match notes::serve(|r| ext::send(Ext::Notice(r))) {
             Ok(server) => ext::send(Ext::NotifyReady(server)),
             Err(err) => eprintln!("nexus-shell: no notifications: {err}"),
@@ -1203,6 +1208,9 @@ impl Shell {
         match self.flyout.take() {
             Some(mut open) => {
                 self.data.searching = None;
+                if matches!(open.kind, Kind::TrayMenu(_)) {
+                    self.data.tray.close_menu();
+                }
                 // Nobody is looking for devices any more.
                 if matches!(open.kind, Kind::Quick) && self.data.sys.bluetooth.discovering {
                     sys::send(Cmd::Bluetooth(nexus_system::bluetooth::Command::Discover {
@@ -1231,6 +1239,38 @@ impl Shell {
                 ])
             }
             None => Do::none(),
+        }
+    }
+
+    fn tray_then(&mut self, then: Then) -> Do<Message> {
+        match then {
+            Then::Nothing => Do::none(),
+            Then::Refresh => {
+                // The last app behind the arrow has gone.
+                if self
+                    .flyout
+                    .as_ref()
+                    .is_some_and(|f| matches!(f.kind, Kind::Tray))
+                    && self.data.tray.parts(&self.data.settings).1.is_empty()
+                {
+                    return self.close_flyout();
+                }
+                self.refresh_flyout();
+                Do::none()
+            }
+            Then::Close => self.close_flyout(),
+            Then::Open(output, kind) => self.open(output, kind),
+            Then::Menu(output, x, menu) => {
+                let closed = self.close_flyout();
+                let opened = self.open(output, Kind::TrayMenu(x));
+                self.data.tray.menu = Some(*menu);
+                Do::batch([closed, opened])
+            }
+            Then::Keep(settings) => {
+                let changed = self.change(*settings);
+                let refreshed = self.tray_then(Then::Refresh);
+                Do::batch([changed, refreshed])
+            }
         }
     }
 
@@ -1379,6 +1419,16 @@ impl Shell {
                 self.open(output, kind)
             }
             Effect::Close => self.close_flyout(),
+            Effect::Tray(act) => {
+                let output = self
+                    .flyout
+                    .as_ref()
+                    .map_or_else(|| self.here(), |f| f.output.clone());
+                let x = POINTER_X.load(Ordering::Relaxed) as f32;
+                let data = &mut self.data;
+                let then = data.tray.act(act, &data.settings, output, x);
+                self.tray_then(then)
+            }
             Effect::Cast(act) => {
                 // The portal's picker comes up for the screen: make room.
                 let leaves = matches!(act, crate::cast::Act::Screen(_));
@@ -1669,6 +1719,10 @@ impl Shell {
         let new = &self.data.settings;
         self.data.ui = Ui::new(&new.appearance);
         self.data.icons.set_dark(new.appearance.dark);
+        if old.appearance != new.appearance {
+            self.data.tray.repaint(self.data.ui);
+        }
+        self.data.tray.start(new);
         if old.wallpaper != new.wallpaper || old.appearance != new.appearance {
             // For the login screen; a picture may be large, so not here.
             std::thread::spawn(|| {
@@ -1978,10 +2032,11 @@ impl Shell {
             return Do::none();
         };
         let tasks = self.data.tasks();
+        let tray = self.data.tray.stops(&self.data.settings);
         let len = if role == Role::TaskBar {
             tasks.len() + 1
         } else {
-            3
+            tray + 3
         };
         let step = |by: usize| (at + by) % len;
         let move_to = match key {
@@ -2000,6 +2055,9 @@ impl Shell {
             return Do::none();
         }
         let left = self.leave_bar();
+        if !(chosen || menu) {
+            return left;
+        }
         let task = match (role, chosen, menu) {
             (Role::TaskBar, true, _) if at == 0 => self.open(output, Kind::Start),
             (Role::TaskBar, true, _) => self.click_task(&tasks[at - 1]),
@@ -2010,7 +2068,8 @@ impl Shell {
                 let kind = bar::task_menu(&self.data, &tasks[at - 1], x);
                 self.open(output, kind)
             }
-            (Role::TopBar, true, _) => match at {
+            (Role::TopBar, _, _) if at < tray => self.tray_key(output, at, chosen),
+            (Role::TopBar, true, _) => match at - tray {
                 0 => self.effect(Effect::Action("overview".into())),
                 1 => self.open(output, Kind::Quick),
                 _ => self.open(output, Kind::Calendar),
@@ -2018,6 +2077,31 @@ impl Shell {
             _ => Do::none(),
         };
         Do::batch([left, task])
+    }
+
+    /// Enter or the menu key on a tray icon, or on the arrow.
+    fn tray_key(&mut self, output: String, at: usize, chosen: bool) -> Do<Message> {
+        let key = self
+            .data
+            .tray
+            .parts(&self.data.settings)
+            .0
+            .get(at)
+            .map(|i| i.key.clone());
+        let Some(key) = key else {
+            return self.open(output, Kind::Tray);
+        };
+        // The pointer is anywhere: menus go to the right side.
+        let x = self
+            .data
+            .output(&output)
+            .map_or(0.0, |o| o.rect.w as f32 - 260.0);
+        if chosen {
+            self.data.tray.activate(&key, output, x);
+        } else {
+            self.data.tray.ask_menu(&key, output, x);
+        }
+        Do::none()
     }
 
     fn click_task(&mut self, task: &Task) -> Do<Message> {
@@ -2367,6 +2451,11 @@ impl Shell {
                 }
                 Do::none()
             }
+            Ext::Tray(event) => {
+                let data = &mut self.data;
+                let then = data.tray.event(event, data.ui, &data.settings);
+                self.tray_then(then)
+            }
             Ext::CastOffer(file) => {
                 let output = self.here();
                 self.open(output, Kind::Cast(Some(file)))
@@ -2617,6 +2706,12 @@ impl Shell {
                 task
             }
             Message::Open(output, kind) => self.open(output, kind),
+            Message::Tray(message) => {
+                let x = POINTER_X.load(Ordering::Relaxed) as f32;
+                let data = &mut self.data;
+                let then = data.tray.message(message, &data.settings, x);
+                self.tray_then(then)
+            }
             Message::TopBarMenu(output) => {
                 let x = POINTER_X.load(Ordering::Relaxed) as f32;
                 self.open(output, desktop::top_bar_menu(x))
@@ -2723,6 +2818,7 @@ impl Shell {
             }
             Message::Pressed => self.panel_touch(quick::Do::Pressed),
             Message::Released => {
+                self.data.tray.released();
                 // A drag let go away from any button.
                 if self.hovered.is_none() {
                     self.pressed = None;
