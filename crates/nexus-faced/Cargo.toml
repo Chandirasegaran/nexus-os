@@ -1,0 +1,11 @@
+[package]
+name = "nexus-faced"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "Face unlock: looks through the infrared camera and says yes or no"
+
+[dependencies]
+nexus-auth = { path = "../nexus-auth", default-features = false }
+libc = "0.2"
+zbus = "5"
