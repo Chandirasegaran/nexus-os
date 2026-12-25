@@ -11,10 +11,15 @@ use std::collections::{BTreeMap, HashMap};
 /// Apps named one by one; the rest are summed up.
 const APPS: usize = 8;
 
+/// The limits to choose from, in minutes a day; 0 is none.
+const LIMITS: [u32; 10] = [0, 10, 15, 30, 45, 60, 90, 120, 180, 240];
+
 #[derive(Debug, Default)]
 pub struct Seen {
     history: History,
     today: i64,
+    /// The apps a limit can be set for, in the order shown.
+    limitable: Vec<String>,
     /// Display names of the apps in the history.
     names: HashMap<String, String>,
 }
@@ -26,7 +31,17 @@ pub fn enter(s: &mut State) {
     history.prune(&today, s.settings().wellbeing.weeks());
     let dirs = data_dirs();
     let mut names = HashMap::new();
-    for app in history.days.values().flat_map(|d| d.apps.keys()) {
+    let limits = &s.settings().wellbeing.limits;
+    // Those with a limit, then those used most.
+    let mut used: Vec<(&str, u32)> = sum(history.days.values()).into_iter().collect();
+    used.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let mut limitable: Vec<String> = limits.keys().cloned().collect();
+    for (app, _) in used {
+        if limitable.len() < APPS && !limits.contains_key(app) {
+            limitable.push(app.to_owned());
+        }
+    }
+    for app in history.days.values().flat_map(|d| d.apps.keys()).chain(limits.keys()) {
         names.entry(app.clone()).or_insert_with(|| {
             app_of(&dirs, app).map_or_else(|| app.clone(), |(_, entry)| entry.name)
         });
@@ -34,6 +49,7 @@ pub fn enter(s: &mut State) {
     s.wellbeing = Some(Seen {
         history,
         today: kept::day_number(&today).unwrap_or_default(),
+        limitable,
         names,
     });
 }
@@ -130,6 +146,40 @@ fn counted(seen: &Seen) -> Vec<Group> {
     vec![group("Today", today), group("Last 7 days", rows)]
 }
 
+/// Each app and how long a day it may be used.
+fn limits(seen: &Seen, set: &BTreeMap<String, u32>) -> Group {
+    let mut rows: Vec<Row> = seen
+        .limitable
+        .iter()
+        .enumerate()
+        .map(|(i, app)| {
+            let id = if i == 0 {
+                "limits".to_owned()
+            } else {
+                format!("limit:{app}")
+            };
+            let now = set.get(app).copied().unwrap_or(0);
+            let options = LIMITS
+                .iter()
+                .map(|m| match m {
+                    0 => "No limit".to_owned(),
+                    m => format!("{} a day", words(m * 60)),
+                })
+                .collect();
+            Row::list(
+                id,
+                seen.names.get(app).unwrap_or(app).clone(),
+                options,
+                LIMITS.iter().position(|m| *m == now),
+            )
+        })
+        .collect();
+    if rows.is_empty() {
+        rows.push(Row::info("limits", "App limits", "Use an app first"));
+    }
+    group("App limits", rows)
+}
+
 pub fn groups(s: &State) -> Vec<Group> {
     let choice = &s.settings().wellbeing;
     let mut out = vec![group(
@@ -143,6 +193,9 @@ pub fn groups(s: &State) -> Vec<Group> {
         return out;
     };
     let any = !seen.history.days.is_empty();
+    if choice.on {
+        out.push(limits(seen, &choice.limits));
+    }
     if choice.on || any {
         out.extend(counted(seen));
         let mut rows = vec![Row::choice(
@@ -179,9 +232,33 @@ pub fn act(s: &mut State, id: &str, value: Value, fx: &mut Fx) {
             }
         }
         ("wellbeing-delete", _) => match kept::forget() {
-            Ok(()) => fx.say("Everything counted was deleted"),
+            Ok(()) => {
+                // It counts on from nothing.
+                reread_compositor();
+                fx.say("Everything counted was deleted");
+            }
             Err(e) => fx.say(format!("Not deleted: {e}")),
         },
+        (_, Value::Pick(i)) => {
+            let app = match id.strip_prefix("limit:") {
+                Some(app) => Some(app.to_owned()),
+                None if id == "limits" => {
+                    s.wellbeing.as_ref().and_then(|w| w.limitable.first().cloned())
+                }
+                None => None,
+            };
+            let (Some(app), Some(&minutes)) = (app, LIMITS.get(i)) else {
+                return;
+            };
+            s.save(fx, |set| {
+                if minutes == 0 {
+                    set.wellbeing.limits.remove(&app);
+                } else {
+                    set.wellbeing.limits.insert(app, minutes);
+                }
+            });
+            reread_compositor();
+        }
         _ => return,
     }
     enter(s);

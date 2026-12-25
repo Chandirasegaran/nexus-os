@@ -52,3 +52,27 @@ The window manager counts (`crates/nexus-comp/src/wellbeing.rs`); the data is
 Test: `tools/dev/smoke/wellbeing.sh` and the unit tests. Not tried: sleep and
 resume, a change of time zone while running (hours may stay in the old zone
 until the next sign-in), a real film.
+
+### App limits
+
+Under "App limits" on the same page, only while counting is on: each app with
+a limit and the most used others (8 rows), from "No limit" to 4 hours a day.
+An app can be given a limit once it has been used.
+
+- The window manager decides (`Event::Limit`), the shell draws
+  (`crates/nexus-shell/src/limit.rs`, surface `nexus-limit`).
+- A notice when 5 minutes or less are left, once a day for each app. Then a
+  page over the focused window of the app: "5 more minutes" (from now),
+  "Not today" (no limit until tomorrow) and "Close" (the window's own close
+  request, so an app can still ask about saving; the page stays away 1 minute).
+- The keyboard goes to the page, not to the app. No button is chosen until Tab
+  or an arrow is pressed, so that typing on does not press one.
+- Never on a locked screen, beside the password window, or while the camera or
+  microphone is in use. Time behind the page is not counted to the app.
+- Only the focused window is covered. Another window of the same app is covered
+  when it gets the focus. It is a help, not a lock: other programs of the same
+  person could end it, or edit the file.
+
+Test: `tools/dev/smoke/wellbeing-limit.sh` and unit tests. The rule for calls
+is only unit tested; a real call has not been tried, nor a full-screen game or
+film under the page, nor touch, nor two screens.

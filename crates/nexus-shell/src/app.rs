@@ -220,6 +220,8 @@ fn outside(before: &Watched, now: &Watched) -> Option<Notice> {
 
 pub struct Shell {
     data: Data,
+    /// The page over an app past its limit.
+    limit: crate::limit::Limit,
     surfaces: Vec<Surface>,
     flyout: Option<Open>,
     /// A panel on its way out, and its number.
@@ -286,6 +288,7 @@ pub enum Message {
     Marks(marks::Msg),
     Tray(crate::tray::Msg),
     Osk(osk::Msg),
+    Limit(crate::limit::Msg),
     /// A click that must go no further.
     Ignore,
     /// The next picture of a moving status icon.
@@ -398,12 +401,12 @@ fn drawn(event: Event, _: iced::event::Status, id: window::Id) -> Option<Message
     matches!(event, Event::Window(window::Event::RedrawRequested(_))).then_some(Message::Frame(id))
 }
 
-fn open_surface(settings: NewLayerShellSettings) -> (window::Id, Do<Message>) {
+pub(crate) fn open_surface(settings: NewLayerShellSettings) -> (window::Id, Do<Message>) {
     let id = window::Id::unique();
     (id, Do::done(Message::NewLayerShell { settings, id }))
 }
 
-fn close_surface(id: window::Id) -> Do<Message> {
+pub(crate) fn close_surface(id: window::Id) -> Do<Message> {
     Do::done(Message::RemoveWindow(id))
 }
 
@@ -549,6 +552,7 @@ impl Shell {
             preview: None,
             tone: None,
             osk: None,
+            limit: Default::default(),
             server: None,
             wayland,
             seen_windows: None,
@@ -1004,7 +1008,19 @@ impl Shell {
                 (o.name.clone(), full || !data.settings.top_bar.show)
             })
             .collect();
-        data.marks.sync(&outputs)
+        let marks = data.marks.sync(&outputs);
+        Do::batch([marks, self.sync_limit()])
+    }
+
+    fn sync_limit(&mut self) -> Do<Message> {
+        let want = crate::limit::place(
+            self.limit.due.as_ref().map(|d| d.0),
+            &self.data.windows,
+            &self.data.outputs,
+            self.data.guarded,
+            self.data.marks.in_call(),
+        );
+        self.limit.sync(want)
     }
 
     fn marks(&mut self, message: marks::Msg) -> Do<Message> {
@@ -2466,10 +2482,15 @@ impl Shell {
             }
             Compositor::Guarded { on } => {
                 self.data.guarded = on;
+                let limit = self.sync_limit();
                 if on {
-                    return self.set_osk(false);
+                    return Do::batch([limit, self.set_osk(false)]);
                 }
-                Do::none()
+                limit
+            }
+            Compositor::Limit { window, app } => {
+                self.limit.due = window.map(|w| (w, app));
+                self.sync_limit()
             }
         }
     }
@@ -2725,6 +2746,10 @@ impl Shell {
             Message::Ext(event) => self.ext(event),
             Message::Marks(message) => self.marks(message),
             Message::Osk(message) => self.osk_msg(message),
+            Message::Limit(message) => {
+                self.limit.choose(message);
+                Do::none()
+            }
             Message::Ignore => Do::none(),
             Message::Minute => {
                 self.data.now = chrono::Local::now();
@@ -2791,6 +2816,10 @@ impl Shell {
                 Do::none()
             }
             Message::Key(id, key, modifiers, status) => {
+                if self.limit.owns(id) {
+                    self.limit.key(&key, modifiers.shift());
+                    return Do::none();
+                }
                 if self.bar_focus.is_some_and(|f| f.1 == id) {
                     return self.bar_key(&key, modifiers.shift());
                 }
@@ -2949,6 +2978,9 @@ impl Shell {
         }
         if data.marks.owns(window) {
             return data.marks.view(data, window);
+        }
+        if self.limit.owns(window) {
+            return self.limit.view(data);
         }
         if let Some(s) = self.surfaces.iter().find(|s| s.id == window) {
             let Some(output) = data.output(&s.output) else {

@@ -12,6 +12,7 @@ mod effect;
 mod ext;
 mod flyouts;
 mod index;
+mod limit;
 mod link;
 mod marks;
 mod notice;

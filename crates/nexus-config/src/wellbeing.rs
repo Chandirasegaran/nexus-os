@@ -4,7 +4,11 @@
 //! window manager counts; Settings reads and deletes.
 
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, io, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+    path::PathBuf,
+};
 
 /// How long history may be kept.
 pub const KEEP_WEEKS: [u32; 3] = [1, 4, 12];
@@ -15,6 +19,8 @@ pub struct Wellbeing {
     /// Count time at the screen. Off until the person turns it on.
     pub on: bool,
     pub keep_weeks: u32,
+    /// Minutes a day of each app that has a limit.
+    pub limits: BTreeMap<String, u32>,
 }
 
 impl Default for Wellbeing {
@@ -22,6 +28,7 @@ impl Default for Wellbeing {
         Self {
             on: false,
             keep_weeks: 4,
+            limits: BTreeMap::new(),
         }
     }
 }
@@ -41,6 +48,10 @@ pub struct Day {
     pub hours: Vec<u32>,
     /// Time of each app, by the name its windows give.
     pub apps: BTreeMap<String, u32>,
+    /// Time given on top of an app's limit on this day.
+    pub extra: BTreeMap<String, u32>,
+    /// Apps whose limit is off for this day.
+    pub unlimited: BTreeSet<String>,
 }
 
 impl Day {
@@ -52,6 +63,17 @@ impl Day {
         self.hours.resize(24, 0);
         let h = &mut self.hours[hour.min(23)];
         *h = h.saturating_add(seconds);
+    }
+
+    /// Seconds `app` may still be used on this day under a limit of
+    /// `minutes`, `more` being used and not yet noted here. `None` when the
+    /// limit is off for the day.
+    pub fn left(&self, app: &str, minutes: u32, more: u32) -> Option<i64> {
+        if self.unlimited.contains(app) {
+            return None;
+        }
+        let of = |map: &BTreeMap<String, u32>| i64::from(map.get(app).copied().unwrap_or(0));
+        Some(i64::from(minutes) * 60 + of(&self.extra) - of(&self.apps) - i64::from(more))
     }
 
     fn app(&mut self, app: &str, seconds: u32) {
@@ -94,6 +116,11 @@ impl History {
             for (app, &s) in &add.apps {
                 day.app(app, s);
             }
+            for (app, &s) in &add.extra {
+                let e = day.extra.entry(app.clone()).or_default();
+                *e = e.saturating_add(s);
+            }
+            day.unlimited.extend(add.unlimited.iter().cloned());
         }
     }
 
@@ -237,6 +264,23 @@ mod tests {
         assert!(a.days.contains_key("2026-11-28"));
         let back: History = toml::from_str(&toml::to_string(&a).unwrap()).unwrap();
         assert_eq!(back, a);
+    }
+
+    #[test]
+    fn what_is_left_of_a_limit() {
+        let mut h = History::default();
+        h.add("2026-12-25", 9, "a", 500);
+        assert_eq!(h.days["2026-12-25"].left("a", 10, 40), Some(60));
+        let mut more = History::default();
+        more.days.entry("2026-12-25".into()).or_default().extra.insert("a".into(), 300);
+        h.merge(&more);
+        assert_eq!(h.days["2026-12-25"].left("a", 10, 400), Some(0));
+        more.days.get_mut("2026-12-25").unwrap().unlimited.insert("a".into());
+        h.merge(&more);
+        assert_eq!(h.days["2026-12-25"].left("a", 10, 0), None);
+        assert_eq!(h.days["2026-12-25"].left("b", 1, 0), Some(60));
+        let back: History = toml::from_str(&toml::to_string(&h).unwrap()).unwrap();
+        assert_eq!(back, h);
     }
 
     #[test]

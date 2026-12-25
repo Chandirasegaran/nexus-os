@@ -630,6 +630,12 @@ pub const ENTRIES: &[Entry] = &[
     ),
     e(
         "wellbeing",
+        "limits",
+        "App limits",
+        "time limit per app a day block screen time wellbeing",
+    ),
+    e(
+        "wellbeing",
         "wellbeing-keep",
         "Keep for",
         "screen time history weeks wellbeing",

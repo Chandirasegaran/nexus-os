@@ -242,6 +242,7 @@ impl Nexus {
                 if let Some(peer) = self.ipc.peers.get_mut(&id) {
                     peer.subscribed = true;
                 }
+                self.wellbeing_tell_again();
                 Reply::Ok
             }
             Ok(Request::Present { title }) => {
@@ -380,6 +381,18 @@ impl Nexus {
                     message: "no key was pressed for a picture".into(),
                 },
             },
+            Request::LimitMore { app } => {
+                self.wellbeing_more(&app);
+                Reply::Ok
+            }
+            Request::LimitOff { app } => {
+                self.wellbeing_off_today(&app);
+                Reply::Ok
+            }
+            Request::LimitClose { id } => {
+                self.wellbeing_close(id);
+                Reply::Ok
+            }
             Request::ReloadConfig => {
                 self.reload_config();
                 Reply::Ok

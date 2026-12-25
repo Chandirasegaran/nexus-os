@@ -2,17 +2,28 @@
 //! driven by what happens anyway (focus, input, lock, films); a timer runs
 //! only while there is something to write, once a minute at most.
 
-use crate::state::Nexus;
-use nexus_config::wellbeing::{self as kept, History};
+use crate::{focus::Focus, state::Nexus};
+use nexus_config::wellbeing::{self as kept, Day, History};
+use smithay::desktop::layer_map_for_output;
 use smithay::reexports::calloop::{
     RegistrationToken,
     timer::{TimeoutAction, Timer},
 };
-use std::time::Duration;
+use smithay::wayland::seat::WaylandFocus;
+use std::{
+    collections::{BTreeMap, HashSet},
+    time::Duration,
+};
 
 /// Without input and without a film, time stops counting after this.
 const IDLE: Duration = Duration::from_secs(120);
 const WRITE: Duration = Duration::from_secs(60);
+/// The notice comes this long before a limit.
+const SOON: i64 = 300;
+/// How long the page stays away after "Close", for a question about saving.
+const CLOSING: Duration = Duration::from_secs(60);
+/// The shell's page over an app that has reached its limit.
+const PAGE: &str = "nexus-limit";
 
 /// Time on a clock that only goes forward, turned into counted spans.
 #[derive(Debug, Default)]
@@ -55,6 +66,14 @@ impl Tracker {
     /// Whether going to `locked` now would be an unlock.
     pub fn unlocks(&self, locked: bool) -> bool {
         self.locked && !locked
+    }
+
+    /// Seconds of `app` since it was last counted.
+    pub fn uncounted(&self, app: &str, now: Duration) -> u32 {
+        if self.app != app || !self.counting(now) {
+            return 0;
+        }
+        now.saturating_sub(self.since).as_secs() as u32
     }
 
     /// Count up to `now`. Whole seconds only; the rest is carried on.
@@ -116,6 +135,18 @@ pub struct Wellbeing {
     pending_since: i64,
     written: Duration,
     timer: Option<RegistrationToken>,
+    /// Minutes a day for each app with a limit.
+    limits: BTreeMap<String, u32>,
+    /// Today as it is in the file.
+    base: (String, Day),
+    /// `date app` of the notices already given.
+    warned: HashSet<String>,
+    /// Apps asked to close, and until when their page stays away.
+    closing: BTreeMap<String, Duration>,
+    /// When to look at the focused app's limit again.
+    limit_timer: Option<(Duration, RegistrationToken)>,
+    /// The window the shell was last told to cover.
+    told: Option<u64>,
 }
 
 fn wall() -> i64 {
@@ -159,19 +190,65 @@ impl Wellbeing {
         }
     }
 
+    /// Read today again, and drop what was counted before a "delete all".
+    fn read(&mut self) -> History {
+        let mut all = kept::load();
+        if all.cleared >= self.pending_since && all.cleared > 0 {
+            self.pending = History::default();
+        }
+        let today = local(wall()).0;
+        let day = all.days.entry(today.clone()).or_default().clone();
+        if day == Day::default() {
+            all.days.remove(&today);
+        }
+        self.base = (today, day);
+        all
+    }
+
+    /// Today in what is not yet written.
+    fn today(&mut self) -> &mut Day {
+        if self.pending.days.is_empty() {
+            self.pending_since = wall();
+        }
+        self.pending.days.entry(local(wall()).0).or_default()
+    }
+
+    /// Seconds `app` may still be used today. `None` without a limit.
+    fn left(&self, app: &str, now: Duration) -> Option<i64> {
+        let minutes = *self.limits.get(app)?;
+        let today = local(wall()).0;
+        let mut day = History::default();
+        if self.base.0 == today {
+            day.days.insert(today.clone(), self.base.1.clone());
+        }
+        if let Some(more) = self.pending.days.get(&today) {
+            day.merge(&History {
+                days: BTreeMap::from([(today.clone(), more.clone())]),
+                ..History::default()
+            });
+        }
+        let uncounted = self.tracker.uncounted(app, now);
+        day.days
+            .entry(today)
+            .or_default()
+            .left(app, minutes, uncounted)
+    }
+
     fn write(&mut self, now: Duration) {
         if self.pending.days.is_empty() {
             return;
         }
+        let mut all = self.read();
+        // Deleted since: nothing is left to add.
         let pending = std::mem::take(&mut self.pending);
-        let mut all = kept::load();
-        // Deleted since: what was counted before must not come back.
-        if all.cleared >= self.pending_since && all.cleared > 0 {
+        if pending.days.is_empty() {
             return;
         }
         all.merge(&pending);
         all.prune(&local(wall()).0, self.weeks);
         self.written = now;
+        let today = local(wall()).0;
+        self.base = (today.clone(), all.days.get(&today).cloned().unwrap_or_default());
         if let Err(err) = kept::save(&all) {
             tracing::warn!("cannot keep the time at the screen: {err}");
         }
@@ -214,10 +291,13 @@ impl Nexus {
                 if let Some(timer) = self.wellbeing.timer.take() {
                     self.handle.remove(timer);
                 }
+                self.wellbeing_limit_at(None);
+                self.wellbeing_tell(None, "");
             }
             self.wellbeing.on = choice.on;
         }
-        let mut all = kept::load();
+        self.wellbeing.limits = choice.limits;
+        let mut all = self.wellbeing.read();
         let before = all.days.len();
         all.prune(&local(wall()).0, self.wellbeing.weeks);
         if all.days.len() != before
@@ -243,19 +323,29 @@ impl Nexus {
             return;
         }
         let now = self.now();
-        let app = self
+        let window = self
             .focused
             .and_then(|id| self.windows.iter().find(|w| w.id == id))
-            .filter(|w| !w.minimized)
-            .map_or("", |w| w.app_id.as_str());
-        let app = kept::app_key(app);
+            .filter(|w| !w.minimized);
+        let app = kept::app_key(window.map_or("", |w| w.app_id.as_str()));
+        let window = window.map(|w| (w.id, w.surface()));
+        let page = self.limit_page();
+        if let (Some(page), Some((_, Some(surface)))) = (&page, &window) {
+            // The keyboard must not reach the app behind the page.
+            let typing = self.keyboard_focus().and_then(|f| f.wl_surface().map(|s| s.into_owned()));
+            if typing.as_ref() == Some(surface) {
+                self.set_keyboard_focus(Some(Focus::Wayland(page.clone())));
+            }
+        }
+        // Behind the page the app is not being used.
+        let counted = if page.is_some() { "" } else { app.as_str() };
         let locked = self.locked;
         let inhibited = self
             .idle_inhibitors
             .iter()
             .any(smithay::utils::IsAlive::alive);
         let unlocked = self.wellbeing.tracker.unlocks(locked);
-        let span = self.wellbeing.tracker.set(&app, locked, inhibited, now);
+        let span = self.wellbeing.tracker.set(counted, locked, inhibited, now);
         self.wellbeing.keep(span, now);
         if unlocked {
             if self.wellbeing.pending.days.is_empty() {
@@ -263,6 +353,7 @@ impl Nexus {
             }
             self.wellbeing.pending.unlocked(&local(wall()).0);
         }
+        self.wellbeing_limits(window.map(|w| w.0), &app, now);
         if self.wellbeing.timer.is_none()
             && (self.wellbeing.tracker.counting(now) || !self.wellbeing.pending.days.is_empty())
         {
@@ -283,6 +374,136 @@ impl Nexus {
                 Err(err) => tracing::warn!("cannot time the writing of screen time: {err}"),
             }
         }
+    }
+
+    /// The surface of the shell's limit page, when it is up.
+    fn limit_page(
+        &self,
+    ) -> Option<smithay::reexports::wayland_server::protocol::wl_surface::WlSurface> {
+        self.wellbeing.told?;
+        self.screens.iter().find_map(|s| {
+            layer_map_for_output(&s.output)
+                .layers()
+                .find(|l| crate::shell::layer::role(l.namespace()) == PAGE)
+                .map(|l| l.wl_surface().clone())
+        })
+    }
+
+    /// Say when the focused app is near or past its limit.
+    fn wellbeing_limits(&mut self, window: Option<u64>, app: &str, now: Duration) {
+        let guarded = self.guarded();
+        let left = window
+            .filter(|_| !guarded && !app.is_empty())
+            .and_then(|_| self.wellbeing.left(app, now));
+        let closing = self.wellbeing.closing.get(app).copied().filter(|&t| t > now);
+        let over = left.is_some_and(|l| l <= 0) && closing.is_none();
+        self.wellbeing_tell(window.filter(|_| over), app);
+        let mut next = None;
+        if let Some(left) = left {
+            let counting = self.wellbeing.tracker.counting(now);
+            if left <= 0 {
+                next = closing;
+            } else {
+                if left <= SOON
+                    && counting
+                    && self
+                        .wellbeing
+                        .warned
+                        .insert(format!("{} {app}", local(wall()).0))
+                {
+                    self.limit_notice(app, left);
+                }
+                if counting {
+                    let wait = if left > SOON { left - SOON } else { left };
+                    next = Some(now + Duration::from_secs(wait as u64));
+                }
+            }
+        }
+        self.wellbeing_limit_at(next);
+    }
+
+    fn limit_notice(&mut self, app: &str, left: i64) {
+        let name = nexus_launcher::app_of(&nexus_launcher::data_dirs(), app)
+            .map_or_else(|| app.to_owned(), |(_, entry)| entry.name);
+        let minutes = (left + 59) / 60;
+        let unit = if minutes == 1 { "minute" } else { "minutes" };
+        self.ipc.broadcast(&nexus_ipc::Event::Notice {
+            title: format!("{name}: {minutes} {unit} left"),
+            body: "This is the limit you set for today.".into(),
+            brief: false,
+        });
+    }
+
+    fn wellbeing_tell(&mut self, window: Option<u64>, app: &str) {
+        if self.wellbeing.told != window {
+            self.wellbeing.told = window;
+            self.ipc.broadcast(&nexus_ipc::Event::Limit {
+                window,
+                app: app.to_owned(),
+            });
+        }
+    }
+
+    /// A new listener has to hear of a page that is due.
+    pub fn wellbeing_tell_again(&mut self) {
+        self.wellbeing.told = None;
+    }
+
+    /// Have one timer for the next moment a limit changes something.
+    fn wellbeing_limit_at(&mut self, at: Option<Duration>) {
+        if let (Some((set, _)), Some(at)) = (&self.wellbeing.limit_timer, at)
+            && set.abs_diff(at) < Duration::from_millis(1500)
+        {
+            return;
+        }
+        if let Some((_, timer)) = self.wellbeing.limit_timer.take() {
+            self.handle.remove(timer);
+        }
+        let Some(at) = at else { return };
+        let wait = at.saturating_sub(self.now()).max(Duration::from_millis(200));
+        let timer = self.handle.insert_source(
+            Timer::from_duration(wait),
+            |_, _, state: &mut Nexus| {
+                // Looked at again after this dispatch.
+                state.wellbeing.limit_timer = None;
+                TimeoutAction::Drop
+            },
+        );
+        match timer {
+            Ok(timer) => self.wellbeing.limit_timer = Some((at, timer)),
+            Err(err) => tracing::warn!("cannot time a limit: {err}"),
+        }
+    }
+
+    /// "5 more minutes".
+    pub fn wellbeing_more(&mut self, app: &str) {
+        let now = self.now();
+        let Some(left) = self.wellbeing.left(app, now) else {
+            return;
+        };
+        // Five from now, however far past the limit it is.
+        let more = (SOON + (-left).max(0)) as u32;
+        let date = local(wall()).0;
+        self.wellbeing.warned.insert(format!("{date} {app}"));
+        let extra = self.wellbeing.today().extra.entry(app.to_owned()).or_default();
+        *extra = extra.saturating_add(more);
+    }
+
+    /// "Not today".
+    pub fn wellbeing_off_today(&mut self, app: &str) {
+        if self.wellbeing.limits.contains_key(app) {
+            self.wellbeing.today().unlimited.insert(app.to_owned());
+        }
+    }
+
+    /// "Close": only asked for, as with the window's own button.
+    pub fn wellbeing_close(&mut self, id: u64) {
+        let Some(app) = self.window(id).map(|w| kept::app_key(&w.app_id)) else {
+            return;
+        };
+        let until = self.now() + CLOSING;
+        self.wellbeing.closing.insert(app, until);
+        self.close_window(id);
     }
 
     /// Write what was counted.

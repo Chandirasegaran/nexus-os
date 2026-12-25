@@ -313,6 +313,19 @@ pub enum Request {
     Test {
         input: TestInput,
     },
+    /// Five more minutes for an app that has reached its limit for today.
+    LimitMore {
+        app: String,
+    },
+    /// No limit for this app until tomorrow.
+    LimitOff {
+        app: String,
+    },
+    /// Ask a window to close, as its own close button does, and keep the
+    /// limit page away long enough to answer a question about saving.
+    LimitClose {
+        id: u64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -361,6 +374,11 @@ pub enum Event {
     /// The screen was locked or unlocked, or the password window opened or closed.
     Guarded {
         on: bool,
+    },
+    /// The window whose app has reached its limit and has the focus, or none.
+    Limit {
+        window: Option<u64>,
+        app: String,
     },
 }
 

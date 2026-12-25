@@ -167,6 +167,26 @@ pub fn keyboard(output: &str, height: u32) -> NewLayerShellSettings {
     }
 }
 
+/// The page over an app past its limit, on the app's window.
+pub fn limit(
+    output: &str,
+    size: (u32, u32),
+    at: (i32, i32),
+    layer: Layer,
+) -> NewLayerShellSettings {
+    NewLayerShellSettings {
+        size: Some(size),
+        layer,
+        anchor: Anchor::Top | Anchor::Left,
+        margin: Some((at.1, 0, 0, at.0)),
+        exclusive_zone: Some(-1),
+        keyboard_interactivity: KeyboardInteractivity::Exclusive,
+        namespace: Some(named("nexus-limit", Some(output))),
+        // The role only fills in what is not said here.
+        ..base(Role::Overlay, Some(output))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
