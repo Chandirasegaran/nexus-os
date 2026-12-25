@@ -1,5 +1,7 @@
 //! Wrong passwords: a growing delay, and after five in a row 15 minutes in
-//! which nobody is let in. Kept in the runtime folder, so that starting this
+//! which nobody is let in. A sign-in that was broken off is no wrong password
+//! (a client looking at the certificate does that), but somebody hanging up at
+//! the right moment could hide a guess in one, so twenty of those lock too. Kept in the runtime folder, so that starting this
 //! program again does not forget them.
 
 use std::{
@@ -8,6 +10,7 @@ use std::{
 };
 
 pub const TRIES: u32 = 5;
+pub const HANG_UPS: u32 = 20;
 pub const LOCKOUT: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Debug, PartialEq, Eq)]
@@ -21,6 +24,8 @@ pub enum Failure {
 #[derive(Default)]
 pub struct Guard {
     fails: u32,
+    /// Sign-ins broken off before an answer.
+    broken: u32,
     /// Nobody is let in before this, in seconds since 1970.
     until: u64,
     file: Option<PathBuf>,
@@ -37,6 +42,7 @@ impl Guard {
         Self {
             fails: words.next().and_then(|w| w.parse().ok()).unwrap_or(0),
             until: words.next().and_then(|w| w.parse().ok()).unwrap_or(0),
+            broken: words.next().and_then(|w| w.parse().ok()).unwrap_or(0),
             file: Some(file),
         }
     }
@@ -62,14 +68,26 @@ impl Guard {
         out
     }
 
+    /// True when that was one too many.
+    pub fn broken_off(&mut self, now: SystemTime) -> bool {
+        self.broken += 1;
+        let locked = self.broken >= HANG_UPS;
+        if locked {
+            self.broken = 0;
+            self.until = seconds(now) + LOCKOUT.as_secs();
+        }
+        self.save();
+        locked
+    }
+
     pub fn right(&mut self) {
-        (self.fails, self.until) = (0, 0);
+        (self.fails, self.broken, self.until) = (0, 0, 0);
         self.save();
     }
 
     fn save(&self) {
         if let Some(file) = &self.file
-            && let Err(e) = std::fs::write(file, format!("{} {}\n", self.fails, self.until))
+            && let Err(e) = std::fs::write(file, format!("{} {} {}\n", self.fails, self.until, self.broken))
         {
             eprintln!("nexus-remoted: cannot keep the count of wrong passwords: {e}");
         }
@@ -79,6 +97,18 @@ impl Guard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hanging_up_is_free_only_so_often() {
+        let mut guard = Guard::default();
+        let now = SystemTime::now();
+        for _ in 1..HANG_UPS {
+            assert!(!guard.broken_off(now));
+            assert!(guard.open(now));
+        }
+        assert!(guard.broken_off(now));
+        assert!(!guard.open(now));
+    }
 
     #[test]
     fn the_wait_grows_and_the_fifth_locks_for_a_quarter_of_an_hour() {

@@ -74,13 +74,21 @@ impl ConnectionHandler for Door {
         welcome
     }
 
-    fn on_authenticated(&mut self, success: bool, _: Option<&str>) {
+    fn on_authenticated(&mut self, success: bool, reason: Option<&str>) {
+        let now = SystemTime::now();
         if success {
-            self.guard.right();
-        } else {
-            let failure = self.guard.wrong(SystemTime::now());
-            let _ = self.news.send(News::Wrong(failure));
+            return self.guard.right();
         }
+        // IronRDP tells a refused password apart only in these words
+        // (ironrdp-acceptor, "Credssp server error").
+        let failure = if reason.is_some_and(|r| r.contains("Credssp")) {
+            self.guard.wrong(now)
+        } else if self.guard.broken_off(now) {
+            Failure::Locked
+        } else {
+            return;
+        };
+        let _ = self.news.send(News::Wrong(failure));
     }
 
     fn on_disconnected(
@@ -282,7 +290,7 @@ async fn serve() -> Result<u8, Box<dyn Error>> {
                         ),
                         Failure::Locked => (
                             "Remote sign-in is locked for 15 minutes",
-                            format!("5 failed sign-ins in a row, the last from {from}."),
+                            format!("Too many failed sign-ins, the last from {from}."),
                         ),
                     };
                     if let Some(bus) = &session_bus {
