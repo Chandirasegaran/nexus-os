@@ -21,6 +21,7 @@ pub mod sound;
 mod system;
 pub mod time;
 pub mod update;
+mod wellbeing;
 mod windows;
 
 use crate::{
@@ -170,6 +171,7 @@ pub struct State {
     pub boot: boot::State,
     pub privacy: Option<privacy::Privacy>,
     pub about: Option<about::About>,
+    pub wellbeing: Option<wellbeing::Seen>,
     /// The page or category on screen.
     pub in_view: &'static str,
     pub me: accounts::Me,
@@ -204,6 +206,7 @@ impl State {
             boot: boot::State::default(),
             privacy: None,
             about: None,
+            wellbeing: None,
             in_view: "",
             me: accounts::me(),
             accounts: None,
@@ -391,6 +394,7 @@ pub fn module(page: &str) -> &'static str {
         "colours" | "background" | "taskbar" | "motion" => "personalize",
         "account" | "signin" => "accounts",
         "update" => "update",
+        "wellbeing" => "wellbeing",
         "date" | "language" => "time",
         "seeing" | "movement" => "accessibility",
         "camera" | "firewall" | "lock" | "recent" => "privacy",
@@ -453,6 +457,7 @@ pub fn groups(state: &State, page: &str) -> Vec<Group> {
         "developer" => developer::groups(state),
         "update" => update::groups(state),
         "boot" => boot::groups(state),
+        "wellbeing" => wellbeing::groups(state),
         _ => Vec::new(),
     };
     for g in &mut all {
@@ -493,6 +498,7 @@ pub fn enter(state: &mut State, at: &'static str, fx: &mut Fx) {
         }
         "accounts" => accounts::enter(fx),
         "update" => update::enter(state, fx),
+        "wellbeing" => wellbeing::enter(state),
         _ => match if at == "network" || at == "personalize" || at == "time" || at == "privacy" {
             at
         } else {
@@ -551,6 +557,7 @@ pub fn act(state: &mut State, page: &str, id: &str, value: Value, fx: &mut Fx) {
         "developer" => developer::act(state, id, value, fx),
         "update" => update::act(state, id, value, fx),
         "boot" => boot::act(state, id, value, fx),
+        "wellbeing" => wellbeing::act(state, id, value, fx),
         _ => {}
     }
 }

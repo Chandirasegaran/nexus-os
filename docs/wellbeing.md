@@ -1,6 +1,6 @@
 # Settings > Digital wellbeing
 
-Planned after 0.1.1. It helps, it does not judge: no scores, no streaks, nothing
+It helps, it does not judge: no scores, no streaks, nothing
 that blames. Everything stays on this computer, in the person's own folder, and
 is never sent anywhere. Off until it is turned on, with one click to delete all.
 
@@ -21,3 +21,34 @@ is never sent anywhere. Off until it is turned on, with one click to delete all.
 
 Not for watching other people: each account sees only itself. Rules for children
 would be a separate matter with its own design.
+
+## What is built
+
+Parts not listed here are not shown anywhere.
+
+### Time at the screen
+
+Settings > Digital wellbeing: the switch (off at first), today and the last 7
+days (time, unlocks, by hour, by day, by app), how long it is kept (1, 4 or 12
+weeks) and "Delete all". The page reads the file when it is opened or changed,
+so it can be up to a minute behind; it does not refresh by itself.
+
+The window manager counts (`crates/nexus-comp/src/wellbeing.rs`); the data is
+`crates/nexus-config/src/wellbeing.rs`.
+
+- Time counts while unlocked and there was input in the last 2 minutes, or while
+  a program keeps the screen on (the Wayland idle inhibitor: films, most video
+  calls). It stops at the 2 minutes, not at the next event.
+- It goes to the focused window's app. With no window focused it counts for the
+  day and hour only.
+- Only the app's id is kept. Browsers' "web app" windows name the site in that
+  id, so they count as the browser. Ids that look like an address are dropped.
+- `~/.local/share/nexus/wellbeing.toml`, mode 600. One write a minute at most,
+  from a timer that runs only while there is something to write, and once when
+  counting is switched off or the session ends.
+- "Delete all" empties the file and notes when, so that what was counted before
+  and not yet written does not come back.
+
+Test: `tools/dev/smoke/wellbeing.sh` and the unit tests. Not tried: sleep and
+resume, a change of time zone while running (hours may stay in the old zone
+until the next sign-in), a real film.

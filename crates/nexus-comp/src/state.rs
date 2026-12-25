@@ -190,6 +190,7 @@ pub struct Nexus {
     pub dmabuf_global: Option<DmabufGlobal>,
     pub activation_state: XdgActivationState,
     pub idle_notifier_state: IdleNotifierState<Nexus>,
+    pub wellbeing: crate::wellbeing::Wellbeing,
     pub idle_inhibitors:
         HashSet<smithay::reexports::wayland_server::protocol::wl_surface::WlSurface>,
     pub session_lock_state: SessionLockManagerState,
@@ -428,6 +429,7 @@ impl Nexus {
             dmabuf_global: None,
             activation_state: XdgActivationState::new::<Self>(&dh),
             idle_notifier_state: IdleNotifierState::new(&dh, handle.clone()),
+            wellbeing: Default::default(),
             idle_inhibitors: HashSet::new(),
             session_lock_state: SessionLockManagerState::new::<Self, _>(&dh, is_locker),
             foreign_list_state: ForeignToplevelListState::new_with_filter::<Self>(&dh, trusted),
@@ -608,6 +610,7 @@ impl Nexus {
         self.sync_scales();
         self.refresh_pointer();
         crate::capture::refresh(self);
+        self.wellbeing_sync();
         self.publish();
         if let Err(err) = self.display.flush_clients() {
             tracing::warn!("flush failed: {err}");
@@ -1011,6 +1014,7 @@ impl Nexus {
 
     /// Note activity for idle notification.
     pub fn activity(&mut self) {
+        self.wellbeing_input();
         self.last_input = self.now();
         crate::backend::drm::set_screens(self, true);
         if std::mem::take(&mut self.dimmed) {
@@ -1052,6 +1056,7 @@ impl Nexus {
         self.config.gestures = config.gestures;
         self.config.touch = config.touch;
         self.config.scale = config.scale;
+        self.wellbeing_reload();
         crate::backend::drm::reload(self);
         crate::backend::winit::reload(self);
         tracing::info!("configuration reloaded");

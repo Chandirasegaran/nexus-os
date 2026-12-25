@@ -167,7 +167,7 @@ impl Settings {
             return match self.at {
                 "home" => overview::home(&self.state, &self.most),
                 // A category that is a page itself.
-                "update" => pages::groups(&self.state, "update"),
+                "update" | "wellbeing" => pages::groups(&self.state, self.at),
                 at if self.is_category() => overview::category(&self.state, at),
                 at => pages::groups(&self.state, at),
             };
@@ -1283,6 +1283,7 @@ mod searched {
         include_str!("pages/system.rs"),
         include_str!("pages/time.rs"),
         include_str!("pages/update.rs"),
+        include_str!("pages/wellbeing.rs"),
         include_str!("pages/windows.rs"),
     ];
 
@@ -1295,6 +1296,12 @@ mod searched {
         "boot-rebuild",
         "boot-first",
         "cast-devices",
+        "today-time",
+        "today-unlocks",
+        "today-hours",
+        "week-time",
+        "week-unlocks",
+        "week-days",
         "cast-note",
         "top",
         "others",

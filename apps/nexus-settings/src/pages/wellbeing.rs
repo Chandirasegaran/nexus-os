@@ -1,0 +1,188 @@
+//! Digital wellbeing: the switch, what the window manager has counted today
+//! and in the last seven days, and deleting it.
+
+use super::{Fx, State, tell_compositor};
+use crate::rows::{Control, Group, Row, Value, group};
+use nexus_config::wellbeing::{self as kept, Day, History, KEEP_WEEKS, words};
+use nexus_ipc::Request;
+use nexus_launcher::{app_of, data_dirs};
+use std::collections::{BTreeMap, HashMap};
+
+/// Apps named one by one; the rest are summed up.
+const APPS: usize = 8;
+
+#[derive(Debug, Default)]
+pub struct Seen {
+    history: History,
+    today: i64,
+    /// Display names of the apps in the history.
+    names: HashMap<String, String>,
+}
+
+pub fn enter(s: &mut State) {
+    s.reload();
+    let mut history = kept::load();
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    history.prune(&today, s.settings().wellbeing.weeks());
+    let dirs = data_dirs();
+    let mut names = HashMap::new();
+    for app in history.days.values().flat_map(|d| d.apps.keys()) {
+        names.entry(app.clone()).or_insert_with(|| {
+            app_of(&dirs, app).map_or_else(|| app.clone(), |(_, entry)| entry.name)
+        });
+    }
+    s.wellbeing = Some(Seen {
+        history,
+        today: kept::day_number(&today).unwrap_or_default(),
+        names,
+    });
+}
+
+/// The apps with the most time, each with a bar against the first.
+fn apps(seen: &Seen, id: &str, times: &BTreeMap<&str, u32>) -> Vec<Row> {
+    let mut all: Vec<(&str, u32)> = times.iter().map(|(a, t)| (*a, *t)).collect();
+    all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let most = all.first().map_or(1, |a| a.1.max(1));
+    let row = |i: usize, name: &str, time: u32| {
+        let level = (u64::from(time) * 100 / u64::from(most)) as u32;
+        Row::new(format!("{id}:{i}"), name, Control::Meter(level)).help(words(time))
+    };
+    let mut rows: Vec<Row> = all
+        .iter()
+        .take(APPS)
+        .enumerate()
+        .map(|(i, (app, time))| row(i, seen.names.get(*app).map_or(app, |n| n), *time))
+        .collect();
+    let rest: u32 = all.iter().skip(APPS).map(|a| a.1).sum();
+    if rest > 0 {
+        rows.push(row(APPS, "Other apps", rest));
+    }
+    rows
+}
+
+fn sum<'a>(days: impl Iterator<Item = &'a Day>) -> BTreeMap<&'a str, u32> {
+    let mut out = BTreeMap::new();
+    for (app, time) in days.flat_map(|d| &d.apps) {
+        *out.entry(app.as_str()).or_insert(0) += *time;
+    }
+    out
+}
+
+fn counted(seen: &Seen) -> Vec<Group> {
+    let empty = Day::default();
+    let day = seen
+        .history
+        .days
+        .get(&kept::date_of(seen.today))
+        .unwrap_or(&empty);
+    let mut today = vec![
+        Row::info("today-time", "Time at the screen", words(day.total())),
+        Row::info(
+            "today-unlocks",
+            "Unlocked",
+            match day.unlocks {
+                1 => "Once".into(),
+                n => format!("{n} times"),
+            },
+        ),
+    ];
+    if day.total() > 0 {
+        let mut hours = day.hours.clone();
+        hours.resize(24, 0);
+        today.push(Row::new(
+            "today-hours",
+            "By hour",
+            Control::Bars {
+                values: hours,
+                // One label under every sixth bar.
+                labels: ["0:00", "6:00", "12:00", "18:00"].map(String::from).to_vec(),
+                // A whole hour fills a bar.
+                top: 3600,
+            },
+        ));
+    }
+    today.extend(apps(seen, "today-app", &sum(std::iter::once(day))));
+
+    let week: Vec<i64> = (seen.today - 6..=seen.today).collect();
+    let days: Vec<&Day> = week
+        .iter()
+        .map(|d| seen.history.days.get(&kept::date_of(*d)).unwrap_or(&empty))
+        .collect();
+    let totals: Vec<u32> = days.iter().map(|d| d.total()).collect();
+    let all: u32 = totals.iter().sum();
+    let unlocks: u32 = days.iter().map(|d| d.unlocks).sum();
+    let mut rows = vec![
+        Row::info("week-time", "Time at the screen", words(all)),
+        Row::info("week-unlocks", "Unlocked", format!("{unlocks} times")),
+    ];
+    if all > 0 {
+        rows.push(Row::new(
+            "week-days",
+            "By day",
+            Control::Bars {
+                top: totals.iter().copied().max().unwrap_or(1),
+                labels: week.iter().map(|d| kept::weekday(*d).to_owned()).collect(),
+                values: totals,
+            },
+        ));
+    }
+    rows.extend(apps(seen, "week-app", &sum(days.into_iter())));
+    vec![group("Today", today), group("Last 7 days", rows)]
+}
+
+pub fn groups(s: &State) -> Vec<Group> {
+    let choice = &s.settings().wellbeing;
+    let mut out = vec![group(
+        "",
+        vec![
+            Row::toggle("wellbeing-on", "Count my time at the screen", choice.on)
+                .help("Only app names and times, kept on this computer."),
+        ],
+    )];
+    let Some(seen) = &s.wellbeing else {
+        return out;
+    };
+    let any = !seen.history.days.is_empty();
+    if choice.on || any {
+        out.extend(counted(seen));
+        let mut rows = vec![Row::choice(
+            "wellbeing-keep",
+            "Keep for",
+            &["1 week", "4 weeks", "12 weeks"],
+            KEEP_WEEKS
+                .iter()
+                .position(|w| *w == choice.weeks())
+                .unwrap_or(1),
+        )];
+        if any {
+            rows.push(Row::button("wellbeing-delete", "Delete all that was counted", "Delete all"));
+        }
+        out.push(group("History", rows));
+    }
+    out
+}
+
+fn reread_compositor() {
+    tell_compositor(&Request::ReloadConfig);
+}
+
+pub fn act(s: &mut State, id: &str, value: Value, fx: &mut Fx) {
+    match (id, value) {
+        ("wellbeing-on", _) => {
+            s.save(fx, |set| set.wellbeing.on ^= true);
+            reread_compositor();
+        }
+        ("wellbeing-keep", Value::Pick(i)) => {
+            if let Some(weeks) = KEEP_WEEKS.get(i) {
+                s.save(fx, |set| set.wellbeing.keep_weeks = *weeks);
+                reread_compositor();
+            }
+        }
+        ("wellbeing-delete", _) => match kept::forget() {
+            Ok(()) => fx.say("Everything counted was deleted"),
+            Err(e) => fx.say(format!("Not deleted: {e}")),
+        },
+        _ => return,
+    }
+    enter(s);
+}

@@ -24,6 +24,7 @@ pub const CATEGORIES: &[Page] = &[
     category("time", "Time and language"),
     category("accessibility", "Accessibility"),
     category("privacy", "Privacy and security"),
+    category("wellbeing", "Digital wellbeing"),
     category("update", "Update"),
 ];
 
@@ -619,6 +620,25 @@ pub const ENTRIES: &[Entry] = &[
         "keyboards",
         "Keyboards and input languages",
         "layout tamil typing",
+    ),
+    // Digital wellbeing
+    e(
+        "wellbeing",
+        "wellbeing-on",
+        "Count my time at the screen",
+        "screen time usage app limits digital wellbeing health",
+    ),
+    e(
+        "wellbeing",
+        "wellbeing-keep",
+        "Keep for",
+        "screen time history weeks wellbeing",
+    ),
+    e(
+        "wellbeing",
+        "wellbeing-delete",
+        "Delete all that was counted",
+        "clear screen time history privacy wellbeing",
     ),
     // Privacy and security
     e(

@@ -14,6 +14,7 @@ use std::{
 pub mod pages;
 pub mod shortcuts;
 pub mod used;
+pub mod wellbeing;
 pub use toml;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -535,6 +536,7 @@ pub struct Settings {
     pub quick_settings: QuickSettings,
     pub privacy: Privacy,
     pub touch: Touch,
+    pub wellbeing: wellbeing::Wellbeing,
 }
 
 /// `[lock]`: what the lock screen shows, and what was chosen on it.
@@ -638,6 +640,7 @@ pub fn parse(text: &str) -> Loaded {
         quick_settings: section(&table, "quick_settings", w),
         privacy: section(&table, "privacy", w),
         touch: section(&table, "touch", w),
+        wellbeing: section(&table, "wellbeing", w),
     };
     Loaded {
         settings,
@@ -735,6 +738,7 @@ pub fn merge(old: &str, s: &Settings) -> io::Result<String> {
     put(&mut t, "notices", &s.notices)?;
     put(&mut t, "quick_settings", &s.quick_settings)?;
     put(&mut t, "touch", &s.touch)?;
+    put(&mut t, "wellbeing", &s.wellbeing)?;
     toml::to_string_pretty(&t).map_err(io::Error::other)
 }
 
