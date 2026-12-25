@@ -3,6 +3,10 @@
 # run: it needs the network, and packages in a container that is thrown away:
 #   apt-get install vlc nextcloud-desktop gir1.2-ayatanaappindicator3-0.1 gir1.2-gtk-3.0
 source "$(dirname "$0")/lib.sh"
+if [[ ! -x /usr/bin/vlc ]] || ! command -v nextcloud >/dev/null; then
+    echo "SKIP [$name]: needs vlc and nextcloud-desktop"
+    exit 0
+fi
 start_comp
 "$bin/nexus-tray-watcher" >"$out/watcher.log" 2>&1 &
 sleep 1
