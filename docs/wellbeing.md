@@ -128,3 +128,18 @@ be tried with software rendering.
 
 Test: `tools/dev/smoke/wellbeing-evening.sh` and unit tests. Turning the night
 light off by hand during the evening is not driven by the test.
+
+### Cost, measured
+
+In the test container with software rendering, 26 December 2026, with every part
+on and 12 weeks of 30 apps kept. Not measured on a real computer.
+
+| | Off | On | Limit (`docs/PLAN.md`) |
+|---|---|---|---|
+| Shell, PSS | 24.5 MB | 24.8 MB, 27.1 MB with the limit page up | 60 MB |
+| Settings on this page, PSS | 19.6 MB | 21.9 MB | 80 MB |
+| Settings, first picture | 84 ms | 19 ms (a second start) | 300 ms |
+| Window manager, PSS | 79.9 MB | 76.8 MB, 85.5 MB with the limit page up | none set |
+
+At rest, three waits of 10 s for counting, breaks, evening and focus one at a
+time drew 0 to 2 pictures each, the same as with all of it off.
