@@ -266,6 +266,7 @@ pub enum Message {
     CloseFlyout,
     /// Right click on an empty place of this output's top bar.
     TopBarMenu(String),
+    TaskBarMenu(String),
     Pointer(String, Pointer),
     PreviewKeep,
     Key(window::Id, Key, Modifiers, iced::event::Status),
@@ -2204,10 +2205,7 @@ impl Shell {
                 let Some(i) = tasks.iter().position(|t| t.id == id) else {
                     return Do::none();
                 };
-                let Some(o) = self.data.output(&output) else {
-                    return Do::none();
-                };
-                let x = bar::layout(&self.data, o.rect.w as f32, tasks.len()).tasks[i].0;
+                let x = POINTER_X.load(Ordering::Relaxed) as f32;
                 let kind = bar::task_menu(&self.data, &tasks[i], x);
                 self.open(output, kind)
             }
@@ -2717,6 +2715,11 @@ impl Shell {
                 let data = &mut self.data;
                 let then = data.tray.message(message, &data.settings, x);
                 self.tray_then(then)
+            }
+            Message::TaskBarMenu(output) => {
+                let x = POINTER_X.load(Ordering::Relaxed) as f32;
+                let kind = bar::bar_menu(&self.data, x);
+                self.open(output, kind)
             }
             Message::TopBarMenu(output) => {
                 let x = POINTER_X.load(Ordering::Relaxed) as f32;

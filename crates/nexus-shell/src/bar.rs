@@ -98,7 +98,7 @@ pub fn layout(data: &Data, width: f32, count: usize) -> Layout {
     }
 }
 
-fn bar_menu(data: &Data, x: f32) -> Kind {
+pub fn bar_menu(data: &Data, x: f32) -> Kind {
     let s = &data.settings.taskbar;
     let mut items = Vec::new();
     if crate::apps::in_path("nexus-settings") {
@@ -295,7 +295,7 @@ pub fn view<'a>(data: &'a Data, output: &'a OutputInfo, state: State<'_>) -> Ele
                 }
             }),
         )
-        .on_right_release(open(bar_menu(data, l.start_x)))
+        .on_right_release(Message::TaskBarMenu(output.name.clone()))
         .into(),
     ];
 

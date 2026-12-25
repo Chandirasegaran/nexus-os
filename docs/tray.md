@@ -33,5 +33,17 @@ person cannot reach or quit such a program.
   holds up the bar (2 s, asynchronous), nothing is loaded from the network, and only the
   icon types we know are read. A program that leaves the bus loses its icon.
 - Clicks carry an activation token, so that the window really comes to the front.
-- Very old programs know only the X11 tray (XEmbed). Not in the first version; the
-  document says which common ones that is.
+- Very old programs know only the X11 tray (XEmbed), such as Pidgin 2, HexChat and
+  programs in Wine. They get no icon; their windows work.
+- The list is `nexus-tray-watcher`, a small process the session starts before the
+  person's programs (they wait 2 s at most) and starts again should it stop. The host and
+  the menus are in `crates/nexus-tray`, the drawing in the shell's `tray.rs`.
+- Without a top bar the icons are in the task bar, beside the clock.
+- Turned off in Settings, apps that are open may keep to their icon until they are
+  started again: many ask only once.
+
+## Tested
+
+`tools/dev/smoke/tray.sh`: pretend programs of every kind, at 100, 125 and 200 %, light and
+dark. `tray-real.sh`: VLC and an Ayatana sample from Debian. **Not proven:** Electron
+apps (Claude, Slack, Discord), Telegram, Steam and Nextcloud, real wheels and touch.
