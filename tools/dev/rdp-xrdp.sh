@@ -14,7 +14,7 @@ start_xrdp() {
   id "$rdp_user" >/dev/null 2>&1 || useradd -m -s /bin/bash "$rdp_user"
   echo "$rdp_user:$rdp_password" | chpasswd
   cat >"/home/$rdp_user/.xsession" <<'NX_SESSION'
-exec xterm -geometry 80x24+0+0 -e sh -c 'echo ready >/tmp/rdp-typed; printf "\033[?1000h"; cat -v >>/tmp/rdp-typed'
+exec xterm -geometry 80x24+0+0 -e sh -c 'stty -icanon min 1; echo ready >/tmp/rdp-typed; printf "\033[?1000h"; cat -v >>/tmp/rdp-typed'
 NX_SESSION
   chown "$rdp_user:$rdp_user" "/home/$rdp_user/.xsession"
   rm -f "$rdp_typed"
