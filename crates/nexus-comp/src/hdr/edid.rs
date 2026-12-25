@@ -1,5 +1,5 @@
-//! What a monitor's EDID says about colour: HDR (CTA-861), BT.2020, bit
-//! depth, luminance and primaries. Pure; a broken EDID never panics.
+//! What a monitor's EDID says about colour: HDR (CTA-861), BT.2020,
+//! luminance and primaries. Pure; a broken EDID never panics.
 
 /// Chromaticity of red, green, blue and white, as x and y.
 pub type Chroma = [[f32; 2]; 4];
@@ -12,8 +12,6 @@ pub struct Colour {
     pub bt2020: bool,
     /// Static metadata type 1, the only one the kernel sends.
     pub metadata: bool,
-    /// Ten or more bits for each colour.
-    pub deep: bool,
     /// Brightest the monitor wants to be sent, in nits.
     pub max_nits: Option<u16>,
     /// The same averaged over a whole picture.
@@ -30,11 +28,6 @@ pub fn parse(edid: &[u8]) -> Colour {
     let mut out = Colour::default();
     if edid.len() < 128 || edid[..8] != HEADER {
         return out;
-    }
-    // Byte 20: digital input, and from EDID 1.4 its bits per colour.
-    let (version, revision, input) = (edid[18], edid[19], edid[20]);
-    if version == 1 && revision >= 4 && input & 0x80 != 0 {
-        out.deep = matches!((input >> 4) & 7, 3..=6);
     }
     out.chroma = chroma(edid);
     for block in edid[128..].as_chunks::<128>().0 {
@@ -78,8 +71,6 @@ fn cta(block: &[u8; 128], out: &mut Colour) {
             return;
         };
         match (tag, data) {
-            // HDMI vendor block (OUI 00-0C-03): deep colour flags.
-            (3, [0x03, 0x0C, 0x00, _, _, flags, ..]) => out.deep |= flags & 0x30 != 0,
             (7, [0x05, colorimetry, ..]) => out.bt2020 |= colorimetry & 0x80 != 0,
             (7, [0x06, eotf, descriptors, rest @ ..]) => {
                 out.pq |= eotf & 0x04 != 0;
@@ -172,7 +163,7 @@ pub mod tests {
     #[test]
     fn an_hdr_monitor_is_read() {
         let c = parse(&edid(&HDR));
-        assert!(c.pq && c.bt2020 && c.metadata && c.deep);
+        assert!(c.pq && c.bt2020 && c.metadata);
         assert_eq!(c.max_nits, Some(400));
         assert_eq!(c.max_average_nits, Some(200));
         assert!((c.min_nits.unwrap() - 400.0 * (50.0f32 / 255.0).powi(2) / 100.0).abs() < 1e-4);
@@ -202,15 +193,6 @@ pub mod tests {
         assert!(monitor_refusal(&c).unwrap().contains("HDR"));
         let c = parse(&edid(&HDR[1..]));
         assert!(monitor_refusal(&c).unwrap().contains("wide colours"));
-    }
-
-    #[test]
-    fn hdmi_deep_colour() {
-        let mut e = edid(&[&[0x66, 0x03, 0x0C, 0x00, 0x10, 0x00, 0x10]]);
-        e[20] = 0x80;
-        assert!(parse(&e).deep);
-        e[138] = 0;
-        assert!(!parse(&e).deep);
     }
 
     #[test]

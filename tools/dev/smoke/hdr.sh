@@ -76,6 +76,26 @@ pass "night light warms the HDR picture, not screenshots"
 msg '{"cmd":"night-light","kelvin":0}' >/dev/null
 stop_comp
 
+# Switched on and off again: the picture is the one from before, to the bit.
+switch() { # true|false
+    msg '{"cmd":"configure-outputs","outputs":[{"name":"winit","enabled":true,"x":0,"y":0,"scale":1.0,"hdr":'"$1"'}]}' |
+        grep -q '"reply":"ok"' || fail "cannot switch HDR"
+    sleep 0.8
+}
+start_comp switch NEXUS_XWAYLAND=0 NEXUS_TEST_HDR=off
+paint 1 3366cc
+shot before
+switch true
+shot between
+(($(differ before between) > 100000)) || fail "HDR did not change the signal"
+switch false
+shot after
+[[ $(differ before after) == 0 ]] || fail "$(differ before after) pixels stayed different after HDR"
+shot plain-off
+[[ $(differ plain-blue plain-off) == 0 ]] || fail "a monitor with HDR off draws otherwise than one without"
+pass "with HDR off the picture is the same to the bit, also after HDR was on"
+stop_comp
+
 start_comp white NEXUS_XWAYLAND=0 NEXUS_TEST_HDR=1
 paint 1 ffffff
 shot hdr-white

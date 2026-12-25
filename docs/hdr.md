@@ -15,8 +15,9 @@ hdr = true
 sdr_nits = 203
 ```
 
-A monitor that reports ten bits a colour gets a ten-bit picture by itself, in
-SDR too.
+A monitor that does not report HDR has no switch. With the switch off the
+monitor is not touched: no mode set, the same buffers, the same pixels. Ten
+bits a colour are used only while HDR is on; SDR stays at eight.
 
 ## What a monitor needs
 
@@ -46,7 +47,8 @@ dithering into the ten-bit buffer. Direct scanout is off meanwhile.
   way and brought down like a screenshot.
 
 The monitor is told with a test-only atomic commit first; if it says no, the
-screen stays in SDR. SDR metadata is put back when HDR is switched off, when a
+screen stays in SDR. If ten-bit frames then fail twice, the monitor goes back
+to eight-bit SDR by itself. SDR metadata is put back when HDR is switched off, when a
 monitor is put out, before a console switch and on exit, and at start if a
 monitor was left in HDR.
 

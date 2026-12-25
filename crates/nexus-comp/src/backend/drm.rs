@@ -650,7 +650,7 @@ pub fn apply(state: &mut Nexus) -> Result<(), String> {
     }
 }
 
-/// Put every lit monitor into HDR or deep colour as it should be, and note why
+/// Put every lit monitor into HDR or SDR as it should be, and note why
 /// the others cannot. Returns what was refused.
 fn tune(state: &mut Nexus, drm: &mut Drm) -> Vec<String> {
     let mut refused = Vec::new();
@@ -691,6 +691,8 @@ fn tune(state: &mut Nexus, drm: &mut Drm) -> Vec<String> {
             }
             Err(err) => {
                 tracing::warn!(name = head.name, "cannot use HDR: {err}");
+                // The buffers were swapped and back: draw them all anew.
+                head.surface.reset_buffers();
                 state.hdr.on.remove(&head.name);
                 state.hdr.drop_canvas(&head.name);
                 refused.push(format!("{}: HDR: {err}", head.name));
@@ -1123,6 +1125,19 @@ fn draw(state: &mut Nexus, drm: &mut Drm, i: usize, now: Duration) {
         Err(err) => {
             head.failures += 1;
             tracing::warn!(name = head.name, "frame failed: {err}");
+            if head.failures == 2 && head.colour.changed() {
+                tracing::warn!(name = head.name, "giving up on HDR");
+                head.colour.give_up(
+                    drm.manager.device(),
+                    head.connector,
+                    &head.surface,
+                    drm.manager.allocator().clone(),
+                );
+                head.surface.reset_buffers();
+                state.hdr.on.remove(&head.name);
+                state.hdr.drop_canvas(&head.name);
+                state.schedule_redraw();
+            }
             if head.failures <= RETRIES {
                 let reset = head.surface.with_compositor(|c| c.reset_state());
                 if let Err(err) = reset {

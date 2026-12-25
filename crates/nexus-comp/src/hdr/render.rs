@@ -314,8 +314,7 @@ mod tests {
     use smithay::backend::{
         egl::{EGLContext, EGLDevice, EGLDisplay},
         renderer::{
-            ExportMem, ImportMem, Renderer, element::texture::TextureRenderElement,
-            gles::ffi,
+            ExportMem, ImportMem, Renderer, element::texture::TextureRenderElement, gles::ffi,
         },
     };
 

@@ -1,5 +1,5 @@
 //! What one lit monitor on the graphics card was told about colour, and
-//! changing it: HDR, or ten bits a colour in SDR where the monitor has them.
+//! changing it. With HDR off a monitor is left exactly as it is.
 
 use super::{edid, kms};
 use smithay::{
@@ -27,8 +27,8 @@ pub struct Head {
     ten_bit: bool,
     /// The buffers it started with.
     eight: (Fourcc, Vec<Modifier>),
-    /// HDR and deep colour as last sent; `None` before the first look.
-    sent: Option<(bool, bool)>,
+    /// Whether HDR was last sent; `None` before the first look.
+    sent: Option<bool>,
 }
 
 impl Head {
@@ -75,12 +75,9 @@ impl Head {
         monitor: &edid::Colour,
         hdr: bool,
     ) -> Result<bool, String> {
-        let deep = monitor.deep && self.ten_bit && self.props.highest_bpc() >= 10;
-        if self.sent == Some((hdr, deep)) {
-            return Ok(false);
-        }
-        if self.sent.is_none() && !hdr && !deep && !self.props.sends_hdr(device, connector) {
-            self.sent = Some((false, false));
+        let left = || self.props.sends_hdr(device, connector);
+        if !touches(self.sent, hdr, left) {
+            self.sent = Some(hdr);
             return Ok(false);
         }
         let pictures = |surface: &Surface, allocator, ten: bool| {
@@ -106,39 +103,88 @@ impl Head {
                     .is_ok()
             }
         };
-        let ten = pictures(surface, allocator.clone(), hdr || deep);
+        let ten = pictures(surface, allocator.clone(), hdr);
         let data = hdr.then(|| kms::metadata(monitor));
         let result = if hdr && !ten {
             Err("the graphics chip has no ten-bit picture".to_owned())
         } else {
-            self.props
-                .send(device, connector, data.as_ref(), deep && ten)
+            self.props.send(device, connector, data.as_ref())
         };
         match result {
             Ok(()) => {
-                tracing::info!(hdr, ten_bit = ten && (hdr || deep), "screen colour");
-                self.sent = Some((hdr, deep));
+                tracing::info!(hdr, "screen colour");
+                self.sent = Some(hdr);
                 Ok(true)
             }
             Err(err) => {
                 pictures(surface, allocator, false);
-                if let Err(err) = self.props.send(device, connector, None, false) {
+                if let Err(err) = self.props.send(device, connector, None) {
                     tracing::warn!("cannot put the screen back to SDR: {err}");
                 }
                 // Not tried again until something changes.
-                self.sent = Some((false, deep));
+                self.sent = Some(false);
                 if hdr { Err(err) } else { Ok(true) }
             }
         }
     }
 
+    /// Whether the monitor was brought away from how it started.
+    pub fn changed(&self) -> bool {
+        self.sent == Some(true)
+    }
+
+    /// Frames do not get through: back to the buffers it started with and SDR,
+    /// and no further try until something changes.
+    pub fn give_up(
+        &mut self,
+        device: &DrmDevice,
+        connector: connector::Handle,
+        surface: &Surface,
+        allocator: GbmAllocator<DrmDeviceFd>,
+    ) {
+        let (code, modifiers) = self.eight.clone();
+        if let Err(err) = surface.with_compositor(|c| c.set_format(allocator, code, modifiers)) {
+            tracing::warn!("cannot go back to 8 bits: {err}");
+        }
+        if let Err(err) = self.props.send(device, connector, None) {
+            tracing::warn!("cannot put the screen back to SDR: {err}");
+        }
+        self.sent = self.sent.map(|_| false);
+    }
+
     /// Back to SDR metadata and colour space, for the next user of the screen.
     pub fn restore(&mut self, device: &DrmDevice, connector: connector::Handle) {
-        if self.sent.is_some_and(|(hdr, _)| hdr) {
-            if let Err(err) = self.props.send(device, connector, None, false) {
+        if self.sent == Some(true) {
+            if let Err(err) = self.props.send(device, connector, None) {
                 tracing::warn!("cannot restore SDR: {err}");
             }
             self.sent = None;
         }
+    }
+}
+
+/// Whether the monitor has to be told anything. With HDR off and none ever
+/// sent, it has only if someone else left it in HDR.
+fn touches(sent: Option<bool>, hdr: bool, left_in_hdr: impl FnOnce() -> bool) -> bool {
+    match sent {
+        Some(sent) => sent != hdr,
+        None => hdr || left_in_hdr(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::touches;
+
+    #[test]
+    fn a_monitor_with_hdr_off_is_never_touched() {
+        assert!(!touches(None, false, || false));
+        assert!(!touches(Some(false), false, || panic!("not asked")));
+        // Only to switch HDR on, off again, or to clear what was left behind.
+        assert!(touches(None, true, || false));
+        assert!(touches(Some(false), true, || false));
+        assert!(touches(Some(true), false, || false));
+        assert!(touches(None, false, || true));
+        assert!(!touches(Some(true), true, || false));
     }
 }

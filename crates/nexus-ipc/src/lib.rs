@@ -86,6 +86,9 @@ pub struct OutputSetting {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Hdr {
     pub on: bool,
+    /// The monitor says it can show HDR; without that nothing is offered.
+    #[serde(default)]
+    pub reported: bool,
     /// The nits of normal apps' white while on.
     pub sdr_nits: u32,
     /// Why it cannot be turned on; `None` when it can.

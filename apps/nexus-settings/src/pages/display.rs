@@ -325,6 +325,8 @@ pub fn groups(s: &Shared) -> Vec<Group> {
             ORIENTATIONS.iter().position(|(t, _)| *t == o.transform),
         ));
         match &o.hdr.refusal {
+            // A monitor without HDR has no switch at all.
+            _ if !o.hdr.reported => {}
             None => {
                 one.push(
                     Row::toggle("hdr", "HDR", o.hdr.on)
@@ -337,7 +339,7 @@ pub fn groups(s: &Shared) -> Vec<Group> {
                     );
                 }
             }
-            // A compositor without HDR says nothing at all.
+            // The monitor could, something else cannot.
             Some(why) => one.push(Row::info("hdr", "HDR", why.clone())),
         }
     }

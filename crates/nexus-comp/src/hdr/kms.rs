@@ -42,7 +42,7 @@ pub fn metadata(monitor: &edid::Colour) -> Metadata {
     out
 }
 
-/// The connector's properties that HDR and deep colour need.
+/// The connector's properties that HDR needs.
 #[derive(Debug, Default)]
 pub struct Props {
     metadata: Option<property::Handle>,
@@ -97,11 +97,6 @@ impl Props {
         }
     }
 
-    /// The highest `max bpc`, 0 without the property.
-    pub fn highest_bpc(&self) -> u64 {
-        self.max_bpc.map_or(0, |(_, max)| max)
-    }
-
     /// Whether the connector is set to send HDR, by us or by whoever had the
     /// screen before.
     pub fn sends_hdr(&self, device: &DrmDevice, connector: connector::Handle) -> bool {
@@ -116,14 +111,13 @@ impl Props {
         })
     }
 
-    /// Switch the connector to HDR (`Some` metadata) or SDR, with at least ten
-    /// bits a colour when `deep`.
+    /// Switch the connector to HDR (`Some` metadata), with at least ten bits a
+    /// colour, or to SDR with what it had.
     pub fn send(
         &self,
         device: &DrmDevice,
         connector: connector::Handle,
         hdr: Option<&Metadata>,
-        deep: bool,
     ) -> Result<(), String> {
         let blob = match hdr {
             Some(data) => Some(
@@ -147,7 +141,7 @@ impl Props {
             set(handle, property::Value::Unknown(value));
         }
         if let Some((handle, max)) = self.max_bpc {
-            let want = if hdr.is_some() || deep {
+            let want = if hdr.is_some() {
                 // Ten, or what it had if that was more.
                 max.min(10).max(self.first_bpc.min(max))
             } else {

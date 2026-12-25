@@ -558,6 +558,7 @@ impl Nexus {
             .map(|s| {
                 let name = s.name();
                 let info = about(&name).unwrap_or_default();
+                let hdr = self.hdr_info(&name, &info);
                 OutputInfo {
                     rect: rect(s.rect()),
                     work_area: rect(s.work_area()),
@@ -577,7 +578,7 @@ impl Nexus {
                     mirror_of: None,
                     transform: crate::monitors::transform_name(s.output.current_transform())
                         .to_owned(),
-                    hdr: self.hdr_info(&name, info.hdr_refusal),
+                    hdr,
                     name,
                 }
             })
@@ -594,11 +595,12 @@ impl Nexus {
                 _ => None,
             };
             let transform = crate::monitors::transform_name(self.transform_of(&info.name)).to_owned();
+            let hdr = self.hdr_info(&info.name, &info);
             list.push(OutputInfo {
                 scale: self.scale_of(&info.name),
                 enabled: role != crate::monitors::Role::Off,
                 mirror_of,
-                hdr: self.hdr_info(&info.name, info.hdr_refusal),
+                hdr,
                 name: info.name,
                 make: info.make,
                 model: info.model,
@@ -612,7 +614,7 @@ impl Nexus {
         list
     }
 
-    fn hdr_info(&self, name: &str, refusal: Option<&str>) -> nexus_ipc::Hdr {
+    fn hdr_info(&self, name: &str, monitor: &crate::monitors::Info) -> nexus_ipc::Hdr {
         nexus_ipc::Hdr {
             on: self.hdr.sdr(name).is_some(),
             sdr_nits: self
@@ -620,7 +622,8 @@ impl Nexus {
                 .or_else(|| self.wanted.get(name).and_then(|w| w.sdr_nits))
                 .or_else(|| self.config.monitors.get(name).and_then(|c| c.sdr_nits))
                 .unwrap_or(crate::hdr::color::SDR_NITS.2),
-            refusal: refusal.map(str::to_owned),
+            reported: monitor.colour.pq,
+            refusal: monitor.hdr_refusal.map(str::to_owned),
         }
     }
 

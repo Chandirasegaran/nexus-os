@@ -53,7 +53,10 @@ impl Winit {
                     serial: String::new(),
                     modes: mode.into_iter().collect(),
                     mode,
-                    colour: Default::default(),
+                    colour: crate::hdr::edid::Colour {
+                        pq: hdr,
+                        ..Default::default()
+                    },
                     hdr_refusal: (!hdr).then_some("This monitor does not report HDR."),
                 }
             })
