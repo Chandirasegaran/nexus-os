@@ -171,6 +171,13 @@ impl Store {
     }
 
     /// Whether another way than the password may sign this account in yet.
+    /// When the password was last used since the start, to the nanosecond. A
+    /// PIN allowed at start-up does not count here.
+    pub fn used_at(&self, uid: u32) -> Option<u64> {
+        let at = fs::metadata(self.used_file(uid)).ok()?.modified().ok()?;
+        u64::try_from(at.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos()).ok()
+    }
+
     pub fn used_since_start(&self, uid: u32) -> bool {
         self.used_file(uid).exists() || self.at_start_file(uid).exists()
     }

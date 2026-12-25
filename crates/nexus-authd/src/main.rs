@@ -48,10 +48,17 @@ fn account(peer: u32, name: &str, passwd: &str) -> Option<u32> {
 }
 
 /// The account `peer` may ask about with `verb`. The login screen may ask how
-/// any account signs in, and nothing else.
+/// any account signs in, and the face service when its password was used.
+/// Neither may do anything else.
 fn asked(peer: u32, verb: &str, name: &str, passwd: &str) -> Option<u32> {
     account(peer, name, passwd).or_else(|| {
-        (verb == "offer" && account(peer, "_greetd", passwd).is_some())
+        let other = match verb {
+            "offer" => "_greetd",
+            "since" => "_nexus-face",
+            _ => return None,
+        };
+        account(peer, other, passwd)
+            .is_some()
             .then(|| account(0, name, passwd))
             .flatten()
     })
@@ -117,6 +124,15 @@ impl Service {
                     Reply::None
                 } else {
                     store.offer(uid)
+                }
+            }
+            // For face unlock: it takes the password once after start-up, and
+            // forgets failed looks only when the password was used.
+            ("since", None, None) => {
+                let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
+                match store.used_at(uid) {
+                    Some(stamp) if !password_locked(name, &shadow) => Reply::Used(stamp),
+                    _ => Reply::PasswordFirst,
                 }
             }
             ("auto", None, None) => {
@@ -358,6 +374,12 @@ mod tests {
             assert_eq!(asked(110, verb, "asha", passwd), None, "{verb}");
         }
         assert_eq!(asked(1001, "offer", "asha", passwd), None);
+        let passwd = format!("{passwd}_nexus-face:x:111:111::/h:/bin/sh\n");
+        assert_eq!(asked(111, "since", "asha", &passwd), Some(1000));
+        assert_eq!(asked(1001, "since", "asha", &passwd), None);
+        for verb in ["offer", "check", "set", "remove", "used", "status"] {
+            assert_eq!(asked(111, verb, "asha", &passwd), None, "{verb}");
+        }
     }
 
     #[test]
