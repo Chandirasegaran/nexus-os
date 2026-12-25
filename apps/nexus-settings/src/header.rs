@@ -25,7 +25,7 @@ impl Head {
         match at {
             "home" => Self::Computer,
             "personalize" | "colours" | "background" | "taskbar" => Self::Look,
-            "power" if state.history.len() >= 4 => Self::Battery,
+            "power" if !state.history.is_empty() => Self::Battery,
             _ => Self::None,
         }
     }
@@ -36,7 +36,7 @@ impl Head {
             Self::None => 0.0,
             Self::Computer => 112.0,
             Self::Look => 232.0,
-            Self::Battery => 176.0,
+            Self::Battery => 196.0,
         }
     }
 }
@@ -185,21 +185,47 @@ pub fn view<'a, M: 'a>(
         }
         Head::Battery => {
             let day = &state.history;
-            let each = ((width - 32.0) / day.len().max(1) as f32 - 3.0).clamp(2.0, 14.0);
-            let bar = |p: &Point| {
-                let colour = if p.charging {
-                    ui.accent()
-                } else {
-                    ON_BATTERY
-                };
-                block(each, (p.percent * 1.0).max(2.0), colour, 2.0)
+            let each = ((width - 32.0) / day.len().max(1) as f32 - 2.0).clamp(1.0, 14.0);
+            let bar = |p: &Option<Point>| match p {
+                Some(p) => {
+                    let colour = if p.charging {
+                        ui.accent()
+                    } else {
+                        ON_BATTERY
+                    };
+                    block(each, p.percent.max(2.0), colour, 2.0)
+                }
+                // Nothing known: the room stays.
+                None => block(each, 0.0, Color::TRANSPARENT, 0.0),
             };
-            let bars = row(day.iter().map(bar)).spacing(3).align_y(Alignment::End);
+            let across = (each + 2.0) * day.len() as f32 - 2.0;
+            let bars = row(day.iter().map(bar)).spacing(2).align_y(Alignment::End);
+            // A line under all 24 hours, and their names.
+            let axis = block(across, 1.0, ui.line(), 0.0);
+            let hour = |t: &'static str| ui.muted(t).size(11);
+            let hours = row![
+                hour("24 h ago"),
+                Space::new().width(Length::Fill),
+                hour("18 h"),
+                Space::new().width(Length::Fill),
+                hour("12 h"),
+                Space::new().width(Length::Fill),
+                hour("6 h"),
+                Space::new().width(Length::Fill),
+                hour("Now"),
+            ]
+            .width(across);
+            let bars = column![
+                container(bars).height(100).align_y(Alignment::End),
+                axis,
+                hours
+            ]
+            .spacing(3);
             let fill = ui.panel_fill();
             let chart = container(bars)
                 .width(Length::Fill)
-                .height(128)
-                .padding([14, 16])
+                .height(148)
+                .padding([12, 16])
                 .align_y(Alignment::End)
                 .style(move |_| container::Style {
                     background: Some(Background::Color(fill)),
@@ -212,7 +238,7 @@ pub fn view<'a, M: 'a>(
             column![
                 chart,
                 row![
-                    ui.muted("Last 24 hours").size(12).width(Length::Fill),
+                    ui.muted("Battery level").size(12).width(Length::Fill),
                     block(10.0, 10.0, ui.accent(), 3.0),
                     ui.muted("Charging").size(12),
                     Space::new().width(6),

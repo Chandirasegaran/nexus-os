@@ -52,7 +52,7 @@ pub enum Msg {
     FingerDone,
     Switches(Update<switches::State, switches::Event>),
     /// What upower has of the battery's last day.
-    History(Vec<power::Point>),
+    History(Vec<Option<power::Point>>),
     Query(String),
     Submit,
     Row(String, Value),
@@ -162,7 +162,7 @@ pub struct State {
     /// Gives up saving a finger.
     pub finger: Option<async_channel::Sender<()>>,
     pub switches: Option<Switches>,
-    pub history: Vec<power::Point>,
+    pub history: Vec<Option<power::Point>>,
     /// What filters the shortcuts.
     pub filter: String,
     pub shortcuts: shortcuts::Keys,

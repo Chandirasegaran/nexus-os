@@ -81,8 +81,11 @@ def accounts():
     battery = obj(bus, "org.freedesktop.UPower", "/org/freedesktop/UPower/devices/BAT0")
     battery.AddMethod(
         "org.freedesktop.UPower.Device", "GetHistory", "suu", "a(udu)",
-        "ret = [(1000 + i * 600, 90.0 - i * 3 if i < 8 else 66.0 + (i - 8) * 4, "
-        "2 if i < 8 else 1) for i in range(14)]")
+        # A day with a night nothing is known of: down, then charging.
+        "import time\n"
+        "now = int(time.time())\n"
+        "ret = [(now - h * 3600, 40.0 + h * 2.5, 2) for h in range(23, 15, -1)] + "
+        "[(now - h * 1800, 80.0 - h * 4.0, 1) for h in range(8, -1, -1)]")
 
 
 def call(what):
