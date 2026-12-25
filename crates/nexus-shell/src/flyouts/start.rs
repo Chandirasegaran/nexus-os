@@ -300,6 +300,29 @@ impl Panel for Start {
             power = power.push(ui.tooltip(button, verb.label()));
         }
 
+        let mut footer = column![].spacing(8);
+        if data.update_waiting && crate::apps::in_path("nexus-update") {
+            let mut choices = row![ui.text("An update is waiting"), Space::new().width(Length::Fill)]
+                .spacing(8)
+                .align_y(Alignment::Center);
+            for (label, then) in [
+                ("Update and restart", "--restart"),
+                ("Update and shut down", "--shutdown"),
+            ] {
+                let run = Effect::Chain(vec![
+                    Effect::Close,
+                    Effect::Exec(vec!["nexus-update".into(), "apply".into(), then.into()]),
+                ]);
+                choices = choices.push(ui.button(
+                    label,
+                    nexus_ui::Kind::Plain,
+                    Some(Message::Do(run)),
+                    false,
+                ));
+            }
+            footer = footer.push(choices);
+        }
+        footer = footer.push(power);
         let height = (room.height - 16.0).min(620.0);
         let content = column![
             container(field).padding(Padding {
@@ -310,7 +333,7 @@ impl Panel for Start {
             }),
             ui.scroll(container(body).padding([14, 20]))
                 .height(Length::Fill),
-            ui.well(power.padding([10, 14]), 0.0).width(Length::Fill),
+            ui.well(footer.padding([10, 14]), 0.0).width(Length::Fill),
         ];
         ui.panel(content, 16.0)
             .width(WIDTH.min(room.width - 20.0))

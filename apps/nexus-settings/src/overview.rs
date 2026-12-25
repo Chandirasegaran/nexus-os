@@ -17,6 +17,7 @@ const START: [&str; MOST] = ["background", "display", "signin", "sound", "taskba
 pub fn icon(id: &str) -> Icon {
     match id {
         "home" => Icon::Home,
+        "update" => Icon::Update,
         "system" | "taskbar" => Icon::System,
         "devices" | "bluetooth" => Icon::Devices,
         "network" | "wifi" | "proxy" => Icon::Network,

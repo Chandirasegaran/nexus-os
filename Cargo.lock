@@ -4553,9 +4553,11 @@ version = "0.1.1"
 dependencies = [
  "async-channel",
  "async-io",
+ "chrono",
  "futures-lite",
  "iced",
  "nexus-app",
+ "nexus-appd",
  "nexus-auth",
  "nexus-config",
  "nexus-ipc",
@@ -4738,6 +4740,20 @@ dependencies = [
  "tiny-skia",
  "unicode-script",
  "xkbcommon",
+]
+
+[[package]]
+name = "nexus-update"
+version = "0.1.1"
+dependencies = [
+ "async-io",
+ "chrono",
+ "futures-lite",
+ "nexus-appd",
+ "nexus-config",
+ "nexus-ipc",
+ "serde_json",
+ "zbus",
 ]
 
 [[package]]

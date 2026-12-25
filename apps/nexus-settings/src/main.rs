@@ -162,6 +162,8 @@ impl Settings {
         if self.query.trim().is_empty() {
             return match self.at {
                 "home" => overview::home(&self.state, &self.most),
+                // A category that is a page itself.
+                "update" => pages::groups(&self.state, "update"),
                 at if self.is_category() => overview::category(&self.state, at),
                 at => pages::groups(&self.state, at),
             };
@@ -780,6 +782,17 @@ impl Settings {
                         .wrapping(text::Wrapping::None),
                 );
             }
+            // Something waits on the Update page.
+            if c.id == "update" && self.state.update.waiting {
+                let fill = if selected { ui.on_accent() } else { ui.accent() };
+                line = line.push(container(Space::new().width(8).height(8)).style(move |_| {
+                    container::Style {
+                        background: Some(fill.into()),
+                        border: iced::border::rounded(4),
+                        ..container::Style::default()
+                    }
+                }));
+            }
             let button = ui
                 .row_button(
                     line,
@@ -847,6 +860,8 @@ impl App for Settings {
         let at = self.at;
         pages::enter(&mut self.state, at, &mut fx);
         if let Some(id) = self.state.wanted.clone() {
+            // "What's new" from a notice opens the notes.
+            self.state.update.open_news = at == "update" && id == "news";
             self.jump(at, Some(&id), &mut fx);
         }
         let now = Instant::now();
@@ -974,6 +989,7 @@ impl App for Settings {
         if let Some(page) = page {
             self.sheet = None;
             self.jump(page, row.as_deref(), &mut fx);
+            self.state.update.open_news = page == "update" && row.as_deref() == Some("news");
         }
         fx.task(Task::future(async { pages::raise(APP_ID) }).discard());
         Some(self.settle(fx, cx))

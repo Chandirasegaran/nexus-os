@@ -210,7 +210,7 @@ pub fn build(kind: &Kind, data: &Data) -> Box<dyn Panel> {
         Kind::Calendar => Box::new(calendar::Calendar::new(data)),
         Kind::Menu { items, x, y } => Box::new(menus::Menu::new(items.clone(), *x, *y)),
         Kind::Run => Box::new(run::Run::default()),
-        Kind::Power => Box::new(menus::Menu::power()),
+        Kind::Power => Box::new(menus::Menu::power(data.update_waiting)),
         Kind::Clipboard => Box::new(clipboard::Clipboard::default()),
         Kind::Emoji => Box::new(emoji::Emoji::new(data)),
         Kind::Snap => Box::new(snap::Layouts::default()),
