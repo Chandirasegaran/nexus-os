@@ -45,6 +45,9 @@ start_comp
 start_shell
 move 640 400
 sleep 3
+# Num Lock is on at start: off, so that it is seen to come on below.
+xdotool key Num_Lock
+sleep 2.2
 # The bottom surface sits on the task bar, the top one under the top bar.
 bottom=644 top=40
 for theme in light dark; do

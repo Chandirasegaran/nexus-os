@@ -21,6 +21,7 @@ mod join;
 mod layout;
 mod lockdown;
 mod monitors;
+mod numlock;
 mod pointer;
 mod recorder;
 mod render;
@@ -79,6 +80,7 @@ pub fn run(command: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     }
     if nested {
         backend::winit::init(&event_loop, &mut state)?;
+        state.start_num_lock();
         // The tests watch the screen dim and lock.
         if state.config.test_input {
             state.watch_idle(std::time::Duration::from_secs(1));
@@ -91,6 +93,10 @@ pub fn run(command: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         state.config.test_hdr = None;
         backend::drm::init(&event_loop, &mut state)?;
         state.watch_idle(std::time::Duration::from_secs(5));
+        // Once the keyboards are known.
+        state.after(std::time::Duration::from_millis(500), |state| {
+            state.start_num_lock();
+        });
         if !greeter {
             lockdown::logind::watch(&mut state);
         }

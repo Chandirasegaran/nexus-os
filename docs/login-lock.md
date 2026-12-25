@@ -165,6 +165,29 @@ cover draws one frame a minute, and none for the music's position.
   the listed small things of the user at the screen (Wi-Fi, Bluetooth, power).
 - `sudo` in the terminal keeps asking in the terminal.
 
+## Num Lock
+
+`nexus-comp` switches it on when it starts, for the login screen and for the
+desktop, with the key's light; a keyboard plugged in later gets the light too.
+No notice shows, as no key was pressed. The key still switches it, and reading
+the settings again leaves it as it is. Settings, Keyboard, "Num Lock on at
+start" (`[keyboard] num_lock`, on when not said) switches this off. The login
+screen belongs to nobody, so it always has it on.
+
+A keyboard with the number block on its letter keys would type numbers. It
+**cannot be known**: the keyboard does that itself when it sees the light, and
+tells the system nothing. So it is left off only where it could matter and costs
+nothing: a laptop (by the firmware's chassis type) whose own screen is narrower
+than 335 mm (15.6 inch is 344), with no USB or Bluetooth keyboard. Such a laptop
+has no number block of its own anyway. Not covered: a 15 inch laptop from before
+about 2012 with that kind of keyboard (press Num Lock once; on the login screen
+too). The rule is looked at once, at start: a keyboard plugged in later gets the
+light as it is, and switches nothing; one unplugged later leaves Num Lock on.
+
+**Not proven:** tried in a window only. The light (at start and on a keyboard
+plugged in later, both only on a real console) and the laptop rule are checked
+by reading the code and a unit test of the rule, not on real keyboards.
+
 ## Passwords in memory
 
 Held in one fixed, `mlock`ed buffer, wiped after use; never in a `String` that

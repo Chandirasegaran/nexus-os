@@ -284,6 +284,12 @@ pub const ENTRIES: &[Entry] = &[
         "Delay before a key repeats",
         "keyboard held key",
     ),
+    e(
+        "keyboard",
+        "num-lock",
+        "Num Lock on at start",
+        "numlock number pad keypad keyboard",
+    ),
     // Display
     e(
         "display",

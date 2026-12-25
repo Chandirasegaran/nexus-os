@@ -136,6 +136,11 @@ impl Ipc {
         }
     }
 
+    /// Note what is switched on without saying so.
+    pub fn locks_quietly(&mut self, caps: bool, num: bool) {
+        self.locks = (caps, num);
+    }
+
     /// Say which of Caps Lock and Num Lock was switched.
     pub fn locks(&mut self, caps: bool, num: bool) {
         let was = std::mem::replace(&mut self.locks, (caps, num));
@@ -335,6 +340,7 @@ impl Nexus {
                         .seat
                         .get_keyboard()
                         .is_some_and(|k| k.modifier_state().caps_lock),
+                    num: self.num_lock(),
                     touch: self.has_touch(),
                 };
                 Reply::Stats { stats }

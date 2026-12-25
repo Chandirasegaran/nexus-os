@@ -261,6 +261,8 @@ pub struct Nexus {
     pub dnd_icon: Option<smithay::reexports::wayland_server::protocol::wl_surface::WlSurface>,
 
     pub locked: bool,
+    /// The keymap is being changed: what it does to the lights does not count.
+    pub keeping_locks: bool,
     /// Settings is waiting for a new shortcut.
     pub recording: Option<crate::recorder::Recording>,
     /// Idle for a while: a shade lies over the desktop until the next input.
@@ -478,6 +480,7 @@ impl Nexus {
             last_click: None,
             dnd_icon: None,
             locked: false,
+            keeping_locks: false,
             recording: None,
             dimmed: false,
             locker: None,
@@ -1029,9 +1032,14 @@ impl Nexus {
                 options: config.keyboard.options.clone(),
                 ..Default::default()
             };
+            // Caps Lock and Num Lock stay as the person left them.
+            let kept = keyboard.modifier_state();
+            self.keeping_locks = true;
             if let Err(err) = keyboard.set_xkb_config(self, xkb) {
                 tracing::warn!("bad keyboard settings, keeping the old ones: {err}");
             }
+            self.keeping_locks = false;
+            self.set_locks(kept.caps_lock, kept.num_lock);
             let (delay, rate) = config.keyboard.repeat();
             keyboard.change_repeat_info(rate, delay);
         }

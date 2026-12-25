@@ -245,9 +245,15 @@ pub struct Keyboard {
     /// Repeats a second of a held key, and how long it is held first, in ms.
     pub repeat_rate: Option<i32>,
     pub repeat_delay: Option<i32>,
+    /// Switch Num Lock on at start; on when not said.
+    pub num_lock: Option<bool>,
 }
 
 impl Keyboard {
+    pub fn num_lock_at_start(&self) -> bool {
+        self.num_lock.unwrap_or(true)
+    }
+
     /// Delay in ms and repeats a second.
     pub fn repeat(&self) -> (i32, i32) {
         (

@@ -160,6 +160,10 @@ impl SeatHandler for Nexus {
     }
 
     fn led_state_changed(&mut self, _: &Seat<Self>, leds: LedState) {
+        // A new keymap starts with both off; they are put back right after.
+        if self.keeping_locks {
+            return;
+        }
         crate::backend::drm::set_leds(self, leds);
         self.ipc
             .locks(leds.caps == Some(true), leds.num == Some(true));

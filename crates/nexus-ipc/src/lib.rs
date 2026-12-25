@@ -195,6 +195,9 @@ pub struct Stats {
     /// Whether Caps Lock is on, for password fields.
     #[serde(default)]
     pub caps: bool,
+    /// Whether Num Lock is on.
+    #[serde(default)]
+    pub num: bool,
     /// Whether a touch screen is present.
     #[serde(default)]
     pub touch: bool,
