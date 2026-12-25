@@ -70,6 +70,8 @@ pub struct Forecasts {
     /// When the chart began to draw itself in.
     pub drawn: Instant,
     pub saver: bool,
+    /// The text size from Settings, so that the sky is painted as sharp.
+    pub scale: f32,
 }
 
 impl Forecasts {
@@ -129,7 +131,9 @@ impl Forecasts {
 
     fn read(&mut self) {
         // Two small files of our own; the first frame needs them.
-        self.settings = nexus_config::load().settings.weather;
+        let all = nexus_config::load().settings;
+        self.scale = all.appearance.text_factor() as f32;
+        self.settings = all.weather;
         self.cache = nexus_forecast::cache();
         self.selected = self.selected.min(self.places().len().saturating_sub(1));
         let hours = self.forecast().map_or(0, |f| f.hours.len());
@@ -372,6 +376,7 @@ impl App for Forecasts {
             changed: Instant::now(),
             drawn: Instant::now(),
             saver: false,
+            scale: 1.0,
         };
         app.read();
         // The first sky does not fade in from black.

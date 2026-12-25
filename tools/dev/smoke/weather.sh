@@ -35,6 +35,9 @@ launch() {
     for _ in $(seq 60); do dbg state >/dev/null 2>&1 && break; sleep 0.1; done
 }
 quit() { kill "$app" 2>/dev/null || true; wait "$app" 2>/dev/null || true; rm -f "$NEXUS_WEATHER_DEBUG"; }
+# Processor time the app used in SECONDS, in milliseconds.
+ticks() { awk '{print $14 + $15}' "/proc/$app/stat"; }
+cpu_in() { local a b; a=$(ticks); sleep "$1"; b=$(ticks); echo $(((b - a) * 1000 / $(getconf CLK_TCK))); }
 drawn_in() { local a b; a=$(stats draws); sleep "$1"; b=$(stats draws); echo $((b - a)); }
 
 printf '[appearance]\ndark = true\n' >"$conf"
@@ -82,17 +85,30 @@ key ctrl+e; is "place menu" menu 'w["overlay"]'; key Escape
 key Delete; is "asks before removing" dialog 'w["overlay"]'; shot remove; key Escape
 key ctrl+f; is "add again" true 'a["adding"]'; shot add; key Escape; is "cancelled" false 'a["adding"]'
 
-# It moves, and stops when minimised.
+# It moves, cheaply, and stops when it cannot be seen. Processor time of the
+# app in ten seconds, and pictures drawn in two, for three skies.
+for i in 0 1 2; do
+    echo "cpu ms in 10 s, sky $i: $(cpu_in 10), frames $(drawn_in 2) in 2 s" | tee -a "$out/cpu.out"
+    key Down
+done
+key Down # the third sky again: rain or snow
+for _ in 1 2 3 4; do key Up; done
+sleep 1
 n=$(drawn_in 2)
-((n >= 20 && n <= 75)) || fail "frames in two seconds while shown: $n"
+((n <= 40)) || fail "frames in two seconds while shown: $n"
 pass "frames in 2 s: $n"
+for _ in $(seq 2); do key Down; done; sleep 1
+n=$(drawn_in 2)
+((n >= 4 && n <= 40)) || fail "rain does not move, or too fast: $n"
+pass "rain: frames in 2 s: $n"
 echo "first frame $(stats first_draw_ms) ms, $(stats pss_kb) kB" | tee "$out/numbers.out"
 msg minimize 1; sleep 1.5
 n=$(drawn_in 2)
 ((n <= 2)) || fail "frames while minimised: $n"
 msg restore 1; sleep 1
-n=$(drawn_in 1)
-((n >= 8)) || fail "no movement after restore: $n"
+n=$(drawn_in 2)
+((n >= 4)) || fail "no movement after restore: $n"
+for _ in $(seq 2); do key Up; done
 
 # Light.
 look false false yes

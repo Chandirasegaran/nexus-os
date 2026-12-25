@@ -1,10 +1,10 @@
-//! Small moving drawings for the weather codes.
+//! Small drawings for the weather codes.
 
-use super::{Clock, sky::crescent};
 use iced::{
-    Color, Event, Point, Rectangle, Renderer, Size, Theme, mouse,
-    widget::canvas::{self, Action, Frame, Geometry, LineCap, Path, Stroke},
+    Color, Point, Rectangle, Renderer, Size, Theme, mouse,
+    widget::canvas::{self, Frame, Geometry, LineCap, Path, Stroke},
 };
+use std::cell::Cell;
 use std::f32::consts::{PI, TAU};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,11 +60,31 @@ impl Pen {
     }
 }
 
-fn sun(frame: &mut Frame, pen: &Pen, t: f32, color: Color) {
+/// The lit part of a disc: `phase` 0 is new, 0.5 full.
+fn crescent(at: Point, r: f32, phase: f32) -> Path {
+    let edge = (phase * TAU).cos();
+    let side = if phase < 0.5 { 1.0 } else { -1.0 };
+    let point = |step: u32, x: f32| {
+        let a = -PI / 2.0 + PI * step as f32 / 20.0;
+        Point::new(at.x + side * r * a.cos() * x, at.y + r * a.sin())
+    };
+    Path::new(|b| {
+        b.move_to(point(0, 1.0));
+        for i in 1..=20 {
+            b.line_to(point(i, 1.0));
+        }
+        for i in (0..=20).rev() {
+            b.line_to(point(i, edge));
+        }
+        b.close();
+    })
+}
+
+fn sun(frame: &mut Frame, pen: &Pen, color: Color) {
     frame.fill(&Path::circle(pen.at, 0.19 * pen.s), color);
     let rays = Path::new(|b| {
         for i in 0..8 {
-            let a = i as f32 * TAU / 8.0 + t * 0.35;
+            let a = i as f32 * TAU / 8.0;
             b.move_to(pen.p(0.28 * a.cos(), 0.28 * a.sin()));
             b.line_to(pen.p(0.40 * a.cos(), 0.40 * a.sin()));
         }
@@ -83,14 +103,9 @@ fn cloud(frame: &mut Frame, pen: &Pen, color: Color) {
 }
 
 /// Three drops or flakes falling under a cloud, each a third apart.
-fn fall(frame: &mut Frame, pen: &Pen, t: f32, kind: Kind, color: Color) {
-    let pace = match kind {
-        Kind::Snow => 0.45,
-        Kind::Drizzle => 0.8,
-        _ => 1.3,
-    };
+fn fall(frame: &mut Frame, pen: &Pen, kind: Kind, color: Color) {
     for i in 0..3 {
-        let p = (t * pace + i as f32 / 3.0).fract();
+        let p = (0.3 + i as f32 / 3.0).fract();
         let x = -0.18 + 0.19 * i as f32;
         let y = 0.22 + 0.20 * p;
         let shade = color.scale_alpha((p * PI).sin().max(0.25));
@@ -105,12 +120,7 @@ fn fall(frame: &mut Frame, pen: &Pen, t: f32, kind: Kind, color: Color) {
     }
 }
 
-fn bolt(frame: &mut Frame, pen: &Pen, t: f32, still: bool, color: Color) {
-    let glow = if still {
-        1.0
-    } else {
-        0.75 + 0.25 * (t * 2.2).sin()
-    };
+fn bolt(frame: &mut Frame, pen: &Pen, color: Color) {
     let shape = Path::new(|b| {
         b.move_to(pen.p(0.04, 0.10));
         b.line_to(pen.p(-0.12, 0.31));
@@ -121,16 +131,12 @@ fn bolt(frame: &mut Frame, pen: &Pen, t: f32, still: bool, color: Color) {
         b.line_to(pen.p(0.09, 0.10));
         b.close();
     });
-    frame.fill(&shape, color.scale_alpha(glow));
+    frame.fill(&shape, color);
 }
 
-fn mist(frame: &mut Frame, pen: &Pen, t: f32, color: Color) {
-    for (i, (y, half)) in [(-0.2, 0.3), (0.0, 0.38), (0.2, 0.26)]
-        .into_iter()
-        .enumerate()
-    {
-        let x = (t * 0.8 + i as f32 * 2.0).sin() * 0.07;
-        let line = Path::line(pen.p(x - half, y), pen.p(x + half, y));
+fn mist(frame: &mut Frame, pen: &Pen, color: Color) {
+    for (y, half) in [(-0.2, 0.3), (0.0, 0.38), (0.2, 0.26)] {
+        let line = Path::line(pen.p(-half, y), pen.p(half, y));
         frame.stroke(&line, pen.line(0.08, color));
     }
 }
@@ -140,20 +146,18 @@ pub fn paint(
     frame: &mut Frame,
     (at, s): (Point, f32),
     (kind, day): (Kind, bool),
-    (t, still): (f32, bool),
     inks: Inks,
 ) {
     let pen = Pen { at, s };
     let light = |frame: &mut Frame, pen: &Pen| {
         if day {
-            sun(frame, pen, t, inks.sun);
+            sun(frame, pen, inks.sun);
         } else {
             frame.fill(&crescent(pen.at, 0.34 * pen.s, 0.18), inks.moon);
         }
     };
-    let bob = (t * 0.9).sin() * 0.025;
     let high = Pen {
-        at: pen.p(bob, -0.08),
+        at: pen.p(0.0, -0.08),
         s,
     };
     match kind {
@@ -167,7 +171,7 @@ pub fn paint(
                 },
             );
             let low = Pen {
-                at: pen.p(-0.06 + bob, 0.1),
+                at: pen.p(-0.06, 0.1),
                 s: s * 0.92,
             };
             cloud(frame, &low, inks.cloud);
@@ -175,12 +179,12 @@ pub fn paint(
         Kind::Cloud => cloud(
             frame,
             &Pen {
-                at: pen.p(bob, 0.0),
+                at: pen.p(0.0, 0.0),
                 s: s * 1.1,
             },
             inks.cloud,
         ),
-        Kind::Fog => mist(frame, &pen, t, inks.cloud),
+        Kind::Fog => mist(frame, &pen, inks.cloud),
         Kind::Drizzle | Kind::Rain | Kind::Snow => {
             cloud(frame, &high, inks.cloud);
             let water = if kind == Kind::Snow {
@@ -188,55 +192,55 @@ pub fn paint(
             } else {
                 inks.water
             };
-            fall(frame, &pen, t, kind, water);
+            fall(frame, &pen, kind, water);
         }
         Kind::Storm => {
             cloud(frame, &high, inks.cloud);
-            bolt(frame, &pen, t, still, inks.sun);
+            bolt(frame, &pen, inks.sun);
         }
     }
 }
 
-/// One drawing as a widget.
+/// One drawing as a widget. It is still, and painted once: a moving one would
+/// have the whole page drawn again for every frame.
 pub struct Icon {
     pub code: u32,
     pub day: bool,
-    pub still: bool,
     pub inks: Inks,
 }
 
-impl<M> canvas::Program<M> for Icon {
-    type State = Clock;
+#[derive(Default)]
+pub struct Kept {
+    cache: canvas::Cache,
+    of: Cell<Option<(u32, bool, [u32; 4])>>,
+}
 
-    fn update(
-        &self,
-        clock: &mut Clock,
-        event: &Event,
-        _: Rectangle,
-        _: mouse::Cursor,
-    ) -> Option<Action<M>> {
-        clock.tick(event, !self.still)
-    }
+impl<M> canvas::Program<M> for Icon {
+    type State = Kept;
 
     fn draw(
         &self,
-        clock: &Clock,
+        kept: &Kept,
         renderer: &Renderer,
         _: &Theme,
         bounds: Rectangle,
         _: mouse::Cursor,
     ) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
-        let side = bounds.width.min(bounds.height);
-        super::whole(&mut frame);
-        let middle = frame.center();
-        paint(
-            &mut frame,
-            (middle, side),
-            (kind(self.code), self.day),
-            (clock.seconds(self.still), self.still),
-            self.inks,
-        );
-        vec![frame.into_geometry()]
+        let inks = [self.inks.sun, self.inks.moon, self.inks.cloud, self.inks.water]
+            .map(|c| u32::from_be_bytes(c.into_rgba8()));
+        let now = Some((self.code, self.day, inks));
+        if kept.of.replace(now) != now {
+            kept.cache.clear();
+        }
+        vec![kept.cache.draw(renderer, bounds.size(), |frame| {
+            super::whole(frame);
+            let side = bounds.width.min(bounds.height);
+            paint(
+                frame,
+                (frame.center(), side),
+                (kind(self.code), self.day),
+                self.inks,
+            );
+        })]
     }
 }

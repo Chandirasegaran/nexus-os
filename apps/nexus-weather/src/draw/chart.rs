@@ -1,10 +1,7 @@
 //! The next hours: the line of a value and the weather of each. A click on an
 //! hour shows its sky. The words lie over it as widgets.
 
-use super::{
-    Clock,
-    icon::{self, Inks},
-};
+use super::icon::{self, Inks};
 use crate::{
     app::Msg,
     hours::Point as Hour,
@@ -14,7 +11,9 @@ use iced::{
     Color, Event, Point, Rectangle, Renderer, Size, Theme, mouse,
     time::Instant,
     widget::canvas::{self, Action, Frame, Geometry, Path, Stroke},
+    window,
 };
+use std::{cell::RefCell, time::Duration};
 
 pub const HEIGHT: f32 = 152.0;
 const LOWEST: f32 = 78.0;
@@ -32,8 +31,10 @@ pub struct Chart {
 
 #[derive(Default)]
 pub struct State {
-    clock: Clock,
     over: Option<usize>,
+    /// What was painted last, and from what.
+    cache: canvas::Cache,
+    of: RefCell<String>,
 }
 
 impl Chart {
@@ -113,7 +114,13 @@ impl canvas::Program<Msg> for Chart {
                 state.over = over;
                 changed.then(Action::request_redraw)
             }
-            _ => state.clock.tick(event, !self.still),
+            // While the line rises into place.
+            Event::Window(window::Event::RedrawRequested(now))
+                if !self.still && self.since.elapsed() < FADE =>
+            {
+                Some(Action::request_redraw_at(*now + Duration::from_millis(40)))
+            }
+            _ => None,
         }
     }
 
@@ -125,32 +132,49 @@ impl canvas::Program<Msg> for Chart {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
-        super::whole(&mut frame);
-        let column = |frame: &mut Frame, i: usize, color: Color| {
-            let area = Path::rounded_rectangle(
-                Point::new(i as f32 * HOUR_WIDTH + 2.0, 0.0),
-                Size::new(HOUR_WIDTH - 4.0, HEIGHT),
-                8.0.into(),
-            );
-            frame.fill(&area, color);
+        let over = self.at(bounds, cursor).filter(|i| *i != self.selected);
+        // Painted again only when this differs, so that the moving sky above
+        // does not have the whole chart drawn with every frame.
+        let of = format!(
+            "{:?}",
+            (
+                self.hours
+                    .iter()
+                    .map(|h| (h.code, h.day, h.height.to_bits()))
+                    .collect::<Vec<_>>(),
+                (self.selected, over, self.drawn().to_bits()),
+                (self.accent, self.hover, self.inks),
+            )
+        );
+        if *state.of.borrow() != of {
+            state.cache.clear();
+            state.of.replace(of);
+        }
+        let paint = |frame: &mut Frame| {
+            super::whole(frame);
+            let column = |frame: &mut Frame, i: usize, color: Color| {
+                let area = Path::rounded_rectangle(
+                    Point::new(i as f32 * HOUR_WIDTH + 2.0, 0.0),
+                    Size::new(HOUR_WIDTH - 4.0, HEIGHT),
+                    8.0.into(),
+                );
+                frame.fill(&area, color);
+            };
+            column(frame, self.selected, self.hover);
+            if let Some(i) = over {
+                column(frame, i, self.hover.scale_alpha(0.5));
+            }
+            self.line(frame);
+            for (i, h) in self.hours.iter().enumerate() {
+                icon::paint(
+                    frame,
+                    (Point::new(middle(i), 106.0), 30.0),
+                    (icon::kind(h.code), h.day),
+                    self.inks,
+                );
+            }
         };
-        column(&mut frame, self.selected, self.hover);
-        if let Some(i) = self.at(bounds, cursor).filter(|i| *i != self.selected) {
-            column(&mut frame, i, self.hover.scale_alpha(0.5));
-        }
-        self.line(&mut frame);
-        let time = state.clock.seconds(self.still);
-        for (i, h) in self.hours.iter().enumerate() {
-            icon::paint(
-                &mut frame,
-                (Point::new(middle(i), 106.0), 30.0),
-                (icon::kind(h.code), h.day),
-                (time + i as f32 * 0.37, self.still),
-                self.inks,
-            );
-        }
-        vec![frame.into_geometry()]
+        vec![state.cache.draw(renderer, bounds.size(), paint)]
     }
 
     fn mouse_interaction(

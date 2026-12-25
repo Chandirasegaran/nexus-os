@@ -19,7 +19,6 @@ pub fn view<'a>(app: &'a Forecasts, ui: Ui, inks: Inks, can_leave: bool) -> Elem
         let picture = canvas(Icon {
             code: 2,
             day: true,
-            still: true,
             inks,
         })
         .width(96)

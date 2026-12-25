@@ -1,6 +1,5 @@
-//! What the app paints itself. A canvas that moves asks for its next frame
-//! when one is drawn: a hidden window gets no frames, so the chain stops there
-//! and starts again when the window shows.
+//! What the app paints itself. Only the sky moves, and only its moving parts
+//! are drawn again; everything else is painted once and kept.
 
 pub mod chart;
 pub mod icon;
@@ -8,47 +7,9 @@ pub mod sky;
 
 use crate::look::Rgb;
 use iced::{
-    Color, Event, Point,
-    time::Instant,
-    widget::canvas::{Action, Frame, Path},
-    window,
+    Color, Point,
+    widget::canvas::{Frame, Path},
 };
-use std::{sync::OnceLock, time::Duration};
-
-/// At most thirty frames a second.
-const FRAME: Duration = Duration::from_millis(33);
-/// The moment a still picture shows.
-const STILL: f32 = 3.0;
-
-#[derive(Debug, Default)]
-pub struct Clock {
-    now: Option<Instant>,
-}
-
-fn epoch() -> Instant {
-    static EPOCH: OnceLock<Instant> = OnceLock::new();
-    *EPOCH.get_or_init(Instant::now)
-}
-
-impl Clock {
-    /// Note a drawn frame and ask for the next one while something moves.
-    pub fn tick<M>(&mut self, event: &Event, moving: bool) -> Option<Action<M>> {
-        let Event::Window(window::Event::RedrawRequested(now)) = event else {
-            return None;
-        };
-        epoch();
-        self.now = Some(*now);
-        moving.then(|| Action::request_redraw_at(*now + FRAME))
-    }
-
-    /// Seconds of animation to draw.
-    pub fn seconds(&self, still: bool) -> f32 {
-        match self.now {
-            Some(now) if !still => now.saturating_duration_since(epoch()).as_secs_f32(),
-            _ => STILL,
-        }
-    }
-}
 
 /// Cover the whole frame with nothing. The software renderer redraws only the
 /// bounds of what is painted, without stroke widths; this makes them the frame.
