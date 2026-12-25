@@ -99,6 +99,9 @@ pass "tap and edge tap reach the program"
 # 2. Three fingers cancel the program's touch and change the workspace.
 key super+ctrl+d
 expect "second workspace created" "1 2" active
+# A window keeps it: an empty workspace goes when it is left.
+env WAYLAND_DISPLAY="$sock" foot >"$out/foot.log" 2>&1 &
+sleep 1.5
 key super+ctrl+Left
 expect "back on workspace 0" "0 2" active
 
@@ -138,7 +141,8 @@ pass "nothing reacts while locked"
 
 kill "$probe_pid" 2>/dev/null || true
 wait "$probe_pid" 2>/dev/null || true
-expect "probe closed" 0 nwin
+# The terminal keeping the second workspace is still there.
+expect "probe closed" 1 nwin
 
 # 5. Settings shows touchscreen edge swipes and Three fingers.
 start --page mouse
@@ -152,7 +156,7 @@ kept "edge swipes off" false touch edge_swipes
 at touch-edge-swipes
 kept "edge swipes back on" true touch edge_swipes
 quit
-expect "settings closed" 0 nwin
+expect "settings closed" 1 nwin
 pass "settings shows touchscreen options"
 
 # 6. Monitor turned by 90: swapped size, click lands on the right button, grim matches.
