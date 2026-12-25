@@ -22,6 +22,8 @@ pub fn enter(s: &mut State) {
 pub fn groups(s: &State) -> Vec<Group> {
     let n = &s.settings().notifications;
     let mut general = vec![
+        Row::toggle("update-notices", "Say when an update is there", n.update_notices)
+            .help("Security fixes are always said."),
         Row::toggle("toasts", "Pop-up messages", n.toasts)
             .help("New messages show at the corner of the screen."),
         Row::list(
@@ -75,6 +77,7 @@ pub fn groups(s: &State) -> Vec<Group> {
 
 pub fn act(s: &mut State, id: &str, value: Value, fx: &mut Fx) {
     match (id, value) {
+        ("update-notices", _) => s.save(fx, |set| set.notifications.update_notices ^= true),
         ("toasts", _) => s.save(fx, |set| set.notifications.toasts ^= true),
         ("dnd", _) => s.save(fx, |set| set.notifications.do_not_disturb ^= true),
         ("dnd-schedule", _) => s.save(fx, |set| set.notifications.scheduled ^= true),

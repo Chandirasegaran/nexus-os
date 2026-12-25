@@ -19,6 +19,7 @@ pub mod shortcuts;
 pub mod sound;
 mod system;
 pub mod time;
+pub mod update;
 mod windows;
 
 use crate::{
@@ -85,6 +86,7 @@ pub enum Msg {
     About(Box<about::About>, Option<String>),
     Audio(Update<audio::State, audio::Event>),
     Casting(casting::Seen),
+    Update(update::Event),
     Thumb(PathBuf, iced::widget::image::Handle),
     /// One second of the countdown.
     Tick,
@@ -157,6 +159,7 @@ pub struct State {
     pub devices: devices::State,
     pub printers: printers::State,
     pub casting: casting::State,
+    pub update: update::State,
     pub time: Option<time::Time>,
     pub privacy: Option<privacy::Privacy>,
     pub about: Option<about::About>,
@@ -189,6 +192,7 @@ impl State {
             devices: devices::State::default(),
             printers: printers::State::default(),
             casting: casting::State::default(),
+            update: update::State::new(),
             time: None,
             privacy: None,
             about: None,
@@ -376,6 +380,7 @@ pub fn module(page: &str) -> &'static str {
         "wifi" | "ethernet" | "hotspot" | "vpn" | "proxy" => "network",
         "colours" | "background" | "taskbar" | "motion" => "personalize",
         "account" | "signin" => "accounts",
+        "update" => "update",
         "date" | "language" => "time",
         "seeing" | "movement" => "accessibility",
         "camera" | "firewall" | "lock" | "recent" => "privacy",
@@ -436,6 +441,7 @@ pub fn groups(state: &State, page: &str) -> Vec<Group> {
         "shortcuts" => shortcuts::groups(state),
         "about" => about::groups(state),
         "developer" => developer::groups(state),
+        "update" => update::groups(state),
         _ => Vec::new(),
     };
     for g in &mut all {
@@ -475,6 +481,7 @@ pub fn enter(state: &mut State, at: &'static str, fx: &mut Fx) {
             printers::enter(state, fx);
         }
         "accounts" => accounts::enter(fx),
+        "update" => update::enter(state, fx),
         _ => match if at == "network" || at == "personalize" || at == "time" || at == "privacy" {
             at
         } else {
@@ -506,6 +513,7 @@ pub fn leave(state: &mut State, page: &str) {
         "sound" => sound::leave(state),
         "bluetooth" => devices::leave(state),
         "casting" => casting::leave(state),
+        "update" => update::leave(state),
         "shortcuts" => shortcuts::leave(state),
         _ => {}
     }
@@ -529,6 +537,7 @@ pub fn act(state: &mut State, page: &str, id: &str, value: Value, fx: &mut Fx) {
         "shortcuts" => shortcuts::act(state, id, value, fx),
         "about" => about::act(state, id, value, fx),
         "developer" => developer::act(state, id, value, fx),
+        "update" => update::act(state, id, value, fx),
         _ => {}
     }
 }
@@ -550,6 +559,7 @@ pub fn message(state: &mut State, msg: Msg, fx: &mut Fx) {
         Msg::Power(_) => {}
         Msg::Audio(update) => sound::update(state, update),
         Msg::Casting(seen) => casting::update(state, seen),
+        Msg::Update(event) => update::event(state, event, fx),
         Msg::Thumb(path, handle) => {
             state.personalize.thumbs.insert(path, handle);
         }

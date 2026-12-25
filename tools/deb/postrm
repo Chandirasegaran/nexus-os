@@ -6,5 +6,5 @@ if [ "$1" = abort-install ] && [ -d /var/lib/nexusos/kept ]; then
   find /var/lib/nexusos/kept -name '*.nx-tmp' -delete
   cp -a --remove-destination /var/lib/nexusos/kept/. /
   sync
-  rm -rf /var/lib/nexusos/kept /var/lib/nexusos/takeover
+  rm -rf /var/lib/nexusos/kept /var/lib/nexusos/takeover /var/lib/nexusos/unfinished
 fi

@@ -24,6 +24,7 @@ pub const CATEGORIES: &[Page] = &[
     category("time", "Time and language"),
     category("accessibility", "Accessibility"),
     category("privacy", "Privacy and security"),
+    category("update", "Update"),
 ];
 
 /// In the order shown in their category.
@@ -121,6 +122,19 @@ const fn e(
 }
 
 pub const ENTRIES: &[Entry] = &[
+    // Update
+    e(
+        "update",
+        "state",
+        "Check for updates",
+        "update upgrade windows version new release security patch nexusos software",
+    ),
+    e("update", "news", "What's new", "update upgrade version release notes changes"),
+    e("update", "auto", "Install fixes by themselves", "automatic update upgrade windows"),
+    e("update", "pause", "Pause updates", "stop delay postpone upgrade"),
+    e("update", "metered", "Updates on metered networks", "data limit mobile hotspot upgrade"),
+    e("update", "channel", "Update channel", "stable test beta version upgrade"),
+    e("update", "undo", "Undo the last update", "go back rollback version upgrade history"),
     // Network
     e(
         "wifi",

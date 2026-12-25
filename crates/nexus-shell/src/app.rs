@@ -55,6 +55,8 @@ pub struct Data {
     pub outputs: Vec<OutputInfo>,
     pub last_focused: Option<u64>,
     pub notes: Center,
+    /// An update waits: a dot on Settings, and the power menu offers it.
+    pub update_waiting: bool,
     pub clips: History,
     pub sys: Sys,
     pub status: status::Status,
@@ -405,6 +407,12 @@ fn close_surface(id: window::Id) -> Do<Message> {
     Do::done(Message::RemoveWindow(id))
 }
 
+/// Written by the update notifier and the Update page (nexus-appd::update).
+pub fn update_waits() -> bool {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .is_some_and(|d| std::path::Path::new(&d).join("nexus-update").exists())
+}
+
 /// Note who sends messages, so that Settings can offer to quiet each.
 fn remember_sender(app: &str) {
     const MOST: usize = 60;
@@ -487,6 +495,7 @@ impl Shell {
             outputs: Vec::new(),
             last_focused: None,
             notes: Center::default(),
+            update_waiting: update_waits(),
             clips,
             sys: Sys::default(),
             status: status::Status::default(),
@@ -1301,6 +1310,8 @@ impl Shell {
             return self.close_flyout();
         }
         let closed = self.close_flyout();
+        // Read when a panel opens too, so that it is never a minute old.
+        self.data.update_waiting = update_waits();
         let leave = self.leave_bar();
         let preview = self.close_preview();
         if matches!(kind, Kind::Start | Kind::Search | Kind::Find) {
@@ -1852,6 +1863,7 @@ impl Shell {
                 }
             });
         self.data.notes.push(note);
+        self.data.update_waiting = update_waits();
         if matches!(self.flyout.as_ref().map(|f| &f.kind), Some(Kind::Calendar)) {
             self.data.notes.mark_read();
         }
@@ -2716,6 +2728,7 @@ impl Shell {
             Message::Ignore => Do::none(),
             Message::Minute => {
                 self.data.now = chrono::Local::now();
+                self.data.update_waiting = update_waits();
                 self.fetch_weather();
                 self.night();
                 self.sound_context();

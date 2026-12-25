@@ -20,13 +20,11 @@ cuts the takeover at each step and checks this.
 | `test.sh` | the takeover, cut short at each step |
 | `md5-0.1.0`, `units-0.1.0` | what 0.1.0 shipped, to tell a changed setting from an old file |
 
-## Not done: the source and its key
+## The update source
 
-No key has been made and nothing is published. When there is one:
-
-- the public keyring goes to `tools/deb/keys/nexusos-archive-keyring.pgp`
-  (public part only; the signing key never enters this repository);
-- the source goes to `tools/deb/nexusos.sources`, with
-  `Signed-By: /usr/share/keyrings/nexusos-archive-keyring.pgp`.
-
-`stage.sh` ships both once the files exist.
+The package brings the public keys (`distro/keys`), the source
+(`etc/apt/sources.list.d/nexusos.sources`), the pin that lets only our own
+package names in (`etc/apt/preferences.d/nexusos`) and the mirror list
+(`usr/share/nexusos/apt/mirrors.list`). The signing key never enters this
+repository. `repo.sh` makes and signs an index; `tools/release.sh` publishes it.
+See docs/upgrades.md.

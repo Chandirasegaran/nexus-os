@@ -9,6 +9,7 @@ pub mod protect;
 mod recover;
 pub mod service;
 pub mod undo;
+pub mod update;
 pub mod work;
 
 use serde::{Deserialize, Serialize};

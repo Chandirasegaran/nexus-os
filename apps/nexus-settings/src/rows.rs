@@ -120,6 +120,10 @@ pub enum Control {
     },
     /// A level from 0 to 100.
     Meter(u32),
+    /// A line or two of text, such as a point of "What's new".
+    Note(String),
+    /// A small title among the rows.
+    Heading,
     /// A field that filters the rows below it.
     Field(String),
     /// What a shortcut does, and its keys.
@@ -144,6 +148,8 @@ pub struct Row {
     pub icon: Option<Icon>,
     /// A still picture before the name.
     pub badge: Option<Badge>,
+    /// Its first button is the one thing to press on the page.
+    pub main: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -165,7 +171,13 @@ impl Row {
             dropdown: false,
             icon: None,
             badge: None,
+            main: false,
         }
+    }
+
+    pub fn main(mut self, main: bool) -> Self {
+        self.main = main;
+        self
     }
 
     pub fn badge(mut self, badge: Badge) -> Self {
@@ -253,7 +265,11 @@ impl Row {
 
     /// Whether the keyboard can do something with it.
     pub fn focusable(&self) -> bool {
-        self.enabled && !matches!(self.control, Control::Info(_) | Control::Meter(_))
+        self.enabled
+            && !matches!(
+                self.control,
+                Control::Info(_) | Control::Meter(_) | Control::Note(_) | Control::Heading
+            )
     }
 
     /// Height when the row is `width` wide.
@@ -270,6 +286,9 @@ impl Row {
             }
             Control::Layout { .. } => crate::arrange::HEIGHT + 56.0,
             Control::Tile { .. } => TILE,
+            Control::Note(words) => note_height(words, width),
+            Control::Heading => 34.0,
+            _ if self.icon.is_some() && !matches!(self.control, Control::Open(_)) => 78.0,
             _ if self.icon.is_some() => 66.0,
             _ => 60.0,
         }
@@ -350,10 +369,20 @@ impl Row {
                 .collect::<Vec<_>>()
                 .join(" "),
             Control::Meter(v) => v.to_string(),
+            Control::Note(w) => w.clone(),
+            Control::Heading => self.name.clone(),
             Control::Field(w) | Control::Keys(w) => w.clone(),
             Control::Tile { value, words } => format!("{value}|{words}"),
         }
     }
+}
+
+/// Lines of 13-point text need about this much room; a little generous, so
+/// that no word is cut off.
+fn note_height(words: &str, width: f32) -> f32 {
+    let per_line = ((width - 40.0) / 7.2).max(20.0) as usize;
+    let lines = words.chars().count().div_ceil(per_line).max(1);
+    lines as f32 * 18.0 + 10.0
 }
 
 fn at(len: usize, selected: Option<usize>, by: i32) -> Option<usize> {
@@ -672,12 +701,60 @@ pub fn draw<'a, M: Clone + 'a>(
             for (i, label) in labels.iter().enumerate() {
                 buttons = buttons.push(ui.button(
                     label.as_str(),
-                    Kind::Plain,
+                    if r.main && i == 0 {
+                        Kind::Solid
+                    } else {
+                        Kind::Plain
+                    },
                     message(Value::Press(i)),
                     focus == Some(i) && labels.len() > 1,
                 ));
             }
-            beside(buttons.into())
+            match r.icon {
+                // A large row: what there is to know, and what to do about it.
+                Some(icon) => {
+                    let mut words = column![
+                        text(&r.name)
+                            .size(20)
+                            .font(bold())
+                            .color(ui.ink())
+                            .wrapping(text::Wrapping::None)
+                    ]
+                    .spacing(4);
+                    if !r.help.is_empty() {
+                        words = words.push(text(&r.help).size(12).color(ui.mute()));
+                    }
+                    surface(
+                        ui,
+                        row![
+                            anim_icon::view(icon, 40.0, &ui, motion),
+                            container(words).width(Length::Fill).clip(true),
+                            buttons
+                        ]
+                        .spacing(14)
+                        .align_y(Alignment::Center),
+                        height,
+                        focused,
+                    )
+                }
+                None => beside(buttons.into()),
+            }
+        }
+        Control::Info(words) if r.icon.is_some() => {
+            let mut lines = column![text(&r.name).size(20).font(bold()).color(ui.ink())].spacing(4);
+            if !r.help.is_empty() {
+                lines = lines.push(text(&r.help).size(12).color(ui.mute()));
+            }
+            let picture = r
+                .icon
+                .map(|icon| anim_icon::view(icon, 40.0, &ui, motion));
+            let mut line = row![].spacing(14).align_y(Alignment::Center);
+            if let Some(p) = picture {
+                line = line.push(p);
+            }
+            line = line.push(container(lines).width(Length::Fill).clip(true));
+            line = line.push(text(words).size(13).color(ui.mute()));
+            surface(ui, line, height, focused)
         }
         Control::Info(words) => beside(
             container(text(words).size(13).color(ui.mute()))
@@ -828,6 +905,19 @@ pub fn draw<'a, M: Clone + 'a>(
                 focused,
             )
         }
+        Control::Note(words) => container(text(words).size(13).color(ui.ink()))
+            .width(Length::Fill)
+            .height(height)
+            .padding([4, 16])
+            .clip(true)
+            .into(),
+        Control::Heading => container(text(&r.name).size(14).font(bold()).color(ui.ink()))
+            .width(Length::Fill)
+            .height(height)
+            .padding([0, 16])
+            .align_y(Alignment::End)
+            .clip(true)
+            .into(),
         Control::Meter(level) => {
             let full = (width * 0.34).clamp(140.0, 260.0);
             let (fill, rest) = (ui.accent(), ui.line());

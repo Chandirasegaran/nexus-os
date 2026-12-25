@@ -33,14 +33,25 @@ impl Menu {
         }
     }
 
-    /// Win+X.
-    pub fn power() -> Self {
+    /// Win+X. `update`: one waits, so installing can go with the restart.
+    pub fn power(update: bool) -> Self {
         let mut items = Vec::new();
         if session::can_lock() {
             items.push(MenuItem::new("Lock", Effect::Session(Verb::Lock)));
         }
         for verb in [Verb::SignOut, Verb::Sleep, Verb::Restart, Verb::ShutDown] {
             items.push(MenuItem::new(verb.label(), Effect::Session(verb)));
+        }
+        if update && crate::apps::in_path("nexus-update") {
+            for (label, then) in [
+                ("Update and restart", "--restart"),
+                ("Update and shut down", "--shutdown"),
+            ] {
+                items.push(MenuItem::new(
+                    label,
+                    Effect::Exec(vec!["nexus-update".into(), "apply".into(), then.into()]),
+                ));
+            }
         }
         if crate::apps::in_path("nexus-tasks") {
             items.push(MenuItem::new(

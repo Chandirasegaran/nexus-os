@@ -305,6 +305,8 @@ pub struct Notifications {
     pub seconds: u32,
     /// Programs whose messages do not pop up.
     pub muted: Vec<String>,
+    /// Say when an update is there. Security fixes are always said.
+    pub update_notices: bool,
 }
 
 impl Default for Notifications {
@@ -317,6 +319,7 @@ impl Default for Notifications {
             to: "07:00".into(),
             seconds: 6,
             muted: Vec::new(),
+            update_notices: true,
         }
     }
 }

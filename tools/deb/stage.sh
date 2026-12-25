@@ -64,14 +64,20 @@ put "$src/config/security/nftables.conf" usr/share/nexusos/defaults/nftables.con
 put "$src/distro/overlay/etc/greetd/config.toml" usr/share/nexusos/defaults/greetd.toml
 put "$src/distro/os-release" usr/share/nexusos/defaults/os-release
 
-# Where updates will come from: the key and the source go here once they exist
-# (tools/deb/README.md). Nothing is shipped until then.
-if [ -f "$src/tools/deb/keys/nexusos-archive-keyring.pgp" ]; then
-  put "$src/tools/deb/keys/nexusos-archive-keyring.pgp" usr/share/keyrings/nexusos-archive-keyring.pgp
-fi
-if [ -f "$src/tools/deb/nexusos.sources" ]; then
-  put "$src/tools/deb/nexusos.sources" etc/apt/sources.list.d/nexusos.sources
-fi
+# Updates: the key the source in the overlay is signed with, "What's new" of
+# every version, newest first, and the units.
+put "$src/distro/keys/nexusos-archive-keyring.gpg" usr/share/keyrings/nexusos-archive-keyring.gpg
+mkdir -p "$root/usr/share/nexusos"
+find "$src/docs/releases" -name '[0-9]*.md' ! -name '*-checklist.md' | sort -rV | xargs cat >"$root/usr/share/nexusos/news.md"
+units="$src/tools/deb/units"
+for unit in tonight.service tonight.timer repair.service; do
+  put "$units/nexus-update-$unit" "usr/lib/systemd/system/nexus-update-$unit"
+done
+for unit in notify.service notify.timer; do
+  put "$units/nexus-update-$unit" "usr/lib/systemd/user/nexus-update-$unit"
+done
+mkdir -p "$root/usr/lib/systemd/system/multi-user.target.wants"
+ln -sfn ../nexus-update-repair.service "$root/usr/lib/systemd/system/multi-user.target.wants/nexus-update-repair.service"
 
 # The same permissions however the checkout has them.
 find "$root" -type d -exec chmod 755 {} +

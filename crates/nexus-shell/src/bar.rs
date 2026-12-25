@@ -437,6 +437,10 @@ pub fn view<'a>(data: &'a Data, output: &'a OutputInfo, state: State<'_>) -> Ele
             ));
         }
         let unread = data.notes.unread_for(&task.id, &task.name);
+        if unread == 0 && data.update_waiting && task.id == "org.nexusos.Settings" {
+            let accent = ui.accent();
+            layers.push(at(x + w - 14.0, top + 4.0, dot(8.0, 8.0, accent)));
+        }
         if unread > 0 {
             let accent = ui.accent();
             let badge = container(

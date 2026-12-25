@@ -197,12 +197,35 @@ the page, only "check", "download", "install the offered set", "undo".
 
 ## A release is one command
 
-`tools/release.sh VERSION` checks, builds the packages and the ISO, tries the
-update from the previous version, signs, uploads to a draft release on GitHub,
-publishes, and last of all switches the index over. The packages live only in the
-GitHub release. The index stays on the server, because it must change in one step
-and the files of a GitHub release cannot; a copy of it on GitHub is the second
-mirror. `promote`, `stop` and `refresh` change only the index.
+`tools/release.sh VERSION DIR` publishes the tested package and ISO of `DIR`:
+
+1. It looks at everything first: on `main`, committed and pushed, the same version
+   in `Cargo.toml`, package, ISO and notes, a higher number than the last one, and
+   a server list that is the one this computer remembers. A refusal sends nothing.
+2. It asks for the key's password and signs the list and the checksums, then checks
+   the signature with the public keys that ship.
+3. It uploads to a draft release on GitHub, compares the sizes, publishes it, and
+   fetches the package back to compare it.
+4. Last, the list on the server is switched over in one step (a link to a new
+   folder; the last three stay), then its copy in the GitHub releases `apt-index`
+   and `apt-index-test`.
+
+10 % of the computers get it at first, and at once all that chose the channel
+"Test" (`apt-index-test`: the same version, without the slow start). If it breaks off half-way, the same command
+goes on from there.
+
+| Then | Does |
+|---|---|
+| `release.sh promote 50`, `promote 100` | gives it to more computers |
+| `release.sh stop` | nobody more gets it; `promote` brings it back |
+| `release.sh refresh` | signs the same list again, at least every 30 days |
+| `release.sh status` | what both addresses offer now |
+
+The packages live only in the GitHub release. The index stays on the server,
+because it must change in one step and the files of a GitHub release cannot.
+`tools/deb/release-test.sh` tries all of this with a thrown-away key and two
+folders. The building and the tests of the ISO and of the update come before it,
+by hand: see the skill `nexusos-dev`.
 
 ## What's new
 
@@ -229,7 +252,8 @@ costs a few hundred bytes while nothing has changed (`If-Modified-Since`).
 
 - **New version:** "NexusOS 0.1.2 is ready", the top line of What's new, and the
   buttons "Update now", "Tonight" and "What's new". It stays in the notification
-  centre. Shown once for each version, and once more after three days.
+  centre. Shown for each new version, and again every three days while it waits. An
+  install that failed at night is told, and not tried again for a day.
 - **Security fix that matters:** the same, marked "Security". It comes at once,
   and again each day until it is installed.
 - **Installed, restart needed:** "Restart to finish", with "Restart now" and "Later".

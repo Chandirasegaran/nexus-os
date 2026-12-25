@@ -7,6 +7,9 @@
 set -e
 lib=/var/lib/nexusos
 kept=$lib/kept
+mkdir -p "$lib"
+# Until postinst has finished, a start of the computer finishes the job.
+case $1 in install | upgrade) : >"$lib/unfinished" ;; esac
 take=
 if [ "$1" = install ] && [ -z "$2" ] && [ -e /usr/bin/nexus-comp ] &&
   ! dpkg -S /usr/bin/nexus-comp >/dev/null 2>&1; then

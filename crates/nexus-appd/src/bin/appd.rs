@@ -2,6 +2,7 @@
 //! are for root too (the boot units and the tests); `plan` needs no root.
 //!   repair | undo [--boot] | boot-good | status | plan JOB
 //!   run JOB [--without-undo] | refresh | inspect FILE
+//!   check | download | tonight | schedule | choices JSON | offer
 
 use nexus_appd::{service, work};
 use std::process::ExitCode;
@@ -23,6 +24,9 @@ fn run(args: &[&str]) -> Result<(), String> {
     let mut say = |percent: u32, words: &str| println!("{percent:3}% {words}");
     if let ["plan", what] = args {
         return print(&w.plan(&job(what)?).map_err(|e| e.to_string())?);
+    }
+    if args == ["offer"] {
+        return print(&nexus_appd::update::offer::offer()?);
     }
     if !rustix::process::geteuid().is_root() {
         return Err("only for root".into());
@@ -49,6 +53,18 @@ fn run(args: &[&str]) -> Result<(), String> {
             }
             std::thread::sleep(std::time::Duration::from_secs(5));
             r
+        }
+        // The hourly timer: what was set for tonight, and fixes by themselves.
+        ["tonight"] => w
+            .tonight(&mut say)
+            .map(|done| println!("{done:?}"))
+            .map_err(|e| e.to_string()),
+        ["check"] => print(&w.check(false).map_err(|e| e.to_string())?),
+        ["download"] => w.download(&mut say).map_err(|e| e.to_string()),
+        ["schedule"] => w.schedule(true).map_err(|e| e.to_string()),
+        ["choices", json] => {
+            let c = serde_json::from_str(json).map_err(|_| "not choices".to_owned())?;
+            w.set_choices(&c).map_err(|e| e.to_string())
         }
         ["boot-good"] => w.boot_good().map_err(|e| e.to_string()),
         ["status"] => print(&w.status()),

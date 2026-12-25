@@ -1,0 +1,8 @@
+# Looks for updates and says so. It stays only while its notification does.
+[Unit]
+# Not on the live system.
+ConditionKernelCommandLine=!boot=live
+Description=NexusOS update notices
+
+[Service]
+ExecStart=/usr/bin/nexus-update notify
