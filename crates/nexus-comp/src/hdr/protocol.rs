@@ -24,7 +24,7 @@ use smithay::{
         },
         wayland_server::{
             Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, WEnum, Weak,
-            protocol::wl_surface::WlSurface,
+            backend::GlobalId, protocol::wl_surface::WlSurface,
         },
     },
     wayland::compositor::{
@@ -78,8 +78,10 @@ impl Info {
 
     /// What the renderer needs; `None` when it is plain sRGB.
     fn described(&self) -> Option<Described> {
-        let hdr = matches!(self.source.tf, Tf::Pq | Tf::ExtLinear);
-        (hdr || self.source.primaries != Primaries::Srgb).then_some(Described {
+        let hdr = matches!(self.source.tf, Tf::Pq | Tf::ScRgb);
+        let plain = matches!(self.source.tf, Tf::Srgb | Tf::Gamma22)
+            && self.source.primaries == Primaries::Srgb;
+        (!plain).then_some(Described {
             source: self.source,
             max_nits: if hdr { self.target_max } else { 0.0 },
         })
@@ -118,12 +120,30 @@ pub struct Params {
 pub struct Watchers {
     outputs: Vec<(WpColorManagementOutputV1, u32)>,
     surfaces: Vec<(WpColorManagementSurfaceFeedbackV1, Weak<WlSurface>, u32)>,
+    /// There only while a screen is in HDR.
+    global: Option<GlobalId>,
     /// A surface was ever described: from then on commits are looked at.
     pub used: bool,
 }
 
-pub fn create_global(dh: &DisplayHandle) {
-    dh.create_global::<Nexus, WpColorManagerV1, ()>(1, ());
+/// Offer the protocol only while some screen is in HDR, so that with HDR off
+/// apps draw exactly as they did before it existed.
+fn advertise(state: &mut Nexus) {
+    let wanted = !state.hdr.on.is_empty();
+    match (&state.hdr.watchers.global, wanted) {
+        (None, true) => {
+            let id = state
+                .display
+                .create_global::<Nexus, WpColorManagerV1, ()>(1, ());
+            state.hdr.watchers.global = Some(id);
+        }
+        (Some(_), false) => {
+            if let Some(id) = state.hdr.watchers.global.take() {
+                state.display.disable_global::<Nexus>(id);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// What screen `name` would like to be sent.
@@ -166,6 +186,7 @@ fn surface_info(state: &Nexus, surface: &WlSurface) -> Info {
 
 /// Tell whoever asked that what their screen likes has changed.
 pub fn changed(state: &mut Nexus) {
+    advertise(state);
     let mut watchers = std::mem::take(&mut state.hdr.watchers);
     watchers.outputs.retain(|(o, _)| o.is_alive());
     watchers.surfaces.retain(|(o, ..)| o.is_alive());
@@ -264,7 +285,7 @@ fn send_info(object: &WpImageDescriptionInfoV1, i: &Info) {
         Tf::Srgb => TransferFunction::Srgb,
         Tf::Gamma22 => TransferFunction::Gamma22,
         Tf::Pq => TransferFunction::St2084Pq,
-        Tf::ExtLinear => TransferFunction::ExtLinear,
+        Tf::ExtLinear | Tf::ScRgb => TransferFunction::ExtLinear,
     });
     let min = (i.min * 10_000.0).round() as u32;
     object.luminances(min, i.max.round() as u32, i.reference.round() as u32);
@@ -360,7 +381,7 @@ impl Dispatch<WpColorManagerV1, ()> for Nexus {
             Request::CreateWindowsScrgb { image_description } => {
                 let info = Info {
                     source: Source {
-                        tf: Tf::ExtLinear,
+                        tf: Tf::ScRgb,
                         primaries: Primaries::Srgb,
                     },
                     min: 0.2,
@@ -579,7 +600,7 @@ fn built(
         Tf::Pq => (0.005, super::color::PQ_PEAK, 203.0),
         _ => (0.2, 80.0, 80.0),
     });
-    let hdr = matches!(tf, Tf::Pq | Tf::ExtLinear);
+    let hdr = tf == Tf::Pq;
     let reaches = p.max_cll.filter(|c| *c > 0.0).or(p.mastering_max);
     Ok(Info {
         source: Source { tf, primaries },

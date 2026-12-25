@@ -382,7 +382,6 @@ impl Nexus {
         };
         crate::screencopy::create_global(&dh);
         crate::capture::create_globals(&dh);
-        crate::hdr::protocol::create_global(&dh);
         let ipc = Ipc::new(&handle, &socket_name)?;
 
         Ok(Self {

@@ -30,7 +30,7 @@ PY
 grab() { WAYLAND_DISPLAY=$sock timeout 10 grim "$out/$1.png" || fail "grim"; }
 paint() { # id colour
     open_foot "$1" -o colors.background="$2" --maximized
-    move 1279 799
+    move 1100 600
     sleep 0.5
 }
 
@@ -77,12 +77,10 @@ msg '{"cmd":"night-light","kelvin":0}' >/dev/null
 stop_comp
 
 # Switched on and off again: the picture is the one from before, to the bit.
-switch() { # true|false
-    msg '{"cmd":"configure-outputs","outputs":[{"name":"winit","enabled":true,"x":0,"y":0,"scale":1.0,"hdr":'"$1"'}]}' |
-        grep -q '"reply":"ok"' || fail "cannot switch HDR"
-    sleep 0.8
-}
 start_comp switch NEXUS_XWAYLAND=0 NEXUS_TEST_HDR=off
+if WAYLAND_DISPLAY=$sock timeout 5 "$bin/examples/colour" 1 2 3 >"$out/none.client" 2>&1; then :; fi
+grep -q 'colour management' "$out/none.client" || fail "colour management offered with HDR off"
+pass "with HDR off apps are not offered colour management"
 paint 1 3366cc
 shot before
 switch true
@@ -107,7 +105,104 @@ paint_as() { # name R G B kind
     env WAYLAND_DISPLAY="$sock" "$bin/examples/colour" "$2" "$3" "$4" "$5" >"$out/$1.client" 2>&1 &
     foot_pid=$!
     wait_for "$out/$1.client" '^shown'
-    move 1279 799
+    move 1100 600
+    sleep 0.5
+}
+# tone R G B NITS_OF_SDR_WHITE PEAK_NITS: a PQ BT.2020 colour in a screenshot.
+tone() {
+    python3 - "$@" <<'PY'
+import sys
+r, g, b, sdr, top = (float(v) for v in sys.argv[1:6])
+def dec(v):
+    p = (v / 255) ** (32 / 2523)
+    return (max(p - 3424 / 4096, 0) / (2413 / 128 - 2392 / 128 * p)) ** (16384 / 2610) * 10000 / sdr
+lin = [dec(v) for v in (r, g, b)]
+m = ((1.660491, -0.587641, -0.072850), (-0.124550, 1.132900, -0.008349), (-0.018151, -0.100579, 1.118730))
+c = [max(sum(a * x for a, x in zip(row, lin)), 0) for row in m]
+hi, peak = max(c), top / sdr
+y = min(hi, 1)
+if peak > 1:
+    y = hi
+    if hi > 0.75:
+        d = min(hi, peak) - 0.75
+        y = 0.75 + d / (1 + d * (4 - 1 / (peak - 0.75)))
+k = y / hi if hi else 0
+enc = lambda v: v * 12.92 if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055
+print(*(round(255 * enc(min(v * k, 1))) for v in c))
+PY
+}
+
+switch() { # true|false
+    msg '{"cmd":"configure-outputs","outputs":[{"name":"winit","enabled":true,"x":0,"y":0,"scale":1.0,"hdr":'"$1"'}]}' |
+        grep -q '"reply":"ok"' || fail "cannot switch HDR"
+    sleep 0.8
+}
+start_comp pq NEXUS_XWAYLAND=0 NEXUS_TEST_HDR=1
+paint_as pq 160 120 90 pq
+grep -q '^preferred.* tf=St2084Pq primaries=Bt2020 reference=203 max=1000' "$out/pq.client" ||
+    fail "preferred: $(cat "$out/pq.client")"
+pass "a client is told the screen likes PQ and BT.2020"
+shot pq-screen
+near pq-screen 640 400 160 120 90 2
+pass "PQ content reaches the monitor as it was sent"
+grab pq-shot
+read -r wr wg wb <<<"$(tone 160 120 90 203 1000)"
+near pq-shot 640 400 "$wr" "$wg" "$wb" 2
+pass "screenshots of PQ content are tone mapped"
+kill "$foot_pid"
+sleep 0.5
+paint_as scrgb 255 255 255 scrgb
+shot scrgb-screen
+# 1.0 of scRGB is 80 nits.
+near scrgb-screen 640 400 124 124 124 2
+pass "extended linear content is 80 nits at 1.0"
+stop_comp
+
+start_comp pq-off NEXUS_XWAYLAND=0 NEXUS_TEST_HDR=1
+paint_as sdr 160 120 90 pq
+switch false
+grep -q '^preferred.* tf=Srgb primaries=Srgb' "$out/sdr.client" || fail "preferred: $(cat "$out/sdr.client")"
+shot sdr-screen
+near sdr-screen 640 400 "$wr" "$wg" "$wb" 2
+pass "PQ content left on a screen now in SDR is brought down"
+stop_comp
+
+# Switched on and off again: the picture is the one from before, to the bit.
+switch() { # true|false
+    msg '{"cmd":"configure-outputs","outputs":[{"name":"winit","enabled":true,"x":0,"y":0,"scale":1.0,"hdr":'"$1"'}]}' |
+        grep -q '"reply":"ok"' || fail "cannot switch HDR"
+    sleep 0.8
+}
+# Switched on and off again: the picture is the one from before, to the bit.
+start_comp switch NEXUS_XWAYLAND=0 NEXUS_TEST_HDR=off
+if WAYLAND_DISPLAY=$sock timeout 5 "$bin/examples/colour" 1 2 3 >"$out/none.client" 2>&1; then :; fi
+grep -q 'colour management' "$out/none.client" || fail "colour management offered with HDR off"
+pass "with HDR off apps are not offered colour management"
+paint 1 3366cc
+shot before
+switch true
+shot between
+(($(differ before between) > 100000)) || fail "HDR did not change the signal"
+switch false
+shot after
+[[ $(differ before after) == 0 ]] || fail "$(differ before after) pixels stayed different after HDR"
+shot plain-off
+[[ $(differ plain-blue plain-off) == 0 ]] || fail "a monitor with HDR off draws otherwise than one without"
+pass "with HDR off the picture is the same to the bit, also after HDR was on"
+stop_comp
+
+start_comp white NEXUS_XWAYLAND=0 NEXUS_TEST_HDR=1
+paint 1 ffffff
+shot hdr-white
+near hdr-white 640 400 148 148 148 2
+pass "white is shown at the SDR brightness"
+stop_comp
+# A client that says what its pixels mean.
+paint_as() { # name R G B kind
+    env WAYLAND_DISPLAY="$sock" "$bin/examples/colour" "$2" "$3" "$4" "$5" >"$out/$1.client" 2>&1 &
+    foot_pid=$!
+    wait_for "$out/$1.client" '^shown'
+    move 1100 600
     sleep 0.5
 }
 # tone R G B NITS_OF_SDR_WHITE PEAK_NITS: a PQ BT.2020 colour in a screenshot.

@@ -82,7 +82,7 @@ pub fn decode_uniforms(source: Source, sdr: f32) -> [Uniform<'static>; 3] {
         Tf::Srgb => 0.0,
         Tf::Gamma22 => 1.0,
         Tf::Pq => 2.0,
-        Tf::ExtLinear => 3.0,
+        Tf::ExtLinear | Tf::ScRgb => 3.0,
     };
     [
         Uniform::new("tf", tf),

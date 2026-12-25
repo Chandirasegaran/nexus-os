@@ -1136,6 +1136,7 @@ fn draw(state: &mut Nexus, drm: &mut Drm, i: usize, now: Duration) {
                 head.surface.reset_buffers();
                 state.hdr.on.remove(&head.name);
                 state.hdr.drop_canvas(&head.name);
+                state.handle.insert_idle(crate::hdr::protocol::changed);
                 state.schedule_redraw();
             }
             if head.failures <= RETRIES {

@@ -54,6 +54,9 @@ monitor was left in HDR.
 
 ## For apps
 
+Offered only while a screen is in HDR, so that with HDR off apps draw as they
+always did (some, such as terminals, change how they draw when they see it).
+
 `wp_color_management_v1` version 1: parametric descriptions with the curves
 sRGB, gamma 2.2, PQ and extended linear, the primaries sRGB, BT.2020 and
 Display P3, Windows scRGB, and the preferred description of each screen and
