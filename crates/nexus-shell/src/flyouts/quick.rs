@@ -135,6 +135,8 @@ pub struct Quick {
     focus: usize,
     open_row: Option<String>,
     hidden: bool,
+    /// A search for networks or devices is going on on the page shown.
+    looking: bool,
     password: String,
     name: String,
     show: bool,
@@ -1258,6 +1260,14 @@ impl Quick {
         match self.page {
             Page::Wifi if sys.network.has_wifi => {
                 let on = sys.network.wifi_enabled;
+                if on {
+                    head = head.push(self.again(
+                        data,
+                        ui,
+                        sys.network.scanning,
+                        Cmd::Network(network::Command::Scan),
+                    ));
+                }
                 head = head.push(toggle(
                     on,
                     Cmd::Network(network::Command::WifiEnable { on: !on }),
@@ -1265,6 +1275,14 @@ impl Quick {
             }
             Page::Bluetooth if sys.bluetooth.available => {
                 let on = sys.bluetooth.powered;
+                if on {
+                    head = head.push(self.again(
+                        data,
+                        ui,
+                        sys.bluetooth.discovering,
+                        Cmd::Bluetooth(bluetooth::Command::Discover { on: true }),
+                    ));
+                }
                 head = head.push(toggle(
                     on,
                     Cmd::Bluetooth(bluetooth::Command::Power { on: !on }),
@@ -1290,6 +1308,27 @@ impl Quick {
             _ => {}
         }
         head.into()
+    }
+
+    /// "Look again" in a page's heading. It turns, and cannot be pressed,
+    /// while the looking is still going on.
+    fn again<'a>(&self, data: &'a Data, ui: Ui, busy: bool, command: Cmd) -> Element<'a, Message> {
+        // In steps, and as a new drawing each: the renderer cannot turn an
+        // icon without leaving traces of it behind.
+        let step = if busy && !data.settings.appearance.reduce_motion {
+            let since = self.opened.map_or(0.0, |at| at.elapsed().as_secs_f32());
+            (since.fract() * STEPS as f32) as u32
+        } else {
+            0
+        };
+        let ink = if busy { ui.mute() } else { ui.ink() };
+        ui.icon_button(
+            glyph::path_of(&arrow(step), 18.0, ink),
+            (!busy).then(|| Message::Do(send(command))),
+            false,
+            false,
+        )
+        .into()
     }
 
     fn note<'a>(&self, ui: Ui, words: impl text::IntoFragment<'a>) -> Element<'a, Message> {
@@ -2073,6 +2112,24 @@ impl Quick {
     }
 }
 
+const STEPS: u32 = 16;
+
+/// The "again" arrow, turned by `step` of [`STEPS`].
+fn arrow(step: u32) -> String {
+    use std::f32::consts::{FRAC_PI_4, TAU};
+    let start = step as f32 / STEPS as f32 * TAU;
+    let end = start + TAU * 0.8;
+    let at = |a: f32| (12.0 + 7.0 * a.cos(), 12.0 + 7.0 * a.sin());
+    let ((sx, sy), (ex, ey)) = (at(start), at(end));
+    // The two sides of the head point back along the way it came.
+    let back = end - TAU / 4.0;
+    let side = |a: f32| (ex + 4.5 * a.cos(), ey + 4.5 * a.sin());
+    let ((ax, ay), (bx, by)) = (side(back + FRAC_PI_4), side(back - FRAC_PI_4));
+    format!(
+        "M{sx:.2} {sy:.2}A7 7 0 1 1 {ex:.2} {ey:.2}M{ax:.2} {ay:.2}L{ex:.2} {ey:.2}L{bx:.2} {by:.2}"
+    )
+}
+
 /// What a row of the Wi-Fi page is, so that it stays itself when rows move.
 fn key(what: &str) -> u64 {
     use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
@@ -2139,6 +2196,12 @@ impl Panel for Quick {
     fn refresh(&mut self, data: &Data) {
         self.opened.get_or_insert_with(Instant::now);
         let still = data.settings.appearance.reduce_motion;
+        self.looking = !still
+            && match self.page {
+                Page::Wifi => data.sys.network.wifi_enabled && data.sys.network.scanning,
+                Page::Bluetooth => data.sys.bluetooth.powered && data.sys.bluetooth.discovering,
+                _ => false,
+            };
         let now: Vec<(&'static str, bool)> =
             self.tiles(data).iter().map(|t| (t.id, t.on)).collect();
         for &(id, on) in &now {
@@ -2196,7 +2259,8 @@ impl Panel for Quick {
     }
 
     fn animating(&self) -> bool {
-        self.slide.is_some_and(|s| !s.done())
+        self.looking
+            || self.slide.is_some_and(|s| !s.done())
             || self.changed.values().any(|at| at.elapsed() < CHANGE)
             || self.edit.as_ref().is_some_and(|e| e.animating())
             || self

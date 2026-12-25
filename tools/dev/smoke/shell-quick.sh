@@ -108,6 +108,21 @@ key Return
 sleep 0.8
 grep -q halfwaythere12 <(mock calls) || fail "Enter did not connect after the list had moved"
 pass "Wi-Fi: a list that moves keeps the password field, and Enter connects"
+
+# "Look again": turning while it looks, then ready for a press.
+page "${BACK[@]}"
+page "${WIFI_PAGE[@]}"
+shot wifi-looking
+sleep 14
+shot wifi-idle
+n=$(idle_frames 2)
+((n == 0)) || fail "$n frames while the Wi-Fi page rests"
+asked=$(grep -c RequestScan <(mock calls) || true)
+shot wifi-rest
+page 1184 82
+shot wifi-again-looking
+(($(grep -c RequestScan <(mock calls) || true) > asked)) || fail "the button did not scan again"
+pass "Wi-Fi: the button looks for networks again"
 back
 
 # Bluetooth: the battery is in the picture; Disconnect is heard.
