@@ -4,6 +4,10 @@ The only part of nexus-system that runs as root: `/usr/libexec/nexus-system-help
 started by D-Bus as `nexus-system.service`. It leaves 30 s after its last request,
 unless a hotspot's firewall rules are loaded.
 
+The boot menu has a root service of its own, `org.nexusos.Boot1`, from the same
+program (`nexus-system-helper boot`) with another unit: see
+[boot-menu.md](boot-menu.md).
+
 ## Who may call
 
 Every method asks polkit about the program that sent it. "At the screen" means a
