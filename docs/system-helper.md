@@ -97,8 +97,8 @@ holds after a restart. `72-nexus-privacy.rules` refuses devices plugged in later
 `/sys/class/power_supply/BAT*/charge_control_end_threshold`, or, where no battery
 has one, Lenovo's `/sys/bus/platform/drivers/ideapad_acpi/*/conservation_mode`
 (1 for 80 %). The choice is kept in `/var/lib/nexus/power/charge-limit` and set
-again after a start (`nexus-charge.service`, and a udev rule for a battery that
-appears late). The row in Settings > Power shows only where one of the two
+again after a start (`nexus-charge.service`, and udev rules for a battery or a
+maker's driver that appears late; nothing waits for hardware at start-up). The row in Settings > Power shows only where one of the two
 files exists. Tried with pretend sysfs folders only, not on a laptop.
 
 ## Keyboard light

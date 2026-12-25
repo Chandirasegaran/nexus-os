@@ -11,16 +11,23 @@ share=/usr/share/nexusos
 mkdir -p "$lib/shipped"
 takeover=; [ -e "$lib/takeover" ] && takeover=1
 # A new image: never configured, and no 0.1.0 before it.
-fresh=; [ -z "$2" ] && [ -z "$takeover" ] && fresh=1
+fresh=; [ -z "$2" ] && [ -z "$takeover" ] && [ ! -e "$lib/settled" ] && fresh=1
 running=; [ -d /run/systemd/system ] && running=1
 
 # Settings the person had changed win over ours; unchanged 0.1.0 files do not.
 if [ -n "$takeover" ] && [ -d "$lib/kept" ]; then
-  (cd "$lib/kept" && find . -type f) | while read -r path; do
+  (cd "$lib/kept" && find . \( -type f -o -type l \) ! -name '*.nx-tmp') | while read -r path; do
     file="${path#.}"
-    old="$(md5sum "$lib/kept$file" | cut -d' ' -f1)"
-    grep -qx "$old  $file" "$share/md5-0.1.0" || cp -a "$lib/kept$file" "$file"
+    # 0.1.0 shipped no links: a link is always the person's own.
+    if [ ! -L "$lib/kept$file" ]; then
+      old="$(md5sum "$lib/kept$file" | cut -d' ' -f1)"
+      if grep -qx "$old  $file" "$share/md5-0.1.0"; then continue; fi
+    fi
+    mkdir -p "$(dirname "$file")"
+    cp -a --remove-destination "$lib/kept$file" "$file"
   done
+  # On the disk before the copies go, or a power cut could take both.
+  sync
   rm -rf "$lib/kept"
 fi
 
@@ -30,12 +37,16 @@ adopt() { # source target package
     now="$(md5sum "$2" | cut -d' ' -f1)"
     ours="$(cat "$lib/shipped/$(basename "$2")" 2>/dev/null || true)"
     theirs="$(dpkg-query -W -f='${Conffiles}\n' "$3" 2>/dev/null | awk -v f="$2" '$1 == f { print $2 }')"
-    if [ "$now" != "$ours" ] && [ "$now" != "$theirs" ] && ! grep -qx "$now  $2" "$share/md5-0.1.0"; then
+    new="$(md5sum "$1" | cut -d' ' -f1)"
+    if [ "$now" != "$new" ] && [ "$now" != "$ours" ] && [ "$now" != "$theirs" ] && ! grep -qx "$now  $2" "$share/md5-0.1.0"; then
       echo "nexusos: $2 was changed on this computer and is kept"
       return 0
     fi
   fi
-  install -D -m "${4:-644}" "$1" "$2"
+  # Whole or not at all, also through a power cut.
+  install -D -m "${4:-644}" "$1" "$2.nx-new"
+  sync "$2.nx-new"
+  mv "$2.nx-new" "$2"
   md5sum "$2" | cut -d' ' -f1 >"$lib/shipped/$(basename "$2")"
 }
 adopt "$share/defaults/nftables.conf" /etc/nftables.conf nftables 755
@@ -106,8 +117,10 @@ fi
 # Each service is switched on once, when it is new: one the person switched off
 # stays off.
 had="$lib/enabled-units"
-if [ -n "$takeover" ]; then
-  cat "$share/units-0.1.0" >"$had"
+# Written once: a second run must keep what the first one added.
+if [ -n "$takeover" ] && [ ! -e "$had" ]; then
+  cp "$share/units-0.1.0" "$had.nx-tmp"
+  mv "$had.nx-tmp" "$had"
 fi
 touch "$had"
 for unit in nftables.service apparmor.service greetd.service nexus-privacy.service \
@@ -151,4 +164,7 @@ if [ -n "$running" ]; then
   touch /run/reboot-required
   echo "nexusos @PACKAGE_VERSION@ is installed. Restart the computer to finish."
 fi
+# In this order: a cut between the two leaves a run that knows it is no new image.
+touch "$lib/settled"
+sync
 rm -f "$lib/takeover"

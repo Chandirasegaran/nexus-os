@@ -153,4 +153,35 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "0");
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    #[test]
+    fn a_battery_that_comes_late_still_gets_the_limit() {
+        let root = temp("late");
+        let saved = root.join("state/charge-limit");
+        save(&saved, 80).unwrap();
+        // At start-up the driver is not there yet: nothing to do, no error.
+        restore(&root, &saved).unwrap();
+        let battery = root.join("class/power_supply/BAT1");
+        std::fs::create_dir_all(&battery).unwrap();
+        std::fs::write(battery.join("charge_control_end_threshold"), "100").unwrap();
+        // What udev runs when it appears.
+        restore(&root, &saved).unwrap();
+        assert_eq!(read(&root), Some(80));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn udev_and_not_a_wait_brings_the_limit_to_late_hardware() {
+        let distro = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../distro/overlay");
+        let read = |p: &str| std::fs::read_to_string(distro.join(p)).unwrap();
+        let rules = read("usr/lib/udev/rules.d/75-nexus-charge.rules");
+        for appears in [
+            r#"ACTION=="add", SUBSYSTEM=="power_supply""#,
+            r#"ACTION=="bind", SUBSYSTEM=="platform""#,
+        ] {
+            let rule = rules.lines().find(|l| l.starts_with(appears)).unwrap();
+            assert!(rule.ends_with(r#"nexus-system-helper apply-charge""#));
+        }
+        assert!(!read("etc/systemd/system/nexus-charge.service").contains("udev-settle"));
+    }
 }
