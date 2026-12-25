@@ -46,6 +46,10 @@ smoothly. Folder changes from outside appear by themselves (inotify).
   preview (pattern, number, replace).
 - New folder, new file from templates, link, "Open with" and default program,
   properties: size counted in the background, rights, owner, hash, open with.
+- Properties (Alt+Enter, `src/properties.rs`) is for one thing or many: rename,
+  what opens it with a list to change the default, place, size and size on disk,
+  made, changed and opened, read-only, permissions, the dimensions of a picture
+  and the length of a sound. Closing it stops the count.
 - Open terminal here, copy path, compress (zip, tar.zst, 7z), extract. Archives
   cannot write outside the target (`..`, absolute names, links) or fill the disk
   without a question.

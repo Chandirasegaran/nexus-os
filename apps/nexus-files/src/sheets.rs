@@ -1,6 +1,6 @@
 //! The questions and panels that come up over the window.
 
-use crate::actions::{InputFor, Kind as JobKind, Props, Sheet, off, shown_name};
+use crate::actions::{InputFor, Kind as JobKind, Sheet, off, shown_name};
 use crate::app::{Files, INPUT_ID, Msg};
 use crate::{open, thumbs, types};
 use iced::widget::{Space, column, container, image, row, text, text_input};
@@ -11,7 +11,7 @@ use nexus_ui::{Kind, Ui};
 use serde_json::{Value, json};
 use std::ffi::{OsStr, OsString};
 use std::io::Read;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
@@ -132,103 +132,7 @@ pub fn bulk_names(paths: &[PathBuf], find: &str, replace: &str, pattern: &str) -
         .collect()
 }
 
-fn gather(paths: &[PathBuf]) -> Props {
-    let first = paths.first().cloned().unwrap_or_default();
-    let mut rows = Vec::new();
-    let mut mode = None;
-    let mut size = None;
-    if paths.len() == 1 {
-        let meta = first.symlink_metadata().ok();
-        let dir = meta.as_ref().is_some_and(std::fs::Metadata::is_dir);
-        let ending = nexus_fs::entry::stat(&first).map_or_else(String::new, |e| e.ending());
-        rows.push(("Type", types::of(&ending, dir).0));
-        if let Some(m) = types::mime(&ending, dir) {
-            rows.push(("Kind", m));
-        }
-        rows.push((
-            "Where",
-            first
-                .parent()
-                .map_or_else(|| "/".into(), |p| p.display().to_string()),
-        ));
-        if let Some(meta) = &meta {
-            if meta.file_type().is_symlink() {
-                let to = std::fs::read_link(&first).unwrap_or_default();
-                rows.push(("Points to", to.display().to_string()));
-            } else {
-                mode = Some(meta.mode() & 0o7777);
-                if !dir {
-                    size = Some((1, meta.len()));
-                }
-            }
-            rows.push(("Modified", types::date(meta.mtime())));
-            rows.push(("Read", types::date(meta.atime())));
-            let owner = if meta.uid() == rustix::process::getuid().as_raw() {
-                "You".to_owned()
-            } else if meta.uid() == 0 {
-                "The system".into()
-            } else {
-                format!("User {}", meta.uid())
-            };
-            rows.push(("Owner", owner));
-        }
-    } else {
-        rows.push(("Things", paths.len().to_string()));
-    }
-    Props {
-        title: if paths.len() == 1 {
-            shown_name(&first)
-        } else {
-            format!("{} things", paths.len())
-        },
-        paths: paths.to_vec(),
-        rows,
-        mode,
-        size,
-        hash: None,
-    }
-}
-
-/// Files and bytes in all of them, links not followed.
-fn total(paths: &[PathBuf]) -> (u64, u64) {
-    let (mut files, mut bytes) = (0, 0u64);
-    let mut todo: Vec<PathBuf> = paths.to_vec();
-    while let Some(p) = todo.pop() {
-        let Ok(m) = p.symlink_metadata() else {
-            continue;
-        };
-        if m.is_dir() {
-            if let Ok(read) = std::fs::read_dir(&p) {
-                todo.extend(read.flatten().map(|e| e.path()));
-            }
-        } else {
-            files += 1;
-            bytes = bytes.saturating_add(m.len());
-        }
-    }
-    (files, bytes)
-}
-
 impl Files {
-    pub fn properties(&mut self) -> Task<Msg> {
-        let mut paths = self.tab().paths();
-        if paths.is_empty() {
-            paths.extend(self.folder());
-        }
-        if paths.is_empty() {
-            return Task::none();
-        }
-        let props = gather(&paths);
-        let count = props.size.is_none();
-        self.sheets.push(Sheet::Properties(Box::new(props)));
-        // A network folder is not walked without being asked.
-        if count && !paths.iter().any(|p| crate::app::gvfs(p)) {
-            off(move || total(&paths), |(f, b)| Msg::Sized(f, b))
-        } else {
-            Task::none()
-        }
-    }
-
     pub fn checksum(&mut self) -> Task<Msg> {
         let Some(Sheet::Properties(p)) = self.sheets.first_mut() else {
             return Task::none();
@@ -729,67 +633,19 @@ pub fn view<'a>(
             ));
         }
         Sheet::Properties(p) => {
-            col = col.push(title(p.title.clone()));
-            let fact = |k: &'static str, v: String| {
-                row![
-                    text(k).size(13).color(ui.mute()).width(90),
-                    text(v)
-                        .size(13)
-                        .width(Length::Fill)
-                        .wrapping(text::Wrapping::WordOrGlyph),
-                ]
-                .spacing(8)
-            };
-            let mut rows = column![].spacing(5);
-            for (k, v) in &p.rows {
-                rows = rows.push(fact(k, v.clone()));
-            }
-            let size = match p.size {
-                Some((1, bytes)) => {
-                    format!("{} ({bytes} bytes)", types::size(bytes))
-                }
-                Some((files, bytes)) => format!("{}, {files} files", types::size(bytes)),
-                None => "Counting\u{2026}".into(),
-            };
-            rows = rows.push(fact("Size", size));
-            if let Some(h) = &p.hash {
-                rows = rows.push(fact("SHA-256", h.clone()));
-            }
-            col = col.push(rows);
-            let one_file = p.paths.len() == 1 && p.paths[0].is_file();
-            if let Some(mode) = p.mode
-                && p.paths.len() == 1
-            {
-                col = col.push(switch(
-                    ui,
-                    "I can change it",
-                    mode & 0o200 != 0,
-                    Msg::Chmod(mode ^ 0o200),
-                ));
-                col = col.push(switch(
-                    ui,
-                    "Others can read it",
-                    mode & 0o004 != 0,
-                    Msg::Chmod(mode ^ if p.paths[0].is_dir() { 0o055 } else { 0o044 }),
-                ));
-                if one_file {
-                    col = col.push(switch(
-                        ui,
-                        "It can run as a program",
-                        mode & 0o100 != 0,
-                        Msg::Chmod(if mode & 0o100 != 0 {
-                            mode & !0o111
-                        } else {
-                            mode | 0o100
-                        }),
-                    ));
-                }
-            }
+            let inside = crate::properties::view(p, ui);
+            // A low window scrolls what does not fit.
+            let room = (cx.size.height - 190.0).max(120.0);
+            col = col.push(container(ui.scroll(inside)).max_height(room));
             let mut list = Vec::new();
+            let one_file = p.paths.len() == 1 && p.paths[0].is_file();
             if one_file && p.hash.is_none() {
                 list.push(("Checksum".into(), Msg::Checksum));
             }
-            list.push(("Close".into(), Msg::SheetClose));
+            list.push((
+                "Close".into(),
+                Msg::Prop(crate::properties::PropMsg::Done),
+            ));
             col = col.push(buttons(ui, list, usize::MAX));
         }
         Sheet::Preview(p) => {

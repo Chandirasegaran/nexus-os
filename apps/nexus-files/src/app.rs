@@ -131,7 +131,7 @@ pub enum Msg {
     Key(KeyPress),
     FilterMenu,
     Previewed(PathBuf, crate::sheets::Content),
-    Sized(u64, u64),
+    Prop(crate::properties::PropMsg),
     Hashed(String),
     Checksum,
     Chmod(u32),
@@ -908,11 +908,7 @@ impl Files {
             }
             Msg::FilterMenu => self.filter_menu(cx),
             Msg::Previewed(path, content) => self.previewed(&path, content),
-            Msg::Sized(files, bytes) => {
-                if let Some(Sheet::Properties(p)) = self.sheets.first_mut() {
-                    p.size = Some((files, bytes));
-                }
-            }
+            Msg::Prop(m) => return self.prop(m, cx),
             Msg::Hashed(hash) => {
                 if let Some(Sheet::Properties(p)) = self.sheets.first_mut() {
                     p.hash = Some(hash);

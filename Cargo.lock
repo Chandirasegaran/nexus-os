@@ -4316,6 +4316,7 @@ dependencies = [
  "chrono",
  "iced",
  "image",
+ "lofty",
  "md-5 0.10.6",
  "nexus-app",
  "nexus-config",

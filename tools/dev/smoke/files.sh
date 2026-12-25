@@ -175,7 +175,12 @@ sleep 0.5; on sunset.png; key space; is "preview" picture 'a["sheet"]["content"]
 shot preview
 key space; is "closed" "" 'a["sheet"]'
 key alt+Return; is "properties" properties 'a["sheet"]["kind"]'
+is "a picture says how large it is" "['Dimensions', '320 x 200']" 'a["sheet"]["look"]'
 sleep 0.5; shot properties
+key Escape
+on sunset.png; key alt+Return; is "its name is in the panel" sunset.png 'a["sheet"]["name"]'
+is "what opens it is named" true 'a["sheet"]["opens"] is not None'
+sleep 0.5; shot properties-text
 key Escape
 at 1 1 >/dev/null 2>&1 || true
 on sunset.png 3; is "menu" menu 'w["overlay"]'; shot menu
