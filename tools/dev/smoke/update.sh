@@ -6,8 +6,8 @@
 source "$(dirname "$0")/lib.sh"
 [[ -f /.dockerenv ]] || exit 2
 [[ $(id -u) == 0 ]] || { echo "SKIP [$name]: not root"; exit 0; }
-if ! command -v gpg >/dev/null || ! command -v dpkg-repack >/dev/null; then
-    { apt-get update -qq && apt-get install -y -qq --no-install-recommends gpg dpkg-repack; } >/dev/null 2>&1 ||
+if ! command -v gpg >/dev/null || ! command -v gpg-agent >/dev/null || ! command -v dpkg-repack >/dev/null; then
+    { apt-get update -qq && apt-get install -y -qq --no-install-recommends gpg gpg-agent dpkg-repack; } >/dev/null 2>&1 ||
         { echo "SKIP [$name]: gpg or dpkg-repack is not in this image and there is no network"; exit 0; }
 fi
 appd="$bin/nexus-appd"
@@ -175,6 +175,8 @@ rm -f /etc/apt/apt.conf.d/60nexus-update-choices
 pass "the switches are written by root; unknown fields are refused"
 
 # --- The page and the notices, through the bus, as the desktop does it. ---
+# As after a restart, or "Restart to finish" is said first.
+rm -f /run/nexus-apps-restart /run/reboot-required
 a check
 export DBUS_SYSTEM_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/system-bus"
 dbus-daemon --session --address="$DBUS_SYSTEM_BUS_ADDRESS" --nofork --nopidfile >"$out/system-bus.log" 2>&1 &
@@ -223,7 +225,9 @@ at news
 is "what's new opens" true 'any(i.startswith("all:") for i in r)'
 sleep 0.5
 shot page-news
-at card
+# "Install now" stands left of "Tonight", which is where `at` clicks.
+read -r x y < <(st "'%d %d' % (r['card']['x'] - 118, r['card']['y'])")
+click_in "$x" "$y"
 sleep 4
 is "installed by the button" 0.1.2 '"'"$(version)"'"'
 [[ $(version) == 0.1.2 ]] || fail "Install now did nothing: $(version)"
