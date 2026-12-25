@@ -459,6 +459,10 @@ mod tests {
                 tf: Tf::ExtLinear,
                 primaries: Primaries::Srgb,
             },
+            Source {
+                tf: Tf::ScRgb,
+                primaries: Primaries::Srgb,
+            },
         ];
         for source in sources {
             let elements = [element(renderer)];

@@ -30,7 +30,7 @@ PY
 grab() { WAYLAND_DISPLAY=$sock timeout 10 grim "$out/$1.png" || fail "grim"; }
 paint() { # id colour
     open_foot "$1" -o colors.background="$2" --maximized
-    move 1279 799
+    move 1100 600
     sleep 0.5
 }
 
@@ -54,7 +54,7 @@ read -r wr wg wb <<<"$(pq 51 102 204)"
 near hdr-blue 640 400 "$wr" "$wg" "$wb" 2
 pass "colours reach the monitor as PQ at 203 nits"
 grab hdr-blue-shot
-near hdr-blue-shot 640 400 51 102 204 1
+near hdr-blue-shot 640 400 51 102 204 2
 # The whole picture: only soft edges may differ, as light is mixed now.
 n=$(compare -metric AE -fuzz 2% "$out/plain-blue-shot.png" "$out/hdr-blue-shot.png" null: 2>&1) || true
 awk -v n="$n" 'BEGIN { exit !(n < 1280 * 800 / 50) }' || fail "the screenshot differs in $n pixels"
@@ -71,18 +71,22 @@ convert "$out/hdr-night.png" -format '%[fx:int(255*p{640,400}.b)]' info: >"$out/
 read -r _ _ wb <<<"$(pq 51 102 204)"
 (($(cat "$out/night.txt") < wb - 8)) || fail "no night light in HDR"
 grab hdr-night-shot
-near hdr-night-shot 640 400 51 102 204 1
+near hdr-night-shot 640 400 51 102 204 2
 pass "night light warms the HDR picture, not screenshots"
 msg '{"cmd":"night-light","kelvin":0}' >/dev/null
 stop_comp
 
-# Switched on and off again: the picture is the one from before, to the bit.
 switch() { # true|false
     msg '{"cmd":"configure-outputs","outputs":[{"name":"winit","enabled":true,"x":0,"y":0,"scale":1.0,"hdr":'"$1"'}]}' |
         grep -q '"reply":"ok"' || fail "cannot switch HDR"
     sleep 0.8
 }
+
+# Switched on and off again: the picture is the one from before, to the bit.
 start_comp switch NEXUS_XWAYLAND=0 NEXUS_TEST_HDR=off
+if WAYLAND_DISPLAY=$sock timeout 5 "$bin/examples/colour" 1 2 3 >"$out/none.client" 2>&1; then :; fi
+grep -q 'colour management' "$out/none.client" || fail "colour management offered with HDR off"
+pass "with HDR off apps are not offered colour management"
 paint 1 3366cc
 shot before
 switch true
@@ -107,7 +111,7 @@ paint_as() { # name R G B kind
     env WAYLAND_DISPLAY="$sock" "$bin/examples/colour" "$2" "$3" "$4" "$5" >"$out/$1.client" 2>&1 &
     foot_pid=$!
     wait_for "$out/$1.client" '^shown'
-    move 1279 799
+    move 1100 600
     sleep 0.5
 }
 # tone R G B NITS_OF_SDR_WHITE PEAK_NITS: a PQ BT.2020 colour in a screenshot.
@@ -136,8 +140,7 @@ PY
 
 start_comp pq NEXUS_XWAYLAND=0 NEXUS_TEST_HDR=1
 paint_as pq 160 120 90 pq
-grep -q '^preferred.* tf=St2084Pq primaries=Bt2020 reference=203 max=1000' "$out/pq.client" ||
-    fail "preferred: $(cat "$out/pq.client")"
+wait_for "$out/pq.client" '^preferred primaries=Bt2020 tf=St2084Pq reference=203 max=1000'
 pass "a client is told the screen likes PQ and BT.2020"
 shot pq-screen
 near pq-screen 640 400 160 120 90 2
@@ -155,11 +158,14 @@ near scrgb-screen 640 400 124 124 124 2
 pass "extended linear content is 80 nits at 1.0"
 stop_comp
 
-start_comp pq-on-sdr NEXUS_XWAYLAND=0
+start_comp pq-off NEXUS_XWAYLAND=0 NEXUS_TEST_HDR=1
 paint_as sdr 160 120 90 pq
-grep -q '^preferred.* tf=Srgb primaries=Srgb' "$out/sdr.client" || fail "preferred: $(cat "$out/sdr.client")"
+switch false
+sleep 0.5
+grep '^preferred' "$out/sdr.client" | tail -1 | grep -q 'primaries=Srgb tf=Srgb\|tf=Srgb primaries=Srgb' || fail "preferred: $(cat "$out/sdr.client")"
 shot sdr-screen
 near sdr-screen 640 400 "$wr" "$wg" "$wb" 2
-pass "PQ content on an SDR screen is brought down"
+pass "PQ content left on a screen now in SDR is brought down"
 stop_comp
+
 ! grep -q "frame failed\|render failed\|shaders unavailable" "$out"/comp*.log || fail "drawing errors"

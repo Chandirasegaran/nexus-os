@@ -8,7 +8,7 @@ pub type Mat = [[f32; 3]; 3];
 
 /// Nits of the PQ curve's 1.0.
 pub const PQ_PEAK: f32 = 10_000.0;
-/// Nits of 1.0 in extended linear content (Windows scRGB).
+/// Nits of 1.0 in Windows scRGB content.
 pub const SCRGB_UNIT: f32 = 80.0;
 /// SDR brightness: lowest, highest and first value of the slider.
 pub const SDR_NITS: (u32, u32, u32) = (80, 480, 203);
@@ -23,7 +23,11 @@ pub enum Tf {
     Srgb,
     Gamma22,
     Pq,
+    /// Linear light where 1.0 is the content's white, such as a terminal that
+    /// blends in linear light.
     ExtLinear,
+    /// Windows scRGB: linear light where 1.0 is 80 nits.
+    ScRgb,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -141,9 +145,9 @@ impl Source {
     /// `sdr` nits. SDR content follows the slider; HDR content is absolute.
     pub fn gain(self, sdr: f32) -> f32 {
         match self.tf {
-            Tf::Srgb | Tf::Gamma22 => 1.0,
+            Tf::Srgb | Tf::Gamma22 | Tf::ExtLinear => 1.0,
             Tf::Pq => PQ_PEAK / sdr,
-            Tf::ExtLinear => SCRGB_UNIT / sdr,
+            Tf::ScRgb => SCRGB_UNIT / sdr,
         }
     }
 
@@ -152,7 +156,7 @@ impl Source {
             Tf::Srgb => srgb_decode(v),
             Tf::Gamma22 => v.max(0.0).powf(2.2),
             Tf::Pq => pq_decode(v),
-            Tf::ExtLinear => v,
+            Tf::ExtLinear | Tf::ScRgb => v,
         }
     }
 
@@ -284,8 +288,16 @@ mod tests {
                 near(o, v, 1e-4);
             }
         }
-        let scrgb = Source {
+        let linear = Source {
             tf: Tf::ExtLinear,
+            primaries: Primaries::Srgb,
+        };
+        // The content's own white follows the slider.
+        for v in linear.decode(160.0, [1.0; 3]) {
+            near(v, 1.0, 1e-4);
+        }
+        let scrgb = Source {
+            tf: Tf::ScRgb,
             primaries: Primaries::Srgb,
         };
         for v in scrgb.decode(160.0, [2.0; 3]) {
