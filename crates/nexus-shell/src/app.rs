@@ -41,7 +41,6 @@ use nexus_ui::{Ui, glyph, icons::Icons, motion::Appear, status::Cell};
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::atomic::{AtomicU32, Ordering},
     time::{Duration, Instant},
 };
 
@@ -291,29 +290,15 @@ pub enum Message {
     Position,
 }
 
-/// Where the pointer last was across any of our surfaces, for menus that open
-/// at it. Kept without a message, so that moving draws nothing.
-static POINTER_X: AtomicU32 = AtomicU32::new(0);
-
 fn listen(event: Event, status: iced::event::Status, id: window::Id) -> Option<Message> {
     match event {
-        Event::Mouse(mouse::Event::CursorMoved { position })
-        | Event::Touch(iced::touch::Event::FingerMoved { position, .. }) => {
-            POINTER_X.store(position.x.max(0.0) as u32, Ordering::Relaxed);
-            None
-        }
         Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
             Some(Message::Key(id, key, modifiers, status))
         }
         Event::Mouse(mouse::Event::CursorEntered) => Some(Message::CursorIn(id)),
         Event::Mouse(mouse::Event::CursorLeft) => Some(Message::CursorOut(id)),
         Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-        => Some(Message::Pressed),
-        // A finger comes without having moved.
-        Event::Touch(iced::touch::Event::FingerPressed { position, .. }) => {
-            POINTER_X.store(position.x.max(0.0) as u32, Ordering::Relaxed);
-            Some(Message::Pressed)
-        }
+        | Event::Touch(iced::touch::Event::FingerPressed { .. }) => Some(Message::Pressed),
         Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
         | Event::Touch(iced::touch::Event::FingerLifted { .. }) => Some(Message::Released),
         _ => None,
@@ -1431,7 +1416,7 @@ impl Shell {
                     .flyout
                     .as_ref()
                     .map_or_else(|| self.here(), |f| f.output.clone());
-                let x = POINTER_X.load(Ordering::Relaxed) as f32;
+                let x = nexus_ui::pointer_x();
                 let data = &mut self.data;
                 let then = data.tray.act(act, &data.settings, output, x);
                 self.tray_then(then)
@@ -2205,7 +2190,7 @@ impl Shell {
                 let Some(i) = tasks.iter().position(|t| t.id == id) else {
                     return Do::none();
                 };
-                let x = POINTER_X.load(Ordering::Relaxed) as f32;
+                let x = nexus_ui::pointer_x();
                 let kind = bar::task_menu(&self.data, &tasks[i], x);
                 self.open(output, kind)
             }
@@ -2711,18 +2696,18 @@ impl Shell {
             }
             Message::Open(output, kind) => self.open(output, kind),
             Message::Tray(message) => {
-                let x = POINTER_X.load(Ordering::Relaxed) as f32;
+                let x = nexus_ui::pointer_x();
                 let data = &mut self.data;
                 let then = data.tray.message(message, &data.settings, x);
                 self.tray_then(then)
             }
             Message::TaskBarMenu(output) => {
-                let x = POINTER_X.load(Ordering::Relaxed) as f32;
+                let x = nexus_ui::pointer_x();
                 let kind = bar::bar_menu(&self.data, x);
                 self.open(output, kind)
             }
             Message::TopBarMenu(output) => {
-                let x = POINTER_X.load(Ordering::Relaxed) as f32;
+                let x = nexus_ui::pointer_x();
                 self.open(output, desktop::top_bar_menu(x))
             }
             Message::CloseFlyout => {

@@ -30,8 +30,8 @@ at() { # RRGGBB: sets x y
     fail "no icon of colour $1 in the bar"
 }
 
-# go: onto it as a hand does, not in one jump.
-go() { move $((x - 3)) "$y"; move "$x" "$y"; }
+# go: onto it in one jump, as a fast flick does.
+go() { move 640 400; move "$x" "$y"; }
 
 # NEXUS_TRAY_LOOK="SCALE DARK": only pictures.
 if [[ -n ${NEXUS_TRAY_LOOK:-} ]]; then

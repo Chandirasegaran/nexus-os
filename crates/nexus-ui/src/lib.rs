@@ -45,7 +45,7 @@ pub mod tabs;
 pub mod tokens;
 pub mod wall;
 mod widgets;
-pub use steady::steady;
+pub use steady::{pointer_x, steady};
 
 use iced::{Color, Font, font};
 use nexus_config::Appearance;

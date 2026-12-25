@@ -88,7 +88,7 @@ asked "nexus-settings --page personalize --row top-bar"
 pass "right click on the top bar"
 
 for x in 260 960; do
-    move $((x - 8)) 770
+    move 640 400
     rclick "$x" 770
     see $((x + 224)) $((ay + ah - 24)) $PANEL "task bar menu at $x"
     shot "menu-task-bar-$x"
