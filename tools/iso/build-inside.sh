@@ -62,7 +62,7 @@ if [ -x "$rootfs/usr/bin/nexus-splash" ]; then
   theme=1
 fi
 mksquashfs "$rootfs" "$iso/live/filesystem.squashfs" -noappend -no-progress \
-  -comp zstd -Xcompression-level 19 -b 1M -mem 1G -processors 8 \
+  -comp zstd -Xcompression-level 19 -b 1M -mem 1G -processors "$(nproc)" \
   -wildcards -e 'boot/initrd.img-*' 'proc/*' 'sys/*' 'dev/*' 'run/*' 'tmp/*'
 
 # The BIOS GRUB has no font inside; Secure Boot's signed GRUB has its own.
