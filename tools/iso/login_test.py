@@ -1,7 +1,7 @@
 """Login, lock, sleep and the password window in QEMU.
 
     NEXUS_KEEP=1 tools/iso/test-install.sh uefi   # makes the installed disk
-    python3 -B tools/iso/login_test.py [live|installed|accounts|monitors|pin|sleep]
+    python3 -B tools/iso/login_test.py [live|installed|accounts|monitors|pin|sleep|soak]
 """
 import base64, json, os, sys, time
 
@@ -408,7 +408,96 @@ def sleep():
     return s.finish()
 
 
+SOAK_APPS = ("nexus-files", "nexus-terminal", "nexus-calc", "nexus-calendar", "nexus-clock", "nexus-edit",
+             "nexus-music", "nexus-photos", "nexus-settings", "nexus-tasks", "nexus-weather", "nexus-archive",
+             "nexus-apps", "firefox")
+# Memory each program holds alone or shares (KiB), and its open files.
+SOAK_READ = """for n in nexus-comp nexus-shell nexus-session nexus-ask nexus-portal Xwayland; do
+p=$(pgrep -o -x $n) || { echo $n 0 0 0; continue; }
+echo $n $p $(awk '/^Pss:/{print $2}' /proc/$p/smaps_rollup) $(ls /proc/$p/fd | wc -l); done
+awk '/^MemTotal/{t=$2} /^MemAvailable/{a=$2} END{print "used", 1, t-a, 0}' /proc/meminfo"""
+
+
+def soak():
+    """A long working day in short: every app opened, used and closed, the
+    menus, the lock, over and over for NEXUS_SOAK minutes. Nothing may end,
+    fail or keep growing."""
+    s = Scenario("login-soak")
+    minutes = float(os.environ.get("NEXUS_SOAK", "60"))
+    rounds = []
+
+    def windows():
+        try:
+            return json.loads(nexus(vm, "windows"))["windows"]
+        except (ValueError, KeyError):
+            return []
+
+    def read():
+        return {n: (int(p), int(m), int(f)) for n, p, m, f in
+                (l.split() for l in vm.sh(SOAK_READ)[1].splitlines() if len(l.split()) == 4)}
+
+    with installed_vm(s) as vm:
+        vm.ready()
+        sign_in(s, vm, [PASSWORD], "signs in")
+        time.sleep(15)
+        missing, stuck = set(), set()
+        end = time.monotonic() + minutes * 60
+        while time.monotonic() < end:
+            for app in SOAK_APPS:
+                before = {w["id"] for w in windows()}
+                as_user(vm, "cd; export WAYLAND_DISPLAY=$(basename $(ls $XDG_RUNTIME_DIR/nexus-wayland-*.sock | head -1) .sock"
+                            f" | cut -c7-); setsid -f {app} >/dev/null 2>&1")
+                if not until(lambda: {w["id"] for w in windows()} - before, 30):
+                    missing.add(app)
+                    continue
+                time.sleep(1.5)
+                vm.type("12")
+                vm.key("meta_l", "up")
+                time.sleep(0.5)
+                vm.key("meta_l", "down")
+                time.sleep(0.5)
+            for keys in (("meta_l",), ("esc",), ("meta_l", "a"), ("esc",), ("meta_l", "tab"), ("esc",),
+                         ("meta_l", "v"), ("esc",), ("meta_l", "l")):
+                vm.key(*keys)
+                time.sleep(1)
+            time.sleep(3)
+            vm.type(PASSWORD + "\n")
+            if not until(lambda: not running(vm, "nexus-lock"), 20):
+                stuck.add("the lock screen")
+            for _ in range(3):
+                for w in windows():
+                    as_user(vm, f"NEXUS_SOCKET=$(ls $XDG_RUNTIME_DIR/nexus-wayland-*.sock | head -1) nexus-msg close {w['id']}")
+                if until(lambda: not windows(), 8):
+                    break
+                # A question such as "Save?" keeps a window: answer it from outside.
+                vm.sh(f"pkill -u {USER} -x nexus-edit; pkill -u {USER} -f firefox")
+            stuck |= {w.get("app_id") or w.get("title", "?") for w in windows()}
+            time.sleep(5)
+            rounds.append(read())
+            s.note(f"round {len(rounds)}: " + ", ".join(f"{n} {m // 1024} MB {f} files" for n, (_, m, f) in rounds[-1].items()))
+        vm.shot("end")
+        s.check("every app opens every time", not missing, " ".join(sorted(missing)))
+        s.check("every window closes, every lock opens", not stuck, " ".join(sorted(stuck)))
+        s.check("enough rounds to judge", len(rounds) >= 6, str(len(rounds)))
+        middle = lambda values: sorted(values)[len(values) // 2]
+        part = max(1, len(rounds) // 4)
+        # The first round loads fonts, pictures and caches.
+        early, late = rounds[1:1 + part], rounds[-part:]
+        for name in rounds[0]:
+            s.check(f"{name}: never restarted", len({r[name][0] for r in rounds}) == 1)
+            was, now = (middle([r[name][1] for r in rs]) / 1024 for rs in (early, late))
+            room = 80 if name == "used" else 12
+            s.check(f"{name}: does not keep growing", now - was < room, f"{was:.0f} -> {now:.0f} MB")
+            was, now = (middle([r[name][2] for r in rs]) for rs in (early, late))
+            s.check(f"{name}: no open files left behind", now - was < 15, f"{was} -> {now}")
+        _, out = vm.sh("coredumpctl list --no-pager --no-legend 2>/dev/null | tail -5; systemctl --failed --no-legend; "
+                       "journalctl -b --no-pager | grep -E 'panicked|segfault|Out of memory|oom-kill' | tail -5")
+        s.check("nothing crashed or failed", not out.strip(), out[-600:])
+        vm.sh("systemctl poweroff")
+    return s.finish()
+
+
 if __name__ == "__main__":
     which = sys.argv[1:] or ["live", "installed", "accounts", "monitors", "pin", "sleep"]
-    results = [{"live": live_boot, "installed": installed, "accounts": accounts, "monitors": monitors, "pin": pin, "sleep": sleep}[name]() for name in which]
+    results = [{"live": live_boot, "installed": installed, "accounts": accounts, "monitors": monitors, "pin": pin, "sleep": sleep, "soak": soak}[name]() for name in which]
     sys.exit(0 if all(results) else 1)
