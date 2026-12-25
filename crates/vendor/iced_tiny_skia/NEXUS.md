@@ -7,3 +7,6 @@ partial redraw of a transparent surface paints the shadow over the panel again.
   whole pixels is copied row by row (`Pipeline::blit`), without the blend
   pipeline or a clip mask. The terminal's text rows depend on it for 60 frames a
   second.
+- `src/window/compositor.rs`: more than six damaged regions are redrawn as the
+  one that holds them all (`joined`). Each region walks every layer and clears
+  the window's clip mask; a scrolled list took half a second a frame.

@@ -121,7 +121,8 @@ fn plot_area<'a>(g: &GraphState, ui: Ui) -> Element<'a, Msg> {
     .height(Length::Fill)
     .into();
     let plot = ui.well(
-        container(Element::new(PlotBox { inner: canvas_el }))
+        // The wheel zooms here, notch by notch.
+        container(nexus_ui::raw_wheel(Element::new(PlotBox { inner: canvas_el })))
             .width(Length::Fill)
             .height(Length::Fill)
             .clip(true),

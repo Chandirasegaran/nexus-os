@@ -192,6 +192,18 @@ impl Widget<Msg, iced::Theme, Renderer> for SideBar<'_> {
         layout::Node::new(limits.max())
     }
 
+    fn operate(
+        &mut self,
+        _: &mut Tree,
+        layout: Layout<'_>,
+        _: &Renderer,
+        operation: &mut dyn iced::advanced::widget::Operation,
+    ) {
+        // A notch of the wheel is another way here than in a list.
+        let mut notch = nexus_ui::glide::Notch(Some(40.0));
+        operation.custom(None, layout.bounds(), &mut notch);
+    }
+
     fn update(
         &mut self,
         tree: &mut Tree,

@@ -27,12 +27,16 @@
 //! Load [`FONT_UI`] and [`FONT_MONO`] with `.font(..)` *after* any
 //! `.settings(..)` call, which would otherwise drop them.
 //!
+//! A window's whole view goes in [`steady`] and [`glide`]: pointer places that
+//! are right on a busy PC, and smooth scrolling.
+//!
 //! iced buttons cannot take keyboard focus, so controls have a `focused`
 //! flag that draws the ring, and [`nav::Ring`] moves it with Tab and the
 //! arrow keys. Window tabs for our own apps are in [`tabs`].
 
 pub mod anim_icon;
 pub mod fonts;
+pub mod glide;
 pub mod glyph;
 pub mod icons;
 pub mod marks;
@@ -45,6 +49,7 @@ pub mod tabs;
 pub mod tokens;
 pub mod wall;
 mod widgets;
+pub use glide::{glide, raw_wheel, wheel_step};
 pub use steady::steady;
 
 use iced::{Color, Font, font};

@@ -45,7 +45,8 @@ fn session<'a>(app: &'a Remote, session: &'a Session, ui: Ui) -> Element<'a, Msg
         deaf: app.sheet.is_some(),
         on: Msg::Picture,
     };
-    container(surface)
+    // The other computer gets the wheel as the mouse sends it.
+    container(nexus_ui::raw_wheel(surface))
         .width(Length::Fill)
         .height(Length::Fill)
         .style(|_| container::Style {

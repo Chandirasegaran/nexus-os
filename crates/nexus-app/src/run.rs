@@ -775,7 +775,8 @@ impl<A: App> Runtime<A> {
 
     /// What the window shows. The layer around it keeps clicks where they were made.
     fn view(&self, id: window::Id) -> Element<'_, Msg<A::Message>> {
-        nexus_ui::steady(self.parts(id))
+        let reduce = self.appearance.reduce_motion;
+        nexus_ui::steady(nexus_ui::glide(self.parts(id), reduce))
     }
 
     fn parts(&self, id: window::Id) -> Element<'_, Msg<A::Message>> {
