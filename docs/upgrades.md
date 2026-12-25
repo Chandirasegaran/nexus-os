@@ -211,3 +211,23 @@ it, and makes from it the GitHub notes, the package's changelog and the page bel
 
 The text comes from the signed index or the installed package, never from a web
 page, and is drawn as text and pictures only.
+
+## The notification
+
+Someone should hear of an update within hours, without opening Settings, and
+without a server that knows who has NexusOS. So the computer asks: 5 minutes
+after start, after waking up, and about every 4 hours at a random minute. Asking
+costs a few hundred bytes while nothing has changed (`If-Modified-Since`).
+
+- **New version:** "NexusOS 0.1.2 is ready", the top line of What's new, and the
+  buttons "Update now", "Tonight" and "What's new". It stays in the notification
+  centre. Shown once for each version, and once more after three days.
+- **Security fix that matters:** the same, marked "Security". It comes at once,
+  and again each day until it is installed.
+- **Installed, restart needed:** "Restart to finish", with "Restart now" and "Later".
+- **Failed:** only when a person can do something about it.
+- Small fixes that install by themselves make no notice; History shows them.
+
+Do not disturb, full-screen games, presentations and screen sharing hold it back
+until they end. It can be turned off in Settings > Notifications, except the
+security kind. On metered networks it tells, but does not download.
