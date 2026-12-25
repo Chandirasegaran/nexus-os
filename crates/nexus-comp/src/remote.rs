@@ -612,7 +612,7 @@ fn draw(
         None => build(state, renderer),
     };
     let clear = if hidden {
-        [0.0, 0.0, 0.0, 1.0].into()
+        [0.0, 0.0, 0.0, 1.0]
     } else {
         WALLPAPER.to_f32()
     };
