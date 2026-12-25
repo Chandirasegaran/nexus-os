@@ -1202,7 +1202,7 @@ impl Quick {
         if self.outputs
             && let Some(pid) = player.pid
         {
-            for output in &sys.audio.outputs {
+            for output in sys.audio.outputs.iter().filter(|o| o.ready()) {
                 card = card.push(
                     ui.row_button(
                         one_line(output.description.clone(), 13),
@@ -1809,16 +1809,20 @@ impl Quick {
                 } else {
                     audio::Target::Output(d.name.clone())
                 };
+                let mut name = column![one_line(d.description.clone(), 14)];
+                if let Some(detail) = &d.detail {
+                    name = name.push(one_line(detail.clone(), 11));
+                }
                 out = out.push(
                     ui.row_button(
-                        one_line(d.description.clone(), 14),
+                        name,
                         Some(Message::Do(send(Cmd::Audio(audio::Command::SetDefault {
                             target,
                         })))),
                         d.default,
                         false,
                     )
-                    .height(36),
+                    .height(if d.detail.is_some() { 44 } else { 36 }),
                 );
             }
             out
