@@ -2970,7 +2970,7 @@ impl Shell {
             || self.leaving.as_ref().is_some_and(|f| f.0.panel.animating())
             || self.data.maps.appear.is_some_and(|a| !a.done())
             || self.osd.as_ref().is_some_and(Pill::animating)
-            || self.data.marks.appear.is_some_and(|a| !a.done())
+            || self.data.marks.animating()
             || self.osk.as_ref().is_some_and(|o| !o.appear.done())
         {
             all.push(iced::event::listen_raw(drawn));

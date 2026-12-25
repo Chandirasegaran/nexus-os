@@ -4,12 +4,33 @@
 use super::{Action, Hub, Kind, Use, now, program};
 use crate::{asker, capture::Result};
 use pipewire::{self as pw, spa, types::ObjectType};
-use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 #[derive(Default, Clone)]
 struct Node {
     props: HashMap<String, String>,
     running: bool,
+}
+
+impl Node {
+    fn muted(&self) -> bool {
+        self.props.get("nexus.muted").is_some_and(|m| m == "true")
+    }
+
+    /// What a person calls it.
+    fn name(&self) -> String {
+        ["node.description", "node.nick"]
+            .iter()
+            .find_map(|k| self.props.get(*k).filter(|v| !v.is_empty()))
+            .cloned()
+            .unwrap_or_default()
+    }
 }
 
 #[derive(Default)]
@@ -57,12 +78,13 @@ impl Graph {
             if !node.running || !is_app(node) {
                 continue;
             }
-            let reads = self.links.values().any(|&(from, to)| {
-                to == id && self.nodes.get(&from).and_then(source_kind) == Some(kind)
+            let source = self.links.values().find_map(|&(from, to)| {
+                let n = self.nodes.get(&from)?;
+                (to == id && source_kind(n) == Some(kind)).then_some((from, n))
             });
-            if !reads {
+            let Some((source_id, source)) = source else {
                 continue;
-            }
+            };
             let get = |k: &str| node.props.get(k).map_or("", String::as_str);
             let seen = get("client.id")
                 .parse()
@@ -84,10 +106,14 @@ impl Graph {
             if asker.name == "A program" && !declared.is_empty() {
                 asker.name = declared.to_owned();
             }
-            let muted = get("nexus.muted") == "true";
+            // The program's own switch, or the microphone's: with the key.
+            let own = get("nexus.muted") == "true";
+            let whole = source.muted();
+            let muted = kind == Kind::Microphone && (own || whole);
             let mut actions = Vec::new();
             if kind == Kind::Microphone {
-                actions.push(Action::Mute { node: id, muted });
+                let node = if whole && !own { source_id } else { id };
+                actions.push(Action::Mute { node, muted });
             }
             if pid > 1 {
                 actions.push(Action::Close { pid });
@@ -99,7 +125,8 @@ impl Graph {
                 name: asker.name,
                 pid,
                 since: now(),
-                target: String::new(),
+                target: source.name(),
+                muted,
                 actions,
             });
         }
@@ -109,22 +136,37 @@ impl Graph {
 
 pub fn run(hub: Arc<Hub>) -> Result<()> {
     pw::init();
+    let mut pause = 1;
     loop {
+        let began = Instant::now();
         if let Err(err) = session(&hub) {
             eprintln!("in-use marks, PipeWire: {err}");
         }
         hub.set(Kind::Microphone, Vec::new());
         hub.set(Kind::Camera, Vec::new());
+        // The service was started again, or it fell. A server that keeps
+        // falling is asked less and less often.
+        if began.elapsed() > Duration::from_secs(20) {
+            pause = 1;
+        }
+        std::thread::sleep(Duration::from_secs(pause));
+        pause = (pause * 2).min(30);
         wait_for_server()?;
     }
 }
 
-/// Sleep until PipeWire makes its socket again.
+/// Sleep until PipeWire can be reached. Under systemd its socket stays while
+/// the service is started again, so a new file alone must not be waited for.
 fn wait_for_server() -> Result<()> {
     use rustix::fs::inotify::{self, WatchFlags};
     let dir = std::env::var_os("XDG_RUNTIME_DIR").ok_or("no runtime directory")?;
     let fd = nexus_config::notifier()?;
     inotify::add_watch(&fd, std::path::Path::new(&dir), WatchFlags::CREATE)?;
+    // Asked only now that a new file cannot be missed.
+    if std::os::unix::net::UnixStream::connect(std::path::Path::new(&dir).join("pipewire-0")).is_ok()
+    {
+        return Ok(());
+    }
     let mut buffer = [std::mem::MaybeUninit::uninit(); 4096];
     let mut reader = inotify::Reader::new(&fd, &mut buffer);
     loop {
@@ -134,7 +176,7 @@ fn wait_for_server() -> Result<()> {
             .is_some_and(|n| n.to_bytes() == b"pipewire-0")
         {
             // It listens a moment after the socket appears.
-            std::thread::sleep(std::time::Duration::from_millis(500));
+            std::thread::sleep(Duration::from_millis(500));
             return Ok(());
         }
     }
@@ -323,6 +365,25 @@ mod tests {
         assert!(g.uses(Kind::Microphone).is_empty(), "a sink monitor");
         g.links.insert(10, (1, 3));
         assert_eq!(g.uses(Kind::Microphone)[0].name, "Rec");
+        // Muted with the key: the button must free the microphone itself.
+        let mute = |g: &mut Graph, id: u32, on: &str| {
+            if let Some(n) = g.nodes.get_mut(&id) {
+                n.props.insert("nexus.muted".into(), on.into());
+            }
+        };
+        let is = |g: &Graph, node, muted| {
+            let u = &g.uses(Kind::Microphone)[0];
+            assert_eq!((u.muted, &u.actions[0]), (muted, &Action::Mute { node, muted }));
+        };
+        is(&g, 3, false);
+        mute(&mut g, 1, "true");
+        is(&g, 1, true);
+        mute(&mut g, 3, "true");
+        is(&g, 3, true);
+        mute(&mut g, 1, "false");
+        is(&g, 3, true);
+        mute(&mut g, 3, "false");
+        is(&g, 3, false);
         assert!(g.uses(Kind::Camera).is_empty());
         if let Some(n) = g.nodes.get_mut(&3) {
             n.running = false;

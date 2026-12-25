@@ -61,6 +61,7 @@ fn publish(hub: &Hub, devices: &[PathBuf]) {
                 pid,
                 since: now(),
                 target: String::new(),
+                muted: false,
                 actions: vec![Action::Close { pid }],
             }
         })

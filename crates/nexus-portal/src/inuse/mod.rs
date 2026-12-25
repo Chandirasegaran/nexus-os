@@ -68,7 +68,11 @@ pub struct Use {
     /// Seconds since 1970.
     pub since: u64,
     /// The screen or window shared.
+    /// Or the camera or microphone, when it has a name.
     pub target: String,
+    /// A microphone that is held open and hears nothing.
+    #[serde(default)]
+    pub muted: bool,
     pub actions: Vec<Action>,
 }
 
@@ -251,6 +255,7 @@ mod tests {
             pid: 1,
             since: 0,
             target: String::new(),
+            muted: false,
             actions: Vec::new(),
         }
     }

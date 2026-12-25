@@ -121,6 +121,11 @@ impl Ui {
         self.color(theme::Color::rgb(rgb).with_hue_of(self.tokens.surface))
     }
 
+    /// The same, in the hue of the bars.
+    pub fn in_rail_hue(&self, rgb: u32) -> Color {
+        self.color(theme::Color::rgb(rgb).with_hue_of(self.tokens.rail))
+    }
+
     pub fn color(&self, c: theme::Color) -> Color {
         let [r, g, b, a] = c.to_f32();
         Color {

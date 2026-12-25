@@ -166,3 +166,20 @@ screen fix (user).
 it", 23 December 2026); its spring values, sizes, places and times are the ones
 to use. `battery.html` (charging as in A, the rest as in C) and
 `wifi-ethernet.html` show the icons. They are only pictures: the real ones are Rust.
+
+## The capsule of what is in use
+
+A capsule left of the status icons while a program uses the screen, a camera, the
+microphone or the location: a red live dot, then one coloured sign for each kind. A
+microphone that is held open but muted is grey and struck through. The dot fades
+three times when something starts and then rests, so that nothing is drawn while
+nothing changes. A full screen window leaves only a small dot.
+
+Pressing it opens "In use now": one group for each program, one line for each thing,
+with one button that says what it really does ("Close app" where a program cannot be
+told to stop). The capsule stays, with a ring; a second press closes the menu.
+Neither is ever in a screenshot, a recording or a shared screen.
+
+The watcher (`crates/nexus-portal/src/inuse`) must find PipeWire again after it was
+restarted: systemd keeps its socket file, so waiting for a new file alone lost the
+microphone and camera signs until the next sign-in.

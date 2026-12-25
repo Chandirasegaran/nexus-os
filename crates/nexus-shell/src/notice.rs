@@ -100,7 +100,7 @@ fn laid_out(words: &str, size: f32, font: iced::Font, bounds: iced::Size) -> ice
 }
 
 /// A line as it fits `room`: cut off with an ellipsis if it must be.
-fn fitted(words: String, size: f32, font: iced::Font, room: f32) -> String {
+pub(crate) fn fitted(words: String, size: f32, font: iced::Font, room: f32) -> String {
     if measure(&words, size, font) <= room {
         return words;
     }
