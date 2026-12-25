@@ -557,7 +557,9 @@ def extras():
         time.sleep(1)
         vm.key("meta_l")
         time.sleep(1.5)
-        vm.type("test image")
+        # Search for the name it was installed under.
+        name = next((l[5:] for l in out.splitlines() if l.startswith("Name=")), "test")
+        vm.type(name.strip().lower())
         time.sleep(1.5)
         vm.shot("appimage-start")
         vm.key("ret")
