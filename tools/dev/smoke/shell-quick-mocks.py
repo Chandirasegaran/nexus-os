@@ -106,6 +106,10 @@ def main():
         network()
     elif what == "bluetooth":
         bluetooth()
+    elif what == "newcomer":
+        # A stronger network comes up while the list is open.
+        obj(NM, "/org/freedesktop/NetworkManager").AddAccessPoint(
+            wifi_path(), "a3", "Attic", "00:11:22:33:44:03", 2, 2412, 54000, 99, 0x100)
     elif what == "wrong-password":
         device(wifi_path()).EmitSignal(
             NM + ".Device", "StateChanged", "uuu", [dbus.UInt32(60), dbus.UInt32(50), dbus.UInt32(8)])

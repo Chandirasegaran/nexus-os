@@ -96,6 +96,18 @@ sleep 2
 shot wifi-again
 (($(differ_in 372x300+900+40 wifi-gone wifi-again) > 500)) || fail "the page did not follow the service back"
 pass "NetworkManager restarts under the open panel"
+
+# The list moves under the password being typed: Enter must still connect.
+page 975 127
+text_in halfway
+mock newcomer
+sleep 2
+shot light-wifi-moved
+text_in there12
+key Return
+sleep 0.8
+grep -q halfwaythere12 <(mock calls) || fail "Enter did not connect after the list had moved"
+pass "Wi-Fi: a list that moves keeps the password field, and Enter connects"
 back
 
 # Bluetooth: the battery is in the picture; Disconnect is heard.

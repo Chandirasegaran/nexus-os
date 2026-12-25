@@ -1413,20 +1413,24 @@ impl Quick {
 
     fn wifi<'a>(&'a self, data: &'a Data, ui: Ui) -> Element<'a, Message> {
         let n = &data.sys.network;
-        let mut page = column![].spacing(2);
+        // Keyed: a note or a network that comes or goes above the row being
+        // typed in must not move the keyboard out of its password field.
+        let mut page = iced::widget::keyed::Column::new().spacing(2);
         if !n.available {
             return self.note(ui, "The network service is not running.");
         }
         for device in &n.wired {
             if device.link == Link::Connected {
-                page =
-                    page.push(self.note(ui, format!("Wired network connected ({})", device.name)));
+                page = page.push(
+                    key(&device.name),
+                    self.note(ui, format!("Wired network connected ({})", device.name)),
+                );
             }
         }
         if n.internet == network::Internet::Portal
             && let Some(uri) = &n.check_uri
         {
-            page = page.push(ui.button(
+            page = page.push(key("portal"), ui.button(
                 "Sign in to this network",
                 Button::Solid,
                 Some(Message::Do(Effect::OpenUrl(uri.clone()))),
@@ -1436,26 +1440,32 @@ impl Quick {
             n.internet,
             network::Internet::None | network::Internet::Limited
         ) {
-            page = page.push(self.note(ui, "Connected, but without internet."));
+            page = page.push(key("limited"), self.note(ui, "Connected, but without internet."));
         }
         if !n.has_wifi {
             for device in n.wired.iter().filter(|d| d.link != Link::Connected) {
-                page = page.push(self.note(ui, format!("{}: not connected", device.name)));
+                page = page.push(
+                    key(&device.name),
+                    self.note(ui, format!("{}: not connected", device.name)),
+                );
             }
             return page
-                .push(self.note(ui, "This computer has no Wi-Fi."))
+                .push(key("none"), self.note(ui, "This computer has no Wi-Fi."))
                 .into();
         }
         if !n.wifi_enabled {
-            return page.push(self.note(ui, "Wi-Fi is off.")).into();
+            return page
+                .push(key("off"), self.note(ui, "Wi-Fi is off."))
+                .into();
         }
         if n.networks.iter().all(|x| !x.in_range) {
-            page = page.push(self.note(ui, "Looking for networks"));
+            page = page.push(key("looking"), self.note(ui, "Looking for networks"));
         }
         for network in n.networks.iter().filter(|x| x.in_range).take(LIST) {
-            page = page.push(self.network_row(data, ui, network));
+            page = page.push(key(&network.ssid), self.network_row(data, ui, network));
         }
         page = page.push(
+            key("hidden"),
             ui.row_button(
                 row![
                     glyph::line(glyph::PLUS, 18.0, ui.ink()),
@@ -1471,16 +1481,20 @@ impl Quick {
         if self.hidden {
             page = page
                 .push(
+                    key("hidden-name"),
                     ui.text_field("Network name", &self.name)
                         .id("quick-name")
                         .on_input(|v| does(Do::Name(v)))
                         .on_submit(does(Do::JoinHidden)),
                 )
-                .push(self.password_field(ui, does(Do::JoinHidden)));
+                .push(
+                    key("hidden-password"),
+                    self.password_field(ui, does(Do::JoinHidden)),
+                );
             if let Some((name, failure)) = &data.sys.wifi_failure
                 && *name == self.name
             {
-                page = page.push(self.note(
+                page = page.push(key("hidden-failure"), self.note(
                     ui,
                     match failure {
                         Failure::WrongPassword => "Wrong password. Try again.",
@@ -2057,6 +2071,12 @@ impl Quick {
             })),
         ]
     }
+}
+
+/// What a row of the Wi-Fi page is, so that it stays itself when rows move.
+fn key(what: &str) -> u64 {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    BuildHasherDefault::<DefaultHasher>::default().hash_one(what)
 }
 
 impl Panel for Quick {
