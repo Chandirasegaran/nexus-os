@@ -75,3 +75,5 @@ softbuffer = { path = "crates/vendor/softbuffer" }
 iced_tiny_skia = { path = "crates/vendor/iced_tiny_skia" }
 # The clipboard can be refused while locked; see crates/vendor/smithay/NEXUS.md.
 smithay = { path = "crates/vendor/smithay" }
+# Unknown sound formats; see crates/vendor/pulseaudio/NEXUS.md.
+pulseaudio = { path = "crates/vendor/pulseaudio" }

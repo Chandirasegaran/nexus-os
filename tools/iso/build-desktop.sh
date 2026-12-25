@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # build.sh with a work volume of its own, so two builds can run side by side.
-#   tools/iso/build-desktop.sh --bins DIR --out DIR2
+#   tools/iso/build-desktop.sh --bins DIR [--deb FILE] --out DIR2
 # NEXUS_ISO_VOLUME names the volume (default nexusos-iso-desktop).
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"

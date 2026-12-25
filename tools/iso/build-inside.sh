@@ -16,7 +16,11 @@ mozilla=/etc/apt/keyrings/packages.mozilla.org.asc
 install -D -m 644 "$src/distro/overlay$mozilla" "$mozilla"
 
 # Our own files as the package an installed system also updates with.
-if [[ -d /bins ]]; then
+if [[ -f /nexusos.deb ]]; then
+  [[ "$(dpkg-deb -f /nexusos.deb Package) $(dpkg-deb -f /nexusos.deb Version)" == "nexusos $VERSION" ]] ||
+    { echo "that package is not nexusos $VERSION" >&2; exit 1; }
+  export NEXUS_DEB=/nexusos.deb
+elif [[ -d /bins ]]; then
   bash "$src/tools/deb/make.sh" "$src" /bins "$VERSION" "$work/deb"
   export NEXUS_DEB="$work/deb/nexusos-$VERSION.deb"
 fi
@@ -62,7 +66,7 @@ if [ -x "$rootfs/usr/bin/nexus-splash" ]; then
   theme=1
 fi
 mksquashfs "$rootfs" "$iso/live/filesystem.squashfs" -noappend -no-progress \
-  -comp zstd -Xcompression-level 19 -b 1M -mem 1G -processors 8 \
+  -comp zstd -Xcompression-level 19 -b 1M -mem 1G -processors "$(nproc)" \
   -wildcards -e 'boot/initrd.img-*' 'proc/*' 'sys/*' 'dev/*' 'run/*' 'tmp/*'
 
 # The BIOS GRUB has no font inside; Secure Boot's signed GRUB has its own.

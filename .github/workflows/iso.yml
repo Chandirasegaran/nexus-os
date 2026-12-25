@@ -1,0 +1,77 @@
+name: ISO
+
+# Builds the installer image on GitHub's free 4 CPU machines (free because this
+# repository is public; never use a larger runner here). It starts only when a
+# branch named iso/VERSION is pushed. Nothing is signed or published here: the
+# ISO waits in a draft that only the owner sees, and tools/release.sh on the
+# build PC compares, signs and publishes it.
+on:
+  push:
+    branches: ["iso/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iso-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  iso:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Room on the disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Build image
+        run: |
+          docker build -q -t nexusos-dev tools/dev
+          docker build -q -t nexusos-ci -f tools/ci/test.Dockerfile tools/ci
+      - name: Programs
+        run: NEXUS_CPUS=4 NEXUS_BUILD_IMAGE=nexusos-ci bash tools/iso/build-bins.sh "$RUNNER_TEMP/bins"
+      - name: Package
+        run: |
+          docker volume rm nexusos-target
+          bash tools/deb/build.sh --bins "$RUNNER_TEMP/bins" --out "$RUNNER_TEMP/out"
+          df -h /
+      - name: ISO
+        run: NEXUS_CPUS=4 bash tools/iso/build-desktop.sh --bins "$RUNNER_TEMP/bins" --deb "$RUNNER_TEMP"/out/nexusos-*.deb --out "$RUNNER_TEMP/out"
+      - name: Sums
+        run: cd "$RUNNER_TEMP/out" && sha256sum nexusos-* | tee SHA256SUMS && ls -l
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: iso
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  # On its own, so that nothing of the build runs with the right to write.
+  draft:
+    needs: iso
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ github.ref_name }}
+    steps:
+      - name: Put the ISO into the draft
+        run: |
+          v="${VERSION#iso/}"
+          gh run download "$GITHUB_RUN_ID" -n iso -D out
+          (cd out && sha256sum -c SHA256SUMS)
+          case "$(gh release view "v$v" --json isDraft -q .isDraft 2>/dev/null)" in
+            false) echo "v$v is out already"; exit 1 ;;
+            true) ;;
+            *) gh release create "v$v" --draft --target "$GITHUB_SHA" --title "NexusOS $v" --notes "Not released yet." ;;
+          esac
+          gh release upload "v$v" --clobber "out/nexusos-$v-amd64.iso"

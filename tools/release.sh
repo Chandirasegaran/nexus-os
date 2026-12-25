@@ -149,8 +149,16 @@ is_newest() { # list
         die "the server has another list than this computer remembers in $now; look at both first"
 }
 
+# GitHub builds the ISO into a draft (.github/workflows/iso.yml). It may stay when
+# it is, byte for byte, the ISO that was tested here, and nothing else is there.
+only_our_iso() { # version iso
+    # Asked for directly: `gh release view` of Debian and Ubuntu has no digest yet.
+    [[ $(gh api "repos/$repo/releases" -q ".[] | select(.tag_name == \"v$1\") | .assets[] | \"\(.name) \(.digest)\"") == \
+        "nexusos-$1-amd64.iso sha256:$(sha256sum "$2" | cut -d' ' -f1)" ]]
+}
+
 publish() {
-    local v="$1" dir deb iso notes f there=false
+    local v="$1" dir deb iso notes f there=false draft=false
     [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "a version is like 0.1.2"
     dir="$(realpath "${2:?the folder with the tested files}")"
     deb="$dir/nexusos-$v.deb" iso="$dir/nexusos-$v-amd64.iso"
@@ -183,7 +191,11 @@ publish() {
         [[ $(git -C "$root" rev-parse HEAD) == $(git -C "$root" rev-parse origin/main) ]] || die "main is not pushed"
         grep -qx "version = \"$v\"" "$root/Cargo.toml" || die "Cargo.toml has another version"
         case "$(gh release view "v$v" -R "$repo" --json isDraft -q .isDraft 2>/dev/null)" in
-            true) die "a draft of v$v is on GitHub; look at it, and delete it to start again" ;;
+            true)
+                only_our_iso "$v" "$iso" ||
+                    die "a draft of v$v is on GitHub with other files; look at it, and delete it to start again"
+                draft=true
+                ;;
             false) there=true ;; # it stopped after that step the last time
         esac
         ssh -o BatchMode=yes "$server" "test -w $folder" || die "$server cannot be reached, or $folder not written"
@@ -206,9 +218,11 @@ publish() {
         cp -L "$work/files"/* "$hub/v$v/"
     else
         # A draft until every file is there: nobody can see half a release.
-        gh release create "v$v" -R "$repo" --draft --target "$(git -C "$root" rev-parse HEAD)" \
+        local how=create send=("$work/files"/*)
+        if $draft; then how=edit send=("$work/files"/*.deb "$work/files"/SHA256SUMS*); fi
+        gh release "$how" "v$v" -R "$repo" --draft --target "$(git -C "$root" rev-parse HEAD)" \
             --title "NexusOS $v" --notes-file <(tail -n +2 "$notes") >/dev/null
-        gh release upload "v$v" -R "$repo" "$work/files"/*
+        gh release upload "v$v" -R "$repo" "${send[@]}"
         for f in "$work/files"/*; do
             [[ $(gh release view "v$v" -R "$repo" --json assets \
                 -q ".assets[] | select(.name == \"${f##*/}\") | .size") == $(stat -L -c %s "$f") ]] ||
