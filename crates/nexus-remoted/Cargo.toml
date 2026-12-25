@@ -1,0 +1,17 @@
+[package]
+name = "nexus-remoted"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "NexusOS Remote desktop server: lets another computer see and use this one"
+
+[dependencies]
+async-trait = "0.1"
+bytes = "1"
+ironrdp-server = { version = "0.15", default-features = false, features = ["rustls-ring"] }
+md4 = "0.11"
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring"] }
+rustix = { version = "1", features = ["process"] }
+tokio = { version = "1", features = ["rt", "net", "io-util", "sync", "time", "macros", "signal"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+x509-cert = "0.2"

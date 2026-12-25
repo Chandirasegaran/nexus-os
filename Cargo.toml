@@ -24,6 +24,7 @@ members = [
     "crates/nexus-drivers",
     "crates/nexus-motion",
     "crates/nexus-comp",
+    "crates/nexus-remoted",
     "crates/nexus-ipc",
     "crates/nexus-portal",
     "crates/nexus-shell",
