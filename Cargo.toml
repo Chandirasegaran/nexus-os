@@ -53,6 +53,7 @@ members = [
     "apps/nexus-clock",
     "apps/nexus-archive",
     "apps/nexus-remote",
+    "crates/nexus-remoted",
 ]
 
 [workspace.package]

@@ -17,7 +17,7 @@ rm -f "${root:?}/etc/greetd/config.toml"
 for f in "$bins"/nexus-*; do
   case ${f##*/} in
     nexus-installer | nexus-setup) ;;
-    nexus-system-helper | nexus-castd | nexus-appd) put "$f" "usr/libexec/${f##*/}" 755 ;;
+    nexus-system-helper | nexus-castd | nexus-appd | nexus-remoted) put "$f" "usr/libexec/${f##*/}" 755 ;;
     nexus-admin-helper) put "$f" usr/libexec/nexusos/nexus-admin-helper 755 ;;
     *) put "$f" "usr/bin/${f##*/}" 755 ;;
   esac
