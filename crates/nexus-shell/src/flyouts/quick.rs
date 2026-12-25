@@ -218,6 +218,15 @@ fn wifi_glyph<'a>(ui: Ui, strength: u8) -> Element<'a, Message> {
     iced::widget::stack(layers).width(18).height(18).into()
 }
 
+/// A sound device wears its battery under its sign.
+fn device_sign(ui: Ui, d: &bluetooth::Device) -> Element<'static, Message> {
+    if d.connected && d.kind.plays_sound() {
+        let palette = Palette::new(ui.ink(), ui.panel_fill());
+        return crate::status::sound(&palette, d.kind, d.level(), 22.0);
+    }
+    glyph::line(device_glyph(d.kind), 22.0, ui.ink()).into()
+}
+
 fn device_glyph(kind: bluetooth::Kind) -> &'static str {
     use bluetooth::Kind as K;
     match kind {
@@ -232,28 +241,6 @@ fn device_glyph(kind: bluetooth::Kind) -> &'static str {
         K::Display => glyph::MONITOR,
         _ => glyph::BLUETOOTH,
     }
-}
-
-/// Left, right and case when the device tells; else one level; never a guess.
-pub fn battery_words(device: &bluetooth::Device) -> Option<String> {
-    if let Some(parts) = device.parts.filter(|p| !p.is_empty()) {
-        let one = |name: &str, level: Option<nexus_system::battery_adv::Level>| {
-            level.map(|l| {
-                let bolt = if l.charging { " charging" } else { "" };
-                format!("{name} {}%{bolt}", l.percent)
-            })
-        };
-        let words: Vec<String> = [
-            one("L", parts.left),
-            one("R", parts.right),
-            one("Case", parts.case),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        return Some(words.join(" · "));
-    }
-    device.battery.map(|b| format!("Battery {b}%"))
 }
 
 /// Whether the helper that sets the charge limit is on this computer.
@@ -386,7 +373,12 @@ impl Quick {
             let state = match (b.powered, connected.len()) {
                 (false, _) => "Off".into(),
                 (_, 0) => "On".into(),
-                (_, 1) => connected[0].to_owned(),
+                (_, 1) => b
+                    .devices
+                    .iter()
+                    .find(|d| d.connected)
+                    .and_then(|d| Some(format!("{}, {}%", d.name, d.level()?.percent)))
+                    .unwrap_or_else(|| connected[0].to_owned()),
                 (_, n) => format!("{n} devices"),
             };
             tiles.push(Tile {
@@ -1650,7 +1642,7 @@ impl Quick {
         if d.connected {
             under.push("Connected".to_owned());
         }
-        if let Some(battery) = battery_words(d) {
+        if let Some(battery) = d.battery_words() {
             under.push(battery);
         }
         if !under.is_empty() {
@@ -1665,7 +1657,7 @@ impl Quick {
             ("Connect", bluetooth::Command::Connect { address })
         };
         let line = row![
-            glyph::line(device_glyph(d.kind), 22.0, ui.ink()),
+            device_sign(ui, d),
             words,
             ui.button(
                 label,
@@ -1862,9 +1854,26 @@ impl Quick {
                 } else {
                     audio::Target::Output(d.name.clone())
                 };
+                // The battery of a Bluetooth device, beside its name.
+                let level = data.sys.behind(&d.name).and_then(|b| Some((b, b.level()?)));
+                let ink = if d.default { ui.on_accent() } else { ui.ink() };
+                let ground = if d.default { ui.accent() } else { ui.panel_fill() };
+                let mut line = row![one_line(d.description.clone(), 14)]
+                    .spacing(8)
+                    .align_y(Alignment::Center);
+                if let Some((device, level)) = level {
+                    line = line.push(text(format!("{}%", level.percent)).size(13)).push(
+                        crate::status::sound(
+                            &Palette::new(ink, ground),
+                            device.kind,
+                            Some(level),
+                            18.0,
+                        ),
+                    );
+                }
                 out = out.push(
                     ui.row_button(
-                        one_line(d.description.clone(), 14),
+                        line,
                         Some(Message::Do(send(Cmd::Audio(audio::Command::SetDefault {
                             target,
                         })))),
@@ -2541,7 +2550,7 @@ mod tests {
             battery: Some(70),
             ..Default::default()
         };
-        assert_eq!(battery_words(&device).unwrap(), "Battery 70%");
+        assert_eq!(device.battery_words().unwrap(), "Battery 70%");
         let level = |percent, charging| Some(Level { percent, charging });
         device.parts = Some(Parts {
             left: level(80, false),
@@ -2549,12 +2558,12 @@ mod tests {
             case: level(40, true),
         });
         assert_eq!(
-            battery_words(&device).unwrap(),
+            device.battery_words().unwrap(),
             "L 80% · R 75% · Case 40% charging"
         );
         device.parts = None;
         device.battery = None;
-        assert_eq!(battery_words(&device), None);
+        assert_eq!(device.battery_words(), None);
     }
 
     #[test]

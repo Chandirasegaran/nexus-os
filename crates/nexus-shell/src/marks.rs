@@ -225,6 +225,11 @@ impl Marks {
     }
 
     /// When the screen recording began.
+    /// Somebody else sees the screen, or it is being recorded.
+    pub fn screen_is_seen(&self) -> bool {
+        self.uses.iter().any(|u| u.kind == Kind::Screen)
+    }
+
     pub fn recording(&self) -> Option<u64> {
         self.uses
             .iter()

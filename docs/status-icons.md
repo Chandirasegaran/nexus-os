@@ -183,3 +183,18 @@ Neither is ever in a screenshot, a recording or a shared screen.
 The watcher (`crates/nexus-portal/src/inuse`) must find PipeWire again after it was
 restarted: systemd keeps its socket file, so waiting for a new file alone lost the
 microphone and camera signs until the next sign-in.
+
+## Headphones, earbuds and speakers
+
+A connected sound device takes the place of the Bluetooth sign in the top bar: its
+own sign (headphones, earbuds or speaker, from the device's class) with the battery
+as a bar below. Red at 20 % and less, green with a bolt while charging. The bar is
+left out when the device does not say its level; nothing is guessed. Of earbuds the
+lower one counts; left, right and case are listed under Bluetooth.
+
+With several devices the one that plays shows; the others are in quick settings.
+Levels come from BlueZ, or from UPower for a USB headset with its own receiver.
+One notice comes at 20 % and one at 10 %, and waits while the screen is shared.
+
+Tested with pretend devices (`headphones.sh`, `headphones-low.sh`). Not tested yet
+with real headphones, nor by a test: the level in the list of sound outputs.

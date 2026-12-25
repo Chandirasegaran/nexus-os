@@ -739,6 +739,12 @@ impl Shell {
         self.update_status();
         let mut tasks = Vec::new();
         tasks.extend(self.changed_elsewhere(before));
+        // Told later, when the screen is no longer shared.
+        if !self.data.marks.screen_is_seen() {
+            for (name, percent) in self.data.sys.newly_low() {
+                tasks.push(self.say(&format!("{name}: battery low"), &format!("{percent}% left.")));
+            }
+        }
         match event {
             // A device asks to pair: show the question.
             Some(sys::Msg::Bluetooth(_))

@@ -8,7 +8,11 @@ use iced::{
     widget::{row, text},
 };
 use nexus_config::Percent;
-use nexus_system::network::{Internet, Link};
+use nexus_system::{
+    battery_adv::Level,
+    bluetooth::Kind,
+    network::{Internet, Link},
+};
 use nexus_ui::{
     Ui, glyph,
     status::{self as art, Cell, Palette, Signal},
@@ -51,6 +55,8 @@ pub enum Look {
     Hotspot { starting: bool },
     Volume { level: u8 },
     Battery { percent: u8, cell: Cell },
+    /// Headphones, earbuds or a speaker that is connected.
+    Sound { kind: Kind, level: Option<Level> },
 }
 
 impl Look {
@@ -61,6 +67,7 @@ impl Look {
             Look::Hotspot { .. } => 2,
             Look::Volume { .. } => 3,
             Look::Battery { .. } => 4,
+            Look::Sound { .. } => 5,
         }
     }
 
@@ -73,6 +80,7 @@ impl Look {
                 level: level.min(1),
             },
             Look::Battery { cell, .. } => Look::Battery { percent: 0, cell },
+            Look::Sound { kind, .. } => Look::Sound { kind, level: None },
             other => other,
         }
     }
@@ -157,10 +165,18 @@ pub fn looks(sys: &Sys) -> Vec<Look> {
         }
     }
     let b = &sys.bluetooth;
-    if b.available && b.powered {
+    let sound = sys.sound_device();
+    // The device's own sign says that Bluetooth is on.
+    if b.available && b.powered && !sound.as_ref().is_some_and(|s| s.bluetooth) {
         out.push(Look::Bluetooth {
             connecting: false,
             connected: b.devices.iter().any(|d| d.connected),
+        });
+    }
+    if let Some(s) = sound {
+        out.push(Look::Sound {
+            kind: s.kind,
+            level: s.level,
         });
     }
     if sys.hotspot.on || sys.hotspot.starting {
@@ -314,6 +330,23 @@ pub fn battery<'a>(
     .into()
 }
 
+/// A sound device's sign with its level as a bar below; without the bar when the
+/// device does not say. `size` is the sign's; it stays in line with the others.
+pub fn sound<'a>(
+    palette: &Palette,
+    kind: Kind,
+    level: Option<Level>,
+    size: f32,
+) -> Element<'a, Message> {
+    let shape = match kind {
+        Kind::Earbuds => art::Sound::Earbuds,
+        Kind::Speaker => art::Sound::Speaker,
+        _ => art::Sound::Headphones,
+    };
+    let source = art::sound(shape, level.map(|l| (l.percent, l.charging)), palette);
+    art::picture(source, size, size * art::SOUND_HEIGHT / 24.0, palette.ink.a).into()
+}
+
 fn draw<'a>(
     p: &Palette,
     look: Look,
@@ -339,6 +372,7 @@ fn draw<'a>(
             percent: level,
             cell,
         } => return battery(p, level, cell, percent, breath, SIZE),
+        Look::Sound { kind, level } => return sound(p, kind, level, SIZE),
         Look::Bluetooth {
             connecting,
             connected,

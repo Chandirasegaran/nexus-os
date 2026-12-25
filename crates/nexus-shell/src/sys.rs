@@ -7,7 +7,9 @@ use iced::{
     widget::image,
 };
 use nexus_system::{
-    Handle, Secret, Update, audio, bluetooth, hotspot, media, network,
+    Handle, Secret, Update, audio,
+    battery_adv::Level,
+    bluetooth, hotspot, media, network,
     power::{self, Charge},
     privacy, sounds,
 };
@@ -143,6 +145,18 @@ pub struct Sys {
     pub hotspot_settings: Option<hotspot::Settings>,
     /// Outside monitors on their way to a value.
     monitor_goals: HashMap<u32, u8>,
+    /// Sound devices whose low battery was told, and at which of the two levels.
+    told_low: HashMap<String, u8>,
+}
+
+/// The headphones, earbuds or speaker that the top bar shows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SoundDevice {
+    pub name: String,
+    pub kind: bluetooth::Kind,
+    /// `None` when the device does not say: never a guess.
+    pub level: Option<Level>,
+    pub bluetooth: bool,
 }
 
 /// One screen whose brightness can be changed.
@@ -308,6 +322,87 @@ impl Sys {
     /// The output device volume keys and the slider act on.
     pub fn speaker(&self) -> Option<&audio::Device> {
         self.audio.outputs.iter().find(|d| d.default)
+    }
+
+    /// The Bluetooth device behind a sound output or input, by the address in
+    /// its name (`bluez_output.AA_BB_CC_DD_EE_FF.1`).
+    pub fn behind(&self, sound: &str) -> Option<&bluetooth::Device> {
+        if !sound.starts_with("bluez_") {
+            return None;
+        }
+        let sound = sound.replace('_', ":").to_ascii_uppercase();
+        self.bluetooth
+            .devices
+            .iter()
+            .find(|d| d.connected && !d.address.is_empty() && sound.contains(&d.address))
+    }
+
+    /// Every connected sound device, the one that plays first.
+    pub fn sound_devices(&self) -> Vec<SoundDevice> {
+        let playing = self
+            .speaker()
+            .and_then(|s| self.behind(&s.name))
+            .map(|d| d.address.as_str());
+        let mut wireless: Vec<_> = self
+            .bluetooth
+            .devices
+            .iter()
+            .filter(|d| d.connected && d.kind.plays_sound())
+            .collect();
+        wireless.sort_by_key(|d| Some(d.address.as_str()) != playing);
+        let mut out: Vec<_> = wireless
+            .into_iter()
+            .map(|d| SoundDevice {
+                name: d.name.clone(),
+                kind: d.kind,
+                level: d.level(),
+                bluetooth: true,
+            })
+            .collect();
+        let others = self.power.peripherals.iter().filter_map(|p| {
+            Some(SoundDevice {
+                name: p.name.clone(),
+                kind: p.sound?,
+                level: Some(Level {
+                    percent: p.percent,
+                    charging: p.charging,
+                }),
+                bluetooth: false,
+            })
+        });
+        let at = usize::from(playing.is_some());
+        out.splice(at..at, others);
+        out
+    }
+
+    pub fn sound_device(&self) -> Option<SoundDevice> {
+        self.sound_devices().into_iter().next()
+    }
+
+    /// Sound devices that just came to 20 % or 10 %: (name, percent), once each.
+    pub fn newly_low(&mut self) -> Vec<(String, u8)> {
+        let devices = self.sound_devices();
+        self.told_low
+            .retain(|name, _| devices.iter().any(|d| d.name == *name));
+        let mut out = Vec::new();
+        for d in devices {
+            let Some(level) = d.level else { continue };
+            let step = match level.percent {
+                _ if level.charging => 100,
+                0..=10 => 10,
+                11..=20 => 20,
+                // A level that wavers around 20 % is not told again.
+                21..=25 => continue,
+                _ => 100,
+            };
+            if step == 100 {
+                self.told_low.remove(&d.name);
+            } else if self.told_low.get(&d.name).is_none_or(|told| step < *told) {
+                self.told_low.insert(d.name.clone(), step);
+                out.push((d.name, level.percent));
+            }
+        }
+        out
     }
 
     pub fn microphone(&self) -> Option<&audio::Device> {
@@ -539,5 +634,85 @@ fn lock_picture(player: Option<&media::Player>) {
         None => {
             let _ = std::fs::remove_file(path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bluetooth::Kind;
+
+    fn device(address: &str, kind: Kind, battery: Option<u8>) -> bluetooth::Device {
+        bluetooth::Device {
+            address: address.into(),
+            name: address.into(),
+            kind,
+            connected: true,
+            battery,
+            ..Default::default()
+        }
+    }
+
+    fn with(devices: Vec<bluetooth::Device>, output: &str) -> Sys {
+        Sys {
+            bluetooth: Arc::new(bluetooth::State {
+                available: true,
+                powered: true,
+                devices,
+                ..Default::default()
+            }),
+            audio: Arc::new(audio::State {
+                outputs: vec![audio::Device {
+                    name: output.into(),
+                    default: true,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_device_that_plays_shows_and_nothing_is_guessed() {
+        let two = || {
+            vec![
+                device("AA:BB:CC:00:11:22", Kind::Headset, Some(70)),
+                device("AA:BB:CC:00:11:33", Kind::Speaker, None),
+                device("AA:BB:CC:00:11:44", Kind::Mouse, Some(50)),
+            ]
+        };
+        let sys = with(two(), "bluez_output.AA_BB_CC_00_11_33.1");
+        assert_eq!(sys.sound_devices().len(), 2, "a mouse plays nothing");
+        let shown = sys.sound_device().unwrap();
+        assert_eq!((shown.kind, shown.level), (Kind::Speaker, None));
+        let mut sys = with(two(), "alsa_output.pci");
+        assert_eq!(sys.sound_device().unwrap().kind, Kind::Headset);
+        // A USB headset is no Bluetooth device.
+        sys.bluetooth = Arc::default();
+        assert_eq!(sys.sound_device(), None);
+        sys.power = Arc::new(power::State {
+            peripherals: vec![power::Peripheral {
+                name: "USB".into(),
+                percent: 40,
+                charging: true,
+                sound: Some(Kind::Headset),
+            }],
+            ..Default::default()
+        });
+        let shown = sys.sound_device().unwrap();
+        assert!(!shown.bluetooth && shown.level.unwrap().charging);
+    }
+
+    #[test]
+    fn low_is_told_once_at_twenty_and_once_at_ten() {
+        let mut sys = Sys::default();
+        let mut told = Vec::new();
+        for percent in [30, 20, 21, 19, 11, 10, 9, 15, 5, 80, 18] {
+            let d = device("AA:BB:CC:00:11:22", Kind::Earbuds, Some(percent));
+            sys.bluetooth = with(vec![d], "").bluetooth;
+            told.extend(sys.newly_low().into_iter().map(|(_, p)| p));
+        }
+        assert_eq!(told, [20, 10, 18]);
     }
 }

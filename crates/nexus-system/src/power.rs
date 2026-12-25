@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use zbus::{Connection, MatchRule, message::Type, zvariant::OwnedObjectPath};
 
 use crate::{
-    Handle, Hub,
+    Handle, Hub, bluetooth,
     dbus::{self, Props, get},
     helper::{self, Action},
     network::forward_into,
@@ -60,6 +60,9 @@ pub struct Battery {
 pub struct Peripheral {
     pub name: String,
     pub percent: u8,
+    pub charging: bool,
+    /// What it is, when it plays sound and is not a Bluetooth device.
+    pub sound: Option<bluetooth::Kind>,
 }
 
 /// A monitor whose brightness goes over the cable (DDC/CI).
@@ -576,6 +579,19 @@ impl Service {
                 state.peripherals.push(Peripheral {
                     name: get(&p, "Model").unwrap_or_default(),
                     percent: percent.round().min(100.0) as u8,
+                    charging: get::<u32>(&p, "State") == Some(1),
+                    // Bluetooth ones are listed there.
+                    sound: match kind {
+                        _ if get::<String>(&p, "NativePath")
+                            .is_some_and(|n| n.starts_with("/org/bluez")) =>
+                        {
+                            None
+                        }
+                        17 => Some(bluetooth::Kind::Headset),
+                        18 => Some(bluetooth::Kind::Speaker),
+                        19 => Some(bluetooth::Kind::Headphones),
+                        _ => None,
+                    },
                 });
             }
         }
