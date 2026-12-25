@@ -36,7 +36,7 @@ pub fn icon(id: &str) -> Icon {
         "boot" => Icon::Boot,
         "mouse" => Icon::Mouse,
         "printers" => Icon::Apps,
-        "casting" => Icon::Display,
+        "casting" | "remote" => Icon::Display,
         "ethernet" => Icon::Cable,
         "hotspot" => Icon::Hotspot,
         "colours" => Icon::Moon,
