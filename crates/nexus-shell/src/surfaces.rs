@@ -28,6 +28,16 @@ fn on(output: Option<&str>) -> OutputOption {
     }
 }
 
+/// The wanted monitor, told twice. The toolkit only knows a monitor's name a
+/// moment after it appears, and until then asks for none, which would put a
+/// new screen's bars on the one in use. The compositor reads it from here.
+fn named(namespace: &str, output: Option<&str>) -> String {
+    match output {
+        Some(name) if !name.is_empty() => format!("{namespace}@{name}"),
+        _ => namespace.to_owned(),
+    }
+}
+
 fn base(role: Role, output: Option<&str>) -> NewLayerShellSettings {
     let namespace = match role {
         Role::TopBar => "nexus-topbar",
@@ -49,7 +59,7 @@ fn base(role: Role, output: Option<&str>) -> NewLayerShellSettings {
         keyboard_interactivity: KeyboardInteractivity::None,
         output_option: on(output),
         events_transparent: false,
-        namespace: Some(namespace.into()),
+        namespace: Some(named(namespace, output)),
     }
 }
 
@@ -154,5 +164,18 @@ pub fn keyboard(output: &str, height: u32) -> NewLayerShellSettings {
         anchor: Anchor::Bottom | Anchor::Left | Anchor::Right,
         exclusive_zone: Some(height as i32),
         ..base(Role::Keyboard, Some(output))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_surface_for_a_screen_says_which() {
+        let namespace = |s: NewLayerShellSettings| s.namespace.unwrap();
+        assert_eq!(namespace(top_bar("HDMI-A-1")), "nexus-topbar@HDMI-A-1");
+        assert_eq!(namespace(task_bar("eDP-1", 48, 48)), "nexus-taskbar@eDP-1");
+        assert_eq!(namespace(osd(true)), "nexus-osd");
     }
 }

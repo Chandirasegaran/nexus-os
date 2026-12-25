@@ -18,6 +18,17 @@ use smithay::{
     },
 };
 
+/// The screen in `nexus-taskbar@HDMI-A-1`.
+fn named_output(namespace: &str) -> Option<&str> {
+    let (role, output) = namespace.split_once('@')?;
+    role.starts_with("nexus-").then_some(output)
+}
+
+/// What a surface is, without the screen it names.
+pub fn role(namespace: &str) -> &str {
+    namespace.split_once('@').map_or(namespace, |(role, _)| role)
+}
+
 impl WlrLayerShellHandler for Nexus {
     fn shell_state(&mut self) -> &mut WlrLayerShellState {
         &mut self.layer_shell_state
@@ -30,11 +41,21 @@ impl WlrLayerShellHandler for Nexus {
         _: Layer,
         namespace: String,
     ) {
-        let output = wanted.as_ref().and_then(Output::from_resource).or_else(|| {
+        // Our shell also names the screen in the namespace: its toolkit may
+        // not know a new screen's name yet and then asks for none.
+        let named = named_output(&namespace).and_then(|name| {
             self.screens
-                .get(self.current_screen())
+                .iter()
+                .find(|s| s.name() == name)
                 .map(|s| s.output.clone())
         });
+        let output = named
+            .or_else(|| wanted.as_ref().and_then(Output::from_resource))
+            .or_else(|| {
+                self.screens
+                    .get(self.current_screen())
+                    .map(|s| s.output.clone())
+            });
         let Some(output) = output else {
             surface.send_close();
             return;
@@ -115,3 +136,17 @@ impl Nexus {
 }
 
 delegate_layer_shell!(Nexus);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_namespace_names_the_screen() {
+        assert_eq!(named_output("nexus-taskbar@HDMI-A-1"), Some("HDMI-A-1"));
+        assert_eq!(named_output("nexus-osd"), None);
+        assert_eq!(named_output("waybar@HDMI-A-1"), None);
+        assert_eq!(role("nexus-keyboard@eDP-1"), "nexus-keyboard");
+        assert_eq!(role("nexus-mark"), "nexus-mark");
+    }
+}

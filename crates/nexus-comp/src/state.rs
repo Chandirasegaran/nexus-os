@@ -825,7 +825,7 @@ impl Nexus {
         self.screens.get(si).is_some_and(|s| {
             layer_map_for_output(&s.output)
                 .layers()
-                .any(|l| l.namespace() == "nexus-keyboard")
+                .any(|l| crate::shell::layer::role(l.namespace()) == "nexus-keyboard")
         })
     }
 
