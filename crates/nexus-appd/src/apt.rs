@@ -164,25 +164,28 @@ pub fn installed() -> Result<HashMap<String, Package>> {
         "/usr/bin/dpkg-query",
         &[
             "-W",
-            "-f=${db:Status-Status}\t${Package}\t${Version}\t${Installed-Size}\t${Essential}\t${Priority}\n",
+            "-f=${db:Status-Status}\t${Package}\t${Version}\t${Installed-Size}\t${Essential}\t${Priority}\t${Protected}\n",
         ],
     )?;
-    Ok(text
-        .lines()
+    Ok(listed(&text))
+}
+
+fn listed(text: &str) -> HashMap<String, Package> {
+    text.lines()
         .filter_map(|l| {
             let f: Vec<&str> = l.split('\t').collect();
-            (f.len() == 6 && f[0] == "installed").then(|| {
+            (f.len() == 7 && f[0] == "installed").then(|| {
                 (
                     f[1].to_owned(),
                     Package {
                         version: f[2].to_owned(),
                         kb: f[3].parse().unwrap_or(0),
-                        essential: f[4] == "yes" || f[5] == "required",
+                        essential: f[4] == "yes" || f[5] == "required" || f[6] == "yes",
                     },
                 )
             })
         })
-        .collect())
+        .collect()
 }
 
 pub fn field<'a>(control: &'a str, key: &str) -> Option<&'a str> {
@@ -211,6 +214,18 @@ pub fn needs_restart(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_marks_of_dpkg() {
+        let have = listed(
+            "installed\tnexusos\t0.1.1\t432\t\toptional\tyes\n\
+             installed\tbash\t5\t1\tyes\trequired\t\n\
+             installed\tvlc\t3\t204\t\toptional\t\n\
+             config-files\tgone\t1\t1\t\toptional\t\n",
+        );
+        assert!(have["nexusos"].essential && have["bash"].essential);
+        assert!(!have["vlc"].essential && !have.contains_key("gone"));
+    }
 
     #[test]
     fn apt_status() {
