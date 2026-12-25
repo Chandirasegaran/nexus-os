@@ -370,8 +370,20 @@ pub fn wifi(signal: Signal, bars: u8, p: &Palette, t: f32) -> String {
         &match signal {
             Signal::Off => slashed(&body, t, &ink),
             Signal::NoInternet => warning(&body, p, t),
+            // Faint arcs alone would read as a weak signal.
+            Signal::Idle => cross(&body, &ink),
             _ => body,
         },
+    )
+}
+
+/// A small cross low right, with a gap around it: on, but joined to nothing.
+fn cross(body: &str, ink: &str) -> String {
+    let d = "M16 15l5.5 5.5M21.5 15L16 20.5";
+    format!(
+        "{}<g mask='url(#c)'>{body}</g>{}",
+        mask("c", &line(d, "#000", 5.0, 1.0)),
+        line(d, ink, size::STROKE, 1.0)
     )
 }
 
@@ -697,6 +709,15 @@ pub fn tile(name: &str, on: bool, t: f32, ink: Color, ground: Color) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn not_connected_is_not_a_weak_signal() {
+        let p = Palette::new(Color::WHITE, Color::BLACK);
+        let none = wifi(Signal::Idle, 1, &p, 1.0);
+        assert!(none.contains("url(#c)"));
+        assert!(!wifi(Signal::Up, 1, &p, 1.0).contains("url(#c)"));
+        assert_ne!(none, wifi(Signal::Off, 1, &p, 1.0));
+    }
     use crate::Ui;
     use nexus_config::Appearance;
 
