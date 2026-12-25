@@ -628,6 +628,10 @@ impl Shell {
         let hour = chrono::Timelike::hour(&chrono::Local::now());
         let context = sounds::Context {
             do_not_disturb: self.data.settings.notifications.do_not_disturb
+                || self.data.settings.wellbeing.evening_at(
+                    chrono::Timelike::hour(&chrono::Local::now()) * 60
+                        + chrono::Timelike::minute(&chrono::Local::now()),
+                )
                 || self
                     .data
                     .settings
@@ -683,7 +687,8 @@ impl Shell {
         let n = &self.data.settings.night_light;
         let time = chrono::Local::now();
         let minutes = chrono::Timelike::hour(&time) * 60 + chrono::Timelike::minute(&time);
-        let scheduled = n.in_schedule(minutes);
+        let scheduled =
+            n.in_schedule(minutes) || self.data.settings.wellbeing.evening_at(minutes);
         // Turned off by hand: only until the schedule's time is over.
         self.night_skip &= scheduled;
         let kelvin = if n.on || (scheduled && !self.night_skip) {
@@ -1714,7 +1719,8 @@ impl Shell {
                 let off = self.data.night_kelvin == 0;
                 let time = chrono::Local::now();
                 let minutes = chrono::Timelike::hour(&time) * 60 + chrono::Timelike::minute(&time);
-                let scheduled = s.night_light.in_schedule(minutes);
+                let scheduled =
+                    s.night_light.in_schedule(minutes) || s.wellbeing.evening_at(minutes);
                 self.night_skip = !off && scheduled;
                 s.night_light.on = off && !scheduled;
                 let task = self.change(s);
@@ -1935,7 +1941,7 @@ impl Shell {
             return self.sync_toasts();
         }
         let show = note.urgency == Urgency::Critical
-            || (!focusing && !rules.quiet_at(minutes) && rules.toasts && !muted);
+            || (!focusing && !self.data.settings.quiet_at(minutes) && rules.toasts && !muted);
         let seconds = rules.seconds.clamp(1, 600);
         remember_sender(&note.app);
         if show && !note.silent {

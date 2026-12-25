@@ -75,7 +75,7 @@ fn text(path: &str) -> String {
 async fn held(session: &Connection) -> bool {
     let clock = chrono::Local::now();
     let minutes = chrono::Timelike::hour(&clock) * 60 + chrono::Timelike::minute(&clock);
-    if nexus_config::load().settings.notifications.quiet_at(minutes) {
+    if nexus_config::load().settings.quiet_at(minutes) {
         return true;
     }
     let full = nexus_ipc::Client::connect()

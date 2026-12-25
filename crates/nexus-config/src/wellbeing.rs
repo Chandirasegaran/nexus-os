@@ -29,6 +29,11 @@ pub struct Wellbeing {
     pub break_eyes: bool,
     /// "Stand up" every hour of use.
     pub break_stand: bool,
+    /// Night light and do not disturb between two times of the day.
+    pub evening: bool,
+    /// `HH:MM`.
+    pub evening_from: String,
+    pub evening_to: String,
 }
 
 impl Default for Wellbeing {
@@ -41,6 +46,9 @@ impl Default for Wellbeing {
             focus_hide: Vec::new(),
             break_eyes: false,
             break_stand: false,
+            evening: false,
+            evening_from: "22:00".into(),
+            evening_to: "07:00".into(),
         }
     }
 }
@@ -51,6 +59,15 @@ impl Wellbeing {
     pub fn focus_left(&self, now: i64) -> Option<u32> {
         let left = self.focus_until.checked_sub(now)?;
         (1..=86_400).contains(&left).then_some(left as u32)
+    }
+
+    /// Whether it is evening at `now`, minutes after midnight.
+    pub fn evening_at(&self, now: u32) -> bool {
+        let at = crate::minutes_of;
+        self.evening
+            && at(&self.evening_from)
+                .zip(at(&self.evening_to))
+                .is_some_and(|(from, to)| crate::between(from, to, now))
     }
 
     pub fn weeks(&self) -> u32 {
@@ -294,6 +311,15 @@ mod tests {
         assert_eq!(w.focus_left(900), Some(100));
         assert_eq!(w.focus_left(1000), None);
         assert_eq!(w.focus_left(-100_000), None);
+    }
+
+    #[test]
+    fn the_evening_crosses_midnight_only_when_on() {
+        let mut w = Wellbeing::default();
+        assert!(!w.evening_at(23 * 60));
+        w.evening = true;
+        assert!(w.evening_at(22 * 60) && w.evening_at(3 * 60));
+        assert!(!w.evening_at(7 * 60) && !w.evening_at(12 * 60));
     }
 
     #[test]

@@ -257,7 +257,9 @@ pub fn view<'a>(
         status = status.push(glyph::line(glyph::SLIDERS, 18.0, ink));
     }
     let focusing = data.settings.wellbeing.focus_left(chrono::Local::now().timestamp());
-    if data.settings.notifications.do_not_disturb || focusing.is_some() {
+    let minutes = chrono::Timelike::hour(&data.now) * 60 + chrono::Timelike::minute(&data.now);
+    let evening = data.settings.wellbeing.evening_at(minutes);
+    if data.settings.notifications.do_not_disturb || evening || focusing.is_some() {
         status = status.push(glyph::bell_off(19.0, ink));
     }
     if let Some(left) = focusing {

@@ -1,7 +1,7 @@
 //! Digital wellbeing: the switch, what the window manager has counted today
 //! and in the last seven days, and deleting it.
 
-use super::{Fx, State, tell_compositor};
+use super::{Fx, State, tell_compositor, time_row, times};
 use crate::rows::{Control, Group, Row, Value, group};
 use nexus_config::wellbeing::{self as kept, Day, History, KEEP_WEEKS, words};
 use nexus_ipc::Request;
@@ -197,8 +197,18 @@ pub fn groups(s: &State) -> Vec<Group> {
             Row::toggle("break-stand", "Stand up every hour", choice.break_stand),
         ],
     );
+    let mut evening = vec![
+        Row::toggle("evening", "Quiet and warm in the evening", choice.evening)
+            .help("Night light and do not disturb between two times."),
+    ];
+    if choice.evening {
+        evening.push(time_row("evening-from", "From", &choice.evening_from));
+        evening.push(time_row("evening-to", "To", &choice.evening_to));
+    }
+    let evening = group("Evening", evening);
     let Some(seen) = &s.wellbeing else {
         out.push(breaks);
+        out.push(evening);
         return out;
     };
     let any = !seen.history.days.is_empty();
@@ -206,6 +216,7 @@ pub fn groups(s: &State) -> Vec<Group> {
         out.push(limits(seen, &choice.limits));
     }
     out.push(breaks);
+    out.push(evening);
     if choice.on || any {
         out.extend(counted(seen));
         let mut rows = vec![Row::choice(
@@ -242,6 +253,19 @@ pub fn act(s: &mut State, id: &str, value: Value, fx: &mut Fx) {
         ("break-stand", _) => {
             s.save(fx, |set| set.wellbeing.break_stand ^= true);
             reread_compositor();
+        }
+        // The shell sees the file change and does the rest.
+        ("evening", _) => s.save(fx, |set| set.wellbeing.evening ^= true),
+        ("evening-from" | "evening-to", Value::Pick(i)) => {
+            if let Some(t) = times().get(i).cloned() {
+                s.save(fx, |set| {
+                    if id == "evening-from" {
+                        set.wellbeing.evening_from = t;
+                    } else {
+                        set.wellbeing.evening_to = t;
+                    }
+                });
+            }
         }
         ("wellbeing-keep", Value::Pick(i)) => {
             if let Some(weeks) = KEEP_WEEKS.get(i) {

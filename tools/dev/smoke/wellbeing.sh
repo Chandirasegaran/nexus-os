@@ -29,7 +29,7 @@ pass "off at first: nothing is kept"
 start --page wellbeing
 is "the page" wellbeing 'a["page"]'
 value "the switch is off" off wellbeing-on
-is "no history or limits yet" true 'list(r) == ["wellbeing-on", "break-eyes", "break-stand"]'
+is "no history or limits yet" true 'list(r) == ["wellbeing-on", "break-eyes", "break-stand", "evening"]'
 sleep 0.8
 shot off-dark
 at wellbeing-on

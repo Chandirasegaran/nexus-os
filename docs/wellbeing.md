@@ -79,7 +79,7 @@ film under the page, nor touch, nor two screens.
 
 ### Focus
 
-A tile in quick settings (it is in the usual list; a person who arranged their
+A tile in quick settings (at the end of the usual list; a person who arranged their
 own tiles adds it). Off, it opens a page: 25 minutes, 50 minutes or until a
 time (`HH:MM`, tomorrow if that time has passed). On, a press ends it. It does
 not need time counting.
@@ -114,3 +114,17 @@ hour".
 
 Test: `tools/dev/smoke/wellbeing-breaks.sh` (seconds in place of minutes) and
 unit tests. The rules for calls and screen sharing are not driven by a test.
+
+### Evening
+
+"Quiet and warm in the evening", off at first, from 22:00 to 07:00 unless
+changed: the night light (at the warmth set for it) and do not disturb. Both
+switches stay as the person left them. The night light tile can still turn the
+warmth off until the evening is over. The shell does it, on its minute tick.
+
+**The grey picture is not built** and not offered: it needs a new drawing pass
+in the window manager, which also runs HDR and direct scanout, and could only
+be tried with software rendering.
+
+Test: `tools/dev/smoke/wellbeing-evening.sh` and unit tests. Turning the night
+light off by hand during the evening is not driven by the test.

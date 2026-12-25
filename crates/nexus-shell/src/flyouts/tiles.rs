@@ -56,7 +56,6 @@ pub fn default_list(has_wifi: bool) -> Vec<Tile> {
         "hotspot",
         "airplane",
         "dnd",
-        "focus",
         "dark",
         "night",
         "camera",
@@ -67,6 +66,7 @@ pub fn default_list(has_wifi: bool) -> Vec<Tile> {
         "screens",
         "cast",
         "keyboard",
+        "focus",
     ]
     .into_iter()
     .filter(|id| !has_wifi || *id != "ethernet")

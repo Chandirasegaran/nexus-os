@@ -630,6 +630,12 @@ pub const ENTRIES: &[Entry] = &[
     ),
     e(
         "wellbeing",
+        "evening",
+        "Quiet and warm in the evening",
+        "bedtime night light do not disturb wellbeing",
+    ),
+    e(
+        "wellbeing",
         "break-eyes",
         "Look away every 20 minutes",
         "break reminder eyes rest wellbeing",

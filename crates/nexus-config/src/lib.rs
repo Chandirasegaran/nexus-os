@@ -539,6 +539,14 @@ pub struct Settings {
     pub wellbeing: wellbeing::Wellbeing,
 }
 
+impl Settings {
+    /// Whether messages are held back at `now`, minutes after midnight: do
+    /// not disturb, its schedule, or the evening.
+    pub fn quiet_at(&self, now: u32) -> bool {
+        self.notifications.quiet_at(now) || self.wellbeing.evening_at(now)
+    }
+}
+
 /// `[lock]`: what the lock screen shows, and what was chosen on it.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
