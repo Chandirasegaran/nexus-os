@@ -152,3 +152,90 @@ Files, accounts and settings stay as they are.
 
 Before a release the update is tried on a virtual disk with the 0.1.0 that people
 have, installed by its own installer.
+
+## One way for every computer
+
+Every NexusOS, on any hardware, asks the same source and gets the same packages.
+Nothing is made for one machine, and no list of users or computers is kept: the
+computer asks, the server never pushes.
+
+| Part | Choice | Why |
+|---|---|---|
+| Index (small, signed) | On our server, `/apt`, with a copy on GitHub as second mirror (`mirror+file:` list in the package) | If one is down, the other answers |
+| Packages (large) | Files of the GitHub release; the server redirects to them | Free and fast for any number of people |
+| Trust | Our signature on the index, checked by apt. Never the address | A lost domain or a broken-into server cannot install anything |
+| Slow start | `Phased-Update-Percentage`: 10 %, then 50 %, then all over three days; `test` gets it at once | A bad release is stopped before it reaches everybody |
+| Bad release | Set to 0 %, and a fixed one with a higher number follows | People who have it are repaired the same way |
+
+People with 0.1.0 have no source to ask, so they open `nexusos-0.1.1.deb` once,
+or install from the 0.1.1 ISO. The release page says so at the top.
+
+## Settings > Update
+
+Its own entry in the sidebar, like Windows Update. The Apps window keeps its list
+for apps and links here.
+
+- **On top:** one state in large type: "You're up to date", "Updates available",
+  "Downloading 40 %", "Restart to finish", or what went wrong in plain words with
+  "Try again". Below it when it last checked, and **Check for updates**.
+- **System upgrade card**, only when a new NexusOS is there: version, what is
+  new (from the release list), size, "Install now", "Tonight". For a new Debian
+  base it is a separate, calmer card with "Check this computer first".
+- **Other updates:** Debian, Firefox, drivers and firmware (fwupd), folded, with
+  versions and sizes.
+- **Options:** install fixes by themselves (on), ask before a new version (on),
+  pause for 1 to 4 weeks (security fixes still come), do not use metered
+  networks (on), times when I use the computer, channel "Stable" or "Test".
+- **History:** what was installed when, and "Undo the last update".
+- **Elsewhere:** one quiet notice, a dot on the Settings icon, and "Update and
+  restart" / "Update and shut down" in the power menu while one waits. Nothing
+  ever restarts by itself.
+
+The page runs as the person. Everything that needs root goes through the existing
+`nexus-appd` with its checks: it takes no package names, paths or addresses from
+the page, only "check", "download", "install the offered set", "undo".
+
+## A release is one command
+
+`tools/release.sh VERSION` checks, builds the packages and the ISO, tries the
+update from the previous version, signs, uploads to a draft release on GitHub,
+publishes, and last of all switches the index over. The packages live only in the
+GitHub release. The index stays on the server, because it must change in one step
+and the files of a GitHub release cannot; a copy of it on GitHub is the second
+mirror. `promote`, `stop` and `refresh` change only the index.
+
+## What's new
+
+Each version has one file, `docs/releases/VERSION.md`: a line on top, then New,
+Better, Fixed and Known limits, in plain words, with at most three pictures. It is
+the only place the text is written. `tools/release.sh` refuses a release without
+it, and makes from it the GitHub notes, the package's changelog and the page below.
+
+- **Before the update:** the system upgrade card shows the top line and the first
+  points; "See what's new" opens all of it, also for versions that were skipped.
+- **After the update:** one quiet notice at the first sign-in, "NexusOS 0.1.2 is
+  installed. See what's new". No window opens by itself.
+- **Later:** Settings > Update > History shows it for each installed version.
+
+The text comes from the signed index or the installed package, never from a web
+page, and is drawn as text and pictures only.
+
+## The notification
+
+Someone should hear of an update within hours, without opening Settings, and
+without a server that knows who has NexusOS. So the computer asks: 5 minutes
+after start, after waking up, and about every 4 hours at a random minute. Asking
+costs a few hundred bytes while nothing has changed (`If-Modified-Since`).
+
+- **New version:** "NexusOS 0.1.2 is ready", the top line of What's new, and the
+  buttons "Update now", "Tonight" and "What's new". It stays in the notification
+  centre. Shown once for each version, and once more after three days.
+- **Security fix that matters:** the same, marked "Security". It comes at once,
+  and again each day until it is installed.
+- **Installed, restart needed:** "Restart to finish", with "Restart now" and "Later".
+- **Failed:** only when a person can do something about it.
+- Small fixes that install by themselves make no notice; History shows them.
+
+Do not disturb, full-screen games, presentations and screen sharing hold it back
+until they end. It can be turned off in Settings > Notifications, except the
+security kind. On metered networks it tells, but does not download.
