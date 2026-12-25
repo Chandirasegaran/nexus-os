@@ -256,8 +256,12 @@ pub fn view<'a>(
     if data.status.is_empty() {
         status = status.push(glyph::line(glyph::SLIDERS, 18.0, ink));
     }
-    if data.settings.notifications.do_not_disturb {
+    let focusing = data.settings.wellbeing.focus_left(chrono::Local::now().timestamp());
+    if data.settings.notifications.do_not_disturb || focusing.is_some() {
         status = status.push(glyph::bell_off(19.0, ink));
+    }
+    if let Some(left) = focusing {
+        status = status.push(text(format!("Focus {} min", left.div_ceil(60))).size(13));
     }
     let quick = small(status.into(), open(Kind::Quick), false, own == Some(1));
 

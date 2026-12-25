@@ -21,6 +21,10 @@ pub struct Wellbeing {
     pub keep_weeks: u32,
     /// Minutes a day of each app that has a limit.
     pub limits: BTreeMap<String, u32>,
+    /// Focus runs until this time, seconds since 1970; 0 when off.
+    pub focus_until: i64,
+    /// Apps whose messages are held back while focus runs.
+    pub focus_hide: Vec<String>,
 }
 
 impl Default for Wellbeing {
@@ -29,11 +33,20 @@ impl Default for Wellbeing {
             on: false,
             keep_weeks: 4,
             limits: BTreeMap::new(),
+            focus_until: 0,
+            focus_hide: Vec::new(),
         }
     }
 }
 
 impl Wellbeing {
+    /// Seconds of focus left at `now`. None runs longer than a day, so that a
+    /// clock set back cannot keep it on.
+    pub fn focus_left(&self, now: i64) -> Option<u32> {
+        let left = self.focus_until.checked_sub(now)?;
+        (1..=86_400).contains(&left).then_some(left as u32)
+    }
+
     pub fn weeks(&self) -> u32 {
         self.keep_weeks.clamp(1, KEEP_WEEKS[KEEP_WEEKS.len() - 1])
     }
@@ -264,6 +277,17 @@ mod tests {
         assert!(a.days.contains_key("2026-11-28"));
         let back: History = toml::from_str(&toml::to_string(&a).unwrap()).unwrap();
         assert_eq!(back, a);
+    }
+
+    #[test]
+    fn focus_ends_and_never_outlasts_a_day() {
+        let w = Wellbeing {
+            focus_until: 1000,
+            ..Wellbeing::default()
+        };
+        assert_eq!(w.focus_left(900), Some(100));
+        assert_eq!(w.focus_left(1000), None);
+        assert_eq!(w.focus_left(-100_000), None);
     }
 
     #[test]

@@ -47,6 +47,8 @@ pub enum Ext {
     EdgeHold(u64),
     /// The workspace maps shown after a switch have had their time.
     MapsTimeout(u64),
+    /// Focus was to run until this time.
+    FocusEnd(i64),
     /// Flash the screen in place of a sound.
     Flash,
     FlashDone(u64),

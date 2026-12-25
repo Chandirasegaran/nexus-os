@@ -76,3 +76,23 @@ An app can be given a limit once it has been used.
 Test: `tools/dev/smoke/wellbeing-limit.sh` and unit tests. The rule for calls
 is only unit tested; a real call has not been tried, nor a full-screen game or
 film under the page, nor touch, nor two screens.
+
+### Focus
+
+A tile in quick settings (it is in the usual list; a person who arranged their
+own tiles adds it). Off, it opens a page: 25 minutes, 50 minutes or until a
+time (`HH:MM`, tomorrow if that time has passed). On, a press ends it. It does
+not need time counting.
+
+- While it runs, messages do not pop up or sound, as with do not disturb; urgent
+  ones still do. The top bar shows "Focus 24 min".
+- Apps chosen on the page are also left out of the list until it ends. Then
+  their messages (up to 50) appear. They are held in memory: a restart of the
+  shell loses them.
+- `[wellbeing] focus_until` and `focus_hide` in `settings.toml`. A time more
+  than a day ahead counts as off. After sleep it ends at the next minute.
+- The do not disturb switch itself is not changed.
+
+Test: `tools/dev/smoke/wellbeing-focus.sh`. "Until a time" is not driven by
+the test. Like the other pages of quick settings, the page is used with the
+pointer or touch; the keyboard only ends a focus on the tile.

@@ -228,6 +228,8 @@ pub struct Shell {
     leaving: Option<(Open, u64)>,
     left: u64,
     toasts: Vec<Toast>,
+    /// Messages of the apps chosen for focus, until it ends.
+    held: Vec<Note>,
     toast_surface: Option<(window::Id, u32)>,
     next_toast: u32,
     osd: Option<Pill>,
@@ -417,6 +419,17 @@ pub fn update_waits() -> bool {
 }
 
 /// Note who sends messages, so that Settings can offer to quiet each.
+/// How many messages are kept aside during focus.
+const HELD: usize = 50;
+
+/// The programs that have sent a message.
+pub(crate) fn senders() -> Vec<String> {
+    nexus_config::data_dir()
+        .and_then(|d| std::fs::read_to_string(d.join("notification-apps.json")).ok())
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
 fn remember_sender(app: &str) {
     const MOST: usize = 60;
     if app.is_empty() || app == "NexusOS" || app.len() > 100 {
@@ -546,6 +559,7 @@ impl Shell {
             leaving: None,
             left: 0,
             toasts: Vec::new(),
+            held: Vec::new(),
             toast_surface: None,
             next_toast: 0,
             osd: None,
@@ -583,7 +597,8 @@ impl Shell {
         shell.fetch_weather();
         marks::Marks::watch();
         crate::cast::watch();
-        let task = Do::batch([theme, shell.sync_surfaces()]);
+        let focus = shell.focus();
+        let task = Do::batch([theme, focus, shell.sync_surfaces()]);
         (shell, task)
     }
 
@@ -612,7 +627,13 @@ impl Shell {
     fn sound_context(&mut self) {
         let hour = chrono::Timelike::hour(&chrono::Local::now());
         let context = sounds::Context {
-            do_not_disturb: self.data.settings.notifications.do_not_disturb,
+            do_not_disturb: self.data.settings.notifications.do_not_disturb
+                || self
+                    .data
+                    .settings
+                    .wellbeing
+                    .focus_left(chrono::Local::now().timestamp())
+                    .is_some(),
             fullscreen_game: self
                 .data
                 .windows
@@ -1521,6 +1542,22 @@ impl Shell {
                 s.notifications.do_not_disturb = on;
                 self.change(s)
             }
+            Effect::Focus(until) => {
+                let mut s = self.data.settings.clone();
+                s.wellbeing.focus_until = until;
+                self.change(s)
+            }
+            Effect::FocusHide(app) => {
+                let mut s = self.data.settings.clone();
+                let hide = &mut s.wellbeing.focus_hide;
+                match hide.iter().position(|a| *a == app) {
+                    Some(i) => {
+                        hide.remove(i);
+                    }
+                    None => hide.push(app),
+                }
+                self.change(s)
+            }
             Effect::Tiles(tiles) => {
                 let mut s = self.data.settings.clone();
                 s.quick_settings.tiles = tiles;
@@ -1808,6 +1845,7 @@ impl Shell {
         if old.privacy != new.privacy {
             toolkit::follow();
         }
+        let focus = old.wellbeing.focus_until != self.data.settings.wellbeing.focus_until;
         if old.weather != new.weather {
             self.weather_tried = None;
             self.fetch_weather();
@@ -1821,7 +1859,8 @@ impl Shell {
         self.announce_icons();
         self.refresh_flyout();
         let osk = self.sync_osk();
-        Do::batch([theme, surfaces, osk])
+        let focus = if focus { self.focus() } else { Do::none() };
+        Do::batch([theme, surfaces, osk, focus])
     }
 
     /// Dark mode by time changes the theme only as its own time comes, so a
@@ -1851,14 +1890,52 @@ impl Shell {
         self.toasts.retain(|t| t.note != id);
     }
 
+    fn dismiss_toast(&mut self, note: u32) {
+        self.toasts.retain(|t| t.note != note);
+    }
+
+    /// Arm the end of focus, or end it now and give out what was held back.
+    fn focus(&mut self) -> Do<Message> {
+        let now = chrono::Local::now().timestamp();
+        let until = self.data.settings.wellbeing.focus_until;
+        if let Some(left) = self.data.settings.wellbeing.focus_left(now) {
+            ext::after(u64::from(left) * 1000, Ext::FocusEnd(until));
+            return Do::none();
+        }
+        for note in self.held.drain(..) {
+            self.data.notes.push(note);
+        }
+        if until == 0 {
+            return Do::none();
+        }
+        let mut s = self.data.settings.clone();
+        s.wellbeing.focus_until = 0;
+        self.change(s)
+    }
+
     fn notify(&mut self, note: Note) -> Do<Message> {
         let id = note.id;
         let rules = &self.data.settings.notifications;
         let now = chrono::Local::now();
         let minutes = chrono::Timelike::hour(&now) * 60 + chrono::Timelike::minute(&now);
         let muted = rules.muted.contains(&note.app);
+        let wellbeing = &self.data.settings.wellbeing;
+        let focusing = wellbeing.focus_left(now.timestamp()).is_some();
+        // Kept aside until focus ends; what is urgent still comes.
+        self.held.retain(|n| n.id != note.id);
+        if focusing && note.urgency != Urgency::Critical && wellbeing.focus_hide.contains(&note.app)
+        {
+            remember_sender(&note.app);
+            self.dismiss_toast(id);
+            self.data.notes.remove(id);
+            self.held.push(note);
+            while self.held.len() > HELD {
+                self.held.remove(0);
+            }
+            return self.sync_toasts();
+        }
         let show = note.urgency == Urgency::Critical
-            || (!rules.quiet_at(minutes) && rules.toasts && !muted);
+            || (!focusing && !rules.quiet_at(minutes) && rules.toasts && !muted);
         let seconds = rules.seconds.clamp(1, 600);
         remember_sender(&note.app);
         if show && !note.silent {
@@ -2570,6 +2647,7 @@ impl Shell {
             Ext::Compositor(event) => self.compositor(event),
             Ext::Notice(notes::Request::Notify(note)) => self.notify(*note),
             Ext::Notice(notes::Request::Close(id)) => {
+                self.held.retain(|n| n.id != id);
                 self.dismiss(id, 3);
                 self.sync_toasts()
             }
@@ -2693,6 +2771,12 @@ impl Shell {
                 }
                 _ => Do::none(),
             },
+            Ext::FocusEnd(until) => {
+                if self.data.settings.wellbeing.focus_until == until {
+                    return self.focus();
+                }
+                Do::none()
+            }
             Ext::MapsTimeout(serial) => {
                 if self.data.maps.flash.as_ref().is_some_and(|f| f.1 == serial) {
                     self.data.maps.flash = None;
@@ -2757,7 +2841,12 @@ impl Shell {
                 self.fetch_weather();
                 self.night();
                 self.sound_context();
-                self.theme_by_time()
+                // A timer does not count the time asleep.
+                let wellbeing = &self.data.settings.wellbeing;
+                let over = wellbeing.focus_until != 0
+                    && wellbeing.focus_left(self.data.now.timestamp()).is_none();
+                let focus = if over { self.focus() } else { Do::none() };
+                Do::batch([focus, self.theme_by_time()])
             }
             Message::Do(effect) => self.effect(effect),
             Message::Input(input) => {
