@@ -29,6 +29,7 @@ pub fn monitors(outputs: &[OutputInfo]) -> Vec<Monitor> {
             modes: o.modes.iter().map(mode).collect(),
             mirror_of: o.mirror_of.clone(),
             transform: o.transform.clone(),
+            primary: o.primary,
             hdr: o.hdr.on,
             sdr_nits: (o.hdr.sdr_nits > 0).then_some(o.hdr.sdr_nits),
         })
@@ -52,6 +53,7 @@ fn request(layout: &Layout) -> Request {
                 }),
                 mirror_of: s.mirror_of.clone(),
                 transform: Some(s.transform.clone()),
+                primary: s.primary,
                 hdr: s.hdr,
                 sdr_nits: s.sdr_nits,
             })

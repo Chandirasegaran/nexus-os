@@ -1225,7 +1225,7 @@ impl App for Setup {
     }
 
     fn view<'a>(&'a self, cx: &'a Cx<Message>) -> Element<'a, Message> {
-        nexus_ui::steady(view::page(self, cx.ui))
+        nexus_ui::steady(nexus_ui::glide(view::page(self, cx.ui), cx.reduce_motion))
     }
 
     fn key(&self, press: &KeyPress) -> Option<Message> {

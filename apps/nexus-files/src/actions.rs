@@ -72,17 +72,6 @@ pub enum InputFor {
 }
 
 #[derive(Debug, Clone)]
-pub struct Props {
-    pub paths: Vec<PathBuf>,
-    pub title: String,
-    pub rows: Vec<(&'static str, String)>,
-    pub mode: Option<u32>,
-    /// Counting the size of folders in the background.
-    pub size: Option<(u64, u64)>,
-    pub hash: Option<String>,
-}
-
-#[derive(Debug, Clone)]
 pub enum Sheet {
     /// A question with buttons; the last is the one Enter picks.
     Buttons {
@@ -127,7 +116,7 @@ pub enum Sheet {
         pick: usize,
         always: bool,
     },
-    Properties(Box<Props>),
+    Properties(Box<crate::properties::Props>),
     /// Asked for by the command line, before anything is selected.
     PropertiesWanted,
     Preview(Box<crate::sheets::Preview>),
@@ -161,10 +150,7 @@ impl Sheet {
                 "kind": "openwith", "pick": pick,
                 "programs": programs.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
             }),
-            Sheet::Properties(p) => json!({
-                "kind": "properties", "title": p.title, "rows": p.rows,
-                "size": p.size, "hash": p.hash,
-            }),
+            Sheet::Properties(p) => p.debug(),
             Sheet::PropertiesWanted => json!({"kind": "properties-wanted"}),
             Sheet::Preview(p) => p.debug(),
             Sheet::StillWorking => json!({"kind": "working"}),
@@ -984,6 +970,11 @@ impl Files {
             } else if one {
                 m.push(Row::new("Open with\u{2026}", Msg::OpenWith));
                 m.push(Row::new("Preview", Msg::Preview).detail("Space"));
+                if let Some(item) = t.chosen().next()
+                    && crate::app::can_be_wallpaper(&item.path)
+                {
+                    m.push(Row::new("Set as wallpaper", Msg::Wallpaper(item.path.clone())));
+                }
                 if let Some(item) = t.chosen().next()
                     && crate::cast::can(&item.path)
                 {

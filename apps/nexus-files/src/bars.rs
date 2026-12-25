@@ -333,7 +333,7 @@ fn view<'a>(f: &'a Files, cx: &'a Cx<Msg>) -> Element<'a, Msg> {
         match t.place {
             Place::Trash => "The trash is empty",
             Place::Recent => "No recent files",
-            Place::Computer => "Choose a disk in the side bar",
+            Place::Computer => "",
             Place::Search { .. } => "Nothing found",
             Place::Folder(_) => "This folder is empty",
         }
@@ -440,7 +440,10 @@ fn details<'a>(f: &'a Files, cx: &'a Cx<Msg>) -> Element<'a, Msg> {
     };
     match chosen.as_slice() {
         [one] => {
-            let (words, icon) = types::of(&one.entry.ending(), one.entry.is_dir());
+            let (words, mut icon) = types::of(&one.entry.ending(), one.entry.is_dir());
+            if one.entry.is_dir() {
+                icon = types::folder(&one.path);
+            }
             let picture: Element<'a, Msg> = match f.thumbs.get(&one.path, one.entry.mtime) {
                 Some((h, _)) => iced::widget::image(h.clone())
                     .width(Length::Fill)
@@ -627,7 +630,11 @@ pub fn window<'a>(f: &'a Files, cx: &'a Cx<Msg>) -> Element<'a, Msg> {
                 }),
         );
     }
-    body = body.push(view(f, cx));
+    body = body.push(if f.tab().place == Place::Computer {
+        crate::computer::view(f, ui)
+    } else {
+        view(f, cx)
+    });
     if f.prefs.details && width >= 760.0 {
         body = body.push(details(f, cx));
     }

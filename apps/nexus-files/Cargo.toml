@@ -28,6 +28,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 percent-encoding = "2"
 rustix = { version = "1.1", features = ["process", "fs"] }
 md-5 = "0.10"
+# Only to say how long a sound is, in Properties.
+lofty = "0.22"
 png = "0.17"
 image = { version = "0.25", default-features = false, features = [
     "png",

@@ -34,12 +34,14 @@ pub struct Point {
     pub charging: bool,
 }
 
-/// The most bars in the picture of the day.
-const BARS: usize = 48;
+/// The bars of the picture of the day: one for each half hour.
+pub const BARS: usize = 48;
+const SPAN: u64 = 86_400 / BARS as u64;
 
-/// What upower recorded of the last day, oldest first. Empty without a
-/// battery or without upower.
-fn history() -> Vec<Point> {
+/// What upower recorded of the last day, a place for each half hour, oldest
+/// first; a half hour nothing is known of stays empty. No places at all
+/// without a battery or without upower.
+fn history() -> Vec<Option<Point>> {
     let read = || -> zbus::Result<Vec<(u32, f64, u32)>> {
         use zbus::{blocking::Proxy, zvariant::OwnedObjectPath};
         const UPOWER: &str = "org.freedesktop.UPower";
@@ -57,19 +59,30 @@ fn history() -> Vec<Point> {
         }
         Ok(Vec::new())
     };
-    let mut points = read().unwrap_or_default();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    slots(read().unwrap_or_default(), now)
+}
+
+/// Points as upower gives them: time, percent, state.
+fn slots(mut points: Vec<(u32, f64, u32)>, now: u64) -> Vec<Option<Point>> {
     // State 0 is unknown; 1 charging.
-    points.retain(|p| p.2 != 0 && p.1 > 0.0);
+    points.retain(|p| p.2 != 0 && p.1 > 0.0 && now.saturating_sub(u64::from(p.0)) < 86_400);
+    if points.is_empty() {
+        return Vec::new();
+    }
+    // The last word about a half hour counts.
     points.sort_by_key(|p| p.0);
-    let skip = points.len().saturating_sub(BARS);
-    points
-        .into_iter()
-        .skip(skip)
-        .map(|(_, value, state)| Point {
+    let mut day = vec![None; BARS];
+    for (time, value, state) in points {
+        let ago = (now.saturating_sub(u64::from(time)) / SPAN) as usize;
+        day[BARS - 1 - ago.min(BARS - 1)] = Some(Point {
             percent: value.clamp(0.0, 100.0) as f32,
             charging: state == 1,
-        })
-        .collect()
+        });
+    }
+    day
 }
 
 pub fn enter(s: &mut State, fx: &mut Fx) {
@@ -164,5 +177,29 @@ pub fn act(s: &mut State, id: &str, value: Value, fx: &mut Fx) {
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_day_has_its_places_and_unknown_hours_stay_empty() {
+        let now = 200_000;
+        let day = slots(
+            vec![
+                (200_000, 50.0, 1),
+                (200_000 - 3 * 3600, 80.0, 2),
+                (200_000 - 90_000, 10.0, 2),
+                (200_000 - 600, 0.0, 0),
+            ],
+            now,
+        );
+        assert_eq!(day.len(), BARS);
+        assert_eq!(day.iter().flatten().count(), 2, "older than a day, unknown");
+        assert_eq!(day[BARS - 1].map(|p| p.charging), Some(true));
+        assert_eq!(day[BARS - 7].map(|p| p.percent), Some(80.0));
+        assert!(slots(Vec::new(), now).is_empty());
     }
 }

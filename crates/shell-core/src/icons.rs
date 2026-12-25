@@ -21,6 +21,15 @@ pub enum IconId {
     Weather,
     // Files & Folders
     Folder,
+    FolderDocuments,
+    FolderDownloads,
+    FolderMusic,
+    FolderPictures,
+    FolderVideos,
+    FolderDesktop,
+    FolderPublic,
+    FolderTemplates,
+    FolderHome,
     Doc,
     Code,
     Image,
@@ -57,6 +66,15 @@ impl IconId {
         Self::Clock,
         Self::Weather,
         Self::Folder,
+        Self::FolderDocuments,
+        Self::FolderDownloads,
+        Self::FolderMusic,
+        Self::FolderPictures,
+        Self::FolderVideos,
+        Self::FolderDesktop,
+        Self::FolderPublic,
+        Self::FolderTemplates,
+        Self::FolderHome,
         Self::Doc,
         Self::Code,
         Self::Image,
@@ -150,6 +168,33 @@ impl IconId {
             Self::Clock => include_bytes!("../../../assets/icons/apps/clock.svg"),
             Self::Weather => include_bytes!("../../../assets/icons/apps/weather.svg"),
             Self::Folder => include_bytes!("../../../assets/icons/files/folder.svg"),
+            Self::FolderDocuments => {
+                include_bytes!("../../../assets/icons/files/folder-documents.svg")
+            }
+            Self::FolderDownloads => {
+                include_bytes!("../../../assets/icons/files/folder-downloads.svg")
+            }
+            Self::FolderMusic => {
+                include_bytes!("../../../assets/icons/files/folder-music.svg")
+            }
+            Self::FolderPictures => {
+                include_bytes!("../../../assets/icons/files/folder-pictures.svg")
+            }
+            Self::FolderVideos => {
+                include_bytes!("../../../assets/icons/files/folder-videos.svg")
+            }
+            Self::FolderDesktop => {
+                include_bytes!("../../../assets/icons/files/folder-desktop.svg")
+            }
+            Self::FolderPublic => {
+                include_bytes!("../../../assets/icons/files/folder-public.svg")
+            }
+            Self::FolderTemplates => {
+                include_bytes!("../../../assets/icons/files/folder-templates.svg")
+            }
+            Self::FolderHome => {
+                include_bytes!("../../../assets/icons/files/folder-home.svg")
+            }
             Self::Doc => include_bytes!("../../../assets/icons/files/doc.svg"),
             Self::Code => include_bytes!("../../../assets/icons/files/code.svg"),
             Self::Image => include_bytes!("../../../assets/icons/files/image.svg"),
@@ -186,6 +231,15 @@ impl IconId {
             Self::Clock => "clock",
             Self::Weather => "weather",
             Self::Folder => "folder",
+            Self::FolderDocuments => "folder-documents",
+            Self::FolderDownloads => "folder-downloads",
+            Self::FolderMusic => "folder-music",
+            Self::FolderPictures => "folder-pictures",
+            Self::FolderVideos => "folder-videos",
+            Self::FolderDesktop => "folder-desktop",
+            Self::FolderPublic => "folder-public",
+            Self::FolderTemplates => "folder-templates",
+            Self::FolderHome => "folder-home",
             Self::Doc => "doc",
             Self::Code => "code",
             Self::Image => "image",
@@ -215,7 +269,7 @@ mod tests {
 
     #[test]
     fn all_icons_are_valid_lightweight_svgs() {
-        assert_eq!(IconId::ALL.len(), 31);
+        assert_eq!(IconId::ALL.len(), 40);
         for icon in IconId::ALL {
             let text = std::str::from_utf8(icon.svg_bytes()).expect("valid utf-8 SVG");
             assert!(

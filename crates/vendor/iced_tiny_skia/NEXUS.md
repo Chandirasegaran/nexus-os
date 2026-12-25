@@ -9,3 +9,6 @@ partial redraw of a transparent surface paints the shadow over the panel again.
   second.
 - `src/lib.rs`: the region being redrawn is widened to whole pixels, or a
   fractional scale leaves lines of what was there before.
+- `src/window/compositor.rs`: more than six damaged regions are redrawn as the
+  one that holds them all (`joined`). Each region walks every layer and clears
+  the window's clip mask; a scrolled list took half a second a frame.

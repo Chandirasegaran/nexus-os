@@ -22,6 +22,8 @@ pub struct Disk {
     pub locked: bool,
     pub removable: bool,
     pub phone: bool,
+    /// Part of the running system: on the Disks page, not in the side bar.
+    pub system: bool,
 }
 
 type Properties = HashMap<String, OwnedValue>;
@@ -83,13 +85,15 @@ fn pick(objects: &Objects) -> Vec<Disk> {
             continue;
         }
         let mounted = fs.and_then(mount_point);
-        if let Some(m) = &mounted
-            && ["/", "/boot", "/boot/efi", "/home", "/var", "/recovery"]
-                .iter()
-                .any(|s| m == Path::new(s))
-        {
+        // The root itself is the "System" row.
+        if mounted.as_deref() == Some(Path::new("/")) {
             continue;
         }
+        let system = mounted.as_deref().is_some_and(|m| {
+            ["/boot", "/boot/efi", "/home", "/var", "/recovery"]
+                .iter()
+                .any(|s| m == Path::new(s))
+        });
         let drive = objects
             .iter()
             .find(|(p, _)| p.as_str() == path_of(block, "Drive"))
@@ -113,6 +117,7 @@ fn pick(objects: &Objects) -> Vec<Disk> {
             locked,
             removable,
             phone: false,
+            system,
         });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
@@ -143,6 +148,7 @@ fn parse_gio(text: &str) -> Vec<Disk> {
                 locked: false,
                 removable: true,
                 phone: true,
+                system: false,
             });
         }
     }

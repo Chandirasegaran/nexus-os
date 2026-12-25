@@ -5,6 +5,7 @@
 pub mod about;
 mod access;
 pub mod accounts;
+pub mod developer;
 pub mod devices;
 pub mod display;
 pub mod network;
@@ -52,7 +53,8 @@ pub enum Msg {
     FingerDone,
     Switches(Update<switches::State, switches::Event>),
     /// What upower has of the battery's last day.
-    History(Vec<power::Point>),
+    History(Vec<Option<power::Point>>),
+    Developer(developer::Found),
     Query(String),
     Submit,
     Row(String, Value),
@@ -62,6 +64,8 @@ pub enum Msg {
     /// Tab in a sheet; `true` goes back.
     Task(bool),
     /// The monitors, from the compositor.
+    /// The answer of the file window.
+    Picture(Result<Vec<std::path::PathBuf>, String>),
     Outputs(Vec<OutputInfo>),
     /// Whether the compositor sees a touch screen.
     Touch(bool),
@@ -91,7 +95,6 @@ pub enum Msg {
 /// A form's purpose.
 #[derive(Debug, Clone)]
 pub enum Then {
-    WallpaperFile,
     Rename,
     WifiPassword(String),
     WifiHidden,
@@ -161,7 +164,8 @@ pub struct State {
     /// Gives up saving a finger.
     pub finger: Option<async_channel::Sender<()>>,
     pub switches: Option<Switches>,
-    pub history: Vec<power::Point>,
+    pub history: Vec<Option<power::Point>>,
+    pub developer: developer::State,
     /// What filters the shortcuts.
     pub filter: String,
     pub shortcuts: shortcuts::Keys,
@@ -190,6 +194,7 @@ impl State {
             finger: None,
             switches: None,
             history: Vec::new(),
+            developer: developer::State::default(),
             filter: String::new(),
             shortcuts: shortcuts::Keys::default(),
             has_touch: true,
@@ -359,6 +364,7 @@ pub fn module(page: &str) -> &'static str {
         "power" => "power",
         "windows" => "windows",
         "about" => "about",
+        "developer" => "developer",
         "shortcuts" => "shortcuts",
         "bluetooth" | "mouse" | "keyboard" => "devices",
         "printers" => "printers",
@@ -423,6 +429,7 @@ pub fn groups(state: &State, page: &str) -> Vec<Group> {
         "accounts" => accounts::groups(state, page),
         "shortcuts" => shortcuts::groups(state),
         "about" => about::groups(state),
+        "developer" => developer::groups(state),
         _ => Vec::new(),
     };
     for g in &mut all {
@@ -474,6 +481,7 @@ pub fn enter(state: &mut State, at: &'static str, fx: &mut Fx) {
             "time" => time::enter(fx),
             "privacy" => privacy::enter(state, fx),
             "about" => about::enter(fx),
+            "developer" => developer::enter(state, fx),
             "shortcuts" => shortcuts::enter(state),
             "display" => display::enter(state, fx),
             "sound" => sound::enter(state, fx),
@@ -512,6 +520,7 @@ pub fn act(state: &mut State, page: &str, id: &str, value: Value, fx: &mut Fx) {
         "accounts" => accounts::act(state, id, value, fx),
         "shortcuts" => shortcuts::act(state, id, value, fx),
         "about" => about::act(state, id, value, fx),
+        "developer" => developer::act(state, id, value, fx),
         _ => {}
     }
 }
@@ -519,6 +528,7 @@ pub fn act(state: &mut State, page: &str, id: &str, value: Value, fx: &mut Fx) {
 pub fn message(state: &mut State, msg: Msg, fx: &mut Fx) {
     match msg {
         Msg::Task(back) => fx.task(sheet::tab(back)),
+        Msg::Picture(got) => personalize::picked(state, got, fx),
         Msg::Captured(wait, got) => shortcuts::captured(state, wait, got, fx),
         Msg::Outputs(list) => state.display.outputs = list,
         Msg::Touch(on) => state.has_touch = on,
@@ -582,6 +592,7 @@ pub fn message(state: &mut State, msg: Msg, fx: &mut Fx) {
         }
         Msg::Switches(update) => privacy::switched(update, fx),
         Msg::History(history) => state.history = history,
+        Msg::Developer(found) => developer::found(state, found),
         Msg::Closing => display::keep(state, false, fx),
         _ => {}
     }
@@ -595,7 +606,6 @@ pub fn submit(
     fx: &mut Fx,
 ) -> Result<(), String> {
     match then {
-        Then::WallpaperFile => personalize::wallpaper_file(state, values, fx),
         Then::Rename => about::rename(values, fx),
         Then::WifiPassword(_)
         | Then::WifiHidden

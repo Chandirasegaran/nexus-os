@@ -553,22 +553,22 @@ impl Nexus {
         self.focus_top();
     }
 
-    /// Move a window to the screen left (-1) or right (+1) of its own.
-    pub fn move_to_screen(&mut self, id: u64, step: i32) {
+    /// Move a window to the screen that lies that way from its own.
+    pub fn move_to_screen(&mut self, id: u64, dir: crate::layout::Direction) {
         let Some(w) = self.window(id) else { return };
         let from = self.screen_index(&w.screen);
-        let to = from as i32 + step;
-        if to < 0 || to as usize >= self.screens.len() {
+        let rects: Vec<_> = self.screens.iter().map(|s| s.rect()).collect();
+        let Some(to) = crate::layout::screen_toward(&rects, from, dir) else {
             return;
-        }
+        };
         self.save_floating(id);
         let (old, new) = (
             self.screens[from].work_area(),
-            self.screens[to as usize].work_area(),
+            self.screens[to].work_area(),
         );
         let (name, ws) = (
-            self.screens[to as usize].name(),
-            self.screens[to as usize].workspaces.active_id(),
+            self.screens[to].name(),
+            self.screens[to].workspaces.active_id(),
         );
         if let Some(w) = self.window_mut(id) {
             w.screen = name.clone();

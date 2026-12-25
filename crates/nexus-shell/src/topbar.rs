@@ -87,6 +87,12 @@ fn app_menu(data: &Data, output: &OutputInfo) -> Kind {
             Effect::Ipc(Request::Close { id }),
         ));
     } else {
+        if crate::apps::in_path("nexus-settings") {
+            items.push(MenuItem::new(
+                "About this system",
+                Effect::Exec(["nexus-settings", "--page", "about"].map(String::from).to_vec()),
+            ));
+        }
         items.push(MenuItem::new(
             "Open Overview",
             Effect::Action("overview".into()),

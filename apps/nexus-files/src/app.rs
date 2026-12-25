@@ -67,6 +67,7 @@ pub enum Msg {
     MoreMenu,
     Open,
     OpenWith,
+    Wallpaper(PathBuf),
     OpenNewTab,
     OpenNewWindow,
     OpenTerminal,
@@ -131,7 +132,7 @@ pub enum Msg {
     Key(KeyPress),
     FilterMenu,
     Previewed(PathBuf, crate::sheets::Content),
-    Sized(u64, u64),
+    Prop(crate::properties::PropMsg),
     Hashed(String),
     Checksum,
     Chmod(u32),
@@ -490,6 +491,21 @@ impl Files {
     }
 }
 
+/// What the desktop can show as a wallpaper.
+pub fn can_be_wallpaper(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| ["png", "jpg", "jpeg"].iter().any(|k| e.eq_ignore_ascii_case(k)))
+}
+
+/// On every screen, as Settings does it.
+fn set_wallpaper(path: &Path) -> Result<(), String> {
+    let mut all = nexus_config::load().settings;
+    all.wallpaper.picture = path.to_string_lossy().into_owned();
+    all.wallpaper.outputs.clear();
+    nexus_config::save(&all).map_err(|e| e.to_string())
+}
+
 /// On a network or phone mount: not to be read without being asked.
 pub fn gvfs(path: &Path) -> bool {
     path.components().any(|c| c.as_os_str() == "gvfs")
@@ -835,6 +851,10 @@ impl Files {
             Msg::MoreMenu => self.more_menu(cx),
             Msg::Open => return self.open_selected(cx),
             Msg::OpenWith => self.open_with(cx),
+            Msg::Wallpaper(path) => cx.toast(match set_wallpaper(&path) {
+                Ok(()) => "Set as wallpaper".to_owned(),
+                Err(e) => format!("Could not save: {e}"),
+            }),
             Msg::OpenNewTab => {
                 let dirs: Vec<PathBuf> = self
                     .tab()
@@ -908,11 +928,7 @@ impl Files {
             }
             Msg::FilterMenu => self.filter_menu(cx),
             Msg::Previewed(path, content) => self.previewed(&path, content),
-            Msg::Sized(files, bytes) => {
-                if let Some(Sheet::Properties(p)) = self.sheets.first_mut() {
-                    p.size = Some((files, bytes));
-                }
-            }
+            Msg::Prop(m) => return self.prop(m, cx),
             Msg::Hashed(hash) => {
                 if let Some(Sheet::Properties(p)) = self.sheets.first_mut() {
                     p.hash = Some(hash);

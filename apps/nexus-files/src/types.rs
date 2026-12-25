@@ -1,10 +1,44 @@
 //! What a file is, by its name: the words for it, its icon and MIME type.
 
+use std::path::{Path, PathBuf};
 use shell_core::icons::IconId;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
 /// The words shown in the Type column, and the picture.
+/// The folders of the XDG user directories, whatever they are called, and the
+/// home folder, each with its own drawing.
+pub fn special(home: &Path) -> Vec<(PathBuf, IconId)> {
+    use IconId::{
+        FolderDesktop, FolderDocuments, FolderDownloads, FolderHome, FolderMusic, FolderPictures,
+        FolderPublic, FolderTemplates, FolderVideos,
+    };
+    let mut out = vec![(home.to_owned(), FolderHome)];
+    for (key, usual, icon) in [
+        ("DESKTOP", "Desktop", FolderDesktop),
+        ("DOCUMENTS", "Documents", FolderDocuments),
+        ("DOWNLOAD", "Downloads", FolderDownloads),
+        ("MUSIC", "Music", FolderMusic),
+        ("PICTURES", "Pictures", FolderPictures),
+        ("VIDEOS", "Videos", FolderVideos),
+        ("PUBLICSHARE", "Public", FolderPublic),
+        ("TEMPLATES", "Templates", FolderTemplates),
+    ] {
+        out.push((crate::store::user_dir(home, key, usual), icon));
+    }
+    out
+}
+
+/// The drawing of the folder at `path`.
+pub fn folder(path: &Path) -> IconId {
+    static SPECIAL: OnceLock<Vec<(PathBuf, IconId)>> = OnceLock::new();
+    SPECIAL
+        .get_or_init(|| special(&nexus_fs::Env::from_system().home))
+        .iter()
+        .find(|(p, _)| p == path)
+        .map_or(IconId::Folder, |f| f.1)
+}
+
 pub fn of(ending: &str, is_dir: bool) -> (String, IconId) {
     use IconId::{Archive, Code, Doc, Folder, Image, Media};
     if is_dir {
@@ -132,6 +166,9 @@ mod tests {
         assert_eq!(of("pdf", false).0, "PDF document");
         assert_eq!(of("xyz", false).0, "XYZ file");
         assert_eq!(of("v2", true).0, "Folder");
+        let all = special(Path::new("/h"));
+        assert!(all.contains(&(PathBuf::from("/h"), IconId::FolderHome)));
+        assert_eq!(all.len(), 9);
         assert_eq!(size(999), "999 B");
         assert_eq!(size(1500), "1.5 KB");
         assert_eq!(size(25_000_000), "25 MB");

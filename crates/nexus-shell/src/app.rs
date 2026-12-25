@@ -228,6 +228,8 @@ pub struct Shell {
     next_toast: u32,
     osd: Option<Pill>,
     preview: Option<Preview>,
+    /// The accent that suits the wallpaper.
+    tone: Option<shell_core::theme::Color>,
     osk: Option<osk::DesktopOsk>,
     server: Option<notes::Server>,
     wayland: Option<wayland::Handle>,
@@ -536,6 +538,7 @@ impl Shell {
             next_toast: 0,
             osd: None,
             preview: None,
+            tone: None,
             osk: None,
             server: None,
             wayland,
@@ -1703,6 +1706,21 @@ impl Shell {
         self.apply(settings)
     }
 
+    /// Take the accent of the wallpaper, when that is wanted.
+    fn follow_wallpaper(&mut self) -> Do<Message> {
+        let look = &self.data.settings.appearance;
+        let Some(tone) = self.tone.filter(|_| look.accent_auto) else {
+            return Do::none();
+        };
+        let accent = format!("#{:02X}{:02X}{:02X}", tone.r, tone.g, tone.b);
+        if look.accent.eq_ignore_ascii_case(&accent) {
+            return Do::none();
+        }
+        let mut s = self.data.settings.clone();
+        s.appearance.accent = accent;
+        self.change(s)
+    }
+
     fn apply(&mut self, settings: Settings) -> Do<Message> {
         if settings == self.data.settings {
             return Do::none();
@@ -2518,8 +2536,13 @@ impl Shell {
                 if settings == self.data.settings {
                     self.sync_osk()
                 } else {
-                    self.apply(settings)
+                    let applied = self.apply(settings);
+                    Do::batch([applied, self.follow_wallpaper()])
                 }
+            }
+            Ext::Tone(tone) => {
+                self.tone = tone;
+                self.follow_wallpaper()
             }
             Ext::IndexChanged => {
                 if matches!(

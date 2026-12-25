@@ -316,6 +316,7 @@ impl Nexus {
             },
             Request::Stats => {
                 let stats = Stats {
+                    pointer: self.pointer_location().to_i32_round().into(),
                     frames: self.frames,
                     windows: self.windows.len(),
                     closing: self.closing.len(),
@@ -352,6 +353,10 @@ impl Nexus {
             Request::Subscribe => Reply::Ok,
             Request::Screens { on } => {
                 crate::backend::drm::set_screens(self, on);
+                Reply::Ok
+            }
+            Request::Identify => {
+                self.identify_screens();
                 Reply::Ok
             }
             Request::ConfigureOutputs { outputs } => match self.configure_outputs(outputs) {
@@ -590,6 +595,7 @@ impl Nexus {
                         refresh: m.refresh,
                     }),
                     mirror_of: None,
+                    primary: self.wanted.get(&name).is_some_and(|w| w.primary),
                     transform: crate::monitors::transform_name(s.output.current_transform())
                         .to_owned(),
                     hdr,
@@ -625,6 +631,8 @@ impl Nexus {
                 ..OutputInfo::default()
             });
         }
+        // The main screen first: the desktop puts its task bar on the first.
+        list.sort_by_key(|o| !o.primary);
         list
     }
 

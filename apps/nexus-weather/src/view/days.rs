@@ -39,7 +39,6 @@ fn line<'a>(look: Look<'a>, i: usize, d: &'a Day, on: (f64, f64), room: f32) -> 
     let drawing = canvas(Icon {
         code: d.code,
         day: true,
-        still: look.still,
         inks: inks(look.ui),
     })
     .width(28)

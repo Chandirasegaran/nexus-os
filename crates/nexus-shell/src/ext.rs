@@ -14,6 +14,8 @@ pub enum Ext {
     /// Another program put this on the clipboard.
     Copied(Entry),
     SettingsChanged,
+    /// The accent that suits the wallpaper just drawn, if it has one.
+    Tone(Option<shell_core::theme::Color>),
     /// A calendar file was written or removed.
     AgendaChanged,
     /// The file index changed, or finished its first reading.

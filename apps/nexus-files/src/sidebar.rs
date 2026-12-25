@@ -37,6 +37,16 @@ pub struct Row {
     pub pin: bool,
     /// A line above.
     pub gap: bool,
+    /// Part of the running system.
+    pub system: bool,
+    /// On the Disks page only.
+    pub hidden: bool,
+    pub locked: bool,
+    /// Bytes of a disk that is not open.
+    pub size: u64,
+    /// Bytes free and in all, read with the rows: a slow disk must not be
+    /// asked while the window is drawn.
+    pub space: Option<(u64, u64)>,
 }
 
 fn row(label: impl Into<String>, glyph: &'static str, place: Option<Place>) -> Row {
@@ -49,12 +59,21 @@ fn row(label: impl Into<String>, glyph: &'static str, place: Option<Place>) -> R
         eject: false,
         pin: false,
         gap: false,
+        system: false,
+        hidden: false,
+        locked: false,
+        size: 0,
+        space: None,
     }
 }
 
-fn used(path: &std::path::Path) -> Option<f32> {
+fn space(path: &std::path::Path) -> Option<(u64, u64)> {
     let s = rustix::fs::statvfs(path).ok()?;
-    (s.f_blocks > 0).then(|| 1.0 - s.f_bavail as f32 / s.f_blocks as f32)
+    (s.f_blocks > 0).then(|| (s.f_bavail * s.f_frsize, s.f_blocks * s.f_frsize))
+}
+
+fn used((free, all): (u64, u64)) -> f32 {
+    1.0 - free as f32 / all as f32
 }
 
 pub fn rows(env: &Env, prefs: &Prefs, drives: &Drives) -> Vec<Row> {
@@ -91,7 +110,9 @@ pub fn rows(env: &Env, prefs: &Prefs, drives: &Drives) -> Vec<Row> {
     computer.gap = true;
     out.push(computer);
     let mut system = folder("System", glyph::MONITOR, "/".into());
-    system.used = used(std::path::Path::new("/"));
+    system.space = space(std::path::Path::new("/"));
+    system.used = system.space.map(used);
+    system.system = true;
     out.push(system);
     for d in &drives.disks {
         let mut r = row(
@@ -106,8 +127,12 @@ pub fn rows(env: &Env, prefs: &Prefs, drives: &Drives) -> Vec<Row> {
             d.mounted.clone().map(Place::Folder),
         );
         r.disk = Some(d.id.clone());
-        r.used = d.mounted.as_deref().and_then(used);
-        r.eject = d.mounted.is_some() || (d.removable && !d.locked);
+        r.space = d.mounted.as_deref().and_then(space);
+        r.used = r.space.map(used);
+        r.eject = !d.system && (d.mounted.is_some() || (d.removable && !d.locked));
+        r.hidden = d.system;
+        r.locked = d.locked;
+        r.size = d.size;
         out.push(r);
     }
     for (i, (name, path)) in drives.network.iter().enumerate() {
@@ -123,6 +148,10 @@ pub fn rows(env: &Env, prefs: &Prefs, drives: &Drives) -> Vec<Row> {
 /// Where each row lies, from the top of the list.
 fn spans(rows: &[Row]) -> impl Iterator<Item = (f32, f32)> {
     rows.iter().scan(8.0, |y, r| {
+        // It takes no room, and nothing hits it.
+        if r.hidden {
+            return Some((*y, 0.0));
+        }
         if r.gap {
             *y += GAP;
         }
@@ -148,6 +177,7 @@ pub fn row_at(rows: &[Row], bounds: Rectangle, p: Point) -> Option<usize> {
 pub fn points(rows: &[Row], bounds: Rectangle) -> Vec<Value> {
     rows.iter()
         .zip(spans(rows))
+        .filter(|(r, _)| !r.hidden)
         .map(|(r, (y, h))| json!([r.label, bounds.x + 50.0, bounds.y + y + h / 2.0]))
         .collect()
 }
@@ -190,6 +220,18 @@ impl Widget<Msg, iced::Theme, Renderer> for SideBar<'_> {
 
     fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
         layout::Node::new(limits.max())
+    }
+
+    fn operate(
+        &mut self,
+        _: &mut Tree,
+        layout: Layout<'_>,
+        _: &Renderer,
+        operation: &mut dyn iced::advanced::widget::Operation,
+    ) {
+        // A notch of the wheel is another way here than in a list.
+        let mut notch = nexus_ui::glide::Notch(Some(40.0));
+        operation.custom(None, layout.bounds(), &mut notch);
     }
 
     fn update(
@@ -273,6 +315,9 @@ impl Widget<Msg, iced::Theme, Renderer> for SideBar<'_> {
         r.with_layer(b, |r| {
             for (i, (row, (y, h))) in self.rows.iter().zip(spans(self.rows)).enumerate() {
                 let y = b.y + y - state.scroll;
+                if row.hidden {
+                    continue;
+                }
                 if row.gap {
                     let line = Rectangle::new(
                         Point::new(b.x + 14.0, y - GAP / 2.0 - 1.0),
@@ -300,7 +345,18 @@ impl Widget<Msg, iced::Theme, Renderer> for SideBar<'_> {
                     Point::new(at.x + 8.0, at.y + (h - 18.0) / 2.0),
                     Size::new(18.0, 18.0),
                 );
-                draw::symbol(r, row.glyph, icon, ui.ink(), b);
+                // Home and the user's folders wear their own drawings.
+                match row
+                    .place
+                    .as_ref()
+                    .and_then(Place::folder)
+                    .map(crate::types::folder)
+                {
+                    Some(own) if own != shell_core::icons::IconId::Folder && row.disk.is_none() => {
+                        draw::icon(r, own, ui.dark, icon, 1.0, b);
+                    }
+                    _ => draw::symbol(r, row.glyph, icon, ui.ink(), b),
+                }
                 let right = if row.eject { 28.0 } else { 8.0 };
                 let mut label = Rectangle::new(
                     Point::new(at.x + 36.0, at.y),

@@ -42,6 +42,7 @@ enum Message {
 
 struct App {
     ui: Ui,
+    reduce_motion: bool,
     question: Question,
     items: Vec<Item>,
     pictures: Vec<(Target, image::Handle)>,
@@ -71,6 +72,7 @@ impl App {
         let tab = usize::from(matches!(question, Question::Source { screens: false, .. }));
         let app = Self {
             ui: Ui::new(&nexus_config::load().settings.appearance),
+            reduce_motion: nexus_config::load().settings.appearance.reduce_motion,
             question,
             items: Vec::new(),
             pictures: Vec::new(),
@@ -142,7 +144,11 @@ impl App {
             Message::Confirm => return self.confirm(),
             Message::Cancel => return iced::exit(),
             Message::Remember => self.remember = !self.remember,
-            Message::Look => self.ui = Ui::new(&nexus_config::load().settings.appearance),
+            Message::Look => {
+                let appearance = nexus_config::load().settings.appearance;
+                self.ui = Ui::new(&appearance);
+                self.reduce_motion = appearance.reduce_motion;
+            }
             Message::Drag => return window::latest().and_then(window::drag),
             Message::Key(k, modifiers) => return self.key(&k, modifiers),
         }
@@ -289,7 +295,7 @@ impl App {
 
     /// What the window shows. The layer around it keeps clicks where they were made.
     fn view(&self) -> Element<'_, Message> {
-        nexus_ui::steady(self.parts())
+        nexus_ui::steady(nexus_ui::glide(self.parts(), self.reduce_motion))
     }
 
     fn parts(&self) -> Element<'_, Message> {

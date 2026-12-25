@@ -3,7 +3,7 @@
 
 use iced::{
     Alignment, Background, Border, Color, ContentFit, Element, Length, Padding,
-    widget::{Space, column, container, image, mouse_area, row, stack, text},
+    widget::{Space, canvas, column, container, image, mouse_area, row, stack, svg, text},
 };
 use nexus_ui::{
     Kind, Ui,
@@ -27,10 +27,10 @@ pub enum Value {
     Press(usize),
     /// Open the list of a long choice.
     List,
-    /// The pointer in the drawing of the screens, in desktop pixels.
-    Point(i32, i32),
-    /// The button was let go there.
-    Drop,
+    /// A screen was let go here, in desktop pixels: which, and its corner.
+    Dropped(usize, i32, i32),
+    /// An arrow key moves the chosen screen this far.
+    Nudge(i32, i32),
     /// What was typed into a row's field.
     Typed(Words),
 }
@@ -84,6 +84,8 @@ pub struct Screen {
     pub y: i32,
     pub w: i32,
     pub h: i32,
+    /// Its wallpaper, small.
+    pub picture: Option<image::Handle>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -140,6 +142,16 @@ pub struct Row {
     pub dropdown: bool,
     /// Large rows and tiles have a moving picture.
     pub icon: Option<Icon>,
+    /// A still picture before the name.
+    pub badge: Option<Badge>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Badge {
+    /// The sign of NexusOS.
+    Sign,
+    /// A first letter in a circle.
+    Letter(char),
 }
 
 impl Row {
@@ -152,7 +164,13 @@ impl Row {
             enabled: true,
             dropdown: false,
             icon: None,
+            badge: None,
         }
+    }
+
+    pub fn badge(mut self, badge: Badge) -> Self {
+        self.badge = Some(badge);
+        self
     }
 
     pub fn icon(mut self, icon: Icon) -> Self {
@@ -241,13 +259,16 @@ impl Row {
     /// Height when the row is `width` wide.
     pub fn height(&self, width: f32) -> f32 {
         match &self.control {
-            Control::Swatches { .. } => 100.0,
+            Control::Swatches { colours, .. } => {
+                let across = (((width - 32.0 + DOT_GAP) / (DOT + DOT_GAP)) as usize).max(1);
+                56.0 + colours.len().div_ceil(across) as f32 * (DOT + DOT_GAP)
+            }
             Control::Walls { items, .. } => {
                 let (columns, tile) = wall_grid(width);
                 let rows = items.len().div_ceil(columns) as f32;
                 44.0 + rows * (tile * 0.625 + 30.0)
             }
-            Control::Layout { .. } => 236.0,
+            Control::Layout { .. } => crate::arrange::HEIGHT + 56.0,
             Control::Tile { .. } => TILE,
             _ if self.icon.is_some() => 66.0,
             _ => 60.0,
@@ -275,9 +296,6 @@ impl Row {
                 at(colours.len(), *selected, by).map(Value::Pick)
             }
             Control::Walls { items, selected } => at(items.len(), *selected, by).map(Value::Pick),
-            Control::Layout { screens, selected } => {
-                at(screens.len(), Some(*selected), by).map(Value::Pick)
-            }
             _ => None,
         }
     }
@@ -486,7 +504,40 @@ fn name_block<'a, M: 'a>(ui: Ui, r: &'a Row) -> Element<'a, M> {
                 .wrapping(text::Wrapping::None),
         );
     }
-    container(words).width(Length::Fill).clip(true).into()
+    let words = container(words).width(Length::Fill).clip(true);
+    let badge: Element<'a, M> = match r.badge {
+        None => return words.into(),
+        Some(Badge::Sign) => {
+            let mark: &[u8] = if ui.dark {
+                include_bytes!("../../../assets/logo/mark-on-dark.svg")
+            } else {
+                include_bytes!("../../../assets/logo/mark-on-light.svg")
+            };
+            svg(svg::Handle::from_memory(mark))
+                .width(40)
+                .height(40)
+                .into()
+        }
+        Some(Badge::Letter(letter)) => {
+            let (fill, ink) = (ui.accent(), ui.on_accent());
+            container(text(letter.to_uppercase().to_string()).size(15).color(ink))
+                .center_x(32)
+                .center_y(32)
+                .style(move |_| container::Style {
+                    background: Some(fill.into()),
+                    border: Border {
+                        radius: 16.0.into(),
+                        ..Border::default()
+                    },
+                    ..container::Style::default()
+                })
+                .into()
+        }
+    };
+    row![badge, words]
+        .spacing(12)
+        .align_y(Alignment::Center)
+        .into()
 }
 
 fn surface<'a, M: 'a>(
@@ -519,6 +570,10 @@ fn surface<'a, M: 'a>(
         })
         .into()
 }
+
+/// A colour to choose, and the room between two.
+const DOT: f32 = 30.0;
+const DOT_GAP: f32 = 14.0;
 
 /// A swatch or tile outline.
 fn outline(ui: Ui, on: bool) -> Border {
@@ -680,16 +735,16 @@ pub fn draw<'a, M: Clone + 'a>(
         .into(),
         Control::Tile { .. } => tile(ui, r, width, focused, motion, act(Value::Press(0))),
         Control::Swatches { colours, selected } => {
-            let mut dots = row![].spacing(14);
+            let mut dots = row![].spacing(DOT_GAP);
             for (i, (rgb, _)) in colours.iter().enumerate() {
                 let fill = Color::from_rgb8((rgb >> 16) as u8, (rgb >> 8) as u8, *rgb as u8);
                 let chosen = *selected == Some(i);
                 let ink = ui.ink();
                 let dot =
-                    container(Space::new().width(30).height(30)).style(move |_| container::Style {
+                    container(Space::new().width(DOT).height(DOT)).style(move |_| container::Style {
                         background: Some(fill.into()),
                         border: Border {
-                            radius: 15.0.into(),
+                            radius: (DOT / 2.0).into(),
                             width: if chosen { 3.0 } else { 0.0 },
                             color: ink,
                         },
@@ -699,7 +754,11 @@ pub fn draw<'a, M: Clone + 'a>(
             }
             surface(
                 ui,
-                column![text(&r.name).size(14).color(ui.ink()), dots].spacing(12),
+                column![
+                    text(&r.name).size(14).color(ui.ink()),
+                    dots.wrap().vertical_spacing(DOT_GAP)
+                ]
+                .spacing(12),
                 height,
                 focused,
             )
@@ -754,54 +813,17 @@ pub fn draw<'a, M: Clone + 'a>(
             )
         }
         Control::Layout { screens, selected } => {
-            let left = screens.iter().map(|s| s.x).min().unwrap_or(0);
-            let top = screens.iter().map(|s| s.y).min().unwrap_or(0);
-            let right = screens.iter().map(|s| s.x + s.w).max().unwrap_or(1);
-            let bottom = screens.iter().map(|s| s.y + s.h).max().unwrap_or(1);
-            let scale = ((width - 64.0) / (right - left).max(1) as f32)
-                .min(170.0 / (bottom - top).max(1) as f32);
-            let mut layers = stack![Space::new().width(Length::Fill).height(180)];
-            for (i, s) in screens.iter().enumerate() {
-                let chosen = i == *selected;
-                let (fill, ink) = if chosen {
-                    (ui.accent(), ui.on_accent())
-                } else {
-                    (ui.line(), ui.ink())
-                };
-                let edge = ui.panel_fill();
-                let tile = container(text(format!("{}  {}", i + 1, s.name)).size(12).color(ink))
-                    .center(Length::Fill)
-                    .width((s.w as f32 * scale).max(40.0))
-                    .height((s.h as f32 * scale).max(30.0))
-                    .style(move |_| container::Style {
-                        background: Some(fill.into()),
-                        border: Border {
-                            radius: 8.0.into(),
-                            width: 2.0,
-                            color: edge,
-                        },
-                        ..container::Style::default()
-                    });
-                layers = layers.push(
-                    container(mouse_area(tile).on_press(act(Value::Pick(i)))).padding(
-                        Padding::ZERO
-                            .left((s.x - left) as f32 * scale)
-                            .top((s.y - top) as f32 * scale),
-                    ),
-                );
-            }
-            let point = act.clone();
-            let area = mouse_area(layers)
-                .on_move(move |p| {
-                    point(Value::Point(
-                        (p.x / scale) as i32 + left,
-                        (p.y / scale) as i32 + top,
-                    ))
-                })
-                .on_release(act(Value::Drop));
+            let picture = canvas::Canvas::new(crate::arrange::Picture {
+                screens,
+                selected: *selected,
+                ui,
+                act: Box::new(act),
+            })
+            .width(Length::Fill)
+            .height(crate::arrange::HEIGHT);
             surface(
                 ui,
-                column![text(&r.help).size(12).color(ui.mute()), area].spacing(10),
+                column![text(&r.help).size(12).color(ui.mute()), picture].spacing(10),
                 height,
                 focused,
             )

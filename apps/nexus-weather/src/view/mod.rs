@@ -33,6 +33,8 @@ pub struct Look<'a> {
     pub app: &'a Forecasts,
     /// No movement: reduce motion or battery saver.
     pub still: bool,
+    /// Whether the window has the keyboard: the sky only moves then.
+    pub focused: bool,
     /// Room for the page, without the list of places.
     pub width: f32,
     pub height: f32,
@@ -63,6 +65,7 @@ pub fn page<'a>(app: &'a Forecasts, cx: &'a Cx<Msg>) -> Element<'a, Msg> {
         ui: cx.ui,
         app,
         still: cx.reduce_motion || app.saver,
+        focused: cx.focused,
         width: cx.size.width - if beside { SIDE } else { 0.0 },
         height: cx.size.height,
     };

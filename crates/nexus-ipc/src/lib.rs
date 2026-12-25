@@ -74,6 +74,9 @@ pub struct OutputSetting {
     /// `"normal"`, `"90"`, `"180"`, or `"270"`.
     #[serde(default)]
     pub transform: Option<String>,
+    /// The main screen: task bar and new windows go there first.
+    #[serde(default)]
+    pub primary: bool,
     /// Show this monitor in HDR. Left out: as it is now.
     #[serde(default)]
     pub hdr: Option<bool>,
@@ -134,6 +137,9 @@ pub struct OutputInfo {
     /// `"normal"`, `"90"`, `"180"`, or `"270"`.
     #[serde(default = "normal")]
     pub transform: String,
+    /// The main screen.
+    #[serde(default)]
+    pub primary: bool,
     #[serde(default)]
     pub hdr: Hdr,
 }
@@ -156,6 +162,7 @@ impl Default for OutputInfo {
             mode: None,
             mirror_of: None,
             transform: normal(),
+            primary: false,
             hdr: Hdr::default(),
         }
     }
@@ -191,6 +198,9 @@ pub struct Stats {
     /// Whether a touch screen is present.
     #[serde(default)]
     pub touch: bool,
+    /// Where the pointer is, in desktop pixels.
+    #[serde(default)]
+    pub pointer: (i32, i32),
 }
 
 /// Synthetic input, accepted only when the compositor runs with
@@ -287,6 +297,8 @@ pub enum Request {
     ConfigureOutputs {
         outputs: Vec<OutputSetting>,
     },
+    /// Show each screen's number large on it for a few seconds.
+    Identify,
     /// Warm the screens' colours to this temperature; 0 turns it off.
     NightLight {
         kelvin: u32,
@@ -459,6 +471,7 @@ mod tests {
                     mode: None,
                     mirror_of: None,
                     transform: Some("90".into()),
+                    primary: false,
                     hdr: None,
                     sdr_nits: None,
                 }],

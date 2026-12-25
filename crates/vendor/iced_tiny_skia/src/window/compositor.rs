@@ -194,10 +194,10 @@ pub fn present(
         surface.layer_stack.push_front(renderer.layers().to_vec());
         surface.background_color = background_color;
 
-        let damage = damage::group(
+        let damage = joined(damage::group(
             damage,
             Rectangle::with_size(viewport.logical_size()),
-        );
+        ));
 
         let mut pixels = tiny_skia::PixmapMut::from_bytes(
             bytemuck::cast_slice_mut(&mut buffer),
@@ -217,6 +217,23 @@ pub fn present(
 
     on_pre_present();
     buffer.present().map_err(|_| compositor::SurfaceError::Lost)
+}
+
+/// NexusOS: each region redrawn walks every layer and clears the clip mask of
+/// the whole window, so many of them cost far more than the one that holds
+/// them all. A scrolled list at 1920x1080 took half a second a frame.
+fn joined(regions: Vec<Rectangle>) -> Vec<Rectangle> {
+    const MOST: usize = 6;
+
+    if regions.len() <= MOST {
+        return regions;
+    }
+
+    regions
+        .into_iter()
+        .reduce(|all, region| all.union(&region))
+        .into_iter()
+        .collect()
 }
 
 pub fn screenshot(
@@ -265,4 +282,19 @@ pub fn screenshot(
             acc
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::Point;
+
+    #[test]
+    fn many_damaged_regions_are_redrawn_as_one() {
+        let row = |y: u8| Rectangle::new(Point::new(0.0, f32::from(y) * 100.0), [10.0, 10.0].into());
+        assert_eq!(joined((0..6).map(row).collect()).len(), 6);
+        let all = joined((0..40).map(row).collect());
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].height, 3910.0);
+    }
 }

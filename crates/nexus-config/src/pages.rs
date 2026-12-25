@@ -36,6 +36,7 @@ pub const PAGES: &[Page] = &[
     page("windows", "Windows and workspaces", "system", "Snapping, gaps, hot corners"),
     page("shortcuts", "Keyboard shortcuts", "system", "See and search every shortcut"),
     page("about", "About", "system", "This computer, hardware, versions"),
+    page("developer", "Developer", "system", "Who makes NexusOS"),
     page("bluetooth", "Bluetooth", "devices", "Earphones, keyboards, phones"),
     page("mouse", "Touchpad and mouse", "devices", "Speed, tapping, scrolling, gestures"),
     page("keyboard", "Keyboard", "devices", "Layouts, repeat speed"),
@@ -158,7 +159,7 @@ pub const ENTRIES: &[Entry] = &[
         "bluetooth",
         "bluetooth",
         "Bluetooth",
-        "wireless pair headphones",
+        "wireless pair headphones devices",
     ),
     e(
         "bluetooth",
@@ -176,7 +177,7 @@ pub const ENTRIES: &[Entry] = &[
         "mouse",
         "mouse-speed",
         "Mouse speed",
-        "pointer sensitivity",
+        "pointer sensitivity cursor faster slower",
     ),
     e(
         "mouse",
@@ -196,6 +197,12 @@ pub const ENTRIES: &[Entry] = &[
         "touchpad-speed",
         "Touchpad speed",
         "trackpad pointer sensitivity",
+    ),
+    e(
+        "mouse",
+        "touchpad-scroll",
+        "Touchpad scroll speed",
+        "trackpad scrolling two fingers faster slower sensitivity wheel",
     ),
     e("mouse", "tap", "Tap to click", "touchpad trackpad tap"),
     e(
@@ -265,8 +272,8 @@ pub const ENTRIES: &[Entry] = &[
         "Projection",
         "project duplicate extend mirror second screen",
     ),
-    e("display", "resolution", "Resolution", "screen size pixels"),
-    e("display", "rate", "Refresh rate", "hertz hz smooth"),
+    e("display", "resolution", "Resolution", "screen size pixels monitor display"),
+    e("display", "rate", "Refresh rate", "hertz hz smooth frequency monitor"),
     e(
         "display",
         "orientation",
@@ -287,9 +294,21 @@ pub const ENTRIES: &[Entry] = &[
     ),
     e(
         "display",
+        "hdr",
+        "HDR",
+        "high dynamic range hdr10 wide colours color bright video games tv",
+    ),
+    e(
+        "display",
+        "hdr-brightness",
+        "SDR brightness",
+        "hdr nits normal apps white",
+    ),
+    e(
+        "display",
         "night-light",
         "Night light",
-        "warm blue light eyes",
+        "warm blue light eyes blue filter",
     ),
     e(
         "display",
@@ -308,7 +327,7 @@ pub const ENTRIES: &[Entry] = &[
         "sound",
         "output",
         "Output device",
-        "speakers headphones hdmi play through",
+        "speakers headphones hdmi play through audio playback",
     ),
     e("sound", "volume", "Volume", "loud sound speaker mute"),
     e("sound", "input", "Input device", "microphone mic record"),
@@ -336,7 +355,7 @@ pub const ENTRIES: &[Entry] = &[
         "sound",
         "startup-sound",
         "Start-up sound",
-        "boot login sound",
+        "boot login sound startup boot",
     ),
     // Notifications
     e(
@@ -380,7 +399,7 @@ pub const ENTRIES: &[Entry] = &[
         "power",
         "screen-off",
         "Turn the screen off after",
-        "blank idle timeout",
+        "blank idle timeout sleep timeout display",
     ),
     e(
         "power",
@@ -407,6 +426,12 @@ pub const ENTRIES: &[Entry] = &[
         "theme-auto",
         "Dark mode by time",
         "automatic schedule sunset theme",
+    ),
+    e(
+        "colours",
+        "accent-auto",
+        "Accent colour from the wallpaper",
+        "automatic match picture dynamic theme",
     ),
     e(
         "colours",
@@ -580,7 +605,7 @@ pub const ENTRIES: &[Entry] = &[
         "recent",
         "recent-clear",
         "Clear recently used",
-        "history delete empty recent privacy",
+        "clear the list history delete empty recent privacy",
     ),
     e(
         "camera",
@@ -652,8 +677,8 @@ pub const ENTRIES: &[Entry] = &[
     // Accounts and sign-in
     e("account", "account-name", "Your name", "user full name account"),
     e("account", "account-password", "Password", "change sign in account"),
-    e("signin", "pin", "PIN", "sign in unlock code number"),
-    e("signin", "finger", "Fingerprint", "sign in unlock reader biometric"),
+    e("signin", "pin", "PIN", "sign in unlock code number password windows hello and fingerprint"),
+    e("signin", "finger", "Fingerprint", "sign in unlock reader biometric windows hello"),
     // Camera, microphone, location
     e("camera", "camera-allowed", "Camera on or off", "webcam privacy switch"),
     e("camera", "microphone-allowed", "Microphone on or off", "mic mute privacy switch"),
@@ -663,7 +688,7 @@ pub const ENTRIES: &[Entry] = &[
     e("lock", "lock-music", "Music on the lock screen", "locked media controls"),
     e("lock", "lock-notices", "Notifications on the lock screen", "locked count text"),
     // Shortcuts
-    e("shortcuts", "shortcut-search", "Keyboard shortcuts", "keys hotkeys win super"),
+    e("shortcuts", "shortcut-search", "Keyboard shortcuts", "search the shortcuts keys hotkeys win super"),
     // About
     e(
         "about",
@@ -671,7 +696,7 @@ pub const ENTRIES: &[Entry] = &[
         "Computer name",
         "hostname rename device",
     ),
-    e("about", "version", "Version", "nexusos os release"),
+    e("about", "version", "Version", "nexusos os release about this system"),
     e(
         "about",
         "hardware",
@@ -681,9 +706,154 @@ pub const ENTRIES: &[Entry] = &[
     e("about", "licences", "Licences", "license open source legal"),
     e(
         "about",
+        "developer",
+        "Developer",
+        "developer contributors github credits who made author chandirasegaran",
+    ),
+    e(
+        "developer",
+        "developer-card",
+        "Chandirasegaran",
+        "developer contributors github credits who made author chandirasegaran",
+    ),
+    e(
+        "developer",
+        "source",
+        "Source code",
+        "github nexus-os repository open source",
+    ),
+    e(
+        "developer",
+        "website",
+        "Website",
+        "nexusos home page online",
+    ),
+    e(
+        "about",
         "copy-info",
         "Copy for support",
         "details system information",
+    ),
+    // Rows that are not on every computer
+    e(
+        "account",
+        "account-login",
+        "Sign-in name",
+        "user login username",
+    ),
+    e(
+        "account",
+        "account-type",
+        "Account type",
+        "administrator admin standard user",
+    ),
+    e(
+        "signin",
+        "pin-at-start",
+        "PIN right after start-up",
+        "sign in boot restart",
+    ),
+    e(
+        "hotspot",
+        "hotspot-setup",
+        "Hotspot name and password",
+        "share internet wifi key",
+    ),
+    e(
+        "wifi",
+        "metered",
+        "Metered connection",
+        "data limit save mobile",
+    ),
+    e(
+        "wifi",
+        "private-address",
+        "Private Wi-Fi address",
+        "random mac privacy",
+    ),
+    e(
+        "proxy",
+        "proxy-server",
+        "Proxy server",
+        "address port http socks",
+    ),
+    e(
+        "display",
+        "main-screen",
+        "Main screen",
+        "primary monitor task bar taskbar which screen",
+    ),
+    e(
+        "display",
+        "identify",
+        "Which screen is which",
+        "identify detect number monitor",
+    ),
+    e(
+        "background",
+        "wallpaper-screen",
+        "Choose for",
+        "wallpaper per screen monitor",
+    ),
+    e(
+        "background",
+        "wallpaper-file",
+        "Another picture",
+        "wallpaper choose browse file photo",
+    ),
+    e(
+        "printers",
+        "printer-paper",
+        "Paper size",
+        "a4 letter printer",
+    ),
+    e(
+        "printers",
+        "printer-sides",
+        "Print on",
+        "both sides duplex double printer",
+    ),
+    e(
+        "printers",
+        "printer-default",
+        "Default printer",
+        "printing main",
+    ),
+    e(
+        "printers",
+        "printer-remove",
+        "Remove this printer",
+        "delete printer",
+    ),
+    e(
+        "printers",
+        "scanners",
+        "Scanners",
+        "scan scanner document",
+    ),
+    e(
+        "shortcuts",
+        "keys-find",
+        "Find by pressing keys",
+        "shortcut search keyboard",
+    ),
+    e(
+        "shortcuts",
+        "keys-new",
+        "A shortcut that starts a program",
+        "custom hotkey add app key",
+    ),
+    e(
+        "shortcuts",
+        "keys-reset",
+        "Every shortcut as it was",
+        "reset default shortcuts restore",
+    ),
+    e(
+        "shortcuts",
+        "start-key",
+        "Open Start",
+        "windows super win key",
     ),
 ];
 
@@ -744,6 +914,9 @@ mod tests {
         assert_eq!(first("dark"), Some("theme"));
         assert_eq!(first("Night li"), Some("night-light"));
         assert_eq!(first("trackpad tap"), Some("tap"));
+        for q in ["hdr", "HDR", "hd", "high dynamic range", "display hdr"] {
+            assert_eq!(first(q), Some("hdr"), "{q}");
+        }
         assert!(search("").is_empty() && search("zzz").is_empty());
     }
 

@@ -14,6 +14,8 @@ People's files are at stake: when unsure, it stops and asks; it never loses data
   names in tooltips; it changes with the selection ("Empty trash", "Extract").
 - Left: Home, Documents, Downloads, Music, Pictures, Videos, own pins (drag to
   add and sort), Recent, Trash; disks with free space bar and eject; network.
+  "Disks" opens a page with a card for each disk and partition (system ones such
+  as /home too); a click opens it, mounting or unlocking it first.
 - Right, can be hidden: preview and details.
 - Bottom: number of things, selection and its size, zoom of the icons.
 
@@ -44,6 +46,10 @@ smoothly. Folder changes from outside appear by themselves (inotify).
   preview (pattern, number, replace).
 - New folder, new file from templates, link, "Open with" and default program,
   properties: size counted in the background, rights, owner, hash, open with.
+- Properties (Alt+Enter, `src/properties.rs`) is for one thing or many: rename,
+  what opens it with a list to change the default, place, size and size on disk,
+  made, changed and opened, read-only, permissions, the dimensions of a picture
+  and the length of a sound. Closing it stops the count.
 - Open terminal here, copy path, compress (zip, tar.zst, 7z), extract. Archives
   cannot write outside the target (`..`, absolute names, links) or fill the disk
   without a question.

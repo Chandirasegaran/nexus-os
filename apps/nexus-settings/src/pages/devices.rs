@@ -311,6 +311,15 @@ fn input_groups(s: &Shared) -> Vec<Group> {
                         10,
                         "",
                     ),
+                    Row::slider(
+                        "touchpad-scroll",
+                        "Touchpad scroll speed",
+                        (s.get_number("touchpad", "scroll_speed", 1.0) * 100.0).round() as u32,
+                        20,
+                        300,
+                        10,
+                        " %",
+                    ),
                     Row::toggle("tap", "Tap to click", s.get_bool("touchpad", "tap", true)),
                     Row::toggle(
                         "touchpad-natural",
@@ -466,6 +475,9 @@ pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {
         ("mouse-left", _) => toggle(s, fx, "pointer", "left_handed", false),
         ("find-pointer", _) => toggle(s, fx, "pointer", "find_pointer", true),
         ("touchpad-speed", Value::Number(v)) => s.edit(fx, "touchpad", "speed", speed(v)),
+        ("touchpad-scroll", Value::Number(v)) => {
+            s.edit(fx, "touchpad", "scroll_speed", f64::from(v) / 100.0)
+        }
         ("tap", _) => toggle(s, fx, "touchpad", "tap", true),
         ("touchpad-natural", _) => toggle(s, fx, "touchpad", "natural_scroll", true),
         ("dwt", _) => toggle(s, fx, "touchpad", "disable_while_typing", true),

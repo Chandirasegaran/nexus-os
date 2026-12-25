@@ -129,6 +129,8 @@ impl Default for Pointer {
 #[serde(default, deny_unknown_fields)]
 pub struct Touchpad {
     pub speed: f64,
+    /// How far two fingers scroll: 1 is what the touchpad says.
+    pub scroll_speed: f64,
     pub natural_scroll: bool,
     pub tap: bool,
     pub tap_drag: bool,
@@ -141,6 +143,7 @@ impl Default for Touchpad {
         // As on Windows.
         Self {
             speed: 0.0,
+            scroll_speed: 1.0,
             natural_scroll: true,
             tap: true,
             tap_drag: true,
@@ -509,7 +512,7 @@ mod tests {
     fn monitor_and_input_settings() {
         let c = Config::from_text(
             "[outputs.\"eDP-1\"]\nmode = \"1920x1080@59.9\"\nscale = 1.5\nposition = [0, 0]\ntransform = \"90\"\n\
-             [touchpad]\nnatural_scroll = false\n[power]\nscreen_off_after_s = 0\n",
+             [touchpad]\nnatural_scroll = false\nscroll_speed = 0.5\n[power]\nscreen_off_after_s = 0\n",
         );
         assert_eq!(
             c.monitors["eDP-1"].wanted_mode(),
@@ -520,6 +523,7 @@ mod tests {
         assert_eq!(c.transform_of("eDP-1"), smithay::utils::Transform::_90);
         assert_eq!(c.transform_of("HDMI-A-1"), smithay::utils::Transform::Normal);
         assert!(!c.touchpad.natural_scroll && c.touchpad.tap);
+        assert_eq!(c.touchpad.scroll_speed, 0.5);
         assert_eq!(c.power.screen_off_after_s, 0);
         // Dimmed after five minutes, locked five after that.
         let power = Config::from_text("").power;

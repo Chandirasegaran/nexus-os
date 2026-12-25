@@ -122,7 +122,8 @@ impl Photos {
             },
             on: Msg::Gesture,
         };
-        let mut layers = stack![view];
+        // The wheel zooms and turns pages here, notch by notch.
+        let mut layers = stack![nexus_ui::raw_wheel(view)];
         if let Some(e) = &self.error {
             let name = self.path().map(folder::name).unwrap_or_default();
             layers = layers.push(sentence(ui, name, e.clone()));

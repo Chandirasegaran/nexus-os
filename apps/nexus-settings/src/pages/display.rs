@@ -1,4 +1,5 @@
 use super::{Fx, Msg, State as Shared, tell_compositor, time_row, times};
+use crate::arrange::{self, Rect};
 use crate::rows::{Control, Group, Row, Screen, Value, group};
 use iced::Task;
 use nexus_ipc::{OutputInfo, OutputSetting, Request};
@@ -31,9 +32,6 @@ pub struct State {
     undo: Undo,
     /// Ends the count down once the question is answered.
     answered: Arc<AtomicBool>,
-    pointer: (i32, i32),
-    /// The screen held, and where it was taken.
-    held: Option<(usize, (i32, i32))>,
 }
 
 impl State {
@@ -51,7 +49,7 @@ impl State {
     }
 
     fn chosen(&self) -> Option<&OutputInfo> {
-        let lit = self.lit();
+        let lit = numbered(self);
         lit.get(self.selected.min(lit.len().saturating_sub(1)))
             .copied()
     }
@@ -81,6 +79,7 @@ fn monitors(outputs: &[OutputInfo]) -> Vec<Monitor> {
             modes: o.modes.iter().map(mode).collect(),
             mirror_of: o.mirror_of.clone(),
             transform: o.transform.clone(),
+            primary: o.primary,
             hdr: o.hdr.on,
             sdr_nits: (o.hdr.sdr_nits > 0).then_some(o.hdr.sdr_nits),
         })
@@ -104,6 +103,7 @@ fn request(layout: &Layout) -> Request {
                 }),
                 mirror_of: s.mirror_of.clone(),
                 transform: Some(s.transform.clone()),
+                primary: s.primary,
                 hdr: s.hdr,
                 sdr_nits: s.sdr_nits,
             })
@@ -111,73 +111,24 @@ fn request(layout: &Layout) -> Request {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Side {
-    Left,
-    Right,
-    Above,
-    Below,
+/// The lit screens in the order they are numbered: by name, so that the
+/// numbers stay when the main screen changes.
+fn numbered(s: &State) -> Vec<&OutputInfo> {
+    let mut lit = s.lit();
+    lit.sort_by_key(|o| o.name.to_lowercase());
+    lit
 }
 
-/// Put screen `moved` against one side of all the others, and the whole
-/// arrangement back at the top left. Boxes are `(x, y, width, height)`.
-fn place(boxes: &[(i32, i32, i32, i32)], moved: usize, side: Side) -> Vec<(i32, i32)> {
-    let others = || {
-        boxes
-            .iter()
-            .enumerate()
-            .filter(move |(i, _)| *i != moved)
-            .map(|(_, b)| *b)
-    };
-    let mut at: Vec<(i32, i32)> = boxes.iter().map(|b| (b.0, b.1)).collect();
-    let (Some(left), Some(top)) = (others().map(|b| b.0).min(), others().map(|b| b.1).min()) else {
-        return at;
-    };
-    let right = others().map(|b| b.0 + b.2).max().unwrap_or(left);
-    let bottom = others().map(|b| b.1 + b.3).max().unwrap_or(top);
-    let (w, h) = (boxes[moved].2, boxes[moved].3);
-    at[moved] = match side {
-        Side::Left => (left - w, top),
-        Side::Right => (right, top),
-        Side::Above => (left, top - h),
-        Side::Below => (left, bottom),
-    };
-    let x = at.iter().map(|p| p.0).min().unwrap_or(0);
-    let y = at.iter().map(|p| p.1).min().unwrap_or(0);
-    at.into_iter().map(|p| (p.0 - x, p.1 - y)).collect()
-}
-
-/// The side of the others that a point is nearest to.
-fn side_of(boxes: &[(i32, i32, i32, i32)], moved: usize, point: (i32, i32)) -> Side {
-    let others: Vec<_> = boxes
+fn rects(s: &State) -> Vec<Rect> {
+    numbered(s)
         .iter()
-        .enumerate()
-        .filter(|(i, _)| *i != moved)
-        .map(|(_, b)| *b)
-        .collect();
-    let left = others.iter().map(|b| b.0).min().unwrap_or(0);
-    let top = others.iter().map(|b| b.1).min().unwrap_or(0);
-    let right = others.iter().map(|b| b.0 + b.2).max().unwrap_or(1);
-    let bottom = others.iter().map(|b| b.1 + b.3).max().unwrap_or(1);
-    // How far from the middle, as a share of the size.
-    let x = (point.0 - (left + right) / 2) as f32 / (right - left).max(1) as f32;
-    let y = (point.1 - (top + bottom) / 2) as f32 / (bottom - top).max(1) as f32;
-    match (x.abs() >= y.abs(), x < 0.0, y < 0.0) {
-        (true, true, _) => Side::Left,
-        (true, false, _) => Side::Right,
-        (false, _, true) => Side::Above,
-        (false, _, false) => Side::Below,
-    }
-}
-
-fn boxes(s: &State) -> Vec<(i32, i32, i32, i32)> {
-    s.lit()
-        .iter()
-        .map(|o| (o.rect.x, o.rect.y, o.rect.w, o.rect.h))
+        .map(|o| Rect::new(o.rect.x, o.rect.y, o.rect.w, o.rect.h))
         .collect()
 }
 
 pub fn enter(s: &mut Shared, fx: &mut Fx) {
+    // The picture of the screens shows their wallpapers.
+    super::personalize::enter(s, fx);
     s.power(fx).send(power::Command::DetectMonitors);
 }
 
@@ -223,7 +174,7 @@ pub fn groups(s: &Shared) -> Vec<Group> {
     let mut screens_group = Vec::new();
     let selected = d.selected.min(lit.len().saturating_sub(1));
     if lit.len() > 1 {
-        let screens = lit
+        let screens = numbered(d)
             .iter()
             .map(|o| Screen {
                 name: o.name.clone(),
@@ -231,6 +182,7 @@ pub fn groups(s: &Shared) -> Vec<Group> {
                 y: o.rect.y,
                 w: o.rect.w,
                 h: o.rect.h,
+                picture: super::personalize::small(s, &o.name),
             })
             .collect();
         screens_group.push(
@@ -239,17 +191,27 @@ pub fn groups(s: &Shared) -> Vec<Group> {
                 "Arrange screens",
                 Control::Layout { screens, selected },
             )
-            .help("Drag a screen to where it stands."),
+            .help("Drag a screen to where it stands. Arrow keys move it, with Shift finely."),
         );
-        screens_group.push(Row::new(
-            "arrange-move",
-            "Move the chosen screen",
-            Control::Buttons(
-                ["Left", "Right", "Above", "Below"]
-                    .map(str::to_owned)
-                    .to_vec(),
-            ),
+        screens_group.push(Row::list(
+            "main-screen",
+            "Main screen",
+            numbered(d)
+                .iter()
+                .enumerate()
+                .map(|(i, o)| format!("{}  {}", i + 1, o.name))
+                .collect(),
+            // The first in the desktop's list is the main one.
+            numbered(d).iter().position(|o| o.name == lit[0].name),
         ));
+        screens_group.push(
+            Row::new(
+                "identify",
+                "Which screen is which",
+                Control::Buttons(vec!["Identify".to_owned()]),
+            )
+            .help("Shows each number large on its screen."),
+        );
     }
     if d.outputs.len() > 1 {
         let now = screens::projection_of(&monitors(&d.outputs));
@@ -468,38 +430,66 @@ fn changed(s: &State, change: impl FnOnce(&mut screens::Setting)) -> Option<Layo
     let list = monitors(&s.outputs);
     let mut layout = screens::current(&list);
     let at = layout.iter().position(|l| l.name == name)?;
-    let width = |l: &screens::Setting| {
-        l.mode.map_or(0, |m| {
-            let w = if matches!(l.transform.as_str(), "90" | "270") {
-                m.height
-            } else {
-                m.width
-            };
-            (f64::from(w) / l.scale.max(1.0)).round() as i32
-        })
+    let size = |l: &screens::Setting| {
+        let (mut w, mut h) = l.mode.map_or((0, 0), |m| (m.width, m.height));
+        if matches!(l.transform.as_str(), "90" | "270") {
+            (w, h) = (h, w);
+        }
+        let scaled = |v: i32| (f64::from(v) / l.scale.max(1.0)).round() as i32;
+        (scaled(w), scaled(h))
     };
-    let before = width(&layout[at]);
+    let before = size(&layout[at]);
     change(&mut layout[at]);
-    let grown = width(&layout[at]) - before;
-    let x = layout[at].x;
-    for l in layout.iter_mut().filter(|l| l.x > x) {
-        l.x += grown;
+    let after = size(&layout[at]);
+    // Those beyond it move along by what it grew, and then all must touch.
+    let (x, y) = (layout[at].x + before.0, layout[at].y + before.1);
+    let shown: Vec<usize> = (0..layout.len())
+        .filter(|&i| layout[i].enabled && layout[i].mirror_of.is_none())
+        .collect();
+    let new: Vec<Rect> = shown
+        .iter()
+        .map(|&i| {
+            let l = &layout[i];
+            let (w, h) = size(l);
+            let dx = if l.x >= x { after.0 - before.0 } else { 0 };
+            let dy = if l.y >= y { after.1 - before.1 } else { 0 };
+            Rect::new(l.x + dx, l.y + dy, w, h)
+        })
+        .collect();
+    if let Some(keep) = shown.iter().position(|&i| i == at) {
+        for (&i, r) in shown.iter().zip(arrange::tidy(&new, keep)) {
+            (layout[i].x, layout[i].y) = (r.x, r.y);
+        }
     }
     Some(layout)
 }
 
-fn moved(s: &State, side: Side) -> Option<Layout> {
-    let name = s.chosen()?.name.clone();
-    let lit: Vec<String> = s.lit().iter().map(|o| o.name.clone()).collect();
-    let at = lit.iter().position(|n| *n == name)?;
-    let places = place(&boxes(s), at, side);
+/// The present layout with the screens standing at `places`.
+fn placed(s: &State, places: &[Rect]) -> Layout {
     let mut layout = screens::current(&monitors(&s.outputs));
-    for (n, p) in lit.iter().zip(places) {
-        if let Some(l) = layout.iter_mut().find(|l| l.name == *n) {
-            (l.x, l.y) = p;
+    for (o, r) in numbered(s).iter().zip(places) {
+        if let Some(l) = layout.iter_mut().find(|l| l.name == o.name) {
+            (l.x, l.y) = (r.x, r.y);
         }
     }
-    Some(layout)
+    layout
+}
+
+/// A change that cannot lose anyone their picture: done and kept at once.
+fn keep_at_once(s: &mut Shared, layout: Layout, fx: &mut Fx) {
+    // While another change waits to be kept, this one waits with it.
+    if s.display.undo.deadline().is_some() {
+        return apply(s, layout, fx);
+    }
+    let now = monitors(&s.display.outputs);
+    if layout == screens::current(&now) {
+        return;
+    }
+    if let Some(why) = tell_compositor(&request(&layout)) {
+        fx.say(format!("The screen did not take it: {why}"));
+    } else if let Err(e) = Store::load(None).put(&now, layout) {
+        fx.say(format!("Not remembered: {e}"));
+    }
 }
 
 pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {
@@ -510,26 +500,39 @@ pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {
     let wanted = match (id, value) {
         ("arrange", Value::Pick(i)) => {
             s.display.selected = i;
-            s.display.held = Some((i, s.display.pointer));
             None
         }
-        ("arrange", Value::Point(x, y)) => {
-            s.display.pointer = (x, y);
+        ("arrange", Value::Dropped(i, x, y)) => {
+            let mut now = rects(&s.display);
+            if let Some(r) = now.get_mut(i) {
+                (r.x, r.y) = (x, y);
+                let layout = placed(&s.display, &arrange::settle(&now, i));
+                keep_at_once(s, layout, fx);
+            }
             None
         }
-        ("arrange", Value::Drop) => {
-            let to = s.display.pointer;
-            s.display.held.take().and_then(|(i, from)| {
-                // A click only chooses.
-                let dragged = (to.0 - from.0).abs() + (to.1 - from.1).abs() > 200;
-                dragged
-                    .then(|| moved(&s.display, side_of(&boxes(&s.display), i, to)))
-                    .flatten()
-            })
+        ("arrange", Value::Nudge(dx, dy)) => {
+            let now = rects(&s.display);
+            let at = s.display.selected.min(now.len().saturating_sub(1));
+            let layout = placed(&s.display, &arrange::nudge(&now, at, (dx, dy)));
+            keep_at_once(s, layout, fx);
+            None
         }
-        ("arrange-move", _) => {
-            let side = [Side::Left, Side::Right, Side::Above, Side::Below][pick.min(3)];
-            moved(&s.display, side)
+        ("main-screen", _) => {
+            if let Some(name) = numbered(&s.display).get(pick).map(|o| o.name.clone()) {
+                let mut layout = screens::current(&monitors(&s.display.outputs));
+                for l in &mut layout {
+                    l.primary = l.name == name;
+                }
+                keep_at_once(s, layout, fx);
+            }
+            None
+        }
+        ("identify", _) => {
+            if let Some(why) = tell_compositor(&Request::Identify) {
+                fx.say(format!("The screens cannot show their numbers: {why}"));
+            }
+            None
         }
         ("projection", _) => {
             let p = [
@@ -634,17 +637,6 @@ pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_moved_screen_touches_the_others_from_that_side() {
-        let two = [(0, 0, 1000, 600), (1000, 0, 800, 500)];
-        assert_eq!(place(&two, 1, Side::Left), [(800, 0), (0, 0)]);
-        assert_eq!(place(&two, 1, Side::Below), [(0, 0), (0, 600)]);
-        assert_eq!(place(&two, 0, Side::Right), [(800, 0), (0, 0)]);
-        assert_eq!(side_of(&two, 1, (-400, 300)), Side::Left);
-        assert_eq!(side_of(&two, 1, (500, 900)), Side::Below);
-        assert_eq!(place(&two[..1], 0, Side::Left), [(0, 0)]);
-    }
 
     #[test]
     fn night_strength_and_kelvin_agree() {

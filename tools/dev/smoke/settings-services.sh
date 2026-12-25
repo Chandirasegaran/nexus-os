@@ -57,6 +57,10 @@ pass "network: Wi-Fi, metered and proxy reach their services"
 go mouse tap
 key space
 kept "tap to click off" false touchpad tap
+go mouse touchpad-scroll
+key Right
+kept "two fingers scroll faster" 1.1 touchpad scroll_speed
+shot touchpad
 go mouse mouse-left
 key space
 kept "left handed" true pointer left_handed
@@ -110,14 +114,18 @@ PY
 # Not on this made-up computer: no sound service, one screen, no fingerprint
 # reader, PIN service or helper for the off switches; nor a Wi-Fi card that can
 # be a hotspot, a battery with a charge limit, installed locales, a firewall, a print
-# service or an encrypted disk to report.
-absent=" arrange projection volume input input-volume meter app-volumes test system-sounds startup-sound pin finger camera-allowed microphone-allowed location-allowed hotspot charge-limit language formats firewall encryption printer-add "
+# service, an encrypted disk to report, an HDR screen, a printer or a scanner; and
+# no shortcut was changed that could be put back.
+absent=" hdr hdr-brightness pin-at-start hotspot-setup arrange-move wallpaper-screen printer-paper printer-sides printer-default printer-remove scanners keys-reset arrange projection volume input input-volume meter app-volumes test system-sounds startup-sound pin finger camera-allowed microphone-allowed location-allowed hotspot charge-limit language formats firewall encryption printer-add "
 total=0 missing=""
 while read -r page row; do
     env WAYLAND_DISPLAY="$sock" "$settings" --page "$page" --row "$row" >>"$out/settings.log" 2>&1
     total=$((total + 1))
     found=false
-    for _ in $(seq 30); do
+    # What this computer lacks is not waited for.
+    tries=30
+    [[ $absent != *" $row "* ]] || tries=2
+    for _ in $(seq "$tries"); do
         [[ $(st "a['page'] == '$page' and '$row' in r") == true ]] && { found=true; break; }
         sleep 0.1
     done

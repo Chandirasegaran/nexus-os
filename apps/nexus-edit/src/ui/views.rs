@@ -334,6 +334,8 @@ impl Editor {
             found,
             on: Box::new(Msg::Text),
         };
+        // Three lines to a notch of the wheel, as the text counts them.
+        let notch = surface.seen.frame.metrics.line * 3.0;
         let rule = || ui.rule();
         let mut page = column![self.menu_row(ui), rule()];
         if let Some(bar) = self.find_bar(ui) {
@@ -344,7 +346,7 @@ impl Editor {
         }
         page = page
             .push(
-                container(Element::from(surface))
+                container(nexus_ui::wheel_step(notch, surface))
                     .padding([4, 0])
                     .height(Length::Fill),
             )

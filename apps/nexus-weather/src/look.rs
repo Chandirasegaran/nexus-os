@@ -30,9 +30,12 @@ pub const INK: Rgb = hex(0xFFFFFF);
 /// Laid over the side where the words are, this strongly.
 pub const SCRIM: Rgb = hex(0x000000);
 pub const SCRIM_ALPHA: f32 = 0.52;
+/// How much of a moving cloud the words' side takes away: the shade itself is
+/// painted on what stands still, under the clouds.
+pub const CLOUD_HIDDEN: f32 = 0.7;
 /// Most a cloud, a fog band and a flash may cover what is behind them.
 #[cfg(test)]
-pub const CLOUD_ALPHA: f32 = 0.75;
+pub const CLOUD_ALPHA: f32 = 0.6;
 pub const FOG_ALPHA: f32 = 0.30;
 pub const FLASH_ALPHA: f32 = 0.22;
 pub const FLASH: Rgb = hex(0xDCE4FF);
@@ -291,10 +294,13 @@ mod tests {
                 });
                 for behind in [sky.top, sky.bottom, sky.hill] {
                     // The lightest the picture can be there.
-                    let mut c = over(behind.into(), sky.cloud_ink.into(), CLOUD_ALPHA);
-                    c = over(c, FOG, FOG_ALPHA * sky.fog);
-                    c = over(c, FLASH, FLASH_ALPHA * sky.storm);
-                    c = over(c, SCRIM, SCRIM_ALPHA);
+                    // As the sky is painted: the shade lies on what stands
+                    // still, and what moves over it is weakened instead.
+                    let misted = over(behind.into(), FOG, FOG_ALPHA * sky.fog);
+                    let shaded = over(misted, SCRIM, SCRIM_ALPHA);
+                    let weak = 1.0 - CLOUD_HIDDEN;
+                    let mut c = over(shaded, sky.cloud_ink.into(), CLOUD_ALPHA * weak);
+                    c = over(c, FLASH, FLASH_ALPHA * 0.5 * sky.storm);
                     let ratio = contrast(color(INK), color(c));
                     assert!(ratio >= 4.5, "code {code}, step {step}: {ratio}");
                 }

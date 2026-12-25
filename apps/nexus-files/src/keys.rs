@@ -92,8 +92,9 @@ impl Files {
                 }
             }
             Some(Sheet::Properties(_)) => {
-                if named == Some(Named::Enter) {
-                    self.sheets.remove(0);
+                // In the name field Enter renames; the field says so itself.
+                if named == Some(Named::Enter) && !press.captured {
+                    return self.handle(Msg::Prop(crate::properties::PropMsg::Done), cx);
                 }
             }
             Some(Sheet::StillWorking) if named == Some(Named::Enter) => {

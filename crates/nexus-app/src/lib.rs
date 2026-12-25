@@ -234,6 +234,8 @@ pub trait App: Sized + 'static {
             .map(|t| t.selected.to_string())
             .unwrap_or_default()
     }
+    /// The window has another size now; the view is drawn again after this.
+    fn resized(&mut self, _size: iced::Size) {}
     /// A file was dropped onto this window.
     fn file_dropped(&self, _path: std::path::PathBuf) -> Option<Self::Message> {
         None

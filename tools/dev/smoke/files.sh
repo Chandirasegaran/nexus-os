@@ -175,11 +175,21 @@ sleep 0.5; on sunset.png; key space; is "preview" picture 'a["sheet"]["content"]
 shot preview
 key space; is "closed" "" 'a["sheet"]'
 key alt+Return; is "properties" properties 'a["sheet"]["kind"]'
+is "a picture says how large it is" "['Dimensions', '320 x 200']" 'a["sheet"]["look"]'
 sleep 0.5; shot properties
+key Escape
+on sunset.png; key alt+Return; is "its name is in the panel" sunset.png 'a["sheet"]["name"]'
+is "what opens it is named" true 'a["sheet"]["opens"] is not None'
+sleep 0.5; shot properties-text
 key Escape
 at 1 1 >/dev/null 2>&1 || true
 on sunset.png 3; is "menu" menu 'w["overlay"]'; shot menu
 key Escape
+on sunset.png 3; is "a picture can be the wallpaper" true '"Set as wallpaper" in w["rows"]'
+for _ in $(seq "$(st 'w["rows"].index("Set as wallpaper") + 1')"); do key Down; done; key Return
+sleep 0.5
+grep -q 'sunset.png' "$XDG_CONFIG_HOME/nexus/settings.toml" || fail "the wallpaper was not saved"
+pass "set as wallpaper"
 
 # Tabs.
 key ctrl+t; is "two tabs" 2 'len(a["tabs"])'

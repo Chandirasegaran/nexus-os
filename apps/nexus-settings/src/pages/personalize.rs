@@ -1,8 +1,5 @@
-use super::{Fx, Msg, Then, time_row, times};
-use crate::{
-    rows::{Control, Group, Row, Value, Wall, group},
-    sheet::{Field, Form, Sheet},
-};
+use super::{Fx, Msg, time_row, times};
+use crate::rows::{Control, Group, Row, Value, Wall, group};
 use iced::{Task, widget::image};
 use nexus_config::{Align, BarSize, Fit};
 use std::{
@@ -10,15 +7,19 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const ACCENTS: [(u32, &str); 8] = [
+const ACCENTS: [(u32, &str); 12] = [
     (0xF4C430, "Pollen"),
     (0xFFAA5C, "Tangerine"),
     (0xFF9478, "Coral"),
     (0xF5A3C0, "Rose"),
+    (0xE6A2E6, "Orchid"),
     (0xC9A9F2, "Lilac"),
+    (0xA6B6FA, "Iris"),
     (0x7CC4E8, "Sky"),
+    (0x70D4DA, "Lagoon"),
     (0x7FD8BE, "Mint"),
     (0xA5D67A, "Leaf"),
+    (0xCBDA5C, "Lime"),
 ];
 
 const NAMES: [(&str, &str); 4] = [
@@ -148,6 +149,15 @@ fn walls(s: &super::State) -> Vec<(String, Wall)> {
     out
 }
 
+/// The wallpaper of one screen, small, for the picture of the screens.
+pub fn small(s: &super::State, output: &str) -> Option<image::Handle> {
+    let chosen = s.settings().wallpaper.for_output(output);
+    match NAMES.iter().position(|n| n.0 == chosen) {
+        Some(i) => s.personalize.builtin.get(i).cloned(),
+        None => s.personalize.thumbs.get(Path::new(chosen)).cloned(),
+    }
+}
+
 /// The wallpaper in use, small, for the preview.
 pub fn preview(s: &super::State) -> Option<image::Handle> {
     let chosen = &s.settings().wallpaper.picture;
@@ -188,6 +198,10 @@ pub fn groups(s: &super::State) -> Vec<Group> {
         look.push(time_row("light-at", "Turn light at", &a.light_at));
         look.push(time_row("dark-at", "Turn dark at", &a.dark_at));
     }
+    look.push(
+        Row::toggle("accent-auto", "Accent colour from the wallpaper", a.accent_auto)
+            .help("Follows when the wallpaper changes."),
+    );
     look.push(Row::new(
         "accent",
         "Accent colour",
@@ -351,9 +365,13 @@ pub fn act(s: &mut super::State, id: &str, value: Value, fx: &mut Fx) {
         }
         "accent" => {
             if let Some((rgb, _)) = ACCENTS.get(pick) {
-                s.save(fx, |set| set.appearance.accent = format!("#{rgb:06X}"));
+                s.save(fx, |set| {
+                    set.appearance.accent = format!("#{rgb:06X}");
+                    set.appearance.accent_auto = false;
+                });
             }
         }
+        "accent-auto" => s.save(fx, |set| set.appearance.accent_auto ^= true),
         "start-screen" => {
             if let Some(name) = START_SCREENS.get(pick) {
                 s.save(fx, |set| set.appearance.start_screen = (*name).into());
@@ -366,15 +384,14 @@ pub fn act(s: &mut super::State, id: &str, value: Value, fx: &mut Fx) {
             }
         }
         "wallpaper-file" => {
-            fx.sheet = Some(Sheet::Form(
-                Form::new(
-                    "Wallpaper",
-                    "The file of the picture.",
-                    "Use",
-                    Then::WallpaperFile,
-                )
-                .field(Field::new("Picture file", "~/Pictures/")),
-            ));
+            // Our own file window, through the portal; it blocks, so beside.
+            let (tx, rx) = async_channel::bounded(1);
+            std::thread::spawn(move || {
+                let got = crate::chooser::open("Choose a picture", false, false);
+                let got = got.map_err(|e| e.to_string());
+                let _ = tx.send_blocking(got);
+            });
+            fx.task(Task::run(rx, Msg::Picture));
         }
         "wallpaper-fit" => {
             if let Some((fit, _)) = FITS.get(pick) {
@@ -418,15 +435,21 @@ pub fn act(s: &mut super::State, id: &str, value: Value, fx: &mut Fx) {
     }
 }
 
-pub fn wallpaper_file(s: &mut super::State, values: &[String], fx: &mut Fx) -> Result<(), String> {
-    let typed = values.first().map_or("", |v| v.trim());
-    let path = match (typed.strip_prefix("~/"), std::env::var_os("HOME")) {
-        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
-        _ => PathBuf::from(typed),
+/// What the file window said: a picture, nothing, or that it did not open.
+pub fn picked(s: &mut super::State, got: Result<Vec<PathBuf>, String>, fx: &mut Fx) {
+    let done = match got {
+        Ok(files) => files
+            .into_iter()
+            .next()
+            .map_or(Ok(()), |path| use_picture(s, path, fx)),
+        Err(e) => Err(format!("The file window did not open: {e}")),
     };
-    if !path.is_absolute() || !path.is_file() {
-        return Err("No such file.".into());
+    if let Err(why) = done {
+        fx.say(why);
     }
+}
+
+fn use_picture(s: &mut super::State, path: PathBuf, fx: &mut Fx) -> Result<(), String> {
     let pixels = nexus_ui::wall::picture(&path, 240, 150, Fit::Fill)
         .map_err(|_| "Not a PNG or JPEG picture.".to_owned())?;
     s.personalize.thumbs.insert(path.clone(), handle(&pixels));

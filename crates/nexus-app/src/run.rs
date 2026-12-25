@@ -646,6 +646,7 @@ impl<A: App> Runtime<A> {
             Msg::Resized(id, size) => {
                 if let Some(w) = self.windows.get_mut(&id) {
                     w.cx.size = size;
+                    w.app.resized(size);
                 }
             }
             Msg::Focus(id, on) => {
@@ -775,7 +776,8 @@ impl<A: App> Runtime<A> {
 
     /// What the window shows. The layer around it keeps clicks where they were made.
     fn view(&self, id: window::Id) -> Element<'_, Msg<A::Message>> {
-        nexus_ui::steady(self.parts(id))
+        let reduce = self.appearance.reduce_motion;
+        nexus_ui::steady(nexus_ui::glide(self.parts(id), reduce))
     }
 
     fn parts(&self, id: window::Id) -> Element<'_, Msg<A::Message>> {

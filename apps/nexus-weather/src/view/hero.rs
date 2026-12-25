@@ -16,15 +16,16 @@ use nexus_forecast::{degrees, words};
 pub fn view<'a>(look: Look<'a>, places_button: bool) -> Element<'a, Msg> {
     let (ui, app) = (look.ui, look.app);
     let tall = (look.height * 0.44).clamp(208.0, 320.0).floor();
-    let sky = canvas(Sky {
+    let sky = Element::new(Sky {
         from: app.from,
         to: app.to,
         since: app.changed,
         still: look.still,
+        focused: look.focused,
         floor: ui.surface(),
-    })
-    .width(Length::Fill)
-    .height(tall);
+        scale: app.scale,
+        height: tall,
+    });
     let ink = color(look::INK, 1.0);
     let name = app.place().map(|c| c.name).unwrap_or_default();
     let (town, region) = name.split_once(", ").unwrap_or((name.as_str(), ""));
@@ -72,7 +73,6 @@ fn reading<'a>(look: Look<'a>) -> Element<'a, Msg> {
     let drawing = canvas(icon::Icon {
         code,
         day: hour.map_or(f.day, |h| h.day),
-        still: look.still,
         inks: icon::Inks {
             sun: color(look::SUN, 1.0),
             moon: color(look::MOON, 1.0),

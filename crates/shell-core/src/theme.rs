@@ -218,6 +218,46 @@ fn from_lab([l, a, b]: [f32; 3], alpha: u8) -> Color {
     }
 }
 
+/// The accent that suits a picture, from its RGBA pixels: the hue most of its
+/// colour has, as light and as strong as the accents to choose from, so that it
+/// reads as well as they do. `None` for a picture without colour.
+pub fn accent_of(rgba: &[u8]) -> Option<Color> {
+    const HUES: usize = 24;
+    let pixels = rgba.as_chunks::<4>().0;
+    // Some thousand pixels say as much as all of them. An odd step does not
+    // run down one column.
+    let step = (pixels.len() / 6000).max(1) | 1;
+    let mut sums = [[0.0f32; 3]; HUES];
+    let mut seen = 0.0f32;
+    for p in pixels.iter().step_by(step) {
+        seen += 1.0;
+        let [l, a, b] = to_lab(Color::rgb(
+            u32::from(p[0]) << 16 | u32::from(p[1]) << 8 | u32::from(p[2]),
+        ));
+        let strong = a.hypot(b);
+        // Greys, near black and near white have no hue worth the name.
+        if strong < 0.035 || !(0.15..0.97).contains(&l) {
+            continue;
+        }
+        let turn = (b.atan2(a) / std::f32::consts::TAU).rem_euclid(1.0);
+        let at = &mut sums[(turn * HUES as f32) as usize % HUES];
+        at[0] += strong;
+        at[1] += a;
+        at[2] += b;
+    }
+    // A hue on the border of two counts for both.
+    let near = |i: usize, k: usize| {
+        sums[(i + HUES - 1) % HUES][k] + sums[i][k] + sums[(i + 1) % HUES][k]
+    };
+    let best = (0..HUES).max_by(|x, y| near(*x, 0).total_cmp(&near(*y, 0)))?;
+    if near(best, 0) <= seen * 0.002 {
+        return None;
+    }
+    let (a, b) = (near(best, 1), near(best, 2));
+    let long = a.hypot(b).max(f32::EPSILON);
+    Some(from_lab([0.82, a / long * 0.115, b / long * 0.115], 255))
+}
+
 /// Plain wallpaper until real ones arrive: a mid green from the prototype's
 /// default "Confluence" wallpaper, light enough that the rail stands out.
 pub const WALLPAPER: Color = Color::rgb(0x417A68);
@@ -240,11 +280,38 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_gives_an_accent_of_its_colour() {
+        let picture = |parts: &[(u32, usize)]| -> Vec<u8> {
+            parts
+                .iter()
+                .flat_map(|&(rgb, n)| {
+                    std::iter::repeat_n([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255], n)
+                })
+                .flatten()
+                .collect()
+        };
+        // A dark blue sea with a small red boat, under a grey sky.
+        let sea = accent_of(&picture(&[(0x12355B, 60_000), (0xC03028, 900), (0x9A9A9A, 40_000)]));
+        let sea = sea.unwrap();
+        assert!(sea.b > sea.g && sea.g > sea.r, "{}", sea.hex());
+        let wood = accent_of(&picture(&[(0x5A3416, 50_000), (0xFFFFFF, 50_000)])).unwrap();
+        assert!(wood.r > wood.g && wood.g > wood.b, "{}", wood.hex());
+        for accent in [sea, wood] {
+            let theme = Theme::with_accent(Appearance::Dark, accent);
+            assert!(contrast(theme.on_accent, accent) > 7.0, "{}", accent.hex());
+            assert!(contrast(accent, theme.surface) > 7.0, "{}", accent.hex());
+        }
+        // Without colour there is nothing to take.
+        assert_eq!(accent_of(&picture(&[(0x808080, 5000), (0x101010, 5000)])), None);
+        assert_eq!(accent_of(&[]), None);
+    }
+
+    #[test]
     fn every_accent_brings_its_ground_and_stays_readable() {
         for look in [Appearance::Light, Appearance::Dark] {
             assert_eq!(Theme::with_accent(look, POLLEN), Theme::of(look));
             for accent in [
-                0xFFAA5C, 0xFF9478, 0xF5A3C0, 0xC9A9F2, 0x7CC4E8, 0x7FD8BE, 0xA5D67A, 0x112233,
+                0xFFAA5C, 0xFF9478, 0xF5A3C0, 0xC9A9F2, 0xE6A2E6, 0xA6B6FA, 0x70D4DA, 0xCBDA5C, 0x7CC4E8, 0x7FD8BE, 0xA5D67A, 0x112233,
                 0x808080, 0xFFFFFF, 0x000000,
             ] {
                 let t = Theme::with_accent(look, Color::rgb(accent));
