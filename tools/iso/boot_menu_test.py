@@ -65,9 +65,19 @@ class Machine:
             self.s.check(f"{label}: something starts", False, "nothing did")
             return None, limit
 
-    def work(self, label, job):
-        """Runs `job(vm)` in NexusOS and shuts it down."""
+    def work(self, label, job, keys=()):
+        """Runs `job(vm)` in NexusOS and shuts it down. `keys` pick NexusOS in
+        the menu where something else is the default."""
         with self.vm(label) as vm:
+            if keys:
+                if self.firmware == "bios":
+                    time.sleep(4.5)
+                else:
+                    vm.wait_serial('"NexusOS"', 60)
+                    time.sleep(2.5)
+                for k in keys:
+                    vm.key(k)
+                    time.sleep(0.2)
             vm.ready(200)
             vm.sh("systemctl is-system-running --wait; udevadm settle", 150)
             out = job(vm)
@@ -162,7 +172,7 @@ def uefi(s, m, parts):
     _, took = m.starts("default-windows", expect="windows")
     s.check("it waited the chosen time", 11 <= took <= 25, f"{took:.0f} s for 12")
     # NexusOS is second in the menu and still the default when chosen.
-    m.work("default-nexus", lambda vm: apply(vm, s, chosen(default="", timeout=4)))
+    m.work("default-nexus", lambda vm: apply(vm, s, chosen(default="", timeout=4)), keys=("down", "ret"))
     m.starts("default-nexus-second", expect="nexus", shot_after=1.5)
     m.starts("second-line-by-hand", keys=("up", "ret"), shot_after=1.5, expect="windows")
 
@@ -249,7 +259,7 @@ ls /boot""", 600, check=True)
     m.starts("windows-back", expect="windows")
 
     # Off: at once, and Esc still opens the menu.
-    m.work("off", lambda vm: apply(vm, s, chosen(timeout=0)))
+    m.work("off", lambda vm: apply(vm, s, chosen(timeout=0)), keys=("down", "ret"))
     _, took = m.starts("off", expect="nexus", shot_after=30)
     with m.vm("off-esc") as vm:
         end, opened = time.monotonic() + 40, False
@@ -283,7 +293,7 @@ ls /boot""", 600, check=True)
                 and vm.sh("grep -q 'Undo the last update' /boot/grub/grub.cfg")[0] == 0, str(t))
         s.check("the large font is made", vm.sh("test -s /boot/grub/themes/nexus/large.pf2 && grep -q NexusLarge /boot/grub/themes/nexus/menu-large.txt")[0] == 0)
 
-    m.work("looks", looks)
+    m.work("looks", looks, keys=("down", "ret"))
     m.starts("large", keys=("up", "ret"), shot_after=4)
 
     def words(vm):
@@ -450,7 +460,7 @@ def bios(s, m, parts):
     m.work("order", lambda vm: apply(vm, s, {**base, "order": [other, nexus], "default": other, "timeout": 8,
                                              "names": {other: "Marker"}}))
     m.starts("default-other", expect="other")
-    m.work("nexus", lambda vm: apply(vm, s, {**base, "order": [other, nexus], "timeout": 5}))
+    m.work("nexus", lambda vm: apply(vm, s, {**base, "order": [other, nexus], "timeout": 5}), keys=("down", "ret"))
     m.starts("default-nexus", expect="nexus", shot_after=1)
 
     def once(vm):
