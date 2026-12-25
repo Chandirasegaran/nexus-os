@@ -1,0 +1,37 @@
+# App tray
+
+The small icons of programs that keep running without a window: Telegram, Claude,
+Slack, Discord, Steam, Nextcloud, VLC. Missed in the first plan; without it a
+person cannot reach or quit such a program.
+
+## What a person sees
+
+- **Place:** in the top bar at the right, left of the status icons and of the in-use
+  capsule, 18 px, the same distance as its neighbours. One-colour icons take the
+  bar's text colour, coloured ones stay as they are.
+- **Many:** the first 5 show; the rest are behind a small arrow, in a panel with names.
+  Dragging changes the order and moves icons in and out. Remembered by program.
+  No icon, no arrow and no gap.
+- **Left click** opens the program's window, **right click** its own menu in our look
+  (sections, ticks, choices, submenus, greyed entries, icons, shortcuts).
+  Middle click and the wheel are passed on. The name shows on hover. A program that only has
+  a menu shows it on left click too.
+- **Attention:** its attention icon, or a dot of the accent colour. No blinking.
+- **Keyboard:** Win+B goes to the tray, arrows, Enter, Menu key. Read out by name.
+- **Settings > Task bar and Start:** which icons always show, and the tray off.
+
+## How
+
+- `org.kde.StatusNotifierWatcher` and a host in the desktop session, before any
+  program of the person is started: many look once, at their start, and then never again.
+  When the shell is started again, the programs come back by themselves.
+- Menus by `com.canonical.dbusmenu`. Both spellings of registering (a bus name, or a
+  path with the caller's name), Ayatana's and KDE's variants, and items without a menu.
+- Icons by name (their own theme folder too) or as pixels, the best size for the scale;
+  changes are taken at most 10 times a second and cost nothing while still.
+- **Not to be trusted:** sizes, texts and depths are limited, a slow or dead program never
+  holds up the bar (2 s, asynchronous), nothing is loaded from the network, and only the
+  icon types we know are read. A program that leaves the bus loses its icon.
+- Clicks carry an activation token, so that the window really comes to the front.
+- Very old programs know only the X11 tray (XEmbed). Not in the first version; the
+  document says which common ones that is.
