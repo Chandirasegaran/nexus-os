@@ -21,6 +21,15 @@ def secure_prompt(w, h, rgb):
     return drawn > 250
 
 
+def lock_screen(w, h, rgb):
+    """The lock's cover with its large white clock, or its password step."""
+    white = 0
+    for y in range(h * 14 // 100, h * 30 // 100, 2):
+        for x in range(w // 2 - 150, w // 2 + 150, 2):
+            white += min(rgb[(y * w + x) * 3:(y * w + x) * 3 + 3]) > 242
+    return white > 600 or login_screen(w, h, rgb)
+
+
 def same(a, b):
     """The share of sampled pixels two screens have in common."""
     if a[:2] != b[:2]:
@@ -102,12 +111,12 @@ def installed():
         time.sleep(3)
         s.check("the password window program runs", running(vm, "nexus-ask"))
         terminal(s, vm)
-        desktop = vm.screen()
+        desktop = steady(vm)
         vm.shot("desktop")
 
         # Lock and unlock.
         vm.key("meta_l", "l")
-        s.check("Super+L locks", vm.wait_screen(login_screen, 15), vm.shot("locked"))
+        s.check("Super+L locks", vm.wait_screen(lock_screen, 15), vm.shot("locked"))
         vm.type("touch /tmp/leak\n")
         time.sleep(3)
         s.check("lock: a wrong password is refused", running(vm, "nexus-lock"), vm.shot("locked-wrong"))
@@ -117,7 +126,7 @@ def installed():
         s.check("locker killed: the desktop stays covered", same(vm.screen(), desktop) < 0.5,
                 vm.shot("locker-killed"))
         s.check("and the locker comes back", until(lambda: running(vm, "nexus-lock"), 15)
-                and vm.wait_screen(login_screen, 15))
+                and vm.wait_screen(lock_screen, 15))
         time.sleep(1)
         vm.type(PASSWORD + "\n")
         s.check("lock: the right password unlocks", until(lambda: not running(vm, "nexus-lock"), 20))
@@ -154,6 +163,18 @@ def installed():
         s.note(" | ".join(lines[1:]))
         vm.sh("systemctl poweroff")
     return s.finish()
+
+
+def steady(vm, limit=20):
+    """The screen once nothing moves on it any more."""
+    last = [vm.screen()]
+
+    def still():
+        time.sleep(1)
+        last.append(vm.screen())
+        return same(last[-1], last[-2]) > 0.995
+    until(still, limit)
+    return last[-1]
 
 
 def session(vm):
@@ -247,7 +268,7 @@ def monitors():
         connector = "/sys/class/drm/card*-Virtual-2/status"
         lit = f"cat {connector}"
         vm.key("meta_l", "l")
-        s.check("locks", vm.wait_screen(login_screen, 15))
+        s.check("locks", vm.wait_screen(lock_screen, 15))
         vm.sh(f"echo on > $(ls {connector}); udevadm trigger --action=change --subsystem-match=drm")
         time.sleep(5)
         _, out = vm.sh(f"{lit}; journalctl -b --no-pager -t nexus-session -t nexus-comp | grep -iE 'screen|output|monitor' | tail -5")
@@ -256,7 +277,7 @@ def monitors():
         s.check("still locked with two", running(vm, "nexus-lock"), vm.shot("plugged"))
         vm.sh(f"echo off > $(ls {connector}); udevadm trigger --action=change --subsystem-match=drm")
         time.sleep(5)
-        s.check("pulled again: the lock screen stays", vm.wait_screen(login_screen, 10)
+        s.check("pulled again: the lock screen stays", vm.wait_screen(lock_screen, 10)
                 and running(vm, "nexus-lock") and running(vm, "nexus-comp"), vm.shot("pulled"))
         time.sleep(1)
         vm.type(PASSWORD + "\n")
@@ -315,7 +336,7 @@ def pin():
         sign_in(s, vm, "2468", "PIN: signs in at the login screen")
         time.sleep(5)
         vm.key("meta_l", "l")
-        s.check("locks", vm.wait_screen(login_screen, 15) and until(lambda: running(vm, "nexus-lock"), 5))
+        s.check("locks", vm.wait_screen(lock_screen, 15) and until(lambda: running(vm, "nexus-lock"), 5))
         time.sleep(2)
         vm.type("2468\n")
         s.check("PIN: unlocks the lock screen", until(lambda: not running(vm, "nexus-lock"), 20), vm.shot("pin-unlocked"))
@@ -355,7 +376,7 @@ def sleep():
         s.check("signed in", until(lambda: running(vm, "nexus-shell"), 60))
         time.sleep(5)
         terminal(s, vm)
-        desktop = vm.screen()
+        desktop = steady(vm)
         vm.shot("desktop")
         vm.sh("systemd-run --on-active=1 systemctl suspend")
         asleep = until(lambda: vm.qmp.cmd("query-status")["return"]["status"] == "suspended", 40)
@@ -375,7 +396,7 @@ def sleep():
             s.check("no picture after waking shows the desktop", shares and max(shares) < 0.5,
                     f"most like the desktop: {max(shares, default=1):.2f} of {len(shares)}")
             vm.key("shift")
-            s.check("after waking: the lock screen", vm.wait_screen(login_screen, 30), vm.shot("woke"))
+            s.check("after waking: the lock screen", vm.wait_screen(lock_screen, 30), vm.shot("woke"))
             time.sleep(2)
             vm.type(PASSWORD + "\n")
             s.check("unlock after sleep", vm.wait_screen(lambda *p: same(p, desktop) > 0.8, 30),
