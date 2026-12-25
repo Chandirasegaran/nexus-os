@@ -2,7 +2,7 @@
 
 use crate::{
     engine::{self, Command, End, Event, Link, Target, Trust},
-    rdpfile,
+    keyring, rdpfile,
     store::{self, Book, Computer},
     surface::{Input, Tiles},
     view,
@@ -15,6 +15,7 @@ use iced::{
     window,
 };
 use nexus_app::{App, BarButton, Cx, KeyPress};
+use nexus_ui::nav::{Act, Ring};
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path, time::Duration};
 
@@ -50,6 +51,12 @@ pub enum Msg {
     Password(String),
     Connect,
     Accept,
+    /// Whether there is a keyring.
+    Keyring(bool),
+    /// What the keyring holds for this computer.
+    Saved(u64, Option<String>),
+    Remember(bool),
+    Remembered(Result<(), String>),
     Link(u64, Event),
     Lost(u64),
     Picture(Input),
@@ -76,6 +83,8 @@ pub struct SignIn {
     pub id: u64,
     pub user: String,
     pub password: String,
+    /// Keep the password in the keyring.
+    pub remember: bool,
     /// Said above the fields.
     pub note: &'static str,
 }
@@ -103,7 +112,24 @@ pub struct Session {
     sized: u64,
 }
 
+/// What Tab goes through in a sheet, in the order it is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stop {
+    /// A text field, by its id.
+    Field(&'static str),
+    Sound,
+    Clipboard,
+    Remember,
+    Remove,
+    Cancel,
+    Yes,
+}
+
 pub struct Remote {
+    /// Where the keyboard is: in the sheet that is open, or in the list.
+    pub ring: Ring,
+    /// Whether "Remember password" can be offered.
+    pub keyring: bool,
     pub book: Book,
     pub pictures: HashMap<u64, image::Handle>,
     pub search: String,
@@ -125,6 +151,35 @@ fn after(wait: Duration, then: Msg) -> Task<Msg> {
         let _ = tx.send(());
     });
     Task::perform(rx, move |_| then.clone())
+}
+
+/// Ids of the text fields.
+pub const USER: &str = "user";
+pub const NAME: &str = "name";
+pub const DOMAIN: &str = "domain";
+
+/// Off the window's thread: the keyring may wait for its owner.
+fn away<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+    then: impl Fn(T) -> Msg + Send + 'static,
+) -> Task<Msg> {
+    let (tx, rx) = oneshot::channel();
+    std::thread::spawn(move || {
+        // Nobody waits any more once the window has closed.
+        let _ = tx.send(work());
+    });
+    Task::future(rx).then(move |r| match r {
+        Ok(v) => Task::done(then(v)),
+        Err(oneshot::Canceled) => Task::none(),
+    })
+}
+
+fn key_of(c: &Computer, user: &str) -> keyring::Key {
+    keyring::Key {
+        host: c.host.clone(),
+        port: c.port,
+        user: user.to_owned(),
+    }
 }
 
 fn picture(rgba: Vec<u8>) -> image::Handle {
@@ -170,6 +225,7 @@ impl Remote {
             return Task::none();
         };
         let user = c.user.clone();
+        let saved = (self.keyring && !c.ask && !user.is_empty()).then(|| key_of(c, &user));
         let next = if user.is_empty() {
             FIRST_FIELD
         } else {
@@ -179,9 +235,95 @@ impl Remote {
             id,
             user,
             password: String::new(),
+            remember: false,
             note,
         }));
-        operation::focus(next)
+        self.ring = Ring::default();
+        let look = match saved {
+            // A refused password is not filled in again.
+            Some(key) if note.is_empty() => {
+                away(move || keyring::lookup(&key), move |p| Msg::Saved(id, p))
+            }
+            _ => Task::none(),
+        };
+        Task::batch([operation::focus(next), look])
+    }
+
+    /// The stops of the open sheet.
+    pub fn stops(&self) -> Vec<Stop> {
+        use Stop::*;
+        match &self.sheet {
+            None => Vec::new(),
+            Some(Sheet::Edit(f)) => {
+                let mut all = vec![
+                    Field(FIRST_FIELD),
+                    Field(NAME),
+                    Field(USER),
+                    Field(DOMAIN),
+                    Sound,
+                    Clipboard,
+                ];
+                if self.book.get(f.computer.id).is_some() {
+                    all.push(Remove);
+                }
+                all.extend([Cancel, Yes]);
+                all
+            }
+            Some(Sheet::SignIn(_)) => {
+                let mut all = vec![Field(FIRST_FIELD), Field(PASSWORD)];
+                if self.keyring {
+                    all.push(Remember);
+                }
+                all.extend([Cancel, Yes]);
+                all
+            }
+            Some(Sheet::Certificate { .. }) => vec![Cancel, Yes],
+        }
+    }
+
+    /// Whether the keyboard's ring is on this stop.
+    pub fn at(&self, stop: Stop) -> bool {
+        self.ring.at.and_then(|i| self.stops().get(i).copied()) == Some(stop)
+    }
+
+    fn key_in_sheet(&mut self, press: &KeyPress) -> Task<Msg> {
+        let stops = self.stops();
+        match self.ring.key(&press.key, press.modifiers, stops.len(), 1) {
+            Act::Moved => {
+                let field = match self.ring.at.and_then(|i| stops.get(i)) {
+                    Some(Stop::Field(id)) => id,
+                    // No field: this id is nobody's, so every field lets go.
+                    _ => "none",
+                };
+                operation::focus(field)
+            }
+            // A field that has the Enter submits by itself.
+            Act::Activate(i) if !press.captured => {
+                let message = match (stops.get(i), &self.sheet) {
+                    (Some(Stop::Sound), Some(Sheet::Edit(f))) => Msg::Sound(!f.computer.sound),
+                    (Some(Stop::Clipboard), Some(Sheet::Edit(f))) => {
+                        Msg::Clipboard(!f.computer.clipboard)
+                    }
+                    (Some(Stop::Remember), Some(Sheet::SignIn(s))) => Msg::Remember(!s.remember),
+                    (Some(Stop::Remove), _) => Msg::Remove,
+                    (Some(Stop::Cancel), _) => Msg::Cancel,
+                    (Some(Stop::Yes), Some(Sheet::Edit(_))) => Msg::Save,
+                    (Some(Stop::Yes), Some(Sheet::SignIn(_))) => Msg::Connect,
+                    (Some(Stop::Yes), Some(Sheet::Certificate { .. })) => Msg::Accept,
+                    _ => return Task::none(),
+                };
+                Task::done(message)
+            }
+            _ => Task::none(),
+        }
+    }
+
+    /// The computers the search shows.
+    pub fn shown(&self) -> impl Iterator<Item = &Computer> {
+        self.book
+            .computers
+            .iter()
+            .filter(|c| c.matches(&self.search))
     }
 
     fn connect(&mut self, sign_in: SignIn, cx: &Cx<Msg>) -> Task<Msg> {
@@ -208,6 +350,7 @@ impl Remote {
             clipboard: c.clipboard,
             trust: c.trust.clone(),
         });
+        self.ring = Ring::default();
         self.connections += 1;
         let number = self.connections;
         self.session = Some(Session {
@@ -254,15 +397,29 @@ impl Remote {
         match event {
             Event::Connected => {
                 session.connected = true;
-                let id = session.sign_in.id;
-                let user = session.sign_in.user.clone();
+                let sign_in = session.sign_in.clone();
+                let id = sign_in.id;
                 if let Some(mut c) = self.book.get(id).cloned() {
-                    c.user = user;
+                    c.user = sign_in.user.clone();
                     self.book.put(c);
                     self.book.first(id);
                     self.save();
                 }
-                iced::clipboard::read().map(Msg::Copied)
+                let mut keep = Task::none();
+                if self.keyring
+                    && let Some(c) = self.book.get(id)
+                {
+                    let key = key_of(c, &sign_in.user);
+                    keep = if sign_in.remember {
+                        away(
+                            move || keyring::store(&key, &sign_in.password),
+                            Msg::Remembered,
+                        )
+                    } else {
+                        away(move || keyring::forget(&key), |()| Msg::Remembered(Ok(())))
+                    };
+                }
+                Task::batch([keep, iced::clipboard::read().map(Msg::Copied)])
             }
             Event::Picture => {
                 if let Ok(mut screen) = session.link.screen.lock() {
@@ -282,6 +439,7 @@ impl Remote {
         let back = self.leave(cx);
         let next = match end {
             End::Certificate { seen, changed } => {
+                self.ring = Ring::default();
                 self.sheet = Some(Sheet::Certificate {
                     sign_in,
                     seen,
@@ -336,8 +494,35 @@ impl Remote {
     }
 
     fn key_in_list(&mut self, press: &KeyPress) -> Task<Msg> {
-        if press.captured || self.session.is_some() || self.sheet.is_some() {
+        if self.sheet.is_some() {
+            return self.key_in_sheet(press);
+        }
+        if self.session.is_some() {
             return Task::none();
+        }
+        // Up, Down and Tab go through the computers, Enter opens one.
+        let ids: Vec<u64> = self.shown().map(|c| c.id).collect();
+        let moves = matches!(
+            press.key,
+            Key::Named(Named::ArrowUp | Named::ArrowDown | Named::Tab)
+        );
+        if moves {
+            self.ring.key(&press.key, press.modifiers, ids.len(), 1);
+            return operation::focus("none");
+        }
+        let ringed = self.ring.at.and_then(|i| ids.get(i).copied());
+        if press.modifiers.control() {
+            return match (&press.key, ringed) {
+                (Key::Character(c), Some(id)) if c.as_str() == "e" => Task::done(Msg::Edit(id)),
+                (Key::Named(Named::Enter), _) => Task::done(Msg::Add),
+                _ => Task::none(),
+            };
+        }
+        if press.captured {
+            return Task::none();
+        }
+        if press.key == Key::Named(Named::Enter) {
+            return ringed.map_or_else(Task::none, |id| self.ask(id, ""));
         }
         if press.key == Key::Named(Named::Escape) {
             self.search.clear();
@@ -351,6 +536,7 @@ impl Remote {
                     && t.chars().all(|c| !c.is_control() && !c.is_whitespace()) =>
             {
                 self.search.push_str(t);
+                self.ring = Ring::default();
                 Task::batch([
                     operation::focus(SEARCH),
                     operation::move_cursor_to_end(SEARCH),
@@ -385,6 +571,8 @@ impl App for Remote {
             .filter_map(|c| Some((c.id, picture(store::load_picture(c.id)?))))
             .collect();
         let mut app = Self {
+            ring: Ring::default(),
+            keyring: false,
             book,
             pictures,
             search: String::new(),
@@ -409,12 +597,19 @@ impl App for Remote {
             Some(Sheet::SignIn(_)) => operation::focus(PASSWORD),
             _ => Task::none(),
         };
-        Task::batch([focus, window::scale_factor(cx.window).map(Msg::Scale)])
+        Task::batch([
+            focus,
+            window::scale_factor(cx.window).map(Msg::Scale),
+            away(keyring::available, Msg::Keyring),
+        ])
     }
 
     fn update(&mut self, message: Msg, cx: &mut Cx<Msg>) -> Task<Msg> {
         match message {
-            Msg::Search(s) => self.search = s,
+            Msg::Search(s) => {
+                self.search = s;
+                self.ring = Ring::default();
+            }
             Msg::SearchDone => {
                 let first = self
                     .book
@@ -427,6 +622,7 @@ impl App for Remote {
                 }
             }
             Msg::Add => {
+                self.ring = Ring::default();
                 self.sheet = Some(Sheet::Edit(Form {
                     computer: Computer::new(self.book.next_id()),
                     address: String::new(),
@@ -435,6 +631,7 @@ impl App for Remote {
                 return operation::focus(FIRST_FIELD);
             }
             Msg::Edit(id) => {
+                self.ring = Ring::default();
                 if let Some(c) = self.book.get(id) {
                     self.sheet = Some(Sheet::Edit(Form {
                         address: c.address(),
@@ -479,9 +676,18 @@ impl App for Remote {
                         c.trust = None;
                     }
                     (c.host, c.port) = (host, port);
+                    // What was kept for the old address goes.
+                    let old = self
+                        .book
+                        .get(c.id)
+                        .filter(|old| (&old.host, old.port) != (&c.host, c.port))
+                        .map(|old| key_of(old, ""));
                     self.book.put(c);
                     self.save();
                     self.sheet = None;
+                    if let Some(old) = old.filter(|_| self.keyring) {
+                        return away(move || keyring::forget(&old), |()| Msg::Remembered(Ok(())));
+                    }
                 }
             }
             Msg::Remove => {
@@ -489,9 +695,43 @@ impl App for Remote {
                     self.book.remove(f.computer.id);
                     self.pictures.remove(&f.computer.id);
                     self.save();
+                    if self.keyring {
+                        let key = key_of(&f.computer, "");
+                        return away(move || keyring::forget(&key), |()| Msg::Remembered(Ok(())));
+                    }
                 }
             }
-            Msg::Cancel => self.sheet = None,
+            Msg::Cancel => {
+                self.sheet = None;
+                self.ring = Ring::default();
+            }
+            Msg::Keyring(there) => {
+                self.keyring = there;
+                // A `.rdp` file opened the sheet before this was known.
+                if there && let Some(Sheet::SignIn(s)) = &self.sheet {
+                    return self.ask(s.id, s.note);
+                }
+            }
+            Msg::Saved(id, password) => {
+                if let Some(Sheet::SignIn(s)) = &mut self.sheet
+                    && s.id == id
+                    && s.password.is_empty()
+                    && let Some(p) = password
+                {
+                    s.password = p;
+                    s.remember = true;
+                }
+            }
+            Msg::Remember(on) => {
+                if let Some(Sheet::SignIn(s)) = &mut self.sheet {
+                    s.remember = on;
+                }
+            }
+            Msg::Remembered(result) => {
+                if let Err(e) = result {
+                    cx.toast(e);
+                }
+            }
             Msg::Open(id) => return self.ask(id, ""),
             Msg::User(u) => {
                 if let Some(Sheet::SignIn(s)) = &mut self.sheet {
@@ -637,6 +877,7 @@ impl App for Remote {
                 Some(Sheet::Certificate { changed: true, .. }) => "certificate-changed",
             },
             "message": self.message,
+            "keyring": self.keyring,
             "connected": self.session.as_ref().is_some_and(|s| s.connected),
             "size": self.session.as_ref().map(|s| (s.tiles.width, s.tiles.height)),
         })

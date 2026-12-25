@@ -72,6 +72,9 @@ pub async fn upgrade(
     stream: TcpStream,
     host: &str,
 ) -> Result<(TlsStream<TcpStream>, String, Vec<u8>), String> {
+    // ring, not aws-lc: no C library of its own to build and to keep current.
+    // It lacks the post-quantum key exchange, which no RDP server has yet.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut config = ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()

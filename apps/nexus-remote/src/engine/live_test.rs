@@ -109,7 +109,7 @@ fn certificate_picture_keyboard_mouse_resize() {
     };
     let varied = || {
         let s = link.screen.lock().unwrap();
-        s.rgba.len() > 4 && s.rgba.chunks_exact(4).any(|p| p != &s.rgba[..4])
+        s.rgba.len() > 4 && s.rgba.as_chunks::<4>().0.iter().any(|p| p != &s.rgba[..4])
     };
     wait("session", || var_ready(&typed()) && varied());
     assert_eq!(size(), (1024, 768));

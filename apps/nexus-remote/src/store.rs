@@ -24,6 +24,8 @@ pub struct Computer {
     pub domain: String,
     pub sound: bool,
     pub clipboard: bool,
+    /// Always ask for the password (a `.rdp` file can say so).
+    pub ask: bool,
     pub trust: Option<Trust>,
 }
 

@@ -1,7 +1,10 @@
 //! The list, the sheets and the connection.
 
 use crate::{
-    app::{FIRST_FIELD, Field, Form, Msg, PASSWORD, Remote, SEARCH, Session, Sheet, SignIn},
+    app::{
+        DOMAIN, FIRST_FIELD, Field, Form, Msg, NAME, PASSWORD, Remote, SEARCH, Session, Sheet,
+        SignIn, Stop, USER,
+    },
     engine::Trust,
     store::Computer,
     surface::Surface,
@@ -68,9 +71,9 @@ fn list(app: &Remote, ui: Ui) -> Element<'_, Msg> {
     }
     let mut rows = column![].spacing(4);
     let mut none = true;
-    for c in app.book.computers.iter().filter(|c| c.matches(&app.search)) {
+    for (i, c) in app.shown().enumerate() {
         none = false;
-        rows = rows.push(computer(app, c, ui));
+        rows = rows.push(computer(app, c, ui, app.ring.at == Some(i)));
     }
     if none {
         let words = if app.book.computers.is_empty() {
@@ -85,7 +88,7 @@ fn list(app: &Remote, ui: Ui) -> Element<'_, Msg> {
     all.push(ui.scroll(rows).height(Length::Fill)).into()
 }
 
-fn computer<'a>(app: &'a Remote, c: &'a Computer, ui: Ui) -> Element<'a, Msg> {
+fn computer<'a>(app: &'a Remote, c: &'a Computer, ui: Ui, ringed: bool) -> Element<'a, Msg> {
     let picture: Element<'a, Msg> = match app.pictures.get(&c.id) {
         Some(h) => image(h.clone()).width(THUMB.0).height(THUMB.1).into(),
         None => ui
@@ -109,7 +112,7 @@ fn computer<'a>(app: &'a Remote, c: &'a Computer, ui: Ui) -> Element<'a, Msg> {
             row![picture, words].spacing(12).align_y(Alignment::Center),
             Some(Msg::Open(c.id)),
             false,
-            false,
+            ringed,
         )
         .width(Length::Fill)
         .height(THUMB.1 + 12.0);
@@ -136,7 +139,7 @@ pub fn sheet(app: &Remote, ui: Ui) -> Option<Element<'_, Msg>> {
             sign_in,
             seen,
             changed,
-        } => certificate(app.book.get(sign_in.id), seen, *changed, ui),
+        } => certificate(app, app.book.get(sign_in.id), seen, *changed, ui),
     };
     Some(ui.panel(content.padding(20), 12.0).width(380).into())
 }
@@ -147,21 +150,38 @@ fn heading<'a>(ui: Ui, words: impl ToString) -> Element<'a, Msg> {
     ui.text(words.to_string()).size(16).into()
 }
 
-fn buttons<'a>(ui: Ui, left: Option<Element<'a, Msg>>, yes: (&'a str, Msg)) -> Element<'a, Msg> {
+fn buttons<'a>(
+    app: &Remote,
+    ui: Ui,
+    left: Option<Element<'a, Msg>>,
+    yes: (&'a str, Msg),
+    kind: Kind,
+) -> Element<'a, Msg> {
     let mut line = row![].spacing(8).align_y(Alignment::Center);
     if let Some(left) = left {
         line = line.push(left);
     }
     line.push(Space::new().width(Length::Fill))
-        .push(ui.button("Cancel", Kind::Raised, Some(Msg::Cancel), false))
-        .push(ui.button(yes.0, Kind::Solid, Some(yes.1), false))
+        .push(ui.button(
+            "Cancel",
+            Kind::Raised,
+            Some(Msg::Cancel),
+            app.at(Stop::Cancel),
+        ))
+        .push(ui.button(yes.0, kind, Some(yes.1), app.at(Stop::Yes)))
         .into()
 }
 
-fn switch<'a>(ui: Ui, words: &'a str, on: bool, turn: fn(bool) -> Msg) -> Element<'a, Msg> {
+fn switch<'a>(
+    ui: Ui,
+    words: &'a str,
+    on: bool,
+    turn: fn(bool) -> Msg,
+    ringed: bool,
+) -> Element<'a, Msg> {
     row![
         ui.text(words).size(13).width(Length::Fill),
-        ui.toggle(on, Some(turn(!on)), false),
+        ui.toggle(on, Some(turn(!on)), ringed),
     ]
     .align_y(Alignment::Center)
     .into()
@@ -169,8 +189,9 @@ fn switch<'a>(ui: Ui, words: &'a str, on: bool, turn: fn(bool) -> Msg) -> Elemen
 
 fn edit<'a>(app: &'a Remote, form: &'a Form, ui: Ui) -> Column<'a> {
     let c = &form.computer;
-    let field = |hint: &str, value: &str, which: Field| {
+    let field = |hint: &str, value: &str, which: Field, id: &'static str| {
         ui.text_field(hint, value)
+            .id(id)
             .on_input(move |v| Msg::Typed(which, v))
             .on_submit(Msg::Save)
     };
@@ -187,18 +208,25 @@ fn edit<'a>(app: &'a Remote, form: &'a Form, ui: Ui) -> Column<'a> {
         field(
             "Address, such as office-pc or 192.168.1.20",
             &form.address,
-            Field::Address
-        )
-        .id(FIRST_FIELD),
-        field("Name shown here (optional)", &c.name, Field::Name),
-        field("User name (optional)", &c.user, Field::User),
-        field("Domain (optional)", &c.domain, Field::Domain),
-        switch(ui, "Sound from that computer", c.sound, Msg::Sound),
+            Field::Address,
+            FIRST_FIELD
+        ),
+        field("Name shown here (optional)", &c.name, Field::Name, NAME),
+        field("User name (optional)", &c.user, Field::User, USER),
+        field("Domain (optional)", &c.domain, Field::Domain, DOMAIN),
+        switch(
+            ui,
+            "Sound from that computer",
+            c.sound,
+            Msg::Sound,
+            app.at(Stop::Sound)
+        ),
         switch(
             ui,
             "Share the clipboard (text)",
             c.clipboard,
-            Msg::Clipboard
+            Msg::Clipboard,
+            app.at(Stop::Clipboard)
         ),
     ]
     .spacing(10);
@@ -206,10 +234,15 @@ fn edit<'a>(app: &'a Remote, form: &'a Form, ui: Ui) -> Column<'a> {
         all = all.push(ui.text("That is not an address.").size(13));
     }
     let remove = known.then(|| {
-        ui.button("Remove", Kind::Raised, Some(Msg::Remove), false)
-            .into()
+        ui.button(
+            "Remove",
+            Kind::Raised,
+            Some(Msg::Remove),
+            app.at(Stop::Remove),
+        )
+        .into()
     });
-    all.push(buttons(ui, remove, ("Save", Msg::Save)))
+    all.push(buttons(app, ui, remove, ("Save", Msg::Save), Kind::Solid))
 }
 
 fn sign_in<'a>(app: &'a Remote, s: &'a SignIn, ui: Ui) -> Column<'a> {
@@ -218,31 +251,68 @@ fn sign_in<'a>(app: &'a Remote, s: &'a SignIn, ui: Ui) -> Column<'a> {
     if !s.note.is_empty() {
         all = all.push(ui.text(s.note).size(13));
     }
-    all.push(
-        ui.text_field("User name", &s.user)
-            .id(FIRST_FIELD)
-            .on_input(Msg::User)
-            .on_submit(Msg::Connect),
-    )
-    .push(
-        ui.text_field("Password", &s.password)
-            .id(PASSWORD)
-            .secure(true)
-            .on_input(Msg::Password)
-            .on_submit(Msg::Connect),
-    )
-    .push(buttons(ui, None, ("Connect", Msg::Connect)))
+    all = all
+        .push(
+            ui.text_field("User name", &s.user)
+                .id(FIRST_FIELD)
+                .on_input(Msg::User)
+                .on_submit(Msg::Connect),
+        )
+        .push(
+            ui.text_field("Password", &s.password)
+                .id(PASSWORD)
+                .secure(true)
+                .on_input(Msg::Password)
+                .on_submit(Msg::Connect),
+        );
+    if app.keyring {
+        all = all.push(switch(
+            ui,
+            "Remember password",
+            s.remember,
+            Msg::Remember,
+            app.at(Stop::Remember),
+        ));
+    }
+    all.push(buttons(
+        app,
+        ui,
+        None,
+        ("Connect", Msg::Connect),
+        Kind::Solid,
+    ))
 }
 
-fn certificate<'a>(c: Option<&'a Computer>, seen: &Trust, changed: bool, ui: Ui) -> Column<'a> {
+fn certificate<'a>(
+    app: &Remote,
+    c: Option<&'a Computer>,
+    seen: &Trust,
+    changed: bool,
+    ui: Ui,
+) -> Column<'a> {
     let name = c.map_or("", Computer::title);
+    let lost_nla = !seen.nla && c.and_then(|c| c.trust.as_ref()).is_some_and(|t| t.nla);
     let (title, words) = if changed {
+        let what = if lost_nla {
+            "no longer checks your password before the connection, as it did before"
+        } else {
+            "does not show the identity it showed before"
+        };
         (
             "Warning: this computer has changed".to_owned(),
             format!(
-                "{name} does not show the identity it showed before. Someone may be \
-                 pretending to be it and waiting for your password. Go on only if you \
-                 know why it changed, such as after it was set up again."
+                "{name} {what}. Someone may be pretending to be it and waiting for \
+                 your password. Go on only if you know why it changed, such as after \
+                 it was set up again."
+            ),
+        )
+    } else if !seen.nla {
+        (
+            "Connect without Network Level Authentication?".to_owned(),
+            format!(
+                "{name} cannot check your password before the connection, so your \
+                 password goes to whoever holds this certificate. Is this the \
+                 fingerprint of that computer?"
             ),
         )
     } else {
@@ -253,36 +323,24 @@ fn certificate<'a>(c: Option<&'a Computer>, seen: &Trust, changed: bool, ui: Ui)
     };
     let half = seen.fingerprint.len() / 2;
     let (first, second) = seen.fingerprint.split_at(half.min(seen.fingerprint.len()));
-    let mut all = column![
+    let line = |words: &str| {
+        ui.text(words.trim_matches(':').to_owned())
+            .size(11)
+            .font(iced::Font::MONOSPACE)
+    };
+    let all = column![
         heading(ui, title),
         ui.text(words).size(13),
-        ui.well(
-            column![
-                ui.text(first.trim_end_matches(':').to_owned())
-                    .size(11)
-                    .font(iced::Font::MONOSPACE),
-                ui.text(second.trim_start_matches(':').to_owned())
-                    .size(11)
-                    .font(iced::Font::MONOSPACE),
-            ]
-            .spacing(2),
-            6.0
-        )
-        .padding(8)
-        .width(Length::Fill),
+        ui.well(column![line(first), line(second)].spacing(2), 6.0)
+            .padding(8)
+            .width(Length::Fill),
     ]
     .spacing(10);
-    if !seen.nla {
-        all = all.push(
-            ui.muted("It does not check your password before showing its own sign-in screen.")
-                .size(12),
-        );
-    }
-    let yes = if changed {
-        "Trust the new one"
-    } else {
-        "Trust and connect"
+    let yes = match (changed, seen.nla) {
+        (true, _) => "Trust the new one",
+        (false, false) => "Trust and connect without it",
+        (false, true) => "Trust and connect",
     };
     // Never the default: it takes a click or Tab to it.
-    all.push(buttons(ui, None, (yes, Msg::Accept)))
+    all.push(buttons(app, ui, None, (yes, Msg::Accept), Kind::Raised))
 }

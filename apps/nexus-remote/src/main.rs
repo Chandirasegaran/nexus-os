@@ -4,6 +4,7 @@
 
 mod app;
 mod engine;
+mod keyring;
 mod rdpfile;
 mod store;
 mod surface;

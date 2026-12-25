@@ -31,8 +31,10 @@ fn text(bytes: &[u8]) -> String {
     match bytes {
         [0xFF, 0xFE, rest @ ..] => {
             let units = rest
-                .chunks_exact(2)
-                .map(|b| u16::from_le_bytes([b[0], b[1]]));
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| u16::from_le_bytes(*b));
             char::decode_utf16(units)
                 .map(|c| c.unwrap_or('\u{FFFD}'))
                 .collect()
@@ -61,6 +63,7 @@ fn parse(text: &str) -> Result<Computer, String> {
             "domain" => computer.domain = plain(value).unwrap_or_default(),
             "audiomode" => computer.sound = value == "0",
             "redirectclipboard" => computer.clipboard = value != "0",
+            "prompt for credentials" => computer.ask = value == "1",
             _ => {}
         }
     }
@@ -79,12 +82,12 @@ mod tests {
         let c = parse(
             "full address:s:pc.example:3390\r\nusername:s:ana\r\ndomain:s:WORK\r\n\
              audiomode:i:2\r\nredirectclipboard:i:0\r\nalternate shell:s:rm -rf /\r\n\
-             password 51:b:0100\r\nnonsense\r\n",
+             password 51:b:0100\r\nprompt for credentials:i:1\r\nnonsense\r\n",
         )
         .unwrap();
         assert_eq!((c.host.as_str(), c.port), ("pc.example", 3390));
         assert_eq!((c.user.as_str(), c.domain.as_str()), ("ana", "WORK"));
-        assert!(!c.sound && !c.clipboard);
+        assert!(!c.sound && !c.clipboard && c.ask);
         assert_eq!(
             parse("server port:i:5000\nfull address:s:h").unwrap().port,
             5000

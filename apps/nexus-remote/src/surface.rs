@@ -178,7 +178,7 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Surface<'_, M> {
         let (width, height) = (self.tiles.width, self.tiles.height);
         let (place, unit) = fit(width.max(1), height.max(1), self.scale, bounds);
         let at = |p: Point| pixel(p, place, unit, width, height);
-        let mut send = |shell: &mut Shell<'_, M>, operations: Vec<Operation>| {
+        let send = |shell: &mut Shell<'_, M>, operations: Vec<Operation>| {
             shell.publish((self.on)(Input::Send(operations)));
             shell.capture_event();
         };
@@ -252,15 +252,15 @@ impl<M> Widget<M, iced::Theme, iced::Renderer> for Surface<'_, M> {
                     );
                 }
             }
-            Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
-                if cursor.position_over(bounds).is_some() {
-                    let (x, y) = match delta {
-                        mouse::ScrollDelta::Lines { x, y } => (x * 120.0, y * 120.0),
-                        mouse::ScrollDelta::Pixels { x, y } => (x * 8.0, y * 8.0),
-                    };
-                    let turns: Vec<_> = wheel(true, y).chain(wheel(false, -x)).collect();
-                    send(shell, turns);
-                }
+            Event::Mouse(mouse::Event::WheelScrolled { delta })
+                if cursor.position_over(bounds).is_some() =>
+            {
+                let (x, y) = match delta {
+                    mouse::ScrollDelta::Lines { x, y } => (x * 120.0, y * 120.0),
+                    mouse::ScrollDelta::Pixels { x, y } => (x * 8.0, y * 8.0),
+                };
+                let turns: Vec<_> = wheel(true, y).chain(wheel(false, -x)).collect();
+                send(shell, turns);
             }
             _ => {}
         }
