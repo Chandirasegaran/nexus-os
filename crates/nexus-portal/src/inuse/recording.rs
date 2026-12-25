@@ -31,9 +31,9 @@ pub fn run(hub: Arc<Hub>) -> Result<()> {
     let conn = Connection::session()?;
     let bus = DBusProxy::new(&conn)?;
     let changes = bus.receive_name_owner_changed_with_args(&[(0, recorder::NAME)])?;
-    hub.put((Kind::Screen, true), uses(&bus));
+    hub.put((Kind::Screen, 1), uses(&bus));
     for _ in changes {
-        hub.put((Kind::Screen, true), uses(&bus));
+        hub.put((Kind::Screen, 1), uses(&bus));
     }
     Ok(())
 }

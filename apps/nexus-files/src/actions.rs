@@ -984,6 +984,11 @@ impl Files {
             } else if one {
                 m.push(Row::new("Open with\u{2026}", Msg::OpenWith));
                 m.push(Row::new("Preview", Msg::Preview).detail("Space"));
+                if let Some(item) = t.chosen().next()
+                    && crate::cast::can(&item.path)
+                {
+                    m.push(Row::new("Cast\u{2026}", Msg::Cast(item.path.clone())));
+                }
             }
             if t.place.folder().is_none()
                 && let Some(parent) = t.chosen().next().and_then(|i| i.path.parent())

@@ -135,6 +135,7 @@ pub const GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("focus-taskbar", "Keyboard to the task bar"),
             ("focus-status", "Keyboard to the status bar"),
             ("project-screen", "Choose how to use a second screen"),
+            ("connect-device", "Cast to a screen or speaker"),
         ],
     ),
     (

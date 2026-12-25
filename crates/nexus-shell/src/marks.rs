@@ -445,6 +445,7 @@ impl Marks {
                 let (label, kind) = match action {
                     Action::StopSharing { .. } => ("Stop sharing", Button::Solid),
                     Action::StopRecording => ("Stop recording", Button::Solid),
+                    Action::StopCasting => ("Stop", Button::Solid),
                     Action::Mute { muted: false, .. } => ("Mute", Button::Plain),
                     Action::Mute { muted: true, .. } => ("Unmute", Button::Plain),
                     Action::Close { .. } => ("Close app", Button::Plain),

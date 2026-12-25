@@ -506,6 +506,20 @@ impl Quick {
             press: toggle(Effect::Open(Kind::Project)),
             page: None,
         });
+        if crate::cast::installed() {
+            let on = data.cast.state == "casting";
+            tiles.push(Tile {
+                id: "cast",
+                state: if on {
+                    data.cast.name.clone()
+                } else {
+                    "Off".into()
+                },
+                on,
+                press: toggle(Effect::Open(Kind::Cast(None))),
+                page: None,
+            });
+        }
         if recorder_installed() {
             // The same as Win+Shift+R: it starts the recorder, or stops it.
             let on = data.marks.recording().is_some();

@@ -2,6 +2,7 @@
 //! Every source is told by events; nothing is asked on a timer.
 
 mod camera;
+mod casting;
 mod location;
 mod recording;
 mod sharing;
@@ -16,7 +17,7 @@ use std::{
 };
 
 /// Each source's uses, and who wants to hear of changes.
-type State = (BTreeMap<(Kind, bool), Vec<Use>>, Listener);
+type State = (BTreeMap<(Kind, u8), Vec<Use>>, Listener);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -46,6 +47,8 @@ pub enum Action {
     StopSharing { share: u64 },
     /// Finish the screen recording.
     StopRecording,
+    /// End a cast to a television or speaker.
+    StopCasting,
     /// Silence this program's microphone, or let it hear again.
     Mute { node: u32, muted: bool },
     /// End the program.
@@ -128,15 +131,15 @@ pub struct Hub {
 impl Hub {
     /// A source says what it sees of one kind now.
     fn set(&self, kind: Kind, uses: Vec<Use>) {
-        self.put((kind, false), uses);
+        self.put((kind, 0), uses);
     }
 
     /// Camera users that opened the device themselves, apart from PipeWire's.
     fn set_direct(&self, uses: Vec<Use>) {
-        self.put((Kind::Camera, true), uses);
+        self.put((Kind::Camera, 1), uses);
     }
 
-    fn put(&self, slot: (Kind, bool), mut uses: Vec<Use>) {
+    fn put(&self, slot: (Kind, u8), mut uses: Vec<Use>) {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let before = state.0.get(&slot).cloned().unwrap_or_default();
         for u in &mut uses {
@@ -194,6 +197,7 @@ pub fn watch(changed: impl Fn(Vec<Use>) + Send + 'static) {
     spawn("inuse-sharing", sharing::run);
     spawn("inuse-recording", recording::run);
     spawn("inuse-location", location::run);
+    spawn("inuse-casting", casting::run);
 }
 
 /// Do one of the things a use offers.
@@ -201,6 +205,7 @@ pub fn perform(action: &Action) {
     let result: crate::capture::Result<()> = match action {
         Action::StopSharing { share } => sharing::stop(*share),
         Action::StopRecording => crate::recorder::stop().map_err(Into::into),
+        Action::StopCasting => casting::stop(),
         Action::Mute { node, muted } => std::process::Command::new("wpctl")
             .args([
                 "set-mute",
