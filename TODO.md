@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 25 December 2026, on branch `claude-version`. The design is in [docs/PLAN.md](docs/PLAN.md).
+Last updated: 25 December 2026, on branch `main`. The design is in [docs/PLAN.md](docs/PLAN.md).
 
 "Done" means it passed its tests on a virtual screen or in a virtual machine.
 **Nothing has run on a real computer yet.**
@@ -35,7 +35,7 @@ Last updated: 25 December 2026, on branch `claude-version`. The design is in [do
 - [ ] Rest of the security review: `debsecan` on the image, the rule for adding a fingerprint, automatic updates, undo of a bad update
 - [ ] Soak test: hours of use, sleep, low memory, full disk, power cut. The stress test once showed growing memory on a busy machine and none when alone
 - [ ] Trademark search for the name and the logo
-- [ ] `claude-version` into `main`, video tour, GitHub pre-release with checksum and notes
+- [ ] Video tour, GitHub pre-release with checksum and notes
 
 ## After the first test release
 
