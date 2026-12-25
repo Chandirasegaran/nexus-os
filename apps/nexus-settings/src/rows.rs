@@ -31,6 +31,10 @@ pub enum Value {
     Dropped(usize, i32, i32),
     /// An arrow key moves the chosen screen this far.
     Nudge(i32, i32),
+    /// The button went down on a row that can be dragged.
+    Point(i32, i32),
+    /// It was let go there.
+    Drop,
     /// What was typed into a row's field.
     Typed(Words),
 }

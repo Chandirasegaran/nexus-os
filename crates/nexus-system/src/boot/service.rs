@@ -249,8 +249,9 @@ fn write_whole(path: &Path, data: &[u8], mode: u32) -> Result<(), String> {
     let tmp = path.with_extension("nexus-tmp");
     let done = (|| {
         let mut file = fs::File::create(&tmp)?;
-        file.write_all(data)?;
+        // First, so that nobody reads a menu that is not for everybody.
         file.set_permissions(fs::Permissions::from_mode(mode))?;
+        file.write_all(data)?;
         file.sync_all()?;
         fs::rename(&tmp, path)?;
         fs::File::open(dir)?.sync_all()
