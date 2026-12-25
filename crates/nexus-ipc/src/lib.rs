@@ -1,6 +1,8 @@
 //! JSON lines over a Unix socket in `$XDG_RUNTIME_DIR`: one request per line,
 //! one reply per line. After `Subscribe`, events arrive as further lines.
 
+pub mod remote;
+
 use serde::{Deserialize, Serialize};
 use std::{
     io::{self, BufRead, BufReader, Write},
@@ -310,6 +312,12 @@ pub enum Request {
     /// Whether a person just pressed the key for a picture at once. True once
     /// for each press, and only for a moment after it.
     TakeSnapKey,
+    /// Who is connected from another computer: [`Reply::Remote`].
+    Remote,
+    /// Start the remote desktop service; it leaves at once when it is off.
+    RemoteStart,
+    /// End the remote connection. Allowed to anyone: it only takes away.
+    RemoteDisconnect,
     Test {
         input: TestInput,
     },
@@ -327,6 +335,7 @@ pub enum Reply {
     /// The combination pressed, such as `super+shift+s`; none when the wait
     /// ended without one.
     Keys { combo: Option<String> },
+    Remote { from: Option<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -361,6 +370,10 @@ pub enum Event {
     /// The screen was locked or unlocked, or the password window opened or closed.
     Guarded {
         on: bool,
+    },
+    /// Somebody connected from another computer, or left.
+    Remote {
+        from: Option<String>,
     },
 }
 
