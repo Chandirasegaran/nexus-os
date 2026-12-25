@@ -16,6 +16,7 @@ pub mod dbus;
 pub mod helper;
 pub mod hotspot;
 pub mod keyboard;
+pub mod lights;
 pub mod media;
 pub mod netlink;
 pub mod network;

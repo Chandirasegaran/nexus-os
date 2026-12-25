@@ -15,7 +15,7 @@ use pulseaudio::protocol::{self as pa, Command as Pa};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Handle, Hub,
+    Handle, Hub, lights,
     pulse::{self, Incoming, Pulse},
 };
 
@@ -587,6 +587,7 @@ struct Meter {
 struct Session<'a> {
     pulse: Pulse,
     hub: &'a Hub<State, Event>,
+    lights: &'a lights::Follower,
     choices: Choices,
     channels: Vec<(Target, usize)>,
     meter: Option<Meter>,
@@ -669,6 +670,7 @@ impl Session<'_> {
                 self.failed(e);
             }
         }
+        self.lights.hear(&snap.state);
         self.hub.publish(snap.state);
         self.follow_meter().await
     }
@@ -1068,6 +1070,7 @@ impl Session<'_> {
 pub fn start() -> Handle<State, Command, Event> {
     crate::spawn("audio", async |hub: Arc<Hub<State, Event>>, commands, _| {
         let mut pause = 1;
+        let lights = lights::Follower::start();
         loop {
             if let Some(path) = pulse::socket_path() {
                 pulse::wait_for(&path).await;
@@ -1078,6 +1081,7 @@ pub fn start() -> Handle<State, Command, Event> {
                     let mut session = Session {
                         pulse,
                         hub: &hub,
+                        lights: &lights,
                         choices: Choices::load(),
                         channels: Vec::new(),
                         meter: None,

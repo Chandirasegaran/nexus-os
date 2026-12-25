@@ -42,6 +42,11 @@ pub enum Action {
     KeyboardAuto {
         on: bool,
     },
+    /// The light in a mute key.
+    MuteLight {
+        light: crate::lights::Light,
+        muted: bool,
+    },
     ChargeLimit {
         percent: u8,
     },
@@ -275,6 +280,13 @@ pub async fn ask(action: &Action) -> Result<(), String> {
         Action::Unblock { mac } => call("Unblock")(Body::Mac(*mac)).await,
         Action::ChargeLimit { percent } => call("SetChargeLimit")(Body::Byte(*percent)).await,
         Action::KeyboardAuto { on } => call("SetKeyboardAuto")(Body::Flag(*on)).await,
+        Action::MuteLight { light, muted } => {
+            let method = match light {
+                crate::lights::Light::Microphone => "SetMicrophoneLight",
+                crate::lights::Light::Speaker => "SetSpeakerLight",
+            };
+            call(method)(Body::Flag(*muted)).await
+        }
         Action::OpenPortFor {
             peer,
             protocol,
