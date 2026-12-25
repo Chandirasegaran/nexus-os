@@ -31,6 +31,19 @@ use smithay::{
 use std::{os::fd::OwnedFd, process::Stdio};
 
 impl Nexus {
+    /// The arrow over the X11 root and over windows that name no pointer;
+    /// without this the X server shows its old cross.
+    pub fn x_root_cursor(&mut self) {
+        let Some(arrow) = self.cursor.x11() else {
+            return;
+        };
+        if let Some(wm) = self.xwm.as_mut()
+            && let Err(err) = wm.set_cursor(&arrow.pixels, arrow.size.into(), arrow.hotspot.into())
+        {
+            tracing::warn!("cannot set the X11 pointer: {err}");
+        }
+    }
+
     /// Start the X server; `startup` runs once it is ready (or has failed).
     pub fn start_xwayland(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         let (xwayland, client) = XWayland::spawn(
@@ -52,6 +65,7 @@ impl Nexus {
                         Ok(wm) => {
                             state.xwm = Some(wm);
                             state.x_display = Some(display_number);
+                            state.x_root_cursor();
                             tracing::info!(display = display_number, "xwayland ready");
                         }
                         Err(err) => tracing::error!("cannot manage X11 windows: {err}"),
