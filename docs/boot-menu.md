@@ -44,3 +44,56 @@ shows the result first.
   not offer it.
 - Never written: other systems' partitions and loaders. The firmware's order is
   changed only by "Put NexusOS first", which moves one entry and deletes none.
+
+## How the order is applied at every update-grub
+
+The package diverts Debian's `grub-mkconfig` to `grub-mkconfig.debian` and puts a
+short shell script in its place (`/usr/share/nexus/boot/grub-mkconfig`).
+`update-grub`, a new kernel's hook, a grub upgrade and a person at a terminal all
+come through it. With no `/etc/nexus/boot.json`, or for any other output file, it
+only starts Debian's script. With choices it runs
+`nexus-system-helper boot-menu`, which lets Debian's script write the standard
+menu to a file beside `grub.cfg`, rearranges it, checks it and renames it into
+place. If that fails in any way, the script goes on to Debian's and the standard
+menu is made.
+
+Why this way and not another:
+
+- A script in `/etc/grub.d` can only add text; it cannot move what earlier
+  scripts wrote (rewriting `grub-mkconfig`'s output file from inside it would
+  depend on its insides).
+- Running after `update-grub` (a kernel hook, a wrapper of `update-grub` only)
+  misses callers, and leaves a moment with the wrong order.
+- Debian's own last step is `cat grub.cfg.new > grub.cfg`, which a power cut
+  can cut in two. Ours is a rename.
+
+The diversion is Debian's own means: an upgrade of grub writes to
+`grub-mkconfig.debian` and our script stays.
+
+In the menu, the top-level blocks holding an entry are moved, renamed or left
+out, each still between the `### BEGIN /etc/grub.d/...` lines of the script that
+wrote it. Everything else stays. Default, waiting time and look are added at the
+end, where GRUB's last word counts. NexusOS's older kernels and "Undo the last
+update" follow NexusOS; the undo entry stays behind its own condition.
+
+## The service
+
+`org.nexusos.Boot1` (`nexus-boot.service`, `nexus-system-helper boot`) is a unit
+of its own: it writes `/boot` and mounts disks read only for the scan, which the
+other helper must not be able to. Methods: `State` (polkit
+`org.nexusos.system.boot.look`, free at the screen), `Scan`, `Apply`,
+`RestartInto`, `PutFirst`, `Restore` (`...boot.change`, asks for a password).
+From SSH or a session that is not on the screen all are refused.
+
+Files: `/etc/nexus/boot.json` (and `.before`), `/boot/grub/grub.cfg.before`,
+`/var/lib/nexus/boot/entries.json` (every entry, hidden ones too, for the page).
+
+## Limits
+
+- Extra kernel words go to the NexusOS entry only, not to the older kernels,
+  which stay in the menu as the way back.
+- On Btrfs, LVM, RAID or an encrypted `/boot`, GRUB cannot write: "the one used
+  last" is not offered, and "restart into" only works for Windows and the
+  firmware's settings (through the firmware).
+- A power cut leaves the old menu or the new one. It can leave the new menu with
+  the old `boot.json`; the next `update-grub` then applies the old choices.

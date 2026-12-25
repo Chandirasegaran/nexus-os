@@ -1,0 +1,26 @@
+# The root service of Settings > System > Boot menu. D-Bus starts it; it leaves
+# by itself. It writes /boot and /etc/nexus, and looks at disks read only
+# (os-prober mounts them). See docs/boot-menu.md.
+[Unit]
+Description=NexusOS boot menu service
+After=dbus.service
+
+[Service]
+Type=dbus
+BusName=org.nexusos.Boot1
+ExecStart=/usr/libexec/nexus-system-helper boot
+ConfigurationDirectory=nexus
+ConfigurationDirectoryMode=0755
+StateDirectory=nexus/boot os-prober
+StateDirectoryMode=0755
+UMask=0022
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/boot /etc/nexus /run
+ProtectHome=yes
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+LockPersonality=yes

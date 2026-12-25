@@ -67,4 +67,22 @@
       <allow_active>yes</allow_active>
     </defaults>
   </action>
+  <action id="org.nexusos.system.boot.look">
+    <description>See what the boot menu shows</description>
+    <message>Authentication is required to read the boot menu</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
+  <action id="org.nexusos.system.boot.change">
+    <description>Change what the computer starts</description>
+    <message>Enter your password to change what the computer starts</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
 </policyconfig>

@@ -54,6 +54,12 @@ printf 'NexusOS %s \\n \\l\n\n' "@PACKAGE_VERSION@" >/etc/issue
   dpkg-divert --quiet --local --add --rename --divert /usr/share/grub/10_linux.debian /etc/grub.d/10_linux
 install -m 755 /usr/share/nexus/splash/10_linux /etc/grub.d/10_linux
 
+# Every update-grub goes through ours, so that the boot menu keeps the order
+# chosen in Settings (docs/boot-menu.md).
+[ -n "$(dpkg-divert --list /usr/sbin/grub-mkconfig)" ] ||
+  dpkg-divert --quiet --local --add --rename --divert /usr/sbin/grub-mkconfig.debian /usr/sbin/grub-mkconfig
+install -m 755 /usr/share/nexus/boot/grub-mkconfig /usr/sbin/grub-mkconfig
+
 # The PIN at the login screen; greetd's file is its own.
 pam=/etc/pam.d/greetd
 if [ -f "$pam" ] && ! grep -q pam_nexus_pin "$pam"; then

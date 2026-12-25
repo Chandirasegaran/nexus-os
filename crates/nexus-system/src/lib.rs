@@ -9,6 +9,7 @@
 
 pub mod audio;
 pub mod battery_adv;
+pub mod boot;
 pub mod bluetooth;
 pub mod charge;
 pub mod daemon;

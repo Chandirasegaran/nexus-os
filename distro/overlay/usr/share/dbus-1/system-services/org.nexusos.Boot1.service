@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.nexusos.Boot1
+Exec=/bin/false
+User=root
+SystemdService=nexus-boot.service

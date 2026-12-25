@@ -1,0 +1,12 @@
+#!/bin/sh
+# Debian's grub-mkconfig is beside this file's place as grub-mkconfig.debian
+# (diverted by the package). Every update-grub comes through here. Once a person
+# has applied choices in Settings > System > Boot menu, the menu is built in
+# their order; in every other case, and whenever that fails, Debian's own script
+# makes the standard menu. See docs/boot-menu.md.
+if [ "$#" = 2 ] && [ "$1" = -o ] && [ "$2" = /boot/grub/grub.cfg ] &&
+  [ -s /etc/nexus/boot.json ] && [ -x /usr/libexec/nexus-system-helper ]; then
+  /usr/libexec/nexus-system-helper boot-menu && exit 0
+  echo "nexusos: the standard boot menu is made instead" >&2
+fi
+exec /usr/sbin/grub-mkconfig.debian "$@"
