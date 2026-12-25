@@ -13,8 +13,12 @@ closed and the last cast is over. A feature that is not used costs no memory.
 | Chromecast, Google TV | Avahi `_googlecast._tcp` | screen or window, files |
 | Cast speakers, groups | same | all sound |
 | DLNA televisions | SSDP | files |
-| AirPlay speakers | Avahi `_raop._tcp` | all sound (PipeWire's `module-raop-discover`) |
-| Miracast screens | Wi-Fi Direct (NetworkManager) | screen or window |
+
+**Switched off** (the code is there, nothing is listed): AirPlay speakers
+(`discover::AIRPLAY`), which have no pretend receiver, and Miracast screens over
+Wi-Fi Direct (`service::MIRACAST`), which only a real Wi-Fi card can show. The
+Miracast talk itself (M1 to M7, picture over RTP) is tested against a pretend
+screen.
 
 ## Safety
 
@@ -29,9 +33,32 @@ closed and the last cast is over. A feature that is not used costs no memory.
   the answers of DLNA televisions.
 - Everything read from the network has a size limit; no redirect is followed and
   no address other than the answering device's is fetched.
-- A Cast device's certificate is self-made and is not checked, as with other
-  programs that are not Google's. What goes over that connection is the address
-  with the random path.
+### The connection to a Chromecast is not proof of who answers
+
+Cast devices present a certificate they made themselves, so there is nothing to
+verify it against (only Google's own programs run Google's device check). The
+connection is encrypted against somebody who only listens, but NexusOS cannot
+tell a real Chromecast from another device on the same network that claims its
+name. So:
+
+- The only address ever connected to is the one of the device picked in the
+  list, as the network announced it (Avahi). Anybody on that network can
+  announce a device under any name: on a network you do not trust, do not cast.
+- What such a device could get is what was chosen to be shown: the address of
+  the one file or live stream. The web server answers that device's address
+  only, under a random path, and serves nothing else.
+
+## Packages
+
+| Package | Needed for |
+|---|---|
+| `gstreamer1.0-plugins-ugly` | `x264enc`, the H.264 encoder where there is no encoder chip (`vah264enc` comes with `-plugins-bad`) |
+| `gstreamer1.0-pipewire` | `pipewiresrc`, the picture of the screen share |
+| `gstreamer1.0-plugins-bad` | `hlssink2`, `mpegtsmux`, `voaacenc` |
+| `pulseaudio-utils` | `pactl`, for AirPlay speakers |
+
+All are in Debian main. With their libraries the three new ones add about 5 MB
+installed.
 
 ## Limits
 
@@ -44,9 +71,11 @@ closed and the last cast is over. A feature that is not used costs no memory.
 - Not built: one app's sound, a new empty screen as a second monitor, being a
   wireless screen for others, Miracast over the normal network, asking first on
   public networks, choosing a smooth or fast mode, adapting to Wi-Fi speed.
-- Only real devices can show that televisions accept this: Chromecast, DLNA,
-  AirPlay and Miracast have been tried against pretend receivers only, and
-  Wi-Fi Direct not at all.
+- Chromecast, Cast speakers and DLNA have been tried against pretend receivers
+  only; only real devices can show that they accept this.
+- The screen and sound of the desktop (the portal, PipeWire) are not in the
+  test, which sends a test picture and tone. The panel's clicks and "Cast…" in
+  Files are not tested either.
 
 ## Tests
 
@@ -54,4 +83,6 @@ closed and the last cast is over. A feature that is not used costs no memory.
 DLNA television and Miracast screen (`crates/nexus-castd/examples/pretend.rs`)
 and a pretend Avahi, checks that the file arrives whole, that the live stream
 and the RTP stream decode to the right colour, and that nothing of ours listens
-afterwards. It needs the GStreamer of the image `nexusos-feature-test`.
+afterwards. It needs the GStreamer of the image `nexusos-feature-test`
+(`NEXUS_IMAGE=nexusos-feature-test build/run.sh test ...`); in another image it
+is skipped.

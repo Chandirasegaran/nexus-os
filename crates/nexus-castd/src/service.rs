@@ -32,6 +32,9 @@ const PLAYER_PATH: &str = "/org/mpris/MediaPlayer2";
 /// the desktop where the person clicks.
 const CALLERS: [&str; 2] = ["/usr/bin/nexus-shell", "/usr/bin/nexus-files"];
 const IDLE: Duration = Duration::from_secs(60);
+/// Off until shown to work on a real Wi-Fi card: no screens are looked for over
+/// Wi-Fi Direct, so none is listed. The talk with the screen is tested.
+const MIRACAST: bool = false;
 
 #[derive(Default, Clone)]
 struct Status {
@@ -219,7 +222,7 @@ impl Cast {
                     let _ = changed.send(());
                 }),
             ));
-            state.direct = direct::find().map(|p| p.to_string());
+            state.direct = MIRACAST.then(direct::find).flatten().map(|p| p.to_string());
         }
         drop(state);
         self.0.changed();
@@ -236,7 +239,7 @@ impl Cast {
     fn list(&self) -> (Vec<(String, String, String)>, String) {
         let note = {
             let state = self.0.lock();
-            if state.discovery.is_some() && state.direct.is_none() {
+            if MIRACAST && state.discovery.is_some() && state.direct.is_none() {
                 direct::NONE
             } else {
                 ""

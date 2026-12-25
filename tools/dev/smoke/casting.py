@@ -57,7 +57,7 @@ names = {}
 def all_found():
     for ident, name, kind in cast.List()[0]:
         names[str(kind)] = str(ident)
-    return {"chromecast", "dlna", "miracast"} <= set(names)
+    return {"chromecast", "speaker", "dlna", "miracast"} <= set(names)
 
 
 until(f"devices, have {names}", all_found)
@@ -74,6 +74,15 @@ stop()
 until("stop reached the device", lambda: "STOP" in log("chromecast"))
 os.rename(f"{out}/chromecast/log", f"{out}/chromecast/log.file")
 print("ok chromecast file")
+
+# All sound to a Cast speaker.
+cast.Sound(names["speaker"])
+until("speaker", casting)
+until("sound pieces fetched", lambda: "fetched" in log("chromecast"))
+stop()
+os.rename(f"{out}/chromecast/live.ts", f"{out}/chromecast/sound.ts")
+os.rename(f"{out}/chromecast/log", f"{out}/chromecast/log.sound")
+print("ok speaker")
 
 # The screen to the Chromecast, as a live stream.
 cast.Screen(names["chromecast"])

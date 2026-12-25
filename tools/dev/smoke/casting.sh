@@ -15,9 +15,6 @@ ip=$(ip -4 -o addr show scope global | awk '{sub(/\/.*/, "", $4); print $4; exit
 [[ -n $ip ]] || { pass "skipped: no network in this container"; exit 0; }
 
 export NEXUS_CAST_TEST=1 NEXUS_CAST_SINK=$ip
-if [[ -z ${NEXUS_CAST_INNER:-} ]]; then
-    NEXUS_CAST_INNER=1 exec dbus-run-session -- bash "$0"
-fi
 # The system bus is a private one with a pretend Avahi on it.
 system=$(dbus-daemon --session --fork --print-address=1 --print-pid=1)
 export DBUS_SYSTEM_BUS_ADDRESS=$(head -n 1 <<<"$system")
@@ -42,7 +39,10 @@ pretend="$bin/examples/pretend"
 sleep 1
 "$bin/nexus-castd" >"$out/castd.log" 2>&1 &
 castd=$!
-wait_for 5 busctl --user status org.nexusos.Cast1 >/dev/null 2>&1 || true
+for _ in $(seq 50); do
+    busctl --user status org.nexusos.Cast1 >/dev/null 2>&1 && break
+    sleep 0.1
+done
 
 python3 "$root/tools/dev/smoke/casting.py" "$out" "$movie" || {
     tail -n 20 "$out/castd.log"
@@ -68,6 +68,11 @@ r, g, b = frame[(120 * 320 + 160) * 3:][:3]
 sys.exit(0 if r > 180 and g < 80 and b < 80 else 1)
 NX_PY_END
 }
+timeout 30 gst-launch-1.0 -q filesrc location="$out/chromecast/sound.ts" ! tsdemux ! aacparse ! \
+    avdec_aac ! audioconvert ! audio/x-raw,format=S16LE ! filesink location="$XDG_RUNTIME_DIR/sound.raw" ||
+    fail "the speaker's stream does not decode"
+(($(stat -c %s "$XDG_RUNTIME_DIR/sound.raw") > 100000)) || fail "no sound in the speaker's stream"
+pass "a speaker gets the sound"
 red "$out/chromecast/live.ts" "$out/chromecast.png" || fail "no red picture in the Chromecast stream"
 pass "the live stream holds the picture"
 red "$out/miracast/miracast.ts" "$out/miracast.png" || fail "no red picture over RTP"

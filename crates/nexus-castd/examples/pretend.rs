@@ -330,6 +330,7 @@ mod avahi {
         ) -> zbus::fdo::Result<()> {
             if self.0 == "_googlecast._tcp" {
                 Self::item_new(&e, 2, 0, "Chromecast-1", &self.0, "local", 0).await?;
+                Self::item_new(&e, 2, 0, "Speaker-1", &self.0, "local", 0).await?;
             }
             Ok(())
         }
@@ -391,7 +392,11 @@ mod avahi {
             Vec<Vec<u8>>,
             u32,
         ) {
-            let txt = vec![b"fn=Pretend Chromecast".to_vec(), b"ca=5".to_vec()];
+            let txt = if name.starts_with("Speaker") {
+                vec![b"fn=Pretend speaker".to_vec(), b"ca=4".to_vec()]
+            } else {
+                vec![b"fn=Pretend Chromecast".to_vec(), b"ca=5".to_vec()]
+            };
             let host = "pretend.local".to_string();
             (
                 interface,

@@ -14,6 +14,9 @@ use std::{
 use zbus::{MatchRule, blocking, message::Type, zvariant::OwnedObjectPath};
 
 const MOST: usize = 64;
+/// Off until shown to work: AirPlay speakers have no pretend receiver and have
+/// not met a real one, so they are not looked for and never listed.
+pub const AIRPLAY: bool = false;
 const AVAHI: &str = "org.freedesktop.Avahi";
 const BROWSER: &str = "org.freedesktop.Avahi.ServiceBrowser";
 const GOOGLE: &str = "_googlecast._tcp";
@@ -265,7 +268,7 @@ fn avahi(found: Arc<Found>, changed: Changed) -> zbus::Result<blocking::Connecti
         .build();
     let signals = blocking::MessageIterator::for_match_rule(rule, &conn, Some(64))?;
     let mut browsers = Vec::new();
-    for kind in [GOOGLE, RAOP] {
+    for kind in [GOOGLE, RAOP].into_iter().filter(|k| AIRPLAY || *k != RAOP) {
         // Interface and protocol: any, IPv4. Prepared first, started after,
         // so that no signal comes before we know the path.
         let path: OwnedObjectPath = conn
