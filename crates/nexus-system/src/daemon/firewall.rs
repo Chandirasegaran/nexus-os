@@ -62,11 +62,16 @@ pub fn remove() -> Result<(), String> {
     nft(&removal())
 }
 
-/// Replace the rules of the opened ports by those for `ports`, in one
+/// Replace the rules of the opened ports by those for `ports`.
+pub fn load_ports<'a>(ports: impl IntoIterator<Item = &'a Port>) -> Result<(), String> {
+    load_tagged(ports::TAG, &ports::rules(SYSTEM_TABLE, ports))
+}
+
+/// Replace the rules marked `tag` in the system's table by `rules`, in one
 /// transaction. Without the system's firewall nothing is closed, so there is
 /// nothing to open; any other trouble is an error, so that a rule which may
 /// still be there is not forgotten.
-pub fn load_ports<'a>(ports: impl IntoIterator<Item = &'a Port>) -> Result<(), String> {
+pub fn load_tagged(tag: &str, rules: &str) -> Result<(), String> {
     let listed = nft_command()
         .args(["-a", "list", "table", "inet", SYSTEM_TABLE])
         .output();
@@ -83,8 +88,8 @@ pub fn load_ports<'a>(ports: impl IntoIterator<Item = &'a Port>) -> Result<(), S
             Err(format!("nft: {}", why.trim()))
         };
     }
-    let mut commands = remove_tagged(&String::from_utf8_lossy(&listed.stdout), ports::TAG);
-    commands.push_str(&ports::rules(SYSTEM_TABLE, ports));
+    let mut commands = remove_tagged(&String::from_utf8_lossy(&listed.stdout), tag);
+    commands.push_str(rules);
     if commands.is_empty() {
         return Ok(());
     }

@@ -13,6 +13,7 @@ pin::ask(socket, &[b"status", user])?;                       // None | Set{at_st
 pin::ask(socket, &[b"set", user, password, new_pin])?;       // Ok | No | Wait(s) | BadPin
 pin::ask(socket, &[b"remove", user, password])?;             // Ok | No | Wait(s)
 pin::ask(socket, &[b"at-start", user, password, b"1"])?;     // or b"0"
+pin::ask(socket, &[b"same", user, word])?;                   // Ok: that is the PIN | No
 ```
 
 - `user` is the login name. A program run by a user reaches only its own
@@ -22,6 +23,9 @@ pin::ask(socket, &[b"at-start", user, password, b"1"])?;     // or b"0"
   with the password switches it on again.
 - `at_start`: the PIN also works for the first sign-in after start-up (the
   keyring then asks once). Off unless set.
+- `same` is for a password about to be set elsewhere (remote desktop), which
+  must not be the PIN. It answers only for words of 10 characters or more,
+  counts no try and needs no password.
 - A missing socket (live system, no package) means: hide the PIN page.
 
 ## Fingerprint

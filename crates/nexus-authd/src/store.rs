@@ -144,6 +144,15 @@ impl Store {
         self.used_file(uid).exists() || self.at_start_file(uid).exists()
     }
 
+    /// Whether `word` is the PIN, without counting a try; see the `same` verb.
+    pub fn is_pin(&self, uid: u32, word: &[u8]) -> bool {
+        self.read(uid).is_some_and(|r| {
+            self.hasher(r.peppered).is_some_and(|hasher| {
+                PasswordHash::new(&r.hash).is_ok_and(|h| hasher.verify_password(word, &h).is_ok())
+            })
+        })
+    }
+
     pub fn check(&self, uid: u32, pin: &[u8]) -> Reply {
         let Some(mut r) = self.read(uid) else {
             return Reply::None;
@@ -189,6 +198,18 @@ mod tests {
             run: dir.join("run"),
             pepper: pepper.map(<[u8]>::to_vec),
         }
+    }
+
+    #[test]
+    fn a_long_pin_is_recognised_without_using_up_tries() {
+        let s = store("same", None);
+        s.set(1000, b"a long pin 1", &[7; 16]).unwrap();
+        for _ in 0..20 {
+            assert!(!s.is_pin(1000, b"something else"));
+        }
+        assert!(s.is_pin(1000, b"a long pin 1"));
+        assert_eq!(s.status(1000), Reply::Set { at_start: false });
+        assert!(!s.is_pin(1001, b"a long pin 1"));
     }
 
     #[test]

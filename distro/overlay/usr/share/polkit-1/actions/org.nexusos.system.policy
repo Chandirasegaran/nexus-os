@@ -94,4 +94,22 @@
       <allow_active>auth_admin_keep</allow_active>
     </defaults>
   </action>
+  <action id="org.nexusos.system.remote-access">
+    <description>Let other computers connect to this computer</description>
+    <message>Enter your password to let other computers connect to this one</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+  <action id="org.nexusos.system.remote-off">
+    <description>See and end access from other computers</description>
+    <message>Authentication is required to change remote access</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
 </policyconfig>

@@ -4675,6 +4675,7 @@ dependencies = [
  "async-lock",
  "futures-lite",
  "libc",
+ "md4",
  "nexus-ipc",
  "pulseaudio",
  "serde",

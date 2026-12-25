@@ -25,6 +25,7 @@ pub mod ports;
 pub mod power;
 pub mod privacy;
 pub mod pulse;
+pub mod remote;
 pub mod screens;
 pub mod sounds;
 pub mod uevent;
