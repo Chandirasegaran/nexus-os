@@ -17,6 +17,7 @@ members = [
     "crates/nexus-fs",
     "crates/nexus-exchange",
     "crates/nexus-greeter",
+    "crates/nexus-tray",
     "crates/nexus-taskbar",
     "crates/nexus-launcher",
     "crates/nexus-control-center",

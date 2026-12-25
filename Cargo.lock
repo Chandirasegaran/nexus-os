@@ -4725,6 +4725,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-tray"
+version = "0.1.0"
+dependencies = [
+ "async-io",
+ "futures-lite",
+ "image",
+ "nexus-launcher",
+ "serde",
+ "zbus",
+]
+
+[[package]]
 name = "nexus-ui"
 version = "0.1.0"
 dependencies = [

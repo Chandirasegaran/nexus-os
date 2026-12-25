@@ -1,0 +1,14 @@
+[package]
+name = "nexus-tray"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "NexusOS app tray: the watcher, the host and the menus of programs that run without a window. No drawing."
+
+[dependencies]
+nexus-launcher = { path = "../nexus-launcher" }
+serde = "1"
+zbus = "5"
+futures-lite = "2"
+async-io = "2"
+image = { version = "0.25", default-features = false, features = ["png"] }
