@@ -4,6 +4,7 @@
 //! and shell are offered these globals (see [`rights`]).
 
 use crate::{
+    hdr::{self, render::Look},
     render,
     state::{ClientState, Nexus},
 };
@@ -180,6 +181,8 @@ struct Capture {
     wanted: Option<WlBuffer>,
     /// The last picture and what it was drawn from, to tell what changed.
     kept: Option<(GlesTexture, OutputDamageTracker)>,
+    /// The linear picture of an HDR source.
+    hdr: Option<hdr::render::Canvas>,
 }
 
 pub struct FrameData {
@@ -327,6 +330,7 @@ impl Dispatch<CopyManager, ()> for Nexus {
                     frame: None,
                     wanted: None,
                     kept: None,
+                    hdr: None,
                 });
                 refresh(state);
                 state.schedule_redraw();
@@ -609,15 +613,63 @@ fn serve(
     let (elements, clear) = match &c.source {
         Source::Screen(name) => {
             let index = state.screen_index(name);
-            let elements = render::without_marks(state, |state| {
-                render::elements(state, renderer, now, Some(index), c.cursors)
+            let cursors = c.cursors;
+            let build = |state: &mut Nexus, renderer: &mut GlesRenderer| {
+                render::without_marks(state, |state| {
+                    render::elements(state, renderer, now, Some(index), cursors)
+                })
+            };
+            let clear = WALLPAPER.to_f32();
+            let linear = state.hdr.sdr(name).or_else(|| {
+                hdr::needs_linear(state, name).then_some(hdr::color::SDR_NITS.2)
             });
-            (elements, WALLPAPER.to_f32())
+            let elements = match linear {
+                Some(sdr) => {
+                    let look = Look {
+                        size,
+                        scale,
+                        transform: Transform::Normal,
+                        sdr: sdr as f32,
+                        clear: clear.into(),
+                    };
+                    vec![hdr::for_screenshot(
+                        state, renderer, &mut c.hdr, look, build,
+                    )?]
+                }
+                None => {
+                    c.hdr = None;
+                    build(state, renderer)
+                }
+            };
+            (elements, clear)
         }
-        Source::Window(id) => (
-            render::window_capture(state, renderer, now, *id, c.cursors),
-            [0.0; 4],
-        ),
+        Source::Window(id) => {
+            let id = *id;
+            let cursors = c.cursors;
+            let build = |state: &mut Nexus, renderer: &mut GlesRenderer| {
+                render::window_capture(state, renderer, now, id, cursors)
+            };
+            let sdr = state.window(id).and_then(|w| state.hdr.sdr(&w.screen));
+            let elements = match sdr {
+                Some(sdr) => {
+                    let look = Look {
+                        size,
+                        scale,
+                        transform: Transform::Normal,
+                        sdr: sdr as f32,
+                        clear: [0.0; 4].into(),
+                    };
+                    vec![hdr::for_screenshot(
+                        state, renderer, &mut c.hdr, look, build,
+                    )?]
+                }
+                None => {
+                    c.hdr = None;
+                    build(state, renderer)
+                }
+            };
+            (elements, [0.0; 4])
+        }
         Source::Gone => return Err("no source".into()),
     };
     let age = usize::from(c.kept.is_some());

@@ -17,7 +17,7 @@ fi
 cargo build -q --release -p nexus-portal --example inuse
 # The location question is asked by the program watching: here the example.
 cp "${CARGO_TARGET_DIR:-target}/release/nexus-portal-chooser" "${CARGO_TARGET_DIR:-target}/release/examples/"
-cargo build -q --release -p nexus-comp --example chaos --example probe
+cargo build -q --release -p nexus-comp --example chaos --example probe --example colour
 
 scenarios=("$@")
 if ((${#scenarios[@]} == 0)); then

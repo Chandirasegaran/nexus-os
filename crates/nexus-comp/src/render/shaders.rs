@@ -46,6 +46,7 @@ void main() {
     color = vec4(color.rgb, 1.0);
 #endif
     float d = sdf(map.xy + v_coords * map.zw, win, radius);
+    //_CONVERT_color
     color *= alpha * clamp(0.5 - d, 0.0, 1.0);
 #if defined(DEBUG_FLAGS)
     if (tint == 1.0)
@@ -75,6 +76,7 @@ void main() {
     float a = 1.0 - (1.0 - 0.22 * near) * (1.0 - 0.42 * far);
     a *= clamp(sdf(p, box_.zw, radius) + 0.5, 0.0, 1.0);
     gl_FragColor = vec4(vec3(0.047, 0.125, 0.098) * a, a) * alpha;
+    //_CONVERT_gl_FragColor
 }
 "#;
 
@@ -95,6 +97,7 @@ void main() {
     float d = sdf(v_coords * area, area, radius);
     float a = clamp(0.5 - d, 0.0, 1.0) * clamp(d + width + 0.5, 0.0, 1.0) * color.a;
     gl_FragColor = vec4(color.rgb * a, a) * alpha;
+    //_CONVERT_gl_FragColor
 }
 "#;
 
@@ -106,20 +109,31 @@ pub struct Shaders {
 }
 
 impl Shaders {
-    pub fn compile(renderer: &mut GlesRenderer) -> Result<Self, GlesError> {
-        let with_sdf = |s: &str| s.replace("//_SDF_", SDF);
+    /// With `linear`, the programs that draw into an HDR screen's picture.
+    pub fn compile(renderer: &mut GlesRenderer, linear: bool) -> Result<Self, GlesError> {
+        // Window contents may be HDR, so they are told; the decorations are
+        // always sRGB.
+        let finish = |s: &str, content: bool| {
+            let s = if linear {
+                crate::hdr::shaders::into_linear(s, content)
+            } else {
+                s.to_owned()
+            };
+            s.replace("//_SDF_", SDF)
+        };
         let name = |n: &'static str, t| UniformName::new(n, t);
+        let mut clip = vec![
+            name("win", UniformType::_2f),
+            name("map", UniformType::_4f),
+            name("radius", UniformType::_1f),
+        ];
+        if linear {
+            clip.extend(crate::hdr::shaders::decode_names());
+        }
         Ok(Self {
-            clip: renderer.compile_custom_texture_shader(
-                with_sdf(CLIP),
-                &[
-                    name("win", UniformType::_2f),
-                    name("map", UniformType::_4f),
-                    name("radius", UniformType::_1f),
-                ],
-            )?,
+            clip: renderer.compile_custom_texture_shader(finish(CLIP, true), &clip)?,
             shadow: renderer.compile_custom_pixel_shader(
-                with_sdf(SHADOW),
+                finish(SHADOW, false),
                 &[
                     name("area", UniformType::_2f),
                     name("box_", UniformType::_4f),
@@ -127,7 +141,7 @@ impl Shaders {
                 ],
             )?,
             ring: renderer.compile_custom_pixel_shader(
-                with_sdf(RING),
+                finish(RING, false),
                 &[
                     name("area", UniformType::_2f),
                     name("color", UniformType::_4f),

@@ -74,6 +74,25 @@ pub struct OutputSetting {
     /// `"normal"`, `"90"`, `"180"`, or `"270"`.
     #[serde(default)]
     pub transform: Option<String>,
+    /// Show this monitor in HDR. Left out: as it is now.
+    #[serde(default)]
+    pub hdr: Option<bool>,
+    /// The nits of normal apps' white in HDR. Left out: as it is now.
+    #[serde(default)]
+    pub sdr_nits: Option<u32>,
+}
+
+/// What one monitor can do with HDR, and what it does.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Hdr {
+    pub on: bool,
+    /// The monitor says it can show HDR; without that nothing is offered.
+    #[serde(default)]
+    pub reported: bool,
+    /// The nits of normal apps' white while on.
+    pub sdr_nits: u32,
+    /// Why it cannot be turned on; `None` when it can.
+    pub refusal: Option<String>,
 }
 
 fn yes() -> bool {
@@ -112,6 +131,8 @@ pub struct OutputInfo {
     /// `"normal"`, `"90"`, `"180"`, or `"270"`.
     #[serde(default = "normal")]
     pub transform: String,
+    #[serde(default)]
+    pub hdr: Hdr,
 }
 
 impl Default for OutputInfo {
@@ -131,6 +152,7 @@ impl Default for OutputInfo {
             mode: None,
             mirror_of: None,
             transform: normal(),
+            hdr: Hdr::default(),
         }
     }
 }
@@ -413,6 +435,8 @@ mod tests {
                     mode: None,
                     mirror_of: None,
                     transform: Some("90".into()),
+                    hdr: None,
+                    sdr_nits: None,
                 }],
             },
         ] {

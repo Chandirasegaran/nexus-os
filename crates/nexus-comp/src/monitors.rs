@@ -37,6 +37,10 @@ pub struct Info {
     pub serial: String,
     pub modes: Vec<Mode>,
     pub mode: Option<Mode>,
+    /// What it says about colour.
+    pub colour: crate::hdr::edid::Colour,
+    /// Why it cannot show HDR, if it cannot.
+    pub hdr_refusal: Option<&'static str>,
 }
 
 /// What one connected monitor is to do.
@@ -148,6 +152,8 @@ mod tests {
                 mode: None,
                 mirror_of: mirror.map(Into::into),
                 transform: None,
+                hdr: None,
+                sdr_nits: None,
             },
         )
     }

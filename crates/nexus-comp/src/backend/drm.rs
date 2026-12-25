@@ -10,6 +10,7 @@ use super::Backend;
 use crate::{
     capture,
     config::Config,
+    hdr,
     monitors::Role,
     render::{self, Element},
     screencopy,
@@ -103,6 +104,7 @@ struct Head {
     /// What the queued frame and the one on screen hold of the lock.
     queued: crate::lockdown::Frame,
     on_screen: crate::lockdown::Frame,
+    colour: hdr::Head,
 }
 
 pub struct Drm {
@@ -120,6 +122,8 @@ pub struct Drm {
     lid_closed: bool,
     /// The first picture is on a screen, and the boot splash may leave.
     shown: bool,
+    /// The renderer can draw in linear light, which HDR needs.
+    can_float: bool,
 }
 
 impl Drm {
@@ -200,8 +204,9 @@ pub fn init(
         .and_then(|d| d.try_get_render_node().ok().flatten());
     let context = EGLContext::new_with_priority(&display, ContextPriority::High)?;
     // SAFETY: the context was just made and is only used by this renderer.
-    let renderer = unsafe { GlesRenderer::new(context) }?;
+    let mut renderer = unsafe { GlesRenderer::new(context) }?;
     tracing::info!(software, "renderer ready");
+    let can_float = hdr::render::can_float(&mut renderer);
 
     let allocator = GbmAllocator::new(
         gbm.clone(),
@@ -290,6 +295,7 @@ pub fn init(
         screens_off: false,
         lid_closed: false,
         shown: false,
+        can_float,
     };
     state.backend = Some(Backend::Drm(Box::new(drm)));
     with(state, |state, drm| {
@@ -359,6 +365,8 @@ fn session_event(state: &mut Nexus, event: SessionEvent) {
         SessionEvent::PauseSession => {
             tracing::info!("session paused");
             with(state, |_, drm| {
+                // Too late on some systems; `change_vt` has done it already.
+                restore_colour(drm);
                 drm.active = false;
                 drm.libinput.suspend();
                 drm.manager.pause();
@@ -383,6 +391,8 @@ fn session_event(state: &mut Nexus, event: SessionEvent) {
                     head.pending = false;
                     head.failures = 0;
                     head.surface.reset_buffers();
+                    // Someone else may have changed it.
+                    head.colour.forget();
                 }
                 // Monitors may have changed while we were away.
                 scan(state, drm, false);
@@ -497,6 +507,7 @@ fn scan(state: &mut Nexus, drm: &mut Drm, strict: bool) -> Vec<String> {
         .map(|(info, name)| crate::monitors::Info {
             modes: info.modes().iter().map(|m| ipc_mode(*m)).collect(),
             mode: Some(ipc_mode(choose_mode(state, name, info))),
+            hdr_refusal: None,
             ..known
                 .iter()
                 .find(|k| k.name == *name)
@@ -522,8 +533,11 @@ fn scan(state: &mut Nexus, drm: &mut Drm, strict: bool) -> Vec<String> {
         if stays {
             i += 1;
         } else {
-            let head = drm.heads.remove(i);
+            let mut head = drm.heads.remove(i);
             tracing::info!(name = head.name, "monitor put out");
+            head.colour.restore(drm.manager.device(), head.connector);
+            state.hdr.on.remove(&head.name);
+            state.hdr.drop_canvas(&head.name);
             if head.mirror_of.is_none() {
                 gone.push(head.name);
             }
@@ -610,6 +624,12 @@ fn scan(state: &mut Nexus, drm: &mut Drm, strict: bool) -> Vec<String> {
         }
     }
 
+    refused.extend(tune(state, drm));
+    // Taken out of `state` while this runs, so the monitors are not seen.
+    state
+        .handle
+        .insert_idle(crate::hdr::protocol::changed);
+
     if !(strict && !refused.is_empty()) {
         for name in gone {
             state.detach_screen(&name);
@@ -628,6 +648,74 @@ pub fn apply(state: &mut Nexus) -> Result<(), String> {
     } else {
         Err(refused.join("; "))
     }
+}
+
+/// Put every lit monitor into HDR or SDR as it should be, and note why
+/// the others cannot. Returns what was refused.
+fn tune(state: &mut Nexus, drm: &mut Drm) -> Vec<String> {
+    let mut refused = Vec::new();
+    for monitor in &mut drm.monitors {
+        let lit = drm.heads.iter().find(|h| h.name == monitor.name);
+        monitor.hdr_refusal = match lit {
+            Some(head) => head.colour.refusal(&monitor.colour, drm.can_float),
+            None => crate::hdr::edid::monitor_refusal(&monitor.colour),
+        };
+    }
+    for head in &mut drm.heads {
+        let Some(monitor) = drm.monitors.iter().find(|m| m.name == head.name) else {
+            continue;
+        };
+        // The login screen stays in SDR: it has no user's settings.
+        let wanted = state.hdr_wanted(&head.name).filter(|_| !state.greeter);
+        let nits = wanted.filter(|_| monitor.hdr_refusal.is_none());
+        let formats = drm.renderer.egl_context().dmabuf_render_formats();
+        let allocator = drm.manager.allocator().clone();
+        match head.colour.set(
+            drm.manager.device(),
+            head.connector,
+            &head.surface,
+            allocator,
+            formats,
+            &monitor.colour,
+            nits.is_some(),
+        ) {
+            Ok(changed) => {
+                if changed {
+                    head.surface.reset_buffers();
+                    state.hdr.drop_canvas(&head.name);
+                }
+                match nits {
+                    Some(nits) => state.hdr.on.insert(head.name.clone(), nits),
+                    None => state.hdr.on.remove(&head.name),
+                };
+            }
+            Err(err) => {
+                tracing::warn!(name = head.name, "cannot use HDR: {err}");
+                // The buffers were swapped and back: draw them all anew.
+                head.surface.reset_buffers();
+                state.hdr.on.remove(&head.name);
+                state.hdr.drop_canvas(&head.name);
+                refused.push(format!("{}: HDR: {err}", head.name));
+            }
+        }
+    }
+    refused
+}
+
+/// Leave every monitor in SDR, for whoever has the screens next.
+fn restore_colour(drm: &mut Drm) {
+    for head in &mut drm.heads {
+        head.colour.restore(drm.manager.device(), head.connector);
+    }
+}
+
+/// The compositor is ending.
+pub fn shutdown(state: &mut Nexus) {
+    with(state, |_, drm| {
+        if drm.active {
+            restore_colour(drm);
+        }
+    });
 }
 
 fn connector_name(info: &connector::Info) -> String {
@@ -663,6 +751,7 @@ fn identify(device: &DrmDevice, info: &connector::Info, name: &str) -> crate::mo
         make,
         model,
         serial,
+        colour: hdr::edid::parse(&edid),
         ..Default::default()
     }
 }
@@ -802,7 +891,9 @@ fn light(
         let global = output.create_global::<Nexus>(&state.display);
         state.attach_screen(output.clone(), global);
     }
+    let colour = hdr::Head::new(drm.manager.device(), info.handle(), crtc, &surface);
     Ok(Head {
+        colour,
         mirror_of,
         name,
         connector: info.handle(),
@@ -967,18 +1058,31 @@ fn draw(state: &mut Nexus, drm: &mut Drm, i: usize, now: Duration) {
     let mirror = head.mirror_of.is_some();
     let si = state.screen_index(head.mirror_of.as_deref().unwrap_or(&head.name));
     let held = state.lock_frame(si);
-    let elements = render::frame(state, &mut drm.renderer, now, si);
-    // Direct scanout would slip past the night light.
-    let flags = if state.night > 0 {
+    let sdr = state.hdr.sdr(&head.name);
+    // Direct scanout would slip past the night light, and past HDR's last pass.
+    let flags = if state.night > 0 || sdr.is_some() {
         FrameFlags::empty()
     } else {
         FrameFlags::DEFAULT
     };
-    let result = if mirror {
-        let elements = fit(state, si, &head.output, elements);
-        render_head(&mut head.surface, &mut drm.renderer, &elements, flags)
-    } else {
-        render_head(&mut head.surface, &mut drm.renderer, &elements, flags)
+    let output = head.output.clone();
+    let bring_down = sdr.is_none() && !mirror && hdr::needs_linear(state, &head.name);
+    let result = match sdr {
+        Some(sdr) => hdr_frame(state, &mut drm.renderer, now, si, mirror, &output, sdr)
+            .and_then(|e| render_head(&mut head.surface, &mut drm.renderer, &[e], flags)),
+        None if bring_down => sdr_frame(state, &mut drm.renderer, now, si, &output).and_then(|e| {
+            render_head(&mut head.surface, &mut drm.renderer, &[e], FrameFlags::empty())
+        }),
+        None => {
+            state.hdr.drop_canvas(&head.name);
+            let elements = render::frame(state, &mut drm.renderer, now, si);
+            if mirror {
+                let elements = fit(state, si, &output, elements);
+                render_head(&mut head.surface, &mut drm.renderer, &elements, flags)
+            } else {
+                render_head(&mut head.surface, &mut drm.renderer, &elements, flags)
+            }
+        }
     };
     render::snapshot::take(state, &drm.renderer);
 
@@ -1021,6 +1125,19 @@ fn draw(state: &mut Nexus, drm: &mut Drm, i: usize, now: Duration) {
         Err(err) => {
             head.failures += 1;
             tracing::warn!(name = head.name, "frame failed: {err}");
+            if head.failures == 2 && head.colour.changed() {
+                tracing::warn!(name = head.name, "giving up on HDR");
+                head.colour.give_up(
+                    drm.manager.device(),
+                    head.connector,
+                    &head.surface,
+                    drm.manager.allocator().clone(),
+                );
+                head.surface.reset_buffers();
+                state.hdr.on.remove(&head.name);
+                state.hdr.drop_canvas(&head.name);
+                state.schedule_redraw();
+            }
             if head.failures <= RETRIES {
                 let reset = head.surface.with_compositor(|c| c.reset_state());
                 if let Err(err) = reset {
@@ -1034,6 +1151,56 @@ fn draw(state: &mut Nexus, drm: &mut Drm, i: usize, now: Duration) {
     if !head.pending && render::animating(state) {
         state.schedule_redraw();
     }
+}
+
+/// One HDR monitor's picture: screen `si` composed and encoded for it.
+fn hdr_frame(
+    state: &mut Nexus,
+    renderer: &mut GlesRenderer,
+    now: Duration,
+    si: usize,
+    mirror: bool,
+    head: &Output,
+    sdr: u32,
+) -> Result<Element, String> {
+    let mode = head.current_mode().ok_or("no mode")?;
+    let size = head.current_transform().transform_size(mode.size);
+    let scale = head.current_scale().fractional_scale();
+    let name = head.name();
+    let clear = WALLPAPER.to_f32().into();
+    let drawn = if mirror {
+        hdr::for_monitor(state, renderer, &name, size, scale, sdr, clear, |s, r| {
+            let elements = render::frame(s, r, now, si);
+            fit(s, si, head, elements)
+        })
+    } else {
+        hdr::for_monitor(state, renderer, &name, size, scale, sdr, clear, |s, r| {
+            render::frame(s, r, now, si)
+        })
+    };
+    drawn.map_err(|err| err.to_string())
+}
+
+/// An SDR monitor showing HDR content: screen `si`, brought down to sRGB.
+fn sdr_frame(
+    state: &mut Nexus,
+    renderer: &mut GlesRenderer,
+    now: Duration,
+    si: usize,
+    head: &Output,
+) -> Result<Element, String> {
+    let mode = head.current_mode().ok_or("no mode")?;
+    let look = hdr::render::Look {
+        size: head.current_transform().transform_size(mode.size),
+        scale: head.current_scale().fractional_scale(),
+        transform: Transform::Normal,
+        sdr: hdr::color::SDR_NITS.2 as f32,
+        clear: WALLPAPER.to_f32().into(),
+    };
+    hdr::for_screenshot(state, renderer, &mut None, look, |s, r| {
+        render::frame(s, r, now, si)
+    })
+    .map_err(|err| err.to_string())
 }
 
 fn frame_time(output: &Output) -> Duration {
@@ -1138,9 +1305,11 @@ pub fn set_lid(state: &mut Nexus, closed: bool) {
 }
 
 pub fn change_vt(state: &mut Nexus, vt: i32) {
-    with(state, |_, drm| {
+    with(state, |state, drm| {
+        restore_colour(drm);
         if let Err(err) = drm.session.change_vt(vt) {
             tracing::warn!(vt, "cannot switch consoles: {err}");
+            tune(state, drm);
         }
     });
 }

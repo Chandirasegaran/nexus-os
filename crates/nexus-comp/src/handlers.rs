@@ -102,6 +102,7 @@ impl CompositorHandler for Nexus {
         while let Some(parent) = get_parent(&root) {
             root = parent;
         }
+        crate::hdr::protocol::commit(self, surface);
         self.popups.commit(surface);
         self.window_commit(surface, &root);
         self.layer_commit(&root);
@@ -109,7 +110,8 @@ impl CompositorHandler for Nexus {
         self.lock_commit(surface);
     }
 
-    fn destroyed(&mut self, _: &WlSurface) {
+    fn destroyed(&mut self, surface: &WlSurface) {
+        crate::hdr::protocol::destroyed(self, surface);
         self.schedule_redraw();
     }
 }

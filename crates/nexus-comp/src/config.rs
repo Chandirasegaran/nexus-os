@@ -74,6 +74,10 @@ pub struct OutputConfig {
     pub position: Option<(i32, i32)>,
     /// `"normal"`, `"90"`, `"180"`, or `"270"`.
     pub transform: Option<String>,
+    /// Show it in HDR, if it can.
+    pub hdr: bool,
+    /// The nits of normal apps' white in HDR, 80 to 480.
+    pub sdr_nits: Option<u32>,
 }
 
 impl OutputConfig {
@@ -265,6 +269,9 @@ pub struct Config {
     pub test_input: bool,
     /// `NEXUS_TEST_CAPTURE=1` lets every program copy the screen.
     pub test_capture: bool,
+    /// `NEXUS_TEST_HDR=1` (nested only, with test input) lets the nested
+    /// monitors claim HDR and starts them in it; `=off` only claims it.
+    pub test_hdr: Option<bool>,
     /// `NEXUS_OUTPUTS=2` splits the nested window into side-by-side outputs.
     pub outputs: u32,
     /// `NEXUS_XWAYLAND=0` turns X11 support off.
@@ -378,6 +385,7 @@ impl Config {
                 .map_or(1, |v: u32| v.clamp(1, 100)),
             test_input: env("NEXUS_TEST_INPUT").is_some_and(|v| v == "1"),
             test_capture: env("NEXUS_TEST_CAPTURE").is_some_and(|v| v == "1"),
+            test_hdr: env("NEXUS_TEST_HDR").map(|v| v != "off"),
             outputs: env("NEXUS_OUTPUTS")
                 .and_then(|v| v.parse().ok())
                 .map_or(1, |v: u32| v.clamp(1, 4)),

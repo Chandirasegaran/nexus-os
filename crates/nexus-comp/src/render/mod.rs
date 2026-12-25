@@ -14,6 +14,7 @@ use crate::{
     state::Nexus,
     window::{Place, RADIUS, Window, outer},
 };
+use crate::hdr::{Decode, color::Source as Pixels, render::Programs};
 use decor::{Deco, Look, Painter};
 use shaders::{Rounded, Shaders};
 use shell_core::theme::{Color, Theme};
@@ -54,16 +55,43 @@ render_elements! {
     Night=night::Tint,
 }
 
+impl Graphics {
+    /// The programs of HDR screens, compiled when one is first drawn.
+    pub fn hdr(&mut self, renderer: &mut GlesRenderer) -> Option<Programs> {
+        self.hdr
+            .get_or_insert_with(|| {
+                Programs::compile(renderer)
+                    .inspect_err(|err| tracing::error!("HDR shaders unavailable: {err}"))
+                    .ok()
+            })
+            .clone()
+    }
+
+    /// A colour as the picture being built takes it: sRGB, or linear light.
+    fn colour(&self, [r, g, b]: [f32; 3]) -> [f32; 3] {
+        if self.linear {
+            // SDR colours are relative to SDR white, so its nits do not matter.
+            Pixels::default().decode(1.0, [r, g, b])
+        } else {
+            [r, g, b]
+        }
+    }
+}
+
 render_elements! {
     pub Element<=GlesRenderer>;
     Flat=Part,
     Moved=RelocateRenderElement<RescaleRenderElement<Part>>,
+    Hdr=crate::hdr::render::Output,
 }
 
 /// GPU resources and caches that outlive a frame.
 #[derive(Default)]
 pub struct Graphics {
     shaders: Option<Option<Shaders>>,
+    hdr: Option<Option<Programs>>,
+    /// The elements being built are for an HDR screen.
+    pub linear: bool,
     painter: Option<Painter>,
     switcher: Option<(String, MemoryRenderBuffer)>,
     strips: HashMap<String, (String, MemoryRenderBuffer)>,
@@ -83,9 +111,12 @@ pub struct Graphics {
 
 impl Graphics {
     fn shaders(&mut self, renderer: &mut GlesRenderer) -> Option<Shaders> {
+        if self.linear {
+            return self.hdr(renderer).map(|p| p.ui);
+        }
         self.shaders
             .get_or_insert_with(|| {
-                Shaders::compile(renderer)
+                Shaders::compile(renderer, false)
                     .inspect_err(|err| tracing::error!("shaders unavailable: {err}"))
                     .ok()
             })
@@ -97,12 +128,13 @@ impl Graphics {
     }
 
     fn solid(&mut self, key: String, rect: Rectangle<i32, Physical>, color: [f32; 4]) -> Part {
-        let bits = color.map(|c| c.to_bits() as i32);
+        let [r, g, b, a] = color;
+        let [r, g, b] = self.colour([r, g, b]);
+        let bits = [r, g, b, a].map(|c| c.to_bits() as i32);
         let entry = self.solids.entry(key).or_insert_with(|| (Id::new(), bits));
         if entry.1 != bits {
             *entry = (Id::new(), bits);
         }
-        let [r, g, b, a] = color;
         Part::Solid(SolidColorRenderElement::new(
             entry.0.clone(),
             rect,
@@ -121,6 +153,8 @@ struct Pass {
     /// Global position of the framebuffer's top left.
     origin: Point<i32, Logical>,
     shaders: Option<Shaders>,
+    /// Set when drawing for an HDR screen.
+    linear: Option<Decode>,
 }
 
 impl Pass {
@@ -390,6 +424,10 @@ fn window_parts(
                     radius,
                 );
                 let enabled = e.transform() == smithay::utils::Transform::Normal;
+                let mut uniforms = uniforms;
+                if let Some(linear) = &pass.linear {
+                    uniforms.extend(linear.uniforms(e.id()));
+                }
                 Part::Rounded(Rounded {
                     inner: e,
                     program: shaders.clip.clone(),
@@ -625,6 +663,7 @@ pub fn window_capture(
             s,
             origin: loc,
             shaders: shaders.clone(),
+            linear: state.gfx.linear.then(|| state.hdr.decode()),
         };
         cursor_elements(state, renderer, &pass, &mut out);
     }
@@ -633,6 +672,7 @@ pub fn window_capture(
         s,
         origin: (0, 0).into(),
         shaders,
+        linear: state.gfx.linear.then(|| state.hdr.decode()),
     };
     let start = Point::<i32, Logical>::from((0, 0)) - geometry.loc;
     for (popup, offset) in PopupManager::popups_for_surface(&surface) {
@@ -664,7 +704,7 @@ pub fn warm(state: &mut Nexus, out: &mut Vec<Element>, size: smithay::utils::Siz
     if state.night == 0 {
         return;
     }
-    let white = crate::monitors::white_point(state.night);
+    let white = state.gfx.colour(crate::monitors::white_point(state.night));
     let entry = state
         .gfx
         .night
@@ -707,6 +747,7 @@ pub fn elements(
         s,
         origin,
         shaders,
+        linear: state.gfx.linear.then(|| state.hdr.decode()),
     };
     let screens: Vec<usize> = match only {
         Some(i) => vec![i],
@@ -885,6 +926,10 @@ fn screen_elements(
                 (f64::from(from.size.w), f64::from(from.size.h)),
                 RADIUS,
             );
+            let mut uniforms = uniforms;
+            if let Some(linear) = &pass.linear {
+                uniforms.extend(linear.uniforms(e.id()));
+            }
             match &pass.shaders {
                 Some(shaders) => out.push(pass.wrap(
                     Part::Ghost(Rounded {
