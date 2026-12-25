@@ -38,8 +38,8 @@ Stroke 1.8, round ends. Wi-Fi: dot 12, 18.5 r 1.7 and arcs of radius 5.5, 9.8
 and 14 around 12, 19 (90 degrees); parts beyond the strength at 28%. Ethernet:
 box `3,4 18x16 r3.5`, socket `M7 16v-5h2.5V8.5h5V11H17v5`, pins at 9.5, 12, 14.5.
 States: strengths, connecting (parts light up in turn), no internet (amber
-exclamation mark low right), on but not connected (Wi-Fi: faint arcs with a
-small cross low right), off or unplugged (slash with a gap).
+exclamation mark low right), on but not connected (Wi-Fi: all of it equally
+faint, with a bright cross low right), off or unplugged (slash with a gap).
 
 ## On-screen notices (OSDs)
 

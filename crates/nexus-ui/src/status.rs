@@ -360,9 +360,12 @@ pub fn wifi(signal: Signal, bars: u8, p: &Palette, t: f32) -> String {
         Signal::Off => 3,
         Signal::Idle => 0,
     };
-    let mut body = format!("<circle cx='12' cy='18.5' r='1.7' fill='{ink}'/>");
+    // Joined to nothing: all of it is equally faint, the dot too.
+    let faint = if signal == Signal::Idle { 0.35 } else { 0.28 };
+    let dot = if signal == Signal::Idle { faint } else { 1.0 };
+    let mut body = format!("<circle cx='12' cy='18.5' r='1.7' fill='{ink}' opacity='{dot}'/>");
     for (i, r) in [5.5, 9.8, 14.0].into_iter().enumerate() {
-        let opacity = if (i as u8) < lit { 1.0 } else { 0.28 };
+        let opacity = if (i as u8) < lit { 1.0 } else { faint };
         body += &line(&arc(r), &ink, size::STROKE, opacity);
     }
     document(
@@ -370,7 +373,7 @@ pub fn wifi(signal: Signal, bars: u8, p: &Palette, t: f32) -> String {
         &match signal {
             Signal::Off => slashed(&body, t, &ink),
             Signal::NoInternet => warning(&body, p, t),
-            // Faint arcs alone would read as a weak signal.
+            // Faint alone would read as a weak signal, so the cross is bright.
             Signal::Idle => cross(&body, &ink),
             _ => body,
         },
@@ -379,7 +382,7 @@ pub fn wifi(signal: Signal, bars: u8, p: &Palette, t: f32) -> String {
 
 /// A small cross low right, with a gap around it: on, but joined to nothing.
 fn cross(body: &str, ink: &str) -> String {
-    let d = "M16 15l5.5 5.5M21.5 15L16 20.5";
+    let d = "M15 14l7 7M22 14l-7 7";
     format!(
         "{}<g mask='url(#c)'>{body}</g>{}",
         mask("c", &line(d, "#000", 5.0, 1.0)),
@@ -715,6 +718,7 @@ mod tests {
         let p = Palette::new(Color::WHITE, Color::BLACK);
         let none = wifi(Signal::Idle, 1, &p, 1.0);
         assert!(none.contains("url(#c)"));
+        assert!(!none.contains("fill='#ffffff' opacity='1'"), "the dot is faint too");
         assert!(!wifi(Signal::Up, 1, &p, 1.0).contains("url(#c)"));
         assert_ne!(none, wifi(Signal::Off, 1, &p, 1.0));
     }
