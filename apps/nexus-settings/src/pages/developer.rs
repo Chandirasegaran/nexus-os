@@ -208,6 +208,15 @@ fn commits(n: u64) -> String {
     }
 }
 
+/// Also on the About page.
+pub fn website() -> Row {
+    Row::new(
+        "website",
+        "Website",
+        Control::Open("nexusos.chandirasegaran.dpdns.org".to_owned()),
+    )
+}
+
 pub fn groups(s: &Shared) -> Vec<Group> {
     let d = &s.developer;
     let top = vec![
@@ -219,10 +228,11 @@ pub fn groups(s: &Shared) -> Vec<Group> {
             "Source code",
             Control::Open("On GitHub".to_owned()),
         ),
+        website(),
         Row::new(
-            "website",
-            "Website",
-            Control::Open("nexusos.chandirasegaran.dpdns.org".to_owned()),
+            "page:about",
+            "About this system",
+            Control::Open(String::new()),
         ),
     ];
     let mut list = Vec::new();

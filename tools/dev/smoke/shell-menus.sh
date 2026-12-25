@@ -87,6 +87,12 @@ row 300 $((ay + 6)) 0
 asked "nexus-settings --page personalize --row top-bar"
 pass "right click on the top bar"
 
+click 40 20
+shot menu-about
+row 8 $((ay + 6)) 0
+asked "nexus-settings --page about"
+pass "About this system, from the menu at the top left"
+
 env WAYLAND_DISPLAY="$sock" foot >/dev/null 2>&1 &
 sleep 1.5
 before=$(grep -c 'desktop-menu' "$log" || true)

@@ -160,11 +160,14 @@ pub fn groups(s: &Shared) -> Vec<Group> {
     vec![
         group("This computer", facts),
         group("", more),
-        group("", vec![made]),
+        group("", vec![made, super::developer::website()]),
     ]
 }
 
 pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {
+    if id == "website" {
+        return super::developer::act(s, id, value, fx);
+    }
     let Some(a) = &s.about else {
         return;
     };
