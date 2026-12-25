@@ -267,7 +267,11 @@ fn redraw(state: &mut Nexus) {
     };
     let now = state.now();
     state.frame_done(now);
+    let started = std::time::Instant::now();
     let drawn = draw(state, &mut winit, now);
+    if state.config.debug_frames {
+        tracing::debug!(us = started.elapsed().as_micros(), "frame drawn");
+    }
     state.backend = Some(Backend::Winit(winit));
 
     let changed = match drawn {

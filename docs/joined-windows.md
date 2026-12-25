@@ -27,6 +27,18 @@ The button again, "Separate windows", puts each back where it was.
   and come back to their place.
 - One notice at the first use, as in the prototype, not every time.
 
+### How it works
+
+- `nexus-comp/src/join.rs`: `join()` is a pure function (work area, split, gap, smallest sizes to places), tested on random input. `rejoin()` runs after each event and moves only what is not where it belongs, so opening, closing, minimising, moving and screens coming and going need no code of their own.
+- While a gap is dragged the clients are resized at most once per frame, and their last pictures are stretched into the new places meanwhile. Snapped windows' gaps work the same way.
+- The shell has only the button (and "Join or separate windows" in the task bar's menu); the state comes to it as `joined` in the list of screens.
+- What is remembered: `~/.local/state/nexusos/joined.json`, by screen and number of the workspace. An empty workspace goes away, so after signing in again it is mostly the first workspace of each screen that this brings back.
+- Win+Left and Win+Right on a joined window change places with its neighbour.
+
+Tried by `tools/dev/smoke/join.sh` (1920x1080, one to six windows, gaps, crossing, swap, minimise, maximise, sign in again, two screens at 1.25). Dragging a gap with six windows drew frames in 7 ms median and 10 ms at worst, in a quick build without a graphics card, so these numbers only compare.
+
+Not tried: dialogs and picture in picture, full screen while joined, unplugging a screen while joined, two screens of *different* scale, touch on a gap or title bar, X11 windows, real hardware.
+
 ## Dragging to a workspace
 
 While a window is dragged by its title bar, the small maps of the workspaces come

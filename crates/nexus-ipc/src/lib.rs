@@ -111,6 +111,9 @@ pub struct OutputInfo {
     pub scale: f64,
     pub workspaces: usize,
     pub active_workspace: usize,
+    /// The windows of that workspace are joined.
+    #[serde(default)]
+    pub joined: bool,
     /// False for a connected monitor that is turned off. It and mirrors have
     /// an empty `rect` and no workspaces.
     #[serde(default = "yes")]
@@ -144,6 +147,7 @@ impl Default for OutputInfo {
             scale: 0.0,
             workspaces: 0,
             active_workspace: 0,
+            joined: false,
             enabled: false,
             make: String::new(),
             model: String::new(),
@@ -274,6 +278,10 @@ pub enum Request {
         name: String,
     },
     ReloadConfig,
+    /// Join the windows of the workspace a screen shows, or separate them.
+    ToggleJoin {
+        output: String,
+    },
     /// Set which monitors are lit, where, and which copy another. Applied as a
     /// whole or not at all; at least one monitor must stay lit.
     ConfigureOutputs {
@@ -317,6 +325,14 @@ pub enum Event {
     },
     Outputs {
         outputs: Vec<OutputInfo>,
+    },
+    /// Something the window manager has to say, such as where a gap between
+    /// joined windows went. `brief` ones are shown small and pass quickly.
+    Notice {
+        title: String,
+        body: String,
+        #[serde(default)]
+        brief: bool,
     },
     /// A window is being dragged by its title, or has been let go.
     Drag {

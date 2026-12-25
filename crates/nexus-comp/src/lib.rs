@@ -17,6 +17,7 @@ mod hdr;
 mod input;
 mod input_touch;
 mod ipc;
+mod join;
 mod layout;
 mod lockdown;
 mod monitors;

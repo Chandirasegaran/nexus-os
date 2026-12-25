@@ -96,7 +96,7 @@ impl Ipc {
         }
     }
 
-    fn broadcast(&mut self, event: &Event) {
+    pub(crate) fn broadcast(&mut self, event: &Event) {
         let Ok(mut line) = serde_json::to_vec(event) else {
             return;
         };
@@ -342,6 +342,17 @@ impl Nexus {
                 };
                 Reply::Stats { stats }
             }
+            Request::ToggleJoin { output } => {
+                match self.screens.iter().position(|s| s.name() == output) {
+                    Some(si) => {
+                        self.join_toggle(si);
+                        Reply::Ok
+                    }
+                    None => Reply::Error {
+                        message: "no such screen".into(),
+                    },
+                }
+            }
             Request::Subscribe => Reply::Ok,
             Request::Screens { on } => {
                 crate::backend::drm::set_screens(self, on);
@@ -534,6 +545,7 @@ impl Nexus {
                     state: match w.place {
                         _ if w.fullscreen => "fullscreen".into(),
                         Place::Floating => "floating".into(),
+                        Place::Joined => "joined".into(),
                         Place::Maximized => "maximized".into(),
                         Place::Snapped(z) => format!("snapped-{}", z.name()),
                     },
@@ -570,6 +582,7 @@ impl Nexus {
                     scale: s.output.current_scale().fractional_scale(),
                     workspaces: s.workspaces.len(),
                     active_workspace: s.workspaces.active(),
+                    joined: s.joins.contains_key(&s.workspaces.active_id()),
                     enabled: true,
                     make: info.make,
                     model: info.model,

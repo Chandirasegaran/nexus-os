@@ -33,6 +33,8 @@ pub struct Windows {
     pub snap: bool,
     /// Space around snapped windows.
     pub gap: i32,
+    /// New workspaces start with their windows joined.
+    pub join: bool,
 }
 
 impl Default for Windows {
@@ -40,6 +42,7 @@ impl Default for Windows {
         Self {
             snap: true,
             gap: crate::layout::GAP,
+            join: false,
         }
     }
 }

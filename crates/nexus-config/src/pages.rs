@@ -502,6 +502,12 @@ pub const ENTRIES: &[Entry] = &[
     ),
     e(
         "windows",
+        "join",
+        "Join new workspaces",
+        "tile tiling share space windows",
+    ),
+    e(
+        "windows",
         "gap",
         "Gap between windows",
         "space margin tiled snapped",

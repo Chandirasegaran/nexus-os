@@ -238,6 +238,34 @@ pub fn seam_at(pos: Point<f64, Logical>, zones: &[Zone], work: Rect, split: Spli
     (x || y).then_some(Seam { x, y })
 }
 
+/// Lines to show in the gaps of a held or hovered seam: 4 wide, down the
+/// gap between the columns and across those that have an upper and a lower
+/// window.
+pub fn seam_lines(seam: Seam, zones: &[Zone], work: Rect, split: Split) -> Vec<Rect> {
+    let (cx, cy) = middle(work, split);
+    let (x0, x1) = (work.loc.x + gap(), work.loc.x + work.size.w - gap());
+    let mut lines = Vec::new();
+    if seam.x {
+        lines.push(Rectangle::new(
+            (cx - 2, work.loc.y + gap()).into(),
+            (4, (work.size.h - 2 * gap()).max(1)).into(),
+        ));
+    }
+    if seam.y {
+        let pair = |side: bool| {
+            zones.iter().any(|z| z.is_left() == side && z.is_top())
+                && zones.iter().any(|z| z.is_left() == side && z.is_bottom())
+        };
+        let from = if pair(true) { x0 } else { cx + gap() / 2 };
+        let to = if pair(false) { x1 } else { cx - gap() / 2 };
+        lines.push(Rectangle::new(
+            (from, cy - 2).into(),
+            ((to - from).max(1), 4).into(),
+        ));
+    }
+    lines
+}
+
 /// The split that puts the seam at `pos`.
 pub fn split_at(pos: Point<f64, Logical>, seam: Seam, work: Rect, old: Split) -> Split {
     let frac = |p: f64, start: i32, len: i32| {

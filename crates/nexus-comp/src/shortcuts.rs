@@ -35,6 +35,13 @@ pub enum Action {
     NextLayout,
     Fullscreen,
     AlwaysOnTop,
+    /// Join the windows of this workspace, or separate them.
+    Join,
+    /// Move a gap between joined windows, left, right, up or down.
+    GapLeft,
+    GapRight,
+    GapUp,
+    GapDown,
     /// Not the window manager's job: passed to the shell over IPC.
     Shell(String),
 }
@@ -60,6 +67,11 @@ const OWN: &[(&str, Action)] = &[
     ("next-layout", Action::NextLayout),
     ("fullscreen", Action::Fullscreen),
     ("always-on-top", Action::AlwaysOnTop),
+    ("join-windows", Action::Join),
+    ("join-gap-left", Action::GapLeft),
+    ("join-gap-right", Action::GapRight),
+    ("join-gap-up", Action::GapUp),
+    ("join-gap-down", Action::GapDown),
 ];
 
 impl Action {

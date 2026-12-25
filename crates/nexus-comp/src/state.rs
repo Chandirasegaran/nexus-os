@@ -122,6 +122,9 @@ pub struct Screen {
     pub workspaces: Workspaces,
     /// Seam positions, per workspace id.
     pub splits: HashMap<u64, Split>,
+    /// The joined workspaces, and which have been looked at.
+    pub joins: HashMap<u64, crate::join::Joined>,
+    pub seen: HashSet<u64>,
     pub lock_surface: Option<LockSurface>,
     /// False once its monitor is unplugged and no other is left to take over.
     pub connected: bool,
@@ -225,6 +228,14 @@ pub struct Nexus {
     /// The right button went down on the empty desktop.
     pub desktop_press: bool,
     pub snap_hint: Option<crate::window::RectAnim>,
+    /// Joined workspaces remembered between sessions.
+    pub join_store: crate::join::Store,
+    /// A dragged gap has moved and the windows have not yet followed.
+    pub seam_moved: bool,
+    /// When a gap was last pressed, for telling a double click.
+    pub seam_pressed: Option<Duration>,
+    /// The gap the pointer is on: screen, workspace and which.
+    pub seam_hover: Option<(usize, u64, crate::layout::Seam)>,
     pub icon_rects: HashMap<String, Rect>,
     pub cursor: Cursor,
     pub gestures: Recognizer,
@@ -441,6 +452,10 @@ impl Nexus {
             pointer_over: Default::default(),
             desktop_press: false,
             snap_hint: None,
+            join_store: crate::join::Store::load(),
+            seam_moved: false,
+            seam_pressed: None,
+            seam_hover: None,
             icon_rects: HashMap::new(),
             gestures: Recognizer::default(),
             gesture_screen: None,
@@ -570,6 +585,10 @@ impl Nexus {
         for id in dead {
             self.remove_window(id);
         }
+        // A dragged gap is followed once per frame instead.
+        if !matches!(self.grab, Some(crate::pointer::Grab::Seam { .. })) {
+            self.rejoin();
+        }
         let before = self.x_popups.len();
         self.x_popups.retain(|x| x.alive());
         if before != self.x_popups.len() {
@@ -595,6 +614,8 @@ impl Nexus {
             output,
             workspaces: Workspaces::default(),
             splits: HashMap::new(),
+            joins: HashMap::new(),
+            seen: HashSet::new(),
             lock_surface: None,
             connected: true,
             global: None,

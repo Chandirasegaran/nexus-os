@@ -611,6 +611,11 @@ impl Nexus {
                     self.set_fullscreen(id, on);
                 }
             }
+            Action::Join => self.join_toggle(self.current_screen()),
+            Action::GapLeft => self.join_gap(-0.02, 0.0),
+            Action::GapRight => self.join_gap(0.02, 0.0),
+            Action::GapUp => self.join_gap(0.0, -0.02),
+            Action::GapDown => self.join_gap(0.0, 0.02),
             Action::AlwaysOnTop => {
                 if let Some(id) = focused {
                     let above = !self.window(id).is_some_and(|w| w.above);
@@ -662,6 +667,12 @@ impl Nexus {
             Place::Floating => None,
             Place::Maximized => Some(Snap::Maximize),
             Place::Snapped(z) => Some(Snap::Zone(z)),
+            Place::Joined => match dir {
+                Direction::Up => return self.set_place(id, Place::Maximized),
+                Direction::Down => return self.set_minimized(id, true),
+                Direction::Left => return self.join_step(id, -1),
+                Direction::Right => return self.join_step(id, 1),
+            },
         };
         match layout::arrow(current, dir) {
             ArrowResult::Snap(zone) => self.snap(id, zone),

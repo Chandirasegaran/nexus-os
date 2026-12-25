@@ -1012,6 +1012,7 @@ fn screen_elements(
     if !drawn_dragged {
         snap_hint_elements(state, pass, si, out);
     }
+    seam_elements(state, pass, si, out);
 
     if overview == 0.0 && !state.overview_open() {
         state.overview_moved.clear();
@@ -1087,6 +1088,34 @@ fn screen_elements(
         &[Layer::Bottom, Layer::Background],
         out,
     );
+}
+
+/// The accent line in the gap the pointer is on, between joined windows.
+fn seam_elements(state: &mut Nexus, pass: &Pass, si: usize, out: &mut Vec<Element>) {
+    let Some((screen, workspace, seam)) = state.seam_hover else {
+        return;
+    };
+    if screen != si {
+        return;
+    }
+    let Some(s) = state.screens.get(si) else {
+        return;
+    };
+    let Some(join) = s
+        .joins
+        .get(&workspace)
+        .filter(|_| s.workspaces.active_id() == workspace)
+    else {
+        return;
+    };
+    let lines = crate::layout::seam_lines(seam, &join.zones, s.work_area(), join.split);
+    let accent = state.config.theme.accent;
+    for r in lines {
+        let mut cache = None;
+        if let Some(e) = outline(&mut cache, pass, r, accent, 1.0, 2.0, 1e5, 1.0) {
+            out.push(Element::Flat(Part::Shader(e)));
+        }
+    }
 }
 
 fn snap_hint_elements(state: &mut Nexus, pass: &Pass, si: usize, out: &mut Vec<Element>) {

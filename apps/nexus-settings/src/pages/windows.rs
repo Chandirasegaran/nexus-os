@@ -44,6 +44,12 @@ pub fn groups(s: &State) -> Vec<Group> {
             " px",
         )
         .help("Around snapped windows."),
+        Row::toggle(
+            "join",
+            "Join new workspaces",
+            s.get_bool("windows", "join", false),
+        )
+        .help("Their windows share the space without overlapping."),
     ];
     let names: Vec<String> = ACTIONS.iter().map(|a| a.1.to_owned()).collect();
     let corners = CORNERS
@@ -75,6 +81,10 @@ pub fn act(s: &mut State, id: &str, value: Value, fx: &mut Fx) {
         ("snap", _) => {
             let on = s.get_bool("windows", "snap", true);
             s.edit(fx, "windows", "snap", !on);
+        }
+        ("join", _) => {
+            let on = s.get_bool("windows", "join", false);
+            s.edit(fx, "windows", "join", !on);
         }
         ("gap", Value::Number(v)) => s.edit(fx, "windows", "gap", i64::from(v)),
         ("workspace-maps", Value::Pick(i)) => s.save(fx, |set| set.top_bar.workspaces = i == 1),

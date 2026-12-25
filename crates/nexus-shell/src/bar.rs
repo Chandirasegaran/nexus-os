@@ -78,6 +78,8 @@ pub fn layout(data: &Data, width: f32, count: usize) -> Layout {
         .map(|i| (x + i as f32 * (task_w + GAP), task_w))
         .collect();
     let right = DESKTOP_SLIVER
+        + button
+        + GAP
         + if data.settings.top_bar.show {
             0.0
         } else {
@@ -134,6 +136,10 @@ pub fn bar_menu(data: &Data, x: f32) -> Kind {
             "Hide automatically"
         },
         Effect::AutoHide(!s.auto_hide),
+    ));
+    items.push(MenuItem::new(
+        "Join or separate windows",
+        Effect::Action("join-windows".into()),
     ));
     items.push(MenuItem::new(
         "Show desktop",
@@ -513,6 +519,40 @@ pub fn view<'a>(data: &'a Data, output: &'a OutputInfo, state: State<'_>) -> Ele
         ));
     }
     let apps = data.tray.width(&data.settings);
+    let joined = output.joined;
+    let mut taken = DESKTOP_SLIVER;
+    if !data.settings.top_bar.show {
+        taken += CLOCK + apps;
+    }
+    let join = chip(
+        ui,
+        glyph::line(glyph::JOIN, 20.0, ink),
+        (l.button, l.button),
+        10.0,
+        match (joined, hovered("@join")) {
+            (true, _) => 0.18,
+            (false, true) => 0.10,
+            _ => 0.0,
+        },
+        false,
+    );
+    layers.push(at(
+        width - taken - l.button - 4.0,
+        top,
+        mouse_area(join)
+            .on_release(Message::Do(Effect::Ipc(Request::ToggleJoin {
+                output: output.name.clone(),
+            })))
+            .on_enter(Message::Pointer(
+                output.name.clone(),
+                Pointer::Enter("@join".into()),
+            ))
+            .on_exit(Message::Pointer(
+                output.name.clone(),
+                Pointer::Exit("@join".into()),
+            ))
+            .interaction(iced::mouse::Interaction::Pointer),
+    ));
     if !data.settings.top_bar.show && apps > 0.0 {
         layers.push(at(
             width - DESKTOP_SLIVER - CLOCK - apps,

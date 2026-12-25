@@ -1897,6 +1897,7 @@ impl Shell {
             Notice::Charger(_) => on.charger,
             Notice::Media => on.media,
             Notice::Layout(_) => on.keyboard_layout,
+            Notice::Said(_) => true,
         };
         if !allowed {
             return Do::none();
@@ -2396,6 +2397,18 @@ impl Shell {
                 };
                 let ask = self.ask_to_keep();
                 Do::batch([surfaces, osk, ask])
+            }
+            Compositor::Notice { title, body, brief } => {
+                if brief {
+                    return self.show_notice(Notice::Said(body));
+                }
+                self.next_toast += 1;
+                let id = u32::MAX - self.next_toast;
+                let mut note = Note::new(id, "NexusOS", &title, &body);
+                note.silent = true;
+                note.transient = true;
+                note.timeout_ms = Some(9000);
+                self.notify(note)
             }
             Compositor::Drag { on } => {
                 if on {

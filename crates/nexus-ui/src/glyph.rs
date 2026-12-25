@@ -22,6 +22,8 @@ pub const SLEEP: &str = "M19 14.500A8 8 0 1 1 9.500 5a6.500 6.500 0 0 0 9.500 9.
 pub const POWER: &str = "M12 3v8M7 6.500a7.500 7.500 0 1 0 10 0";
 pub const RESTART: &str = "M19 12a7 7 0 1 1-2.500-5.400M17 3v4h-4";
 pub const SIGN_OUT: &str = "M10 5H5v14h5M15 8l4 4-4 4M19 12H9";
+/// One large window beside two small ones.
+pub const JOIN: &str = "M4 4h7v16H4zM15 4h5v6h-5zM15 14h5v6h-5z";
 pub const PIN: &str = "M9 4h6l-1 6 3 3H7l3-3zM12 13v7";
 pub const TRASH: &str = "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13";
 pub const TEXT: &str = "M6 3h8l4 4v14H6zM9 12h6M9 16h6";

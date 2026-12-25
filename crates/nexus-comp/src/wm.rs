@@ -143,6 +143,8 @@ impl Nexus {
         w.geometry_anim = None;
         w.minimized = false;
         w.place = Place::Floating;
+        w.before = None;
+        w.held = None;
         w.fullscreen = false;
         w.hidden.set(0.0);
         if let Some(handle) = w.foreign.take() {
@@ -300,6 +302,7 @@ impl Nexus {
             Place::Floating => return w.floating,
             Place::Maximized => s.work_area(),
             Place::Snapped(zone) => zone_rect(zone, s.work_area(), s.split(w.workspace)),
+            Place::Joined => w.slot,
         };
         let (min, max) = w.limits();
         Rectangle::new(
@@ -325,6 +328,7 @@ impl Nexus {
         let from = self.windows[i].presented(now);
         let target = self.target_rect(&self.windows[i]);
         let w = &mut self.windows[i];
+        w.held = None;
         w.loc = target.loc;
         let (place, fullscreen) = (w.place, w.fullscreen);
         if let Some(t) = w.inner.toplevel() {
@@ -348,7 +352,7 @@ impl Nexus {
                     TopState::TiledTop,
                     TopState::TiledBottom,
                 ] {
-                    set(state, zone.is_some());
+                    set(state, zone.is_some() || place == Place::Joined);
                 }
                 s.size = (target.size.w > 0 && target.size.h > 0).then_some(target.size);
             });
@@ -380,7 +384,7 @@ impl Nexus {
     }
 
     /// Remember the floating rectangle before it is replaced.
-    fn save_floating(&mut self, id: u64) {
+    pub(crate) fn save_floating(&mut self, id: u64) {
         if let Some(w) = self.window_mut(id)
             && w.place == Place::Floating
             && !w.fullscreen
@@ -411,6 +415,7 @@ impl Nexus {
             Place::Maximized => tracing::info!(id, width, height, "maximized"),
             Place::Snapped(z) => tracing::info!(id, width, height, zone = z.name(), "snapped"),
             Place::Floating => tracing::info!(id, width, height, "floating"),
+            Place::Joined => tracing::info!(id, width, height, "joined"),
         }
         self.arrange(id, true);
     }

@@ -46,6 +46,8 @@ pub enum Notice {
     Charger(bool),
     Media,
     Layout(String),
+    /// Something the window manager says, such as where a gap went.
+    Said(String),
 }
 
 impl Notice {
@@ -220,6 +222,7 @@ pub fn words(notice: &Notice, data: &Data) -> (String, String) {
             },
         )),
         Notice::Layout(name) => one(name.clone()),
+        Notice::Said(text) => one(text.clone()),
     }
 }
 
@@ -456,6 +459,7 @@ impl Pill {
                 solid,
             ),
             Notice::Layout(_) => art::glyph_picture(glyph::GLOBE, solid),
+            Notice::Said(_) => art::glyph_picture(glyph::JOIN, solid),
         };
         let icon = art::picture(source, size::PILL_ICON, size::PILL_ICON, alpha);
         let (heading, under) = lines(&self.notice, data);

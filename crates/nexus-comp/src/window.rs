@@ -120,6 +120,8 @@ pub enum Place {
     Floating,
     Snapped(Zone),
     Maximized,
+    /// Sharing the space with the other windows of a joined workspace.
+    Joined,
 }
 
 pub struct Window {
@@ -132,6 +134,12 @@ pub struct Window {
     pub loc: Point<i32, Logical>,
     pub mapped: bool,
     pub place: Place,
+    /// Its place among joined windows, title bar and all.
+    pub slot: Rect,
+    /// Where it was before joining took it.
+    pub before: Option<Place>,
+    /// Shown here, its picture stretched, while a gap is dragged.
+    pub held: Option<Rect>,
     pub fullscreen: bool,
     pub minimized: bool,
     pub above: bool,
@@ -161,6 +169,9 @@ impl Window {
             loc: (0, 0).into(),
             mapped: false,
             place: Place::Floating,
+            slot: Rect::default(),
+            before: None,
+            held: None,
             fullscreen: false,
             minimized: false,
             above: false,
@@ -226,6 +237,9 @@ impl Window {
 
     /// The rectangle to draw: `outer`, or wherever its motion has got to.
     pub fn presented(&self, now: Duration) -> Rectangle<f64, Logical> {
+        if let Some(held) = self.held {
+            return held.to_f64();
+        }
         match &self.geometry_anim {
             Some(a) if !a.is_done(now) => a.value(now),
             _ => self.outer().to_f64(),

@@ -18,6 +18,7 @@ Last updated: 25 December 2026, on branch `main`. The design is in [docs/PLAN.md
 ## Done
 
 - [x] Window manager: snapping, workspaces, overview, shortcuts, gestures, several monitors, touch, turned screens
+- [x] Joined windows: one button or Win+J shares the space without overlapping ([how](docs/joined-windows.md))
 - [x] Shell: bars, Start, search, notifications, clipboard, emoji, quick settings, Win+P, sounds, in-use marks, on-screen keyboard
 - [x] Boot animation, shutdown screen, login and lock screens, PIN, fingerprint, password window
 - [x] Settings, with categories, search, the shortcuts page and printers
