@@ -33,7 +33,7 @@ pub fn icon(id: &str) -> Icon {
         "windows" | "motion" | "movement" => Icon::Windows,
         "shortcuts" | "keyboard" | "language" => Icon::Keys,
         "about" => Icon::About,
-        "boot" => Icon::Power,
+        "boot" => Icon::Boot,
         "mouse" => Icon::Mouse,
         "printers" => Icon::Apps,
         "casting" => Icon::Display,

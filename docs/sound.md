@@ -35,5 +35,7 @@ agree.
 
 ## Not tried
 
-Only unit tests with card data shaped like an i3 HDA computer and a Meteor Lake
-laptop. No real HDMI screen, jack or Bluetooth device.
+HDMI: seen on a real i3 HDA computer with a television. Its answer named a sound
+format our library did not know, and the whole list was gone, again after every
+restart (0.1.1 before its release). `tools/dev/smoke/sound-tv.sh` pretends such a
+television. No real jack or Bluetooth device; other cards only as unit test data.
