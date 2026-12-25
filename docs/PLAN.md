@@ -141,6 +141,7 @@ Windows shortcuts work the same way here. The window manager owns them, so they 
 | Alt+Tab, Alt+Shift+Tab | Switch windows | 1 |
 | Alt+F4 | Close window | 1 |
 | Win+Tab | Overview | 1 |
+| Ctrl, Ctrl | Show where the pointer is; can be switched off | 2 |
 | Win+Ctrl+D, Win+Ctrl+F4, Win+Ctrl+left or right | New, close, switch workspace | 1 |
 | Win+1 to Win+9 | Open or switch to a task bar app | 2 |
 | Win+T, Win+B | Focus the task bar, focus the status icons | 2 |

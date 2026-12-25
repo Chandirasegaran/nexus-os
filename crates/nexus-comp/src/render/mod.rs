@@ -6,6 +6,7 @@ pub mod intro;
 pub mod night;
 pub mod overview;
 pub mod shaders;
+pub mod spotlight;
 pub mod snapshot;
 
 use crate::capture::Source;
@@ -756,6 +757,9 @@ pub fn elements(
 
     if with_cursor {
         cursor_elements(state, renderer, &pass, &mut out);
+    }
+    if !state.locked {
+        spotlight::elements(state, renderer, &pass, &screens, &mut out);
     }
     if state.locked {
         for &si in &screens {
@@ -1519,6 +1523,9 @@ pub fn animating(state: &Nexus) -> bool {
             .iter()
             .any(|s| s.workspaces.position.moving(now))
         || state.snap_hint.is_some_and(|h| !h.is_done(now))
+        || state
+            .spotlight
+            .is_some_and(|since| now.saturating_sub(since) < spotlight::LENGTH)
         || state.windows.iter().any(|w| {
             w.anim.is_some() || w.geometry_anim.is_some() || (w.mapped && w.hidden.moving(now))
         })

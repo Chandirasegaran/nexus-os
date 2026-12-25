@@ -8,7 +8,7 @@ use crate::{
     gestures::Recognizer,
     ipc::Ipc,
     layout::{Rect, Split},
-    shortcuts::WinTap,
+    shortcuts::{CtrlTwice, WinTap},
     window::{Closing, Window},
     workspaces::{Driven, Workspaces},
 };
@@ -234,6 +234,10 @@ pub struct Nexus {
     pub win_tap: WinTap,
     /// Win+P was pressed and Win is still down.
     pub projecting: bool,
+    pub ctrl_twice: CtrlTwice,
+    /// Since when the screen is dimmed around the pointer to show where it is.
+    pub spotlight: Option<Duration>,
+    pub spotlight_hole: Option<smithay::backend::renderer::element::memory::MemoryRenderBuffer>,
     pub suppressed_keys: HashSet<u32>,
     pub held_keys: HashSet<u32>,
     pub corner_timer: Option<smithay::reexports::calloop::RegistrationToken>,
@@ -439,6 +443,9 @@ impl Nexus {
             touch: Default::default(),
             win_tap: WinTap::default(),
             projecting: false,
+            ctrl_twice: CtrlTwice::default(),
+            spotlight: None,
+            spotlight_hole: None,
             suppressed_keys: HashSet::new(),
             held_keys: HashSet::new(),
             corner_timer: None,
@@ -717,6 +724,8 @@ impl Nexus {
     pub fn release_input(&mut self) {
         self.stop_repeating();
         self.win_tap.cancel();
+        self.ctrl_twice.cancel();
+        self.spotlight = None;
         self.held_keys.clear();
         self.suppressed_keys.clear();
         self.switcher = None;

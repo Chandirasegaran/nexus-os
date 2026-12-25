@@ -2,7 +2,7 @@
 
 use nexus_config::shortcuts::DEFAULTS;
 use smithay::input::keyboard::{Keysym, xkb};
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Mods {
@@ -250,6 +250,44 @@ impl WinTap {
     }
 }
 
+/// Ctrl pressed and let go twice, quickly and with nothing else in between.
+#[derive(Debug, Default)]
+pub struct CtrlTwice {
+    /// When the Ctrl now held went down, if nothing happened since.
+    down: Option<Duration>,
+    /// When the press before it went down.
+    first: Option<Duration>,
+}
+
+/// From the first press to the second.
+const TWICE: Duration = Duration::from_millis(400);
+
+impl CtrlTwice {
+    /// Feed every key. True when the second clean press is let go.
+    pub fn key(&mut self, is_ctrl: bool, pressed: bool, others: bool, now: Duration) -> bool {
+        if !is_ctrl || (pressed && others) {
+            self.cancel();
+        } else if pressed {
+            self.down = Some(now);
+        } else if let Some(down) = self.down.take() {
+            if self
+                .first
+                .is_some_and(|first| down.saturating_sub(first) <= TWICE)
+            {
+                self.first = None;
+                return true;
+            }
+            self.first = Some(down);
+        }
+        false
+    }
+
+    /// A click or scroll: not a clean press.
+    pub fn cancel(&mut self) {
+        *self = Self::default();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -318,6 +356,22 @@ mod tests {
         let name = combo_name(m(true, false, false, true), Keysym::S);
         assert_eq!(name, "super+shift+s");
         assert_eq!(parse_combo(&name).map(|c| c.1), Some(Keysym::s));
+    }
+
+    #[test]
+    fn ctrl_twice() {
+        let ms = Duration::from_millis;
+        let mut c = CtrlTwice::default();
+        let mut feed = |ctrl, down, at| c.key(ctrl, down, false, ms(at));
+        assert!(!feed(true, true, 0) && !feed(true, false, 80));
+        assert!(!feed(true, true, 200) && feed(true, false, 260));
+        // Ctrl+C, then Ctrl+V: a letter in between is no clean press.
+        assert!(!feed(true, true, 1000) && !feed(false, true, 1050));
+        assert!(!feed(false, false, 1060) && !feed(true, false, 1070));
+        assert!(!feed(true, true, 1100) && !feed(true, false, 1150));
+        // Too slow.
+        assert!(!feed(true, true, 2000) && !feed(true, false, 2050));
+        assert!(!feed(true, true, 2500) && !feed(true, false, 2550));
     }
 
     #[test]

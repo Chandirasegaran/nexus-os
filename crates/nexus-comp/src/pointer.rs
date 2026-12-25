@@ -367,6 +367,9 @@ impl Nexus {
         unaccel: Point<f64, Logical>,
         utime: u64,
     ) {
+        if delta.x != 0.0 || delta.y != 0.0 {
+            self.end_spotlight();
+        }
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
@@ -999,6 +1002,8 @@ impl Nexus {
         let serial = SERIAL_COUNTER.next_serial();
         let pos = pointer.current_location();
         self.win_tap.cancel();
+        self.ctrl_twice.cancel();
+        self.end_spotlight();
         // Asked for when let go: the shell sends keys to whichever of its
         // surfaces last saw a button.
         if button == BTN_RIGHT && state == ButtonState::Released && self.desktop_press {

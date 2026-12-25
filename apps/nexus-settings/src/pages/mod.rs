@@ -378,7 +378,7 @@ fn belongs(page: &str, group: &str, id: &str) -> bool {
         "bluetooth" => matches!(group, "Bluetooth" | "Nearby"),
         "mouse" => matches!(
             group,
-            "Mouse" | "Touchpad" | "Touch screen" | "Three fingers"
+            "Mouse" | "Pointer" | "Touchpad" | "Touch screen" | "Three fingers"
         ),
         "keyboard" => group == "Keyboard",
         "wifi" => matches!(

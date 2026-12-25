@@ -747,6 +747,21 @@ impl Nexus {
         self.schedule_redraw();
     }
 
+    /// Ctrl twice: show where the pointer is, until the next thing happens.
+    pub fn find_pointer(&mut self) {
+        self.spotlight = Some(self.now());
+        tracing::info!(on = true, "find the pointer");
+        self.schedule_redraw();
+    }
+
+    /// A key, a click or a movement: the person has seen it.
+    pub fn end_spotlight(&mut self) {
+        if self.spotlight.take().is_some() {
+            tracing::info!(on = false, "find the pointer");
+            self.schedule_redraw();
+        }
+    }
+
     pub fn switcher_step(&mut self, forward: bool) {
         if self.switcher.is_none() {
             self.overview_set(false);
