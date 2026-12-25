@@ -45,6 +45,8 @@ const PORT: &str = "org.nexusos.system.open-port";
 /// How long a hotspot whose program has gone waits for it to come back.
 const ORPHAN: Duration = Duration::from_secs(30);
 const IDLE: Duration = Duration::from_secs(30);
+/// Between tries at closing a port whose rule would not go.
+const RETRY: Duration = Duration::from_secs(5);
 
 /// The hotspot whose rules are loaded.
 #[derive(Debug, Clone, PartialEq)]
@@ -435,8 +437,10 @@ impl System {
             return Err(failed("too many open ports"));
         }
         let mut next = open.clone();
+        // Those still to be closed go with this load.
+        next.retain(|o| !o.0.is_empty());
         next.push(new.clone());
-        firewall::load_ports(next.iter().map(|(_, p)| p)).map_err(failed)?;
+        firewall::load_ports(owned(&next)).map_err(failed)?;
         *open = next;
         // As in `firewall_up`: it may have left while we worked. One that
         // leaves from here on is seen by the loop.
@@ -494,15 +498,29 @@ async fn our_program(conn: &Connection, header: &Header<'_>) -> Result<String, E
     Ok(sender.to_string())
 }
 
-/// Drop the entries `gone` names and close their ports.
+/// Close the ports `gone` names. An entry stays, without an owner, until its
+/// rule is really gone; the main loop tries again.
 fn forget(open: &mut Vec<(String, Port)>, gone: impl Fn(&(String, Port)) -> bool) {
-    let before = open.len();
-    open.retain(|o| !gone(o));
-    if open.len() != before
-        && let Err(e) = firewall::load_ports(open.iter().map(|(_, p)| p))
-    {
-        eprintln!("nexus-system-helper: {e}");
+    for entry in open.iter_mut() {
+        if gone(entry) {
+            entry.0.clear();
+        }
     }
+    if !closing(open) {
+        return;
+    }
+    match firewall::load_ports(owned(open)) {
+        Ok(()) => open.retain(|o| !o.0.is_empty()),
+        Err(e) => eprintln!("nexus-system-helper: {e}"),
+    }
+}
+
+fn closing(open: &[(String, Port)]) -> bool {
+    open.iter().any(|o| o.0.is_empty())
+}
+
+fn owned(open: &[(String, Port)]) -> impl Iterator<Item = &Port> {
+    open.iter().filter(|o| !o.0.is_empty()).map(|(_, p)| p)
 }
 
 /// Remove every rule of ours.
@@ -628,9 +646,13 @@ async fn run() -> zbus::Result<()> {
     let mut two = vec![0; 8192];
     loop {
         let deadline = {
-            let open = !shared.ports.lock().await.is_empty();
+            let (open, retry) = {
+                let ports = shared.ports.lock().await;
+                let retry = closing(&ports).then(|| Instant::now() + RETRY);
+                (!ports.is_empty(), retry)
+            };
             let up = shared.up.lock().await;
-            match up.as_ref() {
+            let other = match up.as_ref() {
                 Some(up) => up.orphaned.map(|t| t + ORPHAN),
                 None => (!open && shared.busy.load(Ordering::SeqCst) == 0).then(|| {
                     *shared
@@ -639,7 +661,8 @@ async fn run() -> zbus::Result<()> {
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         + IDLE
                 }),
-            }
+            };
+            other.into_iter().chain(retry).min()
         };
         let time = async {
             match deadline {
@@ -689,6 +712,7 @@ async fn run() -> zbus::Result<()> {
                 }
             }
             Wake::Time => {
+                forget(&mut *shared.ports.lock().await, |_| false);
                 if shared.up.lock().await.is_some() {
                     still_wanted(&conn, &shared).await;
                 } else if shared.busy.load(Ordering::SeqCst) == 0

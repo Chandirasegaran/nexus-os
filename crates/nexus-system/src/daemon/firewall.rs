@@ -64,12 +64,26 @@ pub fn remove() -> Result<(), String> {
 
 /// Replace the rules of the opened ports by those for `ports`, in one
 /// transaction. Without the system's firewall nothing is closed, so there is
-/// nothing to open.
+/// nothing to open; any other trouble is an error, so that a rule which may
+/// still be there is not forgotten.
 pub fn load_ports<'a>(ports: impl IntoIterator<Item = &'a Port>) -> Result<(), String> {
-    let Some(table) = system_table() else {
-        return Ok(());
+    let listed = nft_command()
+        .args(["-a", "list", "table", "inet", SYSTEM_TABLE])
+        .output();
+    let listed = match listed {
+        Ok(out) => out,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("nft: {e}")),
     };
-    let mut commands = remove_tagged(&table, ports::TAG);
+    if !listed.status.success() {
+        let why = String::from_utf8_lossy(&listed.stderr);
+        return if why.contains("No such file or directory") {
+            Ok(())
+        } else {
+            Err(format!("nft: {}", why.trim()))
+        };
+    }
+    let mut commands = remove_tagged(&String::from_utf8_lossy(&listed.stdout), ports::TAG);
     commands.push_str(&ports::rules(SYSTEM_TABLE, ports));
     if commands.is_empty() {
         return Ok(());
