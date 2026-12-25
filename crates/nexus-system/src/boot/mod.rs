@@ -19,6 +19,12 @@ pub const LAST: &str = "last";
 pub const MOST_BYTES: usize = 32 * 1024;
 const MOST_ENTRIES: usize = 64;
 
+/// An installed NexusOS has a boot menu of its own; the live system does not.
+pub fn offered() -> bool {
+    let there = |p: &str| std::path::Path::new(p).exists();
+    there(crate::helper::HELPER) && there("/boot/grub/grub.cfg") && !there("/run/live")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {

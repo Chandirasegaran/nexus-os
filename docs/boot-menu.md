@@ -16,7 +16,7 @@ not start.
   where GRUB can write its environment file).
 - **Waiting time:** off, 1 to 60 seconds, or no limit. With "off", Shift or Esc
   still opens the menu, and the page says so.
-- **Restart into:** once, without changing the default. Also in the power menu.
+- **Restart into:** once, without changing the default. Also in the power menu (Win+X: "Restart into…" opens this page).
 - **Look:** follow the accent, plain, text size.
 - **This computer's own order (UEFI):** shows which loader the firmware starts
   first, and offers "Put NexusOS first" when Windows has taken the place.

@@ -10,7 +10,6 @@ use iced::Task;
 use nexus_system::boot::{
     self, Choices, Entry, Found, Kind, LAST, Look, client, menu::arrange, valid_name, valid_words,
 };
-use std::path::Path;
 
 /// The waiting time's slider: 0 is off, the last step no limit.
 const NO_LIMIT: u32 = 61;
@@ -41,12 +40,8 @@ fn seen(s: Seen) -> Msg {
     Msg::Boot(Box::new(s))
 }
 
-/// An installed NexusOS has a boot menu of its own; the live system does not.
 pub fn offered() -> bool {
-    std::env::var_os("NEXUS_BOOT").is_some()
-        || (Path::new(nexus_system::helper::HELPER).exists()
-            && Path::new("/boot/grub/grub.cfg").exists()
-            && !Path::new("/run/live").exists())
+    std::env::var_os("NEXUS_BOOT").is_some() || boot::offered()
 }
 
 fn load() -> Task<Msg> {
