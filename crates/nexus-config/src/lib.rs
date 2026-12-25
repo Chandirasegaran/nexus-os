@@ -745,6 +745,7 @@ pub fn merge(old: &str, s: &Settings) -> io::Result<String> {
     put(&mut t, "battery", &s.battery)?;
     put(&mut t, "notices", &s.notices)?;
     put(&mut t, "quick_settings", &s.quick_settings)?;
+    put(&mut t, "privacy", &s.privacy)?;
     put(&mut t, "touch", &s.touch)?;
     put(&mut t, "wellbeing", &s.wellbeing)?;
     toml::to_string_pretty(&t).map_err(io::Error::other)
@@ -865,6 +866,14 @@ mod tests {
         assert!(loaded.settings.quick_settings.tiles.is_empty());
         assert!(loaded.settings.quick_settings.all_screens_together);
         assert_eq!(loaded.settings.battery.percent, super::Percent::Inside);
+    }
+
+    #[test]
+    fn keeping_no_recent_files_survives_a_save() {
+        let mut s = super::Settings::default();
+        s.privacy.keep_recent = false;
+        let text = super::merge("", &s).unwrap();
+        assert!(!super::parse(&text).settings.privacy.keep_recent);
     }
 
     #[test]
