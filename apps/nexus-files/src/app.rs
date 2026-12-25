@@ -100,6 +100,8 @@ pub enum Msg {
     Invert,
     Properties,
     Preview,
+    /// Ask the desktop where to cast this file.
+    Cast(PathBuf),
     Pin(PathBuf),
     Unpin(PathBuf),
     PinMove(PathBuf, i32),
@@ -920,6 +922,7 @@ impl Files {
             Msg::Chmod(mode) => self.chmod(mode),
             Msg::Properties => return self.properties(),
             Msg::Preview => return self.preview(cx),
+            Msg::Cast(path) => crate::cast::offer(path),
             Msg::Pin(path) => {
                 if !self.prefs.pins.contains(&path) {
                     self.prefs.pins.push(path);

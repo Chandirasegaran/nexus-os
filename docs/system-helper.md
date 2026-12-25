@@ -18,6 +18,7 @@ opens it (use `sudo` there).
 | `FirewallUp(index, local, upstream index)` | firewall rules for the running hotspot | `hotspot`, and `hotspot.local-access` when `local` | yes; `local` needs your password |
 | `FirewallDown()` | removes those rules | `hotspot` | yes |
 | `Block(mac)`, `Unblock(mac)` | cuts a joined device off | `hotspot` | yes |
+| `OpenPortFor(peer, protocol, port)`, `ClosePortFor(…)` | lets `peer` reach a port here | `open-port` | yes; only NexusOS's own programs |
 | `SetChargeLimit(percent)` | 20 to 100 | `charge-limit` | yes |
 | `SetCameraOff`, `SetMicrophoneOff`, `SetLocationOff` with `true` | switches off | `privacy.off` | yes |
 | the same with `false` | switches on again | `privacy.on` | your password |
@@ -45,6 +46,16 @@ opens it (use `sudo` there).
 - `ExecStopPost=… clean` removes them however the service ends, killed included,
   and it cleans again when it starts.
 - nftables rules do not survive a reboot.
+
+## Opened ports
+
+`OpenPortFor` is for casting and the remote desktop server. `peer` is one address
+of a private network, or `private` for all private networks; `protocol` is `tcp`
+or `udp`; the port is 1024 or higher; at most 16 are open. The caller's program
+must be `/usr/libexec/nexus-castd` or `/usr/libexec/nexus-remoted`. The rule goes
+into the system firewall's `input` chain and goes away on `ClosePortFor`, when
+the caller leaves the bus, and when the service stops. While a port is open the
+service stays. Reloading `nftables.service` removes the rule too.
 
 ## The privacy switches
 

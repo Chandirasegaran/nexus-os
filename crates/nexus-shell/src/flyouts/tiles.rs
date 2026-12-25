@@ -16,8 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Every tile there is, with its name on screen. Casting has no feature behind
-/// it yet, so it is never offered.
+/// Every tile there is, with its name on screen.
 pub const ALL: [(&str, &str); 21] = [
     ("wifi", "Wi-Fi"),
     ("ethernet", "Ethernet"),

@@ -42,6 +42,19 @@ pub enum Action {
     ChargeLimit {
         percent: u8,
     },
+    /// Let `peer` (an address, or "private") reach `port` here, until
+    /// [`Action::ClosePortFor`] or until this program leaves the bus.
+    OpenPortFor {
+        peer: String,
+        /// "tcp" or "udp".
+        protocol: String,
+        port: u16,
+    },
+    ClosePortFor {
+        peer: String,
+        protocol: String,
+        port: u16,
+    },
 }
 
 pub fn parse_mac(text: &str) -> Option<[u8; 6]> {
@@ -131,7 +144,12 @@ insert rule inet {SYSTEM_TABLE} forward {to} ct state established,related accept
 /// Commands removing what [`allow_in_system_firewall`] added, from the output
 /// of `nft -a list table` for the system's table.
 pub fn remove_from_system_firewall(listing: &str) -> String {
-    let tag = format!("comment \"{TABLE}\"");
+    remove_tagged(listing, TABLE)
+}
+
+/// The same for the rules whose comment is `tag`.
+pub fn remove_tagged(listing: &str, tag: &str) -> String {
+    let tag = format!("comment \"{tag}\"");
     let mut chain = "";
     let mut commands = String::new();
     for line in listing.lines().map(str::trim) {
@@ -228,6 +246,10 @@ pub async fn ask(action: &Action) -> Result<(), String> {
                         .await
                 }
                 Body::Byte(b) => conn.call_method(to.0, to.1, to.2, to.3, &(b,)).await,
+                Body::Port(peer, protocol, port) => {
+                    conn.call_method(to.0, to.1, to.2, to.3, &(peer, protocol, port))
+                        .await
+                }
             }
             .map(|_| ())
         }
@@ -248,6 +270,16 @@ pub async fn ask(action: &Action) -> Result<(), String> {
         Action::Block { mac } => call("Block")(Body::Mac(*mac)).await,
         Action::Unblock { mac } => call("Unblock")(Body::Mac(*mac)).await,
         Action::ChargeLimit { percent } => call("SetChargeLimit")(Body::Byte(*percent)).await,
+        Action::OpenPortFor {
+            peer,
+            protocol,
+            port,
+        } => call("OpenPortFor")(Body::Port(peer.clone(), protocol.clone(), *port)).await,
+        Action::ClosePortFor {
+            peer,
+            protocol,
+            port,
+        } => call("ClosePortFor")(Body::Port(peer.clone(), protocol.clone(), *port)).await,
     };
     result.map_err(text)
 }
@@ -258,6 +290,7 @@ enum Body {
     Up(u32, bool, u32),
     Mac([u8; 6]),
     Byte(u8),
+    Port(String, String, u16),
 }
 
 #[cfg(test)]

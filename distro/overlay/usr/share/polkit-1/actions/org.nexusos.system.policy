@@ -49,4 +49,13 @@
       <allow_active>auth_self_keep</allow_active>
     </defaults>
   </action>
+  <action id="org.nexusos.system.open-port">
+    <description>Let a nearby device reach this computer for casting or remote desktop</description>
+    <message>Authentication is required to open a port</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
 </policyconfig>

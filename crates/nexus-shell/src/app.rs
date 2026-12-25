@@ -62,6 +62,7 @@ pub struct Data {
     /// The night light's colour temperature now; 0 is off.
     pub night_kelvin: u32,
     pub marks: marks::Marks,
+    pub cast: crate::cast::View,
     pub now: chrono::DateTime<chrono::Local>,
     pub home: PathBuf,
     /// The output whose search box has its panel open.
@@ -403,6 +404,7 @@ impl Shell {
             screens: screens::Screens::default(),
             night_kelvin: 0,
             marks: marks::Marks::default(),
+            cast: Default::default(),
             now: chrono::Local::now(),
             forecast: nexus_forecast::glance(),
             index: index::start(home.clone(), || ext::send(Ext::IndexChanged)),
@@ -475,6 +477,7 @@ impl Shell {
         shell.announce_icons();
         shell.fetch_weather();
         marks::Marks::watch();
+        crate::cast::watch();
         let task = Do::batch([theme, shell.sync_surfaces()]);
         (shell, task)
     }
@@ -1260,6 +1263,12 @@ impl Shell {
                 self.open(output, kind)
             }
             Effect::Close => self.close_flyout(),
+            Effect::Cast(act) => {
+                // The portal's picker comes up for the screen: make room.
+                let leaves = matches!(act, crate::cast::Act::Screen(_));
+                crate::cast::act(act);
+                if leaves { self.close_flyout() } else { Do::none() }
+            }
             Effect::Pin { id, taskbar, on } => {
                 let mut s = self.data.settings.clone();
                 let pins = if taskbar {
@@ -1996,6 +2005,7 @@ impl Shell {
             "search-centre" => Kind::Search,
             "quick-settings" => Kind::Quick,
             "project-screen" => Kind::Project,
+            "connect-device" if crate::cast::installed() => Kind::Cast(None),
             // For whatever takes screenshots.
             "screenshot-taken" => {
                 sys::effects().play(sounds::Event::Screenshot);
@@ -2195,6 +2205,17 @@ impl Shell {
                     return self.drop_leaving();
                 }
                 Do::none()
+            }
+            Ext::Cast(view) => {
+                self.data.cast = view;
+                if let Some(f) = &mut self.flyout {
+                    f.panel.refresh(&self.data);
+                }
+                Do::none()
+            }
+            Ext::CastOffer(file) => {
+                let output = self.here();
+                self.open(output, Kind::Cast(Some(file)))
             }
             Ext::InUse(uses) => {
                 for u in &uses {

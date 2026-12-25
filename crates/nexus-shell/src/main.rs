@@ -4,6 +4,7 @@
 mod app;
 mod apps;
 mod bar;
+mod cast;
 mod clipboard;
 mod clock;
 mod desktop;

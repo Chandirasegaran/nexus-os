@@ -58,6 +58,10 @@ pub enum Ext {
     MarkTick(u64),
     /// A second of the "keep this layout?" countdown has passed.
     Countdown(u64),
+    /// What the cast daemon says now.
+    Cast(crate::cast::View),
+    /// Files asks where to play this.
+    CastOffer(std::path::PathBuf),
     /// Initial keyboard layout name reported by the compositor.
     Layout(String),
 }

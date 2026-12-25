@@ -5,6 +5,7 @@
 //! A panel that panics is closed; the bars carry on.
 
 pub mod calendar;
+pub mod cast;
 pub mod clipboard;
 pub mod emoji;
 pub mod find;
@@ -37,6 +38,8 @@ pub enum Kind {
     /// Search from the task bar.
     Find,
     Quick,
+    /// Win+K; with a file, the one to be played.
+    Cast(Option<std::path::PathBuf>),
     /// Win+P.
     Project,
     /// Keep the new screen layout?
@@ -78,6 +81,7 @@ impl Kind {
             Kind::Search => "search",
             Kind::Find => "find",
             Kind::Quick => "quick",
+            Kind::Cast(_) => "cast",
             Kind::Project => "project",
             Kind::Keep => "keep",
             Kind::Calendar => "calendar",
@@ -200,6 +204,7 @@ pub fn build(kind: &Kind, data: &Data) -> Box<dyn Panel> {
         Kind::Search => Box::new(spot::Spot::new(data)),
         Kind::Find => Box::new(find::Find::new(data)),
         Kind::Quick => Box::new(quick::Quick::new(data)),
+        Kind::Cast(file) => Box::new(cast::Cast::new(file.clone())),
         Kind::Project => Box::new(project::Project::new(data)),
         Kind::Keep => Box::new(project::Keep::default()),
         Kind::Calendar => Box::new(calendar::Calendar::new(data)),

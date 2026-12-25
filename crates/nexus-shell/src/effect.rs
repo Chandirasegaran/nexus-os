@@ -15,6 +15,7 @@ pub enum Effect {
     /// A window manager action by name.
     Action(String),
     Open(Kind),
+    Cast(crate::cast::Act),
     Close,
     Pin {
         id: String,

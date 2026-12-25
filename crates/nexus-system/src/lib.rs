@@ -17,6 +17,7 @@ pub mod hotspot;
 pub mod media;
 pub mod netlink;
 pub mod network;
+pub mod ports;
 pub mod power;
 pub mod privacy;
 pub mod pulse;

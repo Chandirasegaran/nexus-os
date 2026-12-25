@@ -1,0 +1,17 @@
+[package]
+name = "nexus-castd"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "Casting to Chromecast, DLNA, AirPlay and Miracast, started on demand"
+
+[dependencies]
+nexus-system = { path = "../nexus-system" }
+serde = "1"
+zbus = "5"
+gstreamer = "0.24"
+serde_json = "1"
+roxmltree = "0.21"
+# TLS to a Chromecast, the same code rustls users share; `ring`, no OpenSSL.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustix = { version = "1", features = ["event", "net"] }

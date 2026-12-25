@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=org.nexusos.Cast1
+Exec=/usr/libexec/nexus-castd

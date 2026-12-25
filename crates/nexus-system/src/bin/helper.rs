@@ -13,7 +13,7 @@ fn main() -> ExitCode {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args.as_slice() {
         [] => daemon::serve(),
-        ["clean"] => daemon::firewall::remove(),
+        ["clean"] => daemon::clean(),
         ["apply"] => daemon::privacy::apply(),
         _ => Err("usage: nexus-system-helper [clean|apply]".into()),
     };
