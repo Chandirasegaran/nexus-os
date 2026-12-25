@@ -3,6 +3,9 @@
 //! once.
 #![forbid(unsafe_code)]
 
+// The same few lines that Archive asks the portal with.
+#[path = "../../nexus-archive/src/chooser.rs"]
+mod chooser;
 mod header;
 mod overview;
 mod pages;

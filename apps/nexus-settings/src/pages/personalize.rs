@@ -1,8 +1,5 @@
-use super::{Fx, Msg, Then, time_row, times};
-use crate::{
-    rows::{Control, Group, Row, Value, Wall, group},
-    sheet::{Field, Form, Sheet},
-};
+use super::{Fx, Msg, time_row, times};
+use crate::rows::{Control, Group, Row, Value, Wall, group};
 use iced::{Task, widget::image};
 use nexus_config::{Align, BarSize, Fit};
 use std::{
@@ -346,15 +343,14 @@ pub fn act(s: &mut super::State, id: &str, value: Value, fx: &mut Fx) {
             }
         }
         "wallpaper-file" => {
-            fx.sheet = Some(Sheet::Form(
-                Form::new(
-                    "Wallpaper",
-                    "The file of the picture.",
-                    "Use",
-                    Then::WallpaperFile,
-                )
-                .field(Field::new("Picture file", "~/Pictures/")),
-            ));
+            // Our own file window, through the portal; it blocks, so beside.
+            let (tx, rx) = async_channel::bounded(1);
+            std::thread::spawn(move || {
+                let got = crate::chooser::open("Choose a picture", false, false);
+                let got = got.map_err(|e| e.to_string());
+                let _ = tx.send_blocking(got);
+            });
+            fx.task(Task::run(rx, Msg::Picture));
         }
         "wallpaper-fit" => {
             if let Some((fit, _)) = FITS.get(pick) {
@@ -384,15 +380,21 @@ pub fn act(s: &mut super::State, id: &str, value: Value, fx: &mut Fx) {
     }
 }
 
-pub fn wallpaper_file(s: &mut super::State, values: &[String], fx: &mut Fx) -> Result<(), String> {
-    let typed = values.first().map_or("", |v| v.trim());
-    let path = match (typed.strip_prefix("~/"), std::env::var_os("HOME")) {
-        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
-        _ => PathBuf::from(typed),
+/// What the file window said: a picture, nothing, or that it did not open.
+pub fn picked(s: &mut super::State, got: Result<Vec<PathBuf>, String>, fx: &mut Fx) {
+    let done = match got {
+        Ok(files) => files
+            .into_iter()
+            .next()
+            .map_or(Ok(()), |path| use_picture(s, path, fx)),
+        Err(e) => Err(format!("The file window did not open: {e}")),
     };
-    if !path.is_absolute() || !path.is_file() {
-        return Err("No such file.".into());
+    if let Err(why) = done {
+        fx.say(why);
     }
+}
+
+fn use_picture(s: &mut super::State, path: PathBuf, fx: &mut Fx) -> Result<(), String> {
     let pixels = nexus_ui::wall::picture(&path, 240, 150, Fit::Fill)
         .map_err(|_| "Not a PNG or JPEG picture.".to_owned())?;
     s.personalize.thumbs.insert(path.clone(), handle(&pixels));

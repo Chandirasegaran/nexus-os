@@ -62,6 +62,8 @@ pub enum Msg {
     /// Tab in a sheet; `true` goes back.
     Task(bool),
     /// The monitors, from the compositor.
+    /// The answer of the file window.
+    Picture(Result<Vec<std::path::PathBuf>, String>),
     Outputs(Vec<OutputInfo>),
     /// Whether the compositor sees a touch screen.
     Touch(bool),
@@ -91,7 +93,6 @@ pub enum Msg {
 /// A form's purpose.
 #[derive(Debug, Clone)]
 pub enum Then {
-    WallpaperFile,
     Rename,
     WifiPassword(String),
     WifiHidden,
@@ -519,6 +520,7 @@ pub fn act(state: &mut State, page: &str, id: &str, value: Value, fx: &mut Fx) {
 pub fn message(state: &mut State, msg: Msg, fx: &mut Fx) {
     match msg {
         Msg::Task(back) => fx.task(sheet::tab(back)),
+        Msg::Picture(got) => personalize::picked(state, got, fx),
         Msg::Captured(wait, got) => shortcuts::captured(state, wait, got, fx),
         Msg::Outputs(list) => state.display.outputs = list,
         Msg::Touch(on) => state.has_touch = on,
@@ -595,7 +597,6 @@ pub fn submit(
     fx: &mut Fx,
 ) -> Result<(), String> {
     match then {
-        Then::WallpaperFile => personalize::wallpaper_file(state, values, fx),
         Then::Rename => about::rename(values, fx),
         Then::WifiPassword(_)
         | Then::WifiHidden
