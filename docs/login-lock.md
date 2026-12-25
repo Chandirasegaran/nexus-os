@@ -145,6 +145,9 @@ both steps; a player with hostile titles and pictures; the on-screen keyboard
 types a password with capitals and signs and the text is in no log; idle on the
 cover draws one frame a minute, and none for the music's position.
 
+- [Remote desktop](remote-desktop.md): somebody connected sees and uses the lock
+  screen only, never the desktop behind it. The greeter is never shown remotely.
+
 ## Password window
 
 - `nexus-ask` is started by `nexus-comp` over a private socket, and only that
@@ -164,6 +167,8 @@ cover draws one frame a minute, and none for the music's position.
 - polkit's defaults stay. No rule of ours says yes without a password, except for
   the listed small things of the user at the screen (Wi-Fi, Bluetooth, power).
 - `sudo` in the terminal keeps asking in the terminal.
+- Over [remote desktop](remote-desktop.md) the picture is black and input is
+  dropped while the password window is open: it is answered at the computer.
 
 ## Passwords in memory
 

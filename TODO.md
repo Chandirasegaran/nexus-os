@@ -45,6 +45,9 @@ Last updated: 25 December 2026, on branch `main`. The design is in [docs/PLAN.md
 - [ ] Network boost over several connections
 - [ ] Face unlock with an infrared camera
 - [ ] Remote desktop, both ways
+  - [x] Others connect to this computer (`docs/remote-desktop.md`); tried in containers only
+  - [ ] Try on real computers and networks, with Windows and phone clients
+  - [ ] Sound, other screens, resize, sign in when nobody is signed in
 - [ ] Theme editor
 - [ ] Kit for building apps
 - [ ] Updates and upgrades, planned in `docs/upgrades.md`: `.deb` packages and our own signed repository first
