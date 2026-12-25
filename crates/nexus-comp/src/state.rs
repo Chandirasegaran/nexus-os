@@ -310,6 +310,10 @@ pub struct Nexus {
     pub wanted: crate::monitors::Wanted,
     /// Until when each screen shows its number.
     pub identify: Option<Duration>,
+    /// Another computer at this session.
+    pub remote: crate::remote::Remote,
+    /// The key being handled came from there.
+    pub remote_typing: bool,
     /// A held key that repeats its action: key code and its timer.
     pub repeating: Option<(u32, smithay::reexports::calloop::RegistrationToken)>,
 }
@@ -508,6 +512,8 @@ impl Nexus {
             wanted: Default::default(),
             identify: None,
             repeating: None,
+            remote: Default::default(),
+            remote_typing: false,
         })
     }
 

@@ -6,6 +6,7 @@ license.workspace = true
 description = "NexusOS desktop portal: screen sharing, screenshots, settings and permission questions"
 
 [dependencies]
+nexus-ipc = { path = "../nexus-ipc" }
 shell-core = { path = "../shell-core" }
 nexus-app = { path = "../nexus-app" }
 nexus-config = { path = "../nexus-config" }

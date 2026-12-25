@@ -4494,6 +4494,7 @@ dependencies = [
  "nexus-app",
  "nexus-config",
  "nexus-fs",
+ "nexus-ipc",
  "nexus-launcher",
  "nexus-print",
  "nexus-ui",

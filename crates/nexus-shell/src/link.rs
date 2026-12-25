@@ -57,6 +57,9 @@ fn listen() -> io::Result<()> {
     if let Reply::Windows { windows } = snapshot.request(&Request::Windows)? {
         ext::send(Ext::Compositor(Event::Windows { windows }));
     }
+    if let Reply::Remote { from } = snapshot.request(&Request::Remote)? {
+        ext::send(Ext::Compositor(Event::Remote { from }));
+    }
     if let Reply::Stats { stats } = snapshot.request(&Request::Stats)? {
         ext::send(Ext::Layout(stats.layout));
     }

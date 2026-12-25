@@ -29,6 +29,14 @@ impl Backend {
     }
 }
 
+/// Whether this session is the one on the screen, not another console or user.
+pub fn in_front(state: &Nexus) -> bool {
+    match &state.backend {
+        Some(Backend::Drm(d)) => d.active,
+        _ => true,
+    }
+}
+
 /// Every connected monitor, lit or not.
 pub fn monitors(state: &Nexus) -> Vec<crate::monitors::Info> {
     match &state.backend {

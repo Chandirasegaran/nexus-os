@@ -2464,6 +2464,11 @@ impl Shell {
                 let notice = caps.map(Notice::Caps).or(num.map(Notice::Num));
                 notice.map_or_else(Do::none, |n| self.show_notice(n))
             }
+            Compositor::Remote { from } => {
+                let reduce = self.data.settings.appearance.reduce_motion;
+                self.data.marks.set_remote(from, reduce);
+                self.sync_marks()
+            }
             Compositor::Guarded { on } => {
                 self.data.guarded = on;
                 if on {

@@ -23,6 +23,7 @@ mod lockdown;
 mod monitors;
 mod pointer;
 mod recorder;
+mod remote;
 mod render;
 mod scale;
 mod screencopy;
@@ -122,6 +123,9 @@ pub fn run(command: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
 
     if !greeter && (!nested || std::env::var_os("NEXUS_ASK").is_some()) {
         state.start_prompter(0);
+    }
+    if !greeter && (!nested || std::env::var_os("NEXUS_REMOTED").is_some()) {
+        state.start_remote();
     }
 
     event_loop.run(None, &mut state, |state| state.after_dispatch())?;

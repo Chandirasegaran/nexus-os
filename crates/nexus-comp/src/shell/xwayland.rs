@@ -260,6 +260,11 @@ impl XwmHandler for Nexus {
         mime_type: String,
         fd: OwnedFd,
     ) {
+        if target == SelectionTarget::Clipboard
+            && let Some(Some(text)) = current_data_device_selection_userdata(&self.seat).as_deref()
+        {
+            return crate::remote::give(text.clone(), fd);
+        }
         let result = match target {
             SelectionTarget::Clipboard => {
                 request_data_device_client_selection(&self.seat, mime_type, fd)
@@ -279,10 +284,11 @@ impl XwmHandler for Nexus {
         }
         match target {
             SelectionTarget::Clipboard => {
-                set_data_device_selection(&self.display, &self.seat, mime_types, ());
+                self.remote_copied(mime_types.clone());
+                set_data_device_selection(&self.display, &self.seat, mime_types, None);
             }
             SelectionTarget::Primary => {
-                set_primary_selection(&self.display, &self.seat, mime_types, ());
+                set_primary_selection(&self.display, &self.seat, mime_types, None);
             }
         }
     }
@@ -290,7 +296,11 @@ impl XwmHandler for Nexus {
     fn cleared_selection(&mut self, _: XwmId, target: SelectionTarget) {
         match target {
             SelectionTarget::Clipboard => {
-                if current_data_device_selection_userdata(&self.seat).is_some() {
+                // Only what an X11 program set.
+                if matches!(
+                    current_data_device_selection_userdata(&self.seat).as_deref(),
+                    Some(None)
+                ) {
                     clear_data_device_selection(&self.display, &self.seat);
                 }
             }
