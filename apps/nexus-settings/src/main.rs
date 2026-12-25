@@ -1202,3 +1202,101 @@ mod tests {
         }
     }
 }
+
+/// Search knows its rows from a list in `nexus-config`, which the desktop's
+/// search reads too. This reads the pages themselves, so that a new row cannot
+/// be forgotten there.
+#[cfg(test)]
+mod searched {
+    use nexus_config::pages::{ENTRIES, search};
+
+    const PAGES: &[&str] = &[
+        include_str!("pages/about.rs"),
+        include_str!("pages/access.rs"),
+        include_str!("pages/accounts.rs"),
+        include_str!("pages/devices.rs"),
+        include_str!("pages/display.rs"),
+        include_str!("pages/network.rs"),
+        include_str!("pages/notifications.rs"),
+        include_str!("pages/personalize.rs"),
+        include_str!("pages/power.rs"),
+        include_str!("pages/printers.rs"),
+        include_str!("pages/privacy.rs"),
+        include_str!("pages/shortcuts.rs"),
+        include_str!("pages/sound.rs"),
+        include_str!("pages/system.rs"),
+        include_str!("pages/time.rs"),
+        include_str!("pages/windows.rs"),
+    ];
+
+    /// Rows that only say how things are: nothing to look for.
+    const SAID: &[&str] = &[
+        "password-note",
+        "printer-state",
+        "ink",
+        "printer-do",
+        "printers-off",
+        "printers-none",
+        "found-none",
+        "scanner-none",
+    ];
+
+    /// The id and title of every row written with both as they are.
+    fn rows(source: &str) -> Vec<(&str, &str)> {
+        fn quoted(s: &str) -> Option<(&str, &str)> {
+            s.trim_start().strip_prefix('"')?.split_once('"')
+        }
+        source
+            .split("Row::")
+            .skip(1)
+            .filter_map(|call| {
+                let (_, inside) = call.split_once('(')?;
+                let (id, rest) = quoted(inside)?;
+                let (title, _) = quoted(rest.strip_prefix(',')?)?;
+                Some((id, title))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_row_is_found_by_its_title() {
+        let mut seen = 0;
+        let mut missing = Vec::new();
+        for (id, title) in PAGES.iter().flat_map(|p| rows(p)) {
+            if SAID.contains(&id) {
+                continue;
+            }
+            seen += 1;
+            if !ENTRIES.iter().any(|e| e.row == id) {
+                missing.push(format!("no search entry for the row {id:?} ({title})"));
+            } else if !search(title).iter().any(|e| e.row == id) {
+                missing.push(format!("{title:?} does not find the row {id:?}"));
+            }
+        }
+        assert!(missing.is_empty(), "{}", missing.join("\n"));
+        let files = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src/pages"));
+        // All but mod.rs.
+        assert_eq!(files.unwrap().count() - 1, PAGES.len(), "a page is not read here");
+        assert!(seen > 80, "only {seen} rows read");
+    }
+
+    #[test]
+    fn found_by_what_people_call_it() {
+        for (typed, row) in [
+            ("resolution", "resolution"),
+            ("refresh rate", "rate"),
+            ("bluetooth", "bluetooth"),
+            ("pin", "pin"),
+            ("fingerprint", "finger"),
+            ("night light", "night-light"),
+            ("mouse speed", "mouse-speed"),
+            ("hdr", "hdr"),
+            ("sleep", "screen-off"),
+        ] {
+            assert!(
+                search(typed).iter().take(5).any(|e| e.row == row),
+                "{typed:?} does not find {row:?}"
+            );
+        }
+    }
+}
