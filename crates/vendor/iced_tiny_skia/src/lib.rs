@@ -77,7 +77,9 @@ impl Renderer {
         self.layers.flush();
 
         for &damage_bounds in damage {
-            let damage_bounds = damage_bounds * scale_factor;
+            // NexusOS: whole pixels, outwards. At 125 % an edge covers part of a
+            // pixel, which is left behind when the clearing stops short of it.
+            let damage_bounds = whole_pixels(damage_bounds * scale_factor);
 
             let path = tiny_skia::PathBuilder::from_rect(
                 tiny_skia::Rect::from_xywh(
@@ -196,6 +198,16 @@ impl Renderer {
         }
 
         self.engine.trim();
+    }
+}
+
+fn whole_pixels(r: Rectangle) -> Rectangle {
+    let (x, y) = (r.x.floor(), r.y.floor());
+    Rectangle {
+        x,
+        y,
+        width: (r.x + r.width).ceil() - x,
+        height: (r.y + r.height).ceil() - y,
     }
 }
 

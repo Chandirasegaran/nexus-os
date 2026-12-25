@@ -155,6 +155,8 @@ pass "sound: the output is switched by a click"
 back
 
 click "${PAGE_2[@]}"
+sleep 1.5
+shot light-page2
 sleep 0.6
 page 1065 88
 shot light-vpn
