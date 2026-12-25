@@ -1,0 +1,154 @@
+#!/bin/sh
+# Settles what a package cannot simply hold: files of other packages, services,
+# caches. The same script makes the ISO image, takes over an installed 0.1.0
+# and updates later ones. It never restarts the session or a service that holds
+# it, and it can be run again.
+set -e
+[ "$1" = configure ] || exit 0
+
+lib=/var/lib/nexusos
+share=/usr/share/nexusos
+mkdir -p "$lib/shipped"
+takeover=; [ -e "$lib/takeover" ] && takeover=1
+# A new image: never configured, and no 0.1.0 before it.
+fresh=; [ -z "$2" ] && [ -z "$takeover" ] && fresh=1
+running=; [ -d /run/systemd/system ] && running=1
+
+# Settings the person had changed win over ours; unchanged 0.1.0 files do not.
+if [ -n "$takeover" ] && [ -d "$lib/kept" ]; then
+  (cd "$lib/kept" && find . -type f) | while read -r path; do
+    file="${path#.}"
+    old="$(md5sum "$lib/kept$file" | cut -d' ' -f1)"
+    grep -qx "$old  $file" "$share/md5-0.1.0" || cp -a "$lib/kept$file" "$file"
+  done
+  rm -rf "$lib/kept"
+fi
+
+# Put our version of another package's file, unless the person changed it.
+adopt() { # source target package
+  if [ -f "$2" ]; then
+    now="$(md5sum "$2" | cut -d' ' -f1)"
+    ours="$(cat "$lib/shipped/$(basename "$2")" 2>/dev/null || true)"
+    theirs="$(dpkg-query -W -f='${Conffiles}\n' "$3" 2>/dev/null | awk -v f="$2" '$1 == f { print $2 }')"
+    if [ "$now" != "$ours" ] && [ "$now" != "$theirs" ] && ! grep -qx "$now  $2" "$share/md5-0.1.0"; then
+      echo "nexusos: $2 was changed on this computer and is kept"
+      return 0
+    fi
+  fi
+  install -D -m "${4:-644}" "$1" "$2"
+  md5sum "$2" | cut -d' ' -f1 >"$lib/shipped/$(basename "$2")"
+}
+adopt "$share/defaults/nftables.conf" /etc/nftables.conf nftables 755
+adopt "$share/defaults/greetd.toml" /etc/greetd/config.toml greetd
+
+# Our name, kept when base-files is updated.
+[ -n "$(dpkg-divert --list /usr/lib/os-release)" ] ||
+  dpkg-divert --quiet --local --add --no-rename --divert /usr/lib/os-release.debian /usr/lib/os-release
+sed "s/@VERSION@/@PACKAGE_VERSION@/g" "$share/defaults/os-release" >/usr/lib/os-release
+[ -n "$(dpkg-divert --list /etc/issue)" ] ||
+  dpkg-divert --quiet --local --add --no-rename --divert /etc/issue.debian /etc/issue
+printf 'NexusOS %s \\n \\l\n\n' "@PACKAGE_VERSION@" >/etc/issue
+
+# The boot menu's entries without their text.
+[ -n "$(dpkg-divert --list /etc/grub.d/10_linux)" ] ||
+  dpkg-divert --quiet --local --add --rename --divert /usr/share/grub/10_linux.debian /etc/grub.d/10_linux
+install -m 755 /usr/share/nexus/splash/10_linux /etc/grub.d/10_linux
+
+# The PIN at the login screen; greetd's file is its own.
+pam=/etc/pam.d/greetd
+if [ -f "$pam" ] && ! grep -q pam_nexus_pin "$pam"; then
+  if [ "$(grep -c '^@include login$' "$pam")" = 1 ]; then
+    sed -i '/^@include login$/{
+i auth    requisite    pam_nologin.so
+i auth    [success=done default=ignore]    pam_nexus_pin.so
+a auth    optional    pam_nexus_pin.so reset
+}' "$pam"
+  elif [ -n "$fresh" ]; then
+    echo "ERROR: unexpected $pam" >&2
+    exit 1
+  fi
+fi
+
+if [ -f /etc/zsh/zshrc ] && ! grep -q '/usr/share/nexus/zsh' /etc/zsh/zshrc; then
+  cat >>/etc/zsh/zshrc <<'ZSH'
+
+# NexusOS features. ~/.zshrc runs after this and wins.
+for _nexus_file in /usr/share/nexus/zsh/*.zsh(N); do source $_nexus_file; done
+unset _nexus_file
+ZSH
+fi
+
+if [ -n "$fresh" ]; then
+  # A finger is asked for only beside the password field.
+  pam-auth-update --disable fprintd
+  for pair in /etc/adduser.conf:DSHELL /etc/default/useradd:SHELL; do
+    file="${pair%:*}" key="${pair#*:}"
+    if grep -q "^#\? *$key=" "$file" 2>/dev/null; then
+      sed -i "s|^#\? *$key=.*|$key=/usr/bin/zsh|" "$file"
+    else
+      echo "$key=/usr/bin/zsh" >>"$file"
+    fi
+  done
+  usermod --shell /usr/bin/zsh root
+  # CUPS listens on its socket only and shares nothing.
+  if [ -f /etc/cups/cupsd.conf ]; then
+    sed -i -e '/^\s*\(Listen localhost:631\|Port 631\|Browsing \|BrowseLocalProtocols\|DefaultShared\|WebInterface\)/d' \
+      -e '1i Browsing No\nDefaultShared No\nWebInterface No' /etc/cups/cupsd.conf
+    grep -q '^Listen /run/cups/cups.sock' /etc/cups/cupsd.conf
+    systemctl disable cups.service cups.path cups.socket
+    systemctl enable cups.socket
+  fi
+  # greetd owns the first console.
+  systemctl mask getty@tty1.service
+  systemctl set-default graphical.target
+fi
+
+# Each service is switched on once, when it is new: one the person switched off
+# stays off.
+had="$lib/enabled-units"
+if [ -n "$takeover" ]; then
+  cat "$share/units-0.1.0" >"$had"
+fi
+touch "$had"
+for unit in nftables.service apparmor.service greetd.service nexus-privacy.service \
+  nexus-charge.service nexus-authd.socket nexus-appd-repair.service nexus-boot-good.service \
+  nexus-splash-local-fs.service nexus-splash-sysinit.service nexus-splash-basic.service \
+  nexus-splash-user-sessions.service nexus-splash-quit.service nexus-splash-fail.service \
+  nexus-splash-shutdown.service nexus-splash-end.service; do
+  grep -qx "$unit" "$had" && continue
+  systemctl enable "$unit"
+  echo "$unit" >>"$had"
+done
+for unit in nexus-weather.timer nexus-remind.timer; do
+  grep -qx "$unit" "$had" && continue
+  systemctl --global enable "$unit"
+  echo "$unit" >>"$had"
+done
+
+update-alternatives --install /usr/bin/x-terminal-emulator x-terminal-emulator /usr/bin/nexus-terminal 90
+
+# GParted starts through our helper, or root could not open its window.
+if [ -f /usr/share/applications/gparted.desktop ]; then
+  mkdir -p /usr/local/share/applications
+  sed 's|^Exec=.*|Exec=/usr/libexec/nexus/gparted %f|' /usr/share/applications/gparted.desktop \
+    >/usr/local/share/applications/gparted.desktop
+fi
+
+# Packages that hold the libraries of our own programs cannot be removed.
+for f in /usr/bin/nexus-* /usr/libexec/nexus-*; do ldd "$f" 2>/dev/null || true; done |
+  sed -n "s/.* => \(\/[^ ]*\) .*/\1/p" | sort -u | xargs -r readlink -f | sort -u |
+  { xargs -r dpkg -S 2>/dev/null || true; } | cut -d: -f1 | sort -u >"$share/protected-packages"
+
+fc-cache -s
+glib-compile-schemas /usr/share/glib-2.0/schemas
+
+if [ -n "$running" ]; then
+  systemctl daemon-reload
+  udevadm control --reload || true
+  # The splash and the slimmed start-up files are inside the initramfs.
+  update-initramfs -u
+  [ ! -f /boot/grub/grub.cfg ] || update-grub || true
+  touch /run/reboot-required
+  echo "nexusos @PACKAGE_VERSION@ is installed. Restart the computer to finish."
+fi
+rm -f "$lib/takeover"

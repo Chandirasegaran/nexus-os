@@ -119,6 +119,13 @@ again. A release that fails one is not published.
 4. "Repair or upgrade" in the installer.
 5. The Debian 14 channel, once Debian freezes it.
 
+## Built so far (25 December)
+
+One package, `nexusos`, holds all of our own files (`tools/deb/`), and the ISO
+installs that same package. Installing it by hand over an installed 0.1.0 was
+tried in a virtual machine: it starts, signs in, keeps changed settings. Not
+built: the signed source and its key, the split into several packages.
+
 ## Releases, from 0.1.1
 
 Decided after the first real computers ran 0.1.0.
@@ -138,8 +145,9 @@ Decided after the first real computers ran 0.1.0.
 
 **From 0.1.0 to 0.1.1 by hand, once.** 0.1.0 has no source to ask. 0.1.1 ships as
 one file, `nexusos-0.1.1.deb`, on the release page: open it, or
-`sudo apt install ./nexusos-0.1.1.deb`. It brings the programs, the key and the
-source, so 0.1.2 arrives through Settings > Update like Debian's own updates.
+`sudo apt install ./nexusos-0.1.1.deb`. Once the key and the source exist it brings
+them too, so that later versions arrive like Debian's own updates; until then
+each one is installed by hand.
 Files, accounts and settings stay as they are.
 
 Before a release the update is tried on a virtual disk with the 0.1.0 that people

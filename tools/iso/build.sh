@@ -28,6 +28,7 @@ args=(--rm --init --memory 3g ${NEXUS_CPUS:+--cpus "$NEXUS_CPUS"}
   -v "$root/config":/src/config:ro
   -v "$root/assets":/src/assets:ro
   -v "$root/tools/iso":/src/tools/iso:ro
+  -v "$root/tools/deb":/src/tools/deb:ro
   -v nexusos-iso:/build
   -e VERSION="$version")
 # Menu entries, icons and services of all our programs; not the source.

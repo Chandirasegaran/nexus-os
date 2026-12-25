@@ -54,7 +54,7 @@ A new app is dead on the ISO when one of these is missed:
 
 1. `apps/nexus-<name>/`, and its line in `members` of `Cargo.toml`. Build the window on `nexus-app` and `nexus-ui`; look at `apps/nexus-calc` for a small example
 2. Icon in light and dark: `assets/icons/apps` and `assets/icons/apps-dark`, and `crates/shell-core/src/icons.rs`
-3. Desktop file in `apps/nexus-<name>/data/`, put in place by `distro/hooks/customize.sh`, with the file types it opens
+3. Desktop file in `apps/nexus-<name>/data/`, put in place by `tools/deb/stage.sh`, with the file types it opens
 4. Its programs in the list of `tools/iso/build-bins.sh`
 5. The build line and a scenario in `tools/dev/smoke.sh` and `tools/dev/smoke/`
 6. `docs/<name>.md`, and its line in `TODO.md`
@@ -85,7 +85,7 @@ python3 -B tools/iso/login_test.py installed
 ## Find a fault
 
 - **Nothing on the screen:** each program writes to the journal under its own name, such as `journalctl -b -t nexus-comp`; for login, `journalctl -b -u greetd`. In a scenario, `comp*.log` beside the pictures.
-- **Works in the scenario, dead on the ISO:** the program is not in `build-bins.sh`, its package is not in `packages.list`, or its service or permission is not in `customize.sh`.
+- **Works in the scenario, dead on the ISO:** the program is not in `build-bins.sh`, its package is not in `packages.list`, or its service or permission is not in `tools/deb/stage.sh` or `postinst`.
 - **`--locked` fails after a merge:** do not take a fresh lock file. Keep ours, then let `cargo metadata --offline` add only the missing packages, and look at the difference.
 - **More memory than before:** `check-native.sh` first, since features are shared by everything built in one run. Then `tools/dev/soak.sh`.
 - **Pictures drawn while idle:** the window manager logs `frames/s`. It must fall to 0.

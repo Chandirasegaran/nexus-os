@@ -1,0 +1,8 @@
+#!/bin/sh
+# Only a failed first installation is undone: the files that were set aside go
+# back. Removing NexusOS from a running NexusOS removes nothing more.
+set -e
+if [ "$1" = abort-install ] && [ -d /var/lib/nexusos/kept ]; then
+  cp -a /var/lib/nexusos/kept/. /
+  rm -rf /var/lib/nexusos/kept /var/lib/nexusos/takeover
+fi
