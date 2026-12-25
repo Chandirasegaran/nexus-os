@@ -1421,7 +1421,9 @@ fn identify_elements(state: &mut Nexus, pass: &Pass, si: usize, out: &mut Vec<El
         (0, 5, 6, 1),
     ];
     let unit = (rect.size.h / 36).max(4);
-    let corner = rect.loc + Point::from((rect.size.w / 2 - 3 * unit, rect.size.h / 2 - 11 * unit / 2));
+    // A one is only the right hand bars: moved over to stand in the middle.
+    let left = if number % 10 == 1 { 11 * unit / 2 } else { 3 * unit };
+    let corner = rect.loc + Point::from((rect.size.w / 2 - left, rect.size.h / 2 - 11 * unit / 2));
     let mut part = |state: &mut Nexus, key: String, x, y, w, h, colour: [f32; 4]| {
         let at: Point<i32, Logical> = corner + Point::from((x, y));
         let phys = Rectangle::new(
@@ -1450,7 +1452,7 @@ fn identify_elements(state: &mut Nexus, pass: &Pass, si: usize, out: &mut Vec<El
     part(
         state,
         format!("number-{name}-back"),
-        -3 * unit,
+        left - 6 * unit,
         -3 * unit,
         12 * unit,
         17 * unit,

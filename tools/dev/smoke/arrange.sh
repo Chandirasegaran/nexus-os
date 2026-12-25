@@ -38,8 +38,33 @@ shot page
 read -r cx cy width < <(st "'%d %d %d' % (r['arrange']['x'] + 40 - r['arrange']['w'] / 2, r['arrange']['y'] + 13, r['arrange']['w'])")
 read -r wx wy < <(origin)
 cx=$((wx + cx)) cy=$((wy + cy))
-s=$(python3 -c "print(min(($width-32)/1920, 260/1200))")
+s=$(python3 -c "print(min(($width-32)/2560, 300/2400))")
 px() { python3 -c "print(round($1 * $s))"; }
+
+# Taken far past the bottom, the top and the right: it stays in the box, and
+# the page around the box does not change.
+move $((cx + $(px 320))) "$cy"
+xdotool mousedown 1
+sleep 0.15
+move $((cx + $(px 320) + 2)) "$cy"
+sleep 0.4
+shot rest
+for way in "bottom $((cx - 60)) $((cy + 330))" "top $((cx - 60)) 45" "right 632 $cy"; do
+    read -r side x y <<<"$way"
+    move "$x" "$y"
+    sleep 0.45
+    shot "past-$side"
+    # Less than a pointer's worth of pixels: a wallpaper would be thousands.
+    for part in "600x$((800 - cy - 175))+0+$((cy + 175))" "400x$((cy - 175))+236+0"; do
+        changed=$(differ_in "$part" rest "past-$side")
+        ((changed < 700)) || fail "dragged past the $side, $changed pixels changed outside the box"
+    done
+done
+move $((cx + $(px 320))) "$cy"
+xdotool mouseup 1
+sleep 0.5
+expect "back where it was" "winit 0 0 640 800; winit-2 640 0 640 800; " screens
+pass "a screen dragged past the box stays in it"
 
 # The second screen goes below the first: from its middle, 640 left and 800 down.
 drag $((cx + $(px 320))) "$cy" $((cx + $(px -320))) $((cy + $(px 800))) held
@@ -80,7 +105,7 @@ shot three
 read -r cx cy width < <(st "'%d %d %d' % (r['arrange']['x'] + 40 - r['arrange']['w'] / 2, r['arrange']['y'] + 13, r['arrange']['w'])")
 read -r wx wy < <(origin)
 cx=$((wx + cx)) cy=$((wy + cy))
-s=$(python3 -c "print(min(($width-32)/(1278+426), 260/1200))")
+s=$(python3 -c "print(min(($width-32)/(1278+852), 300/2400))")
 # The third (from 852) goes under the first: left by 852, down by 800.
 drag $((cx + $(px 426))) "$cy" $((cx + $(px -426))) $((cy + $(px 800)))
 expect "third under the first" "winit 0 0 426 800; winit-2 426 0 426 800; winit-3 0 800 426 800; " screens

@@ -294,7 +294,7 @@ pub struct Picture<'a, M> {
 }
 
 /// The height of the picture.
-pub const HEIGHT: f32 = 260.0;
+pub const HEIGHT: f32 = 300.0;
 /// How near, in picture points, an edge takes hold.
 const HOLD: f32 = 9.0;
 
@@ -310,7 +310,8 @@ pub struct Held {
 }
 
 /// Picture points for a logical pixel, and where logical 0, 0 is. It does not
-/// change while a screen is held, and leaves room on every side.
+/// change while a screen is held, and leaves room for a whole screen on every
+/// side, so that one can be taken anywhere without leaving the box.
 fn view(screens: &[Rect], size: Size) -> (f32, Point) {
     let left = screens.iter().map(|r| r.x).min().unwrap_or(0);
     let top = screens.iter().map(|r| r.y).min().unwrap_or(0);
@@ -318,13 +319,27 @@ fn view(screens: &[Rect], size: Size) -> (f32, Point) {
     let bottom = screens.iter().map(|r| r.bottom()).max().unwrap_or(1);
     let wide = screens.iter().map(|r| r.w).max().unwrap_or(1);
     let high = screens.iter().map(|r| r.h).max().unwrap_or(1);
-    let scale = (size.width / (right - left + wide).max(1) as f32)
-        .min(size.height / (bottom - top + high / 2).max(1) as f32);
+    let scale = (size.width / (right - left + 2 * wide).max(1) as f32)
+        .min(size.height / (bottom - top + 2 * high).max(1) as f32);
     let origin = Point::new(
         size.width / 2.0 - (left + right) as f32 / 2.0 * scale,
         size.height / 2.0 - (top + bottom) as f32 / 2.0 * scale,
     );
     (scale, origin)
+}
+
+/// `r` moved back into a picture of `size`.
+fn within(r: Rect, scale: f32, origin: Point, size: Size) -> Rect {
+    let held = |at: i32, length: i32, origin: f32, size: f32| {
+        let low = (-origin / scale).ceil() as i32;
+        let high = ((size - origin) / scale).floor() as i32 - length;
+        at.clamp(low, high.max(low))
+    };
+    Rect {
+        x: held(r.x, r.w, origin.x, size.width),
+        y: held(r.y, r.h, origin.y, size.height),
+        ..r
+    }
 }
 
 impl<M> Picture<'_, M> {
@@ -398,7 +413,10 @@ impl<M> canvas::Program<M> for Picture<'_, M> {
                 .filter(|i| *i != h.screen)
                 .map(|i| rects[i])
                 .collect();
-            (h.to, h.guides) = snap(&others, free, (HOLD / scale) as i32);
+            let (to, guides) = snap(&others, free, (HOLD / scale) as i32);
+            // The picture of its wallpaper is not cut at the box's edge: the
+            // screen itself stays inside.
+            (h.to, h.guides) = (within(to, scale, origin, bounds.size()), guides);
             return Some(canvas::Action::request_redraw().and_capture());
         }
         if released {
@@ -638,6 +656,25 @@ mod tests {
             nudge(&two, 1, (-10, 0)),
             [Rect::new(800, 0, 800, 600), Rect::new(0, 0, 800, 600)]
         );
+    }
+
+    #[test]
+    fn a_held_screen_stays_in_the_box_and_still_reaches_every_side() {
+        let two = [Rect::new(0, 0, 1920, 1080), Rect::new(1920, 0, 1280, 800)];
+        let size = Size::new(500.0, HEIGHT);
+        let (scale, origin) = view(&two, size);
+        for far in [(-90_000, 0), (90_000, 0), (0, -90_000), (0, 90_000)] {
+            let held = within(two[1].moved(far.0, far.1), scale, origin, size);
+            let x = origin.x + held.x as f32 * scale;
+            let y = origin.y + held.y as f32 * scale;
+            assert!(x >= -0.5 && x + held.w as f32 * scale <= size.width + 0.5);
+            assert!(y >= -0.5 && y + held.h as f32 * scale <= size.height + 0.5);
+        }
+        // Above, below, left and right of the first all fit.
+        for there in [(0, -800), (0, 1080), (-1280, 0), (1920, 0)] {
+            let r = Rect::new(there.0, there.1, 1280, 800);
+            assert_eq!(within(r, scale, origin, size), r);
+        }
     }
 
     #[test]
