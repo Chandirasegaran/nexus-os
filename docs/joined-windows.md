@@ -35,9 +35,9 @@ The button again, "Separate windows", puts each back where it was.
 - What is remembered: `~/.local/state/nexusos/joined.json`, by screen and number of the workspace. An empty workspace goes away, so after signing in again it is mostly the first workspace of each screen that this brings back.
 - Win+Left and Win+Right on a joined window change places with its neighbour.
 
-Tried by `tools/dev/smoke/join.sh` (1920x1080, one to six windows, gaps, crossing, swap, minimise, maximise, sign in again, two screens at 1.25). Dragging a gap with six windows drew frames in 7 ms median and 10 ms at worst, in a quick build without a graphics card, so these numbers only compare.
+Tried by `tools/dev/smoke/join.sh` (1920x1080, one to six windows, gaps, crossing, swap, minimise, maximise, full screen, a dialog, a window of one size and one with a large smallest size from GTK, sign in again, two screens of different scale, a screen turned off while joined). Frames while a gap is dragged to and fro with six windows, software rendering in a quick build, so the numbers only compare: median 7 to 9 ms; about one in eight takes 30 to 45 ms, when the clients' new pictures arrive.
 
-Not tried: dialogs and picture in picture, full screen while joined, unplugging a screen while joined, two screens of *different* scale, touch on a gap or title bar, X11 windows, real hardware.
+Not tried: picture in picture, a screen's cable pulled on real hardware, touch on a gap or title bar, X11 windows, a graphics card.
 
 ## Dragging to a workspace
 

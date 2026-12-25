@@ -5,7 +5,14 @@
 NEXUS_SMOKE_SCREEN=1920x1080x24
 source "$(dirname "$0")/lib.sh"
 
-full() { xdotool windowsize "$(xdotool search --name '^NexusOS$' | head -n 1)" 1920 1080; sleep 0.5; }
+full() {
+    for _ in $(seq 20); do
+        xdotool windowsize "$(xdotool search --name '^NexusOS$' | head -n 1)" 1920 1080 2>/dev/null || true
+        sleep 0.5
+        [[ $(msg outputs) == *'"rect":{"x":0,"y":0,"w":1280,'* ]] || return 0
+    done
+    fail "the screen stayed small"
+}
 join() { msg action join-windows >/dev/null; sleep 0.6; }
 joined() { msg outputs | python3 -c 'import json,sys; print(str(json.load(sys.stdin)["outputs"][0]["joined"]).lower())'; }
 # none_overlap: the windows that are joined, against each other.
@@ -181,3 +188,103 @@ expect "moved to the other screen it floats" floating field 2 state
 expect "and the one left fills" "apart 1" apart
 shot two-screens
 pass "each screen is joined by itself"
+stop_comp
+
+# A dialog, a window of one size and one with a large smallest size, from GTK.
+if ! python3 -c 'import ctypes; ctypes.CDLL("libgtk-3.so.0")' 2>/dev/null; then
+    echo "SKIP [$name]: no GTK 3 in this image"
+else
+    cat >"$out/windows.py" <<'PY'
+import ctypes
+
+gtk = ctypes.CDLL("libgtk-3.so.0")
+gtk.gtk_init(None, None)
+gtk.gtk_window_new.restype = ctypes.c_void_p
+for f in ("gtk_window_set_title", "gtk_window_set_transient_for"):
+    getattr(gtk, f).argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+for f in ("gtk_widget_set_size_request", "gtk_window_set_default_size"):
+    getattr(gtk, f).argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+gtk.gtk_window_set_resizable.argtypes = [ctypes.c_void_p, ctypes.c_int]
+gtk.gtk_widget_show_all.argtypes = [ctypes.c_void_p]
+
+
+def window(title):
+    w = gtk.gtk_window_new(0)
+    gtk.gtk_window_set_title(w, title)
+    gtk.gtk_window_set_default_size(w, 400, 300)
+    return w
+
+
+large = window(b"large")
+gtk.gtk_widget_set_size_request(large, 1300, 200)
+gtk.gtk_widget_show_all(large)
+dialog = window(b"dialog")
+gtk.gtk_window_set_transient_for(dialog, large)
+gtk.gtk_widget_show_all(dialog)
+fixed = window(b"fixed")
+gtk.gtk_widget_set_size_request(fixed, 300, 200)
+gtk.gtk_window_set_resizable(fixed, 0)
+gtk.gtk_widget_show_all(fixed)
+gtk.gtk_main()
+PY
+    of() { # TITLE KEY
+        local id
+        id=$(msg windows | python3 -c 'import json,sys; print(next(w["id"] for w in json.load(sys.stdin)["windows"] if w["title"] == sys.argv[1]))' "$1")
+        field "$id" "$2"
+    }
+    rm "$HOME/.local/state/nexusos/joined.json"
+    start_comp gtk
+    full
+    open_foot 1
+    join
+    env WAYLAND_DISPLAY="$sock" GDK_BACKEND=wayland WAYLAND_DEBUG=1 python3 -I "$out/windows.py" >"$out/gtk.log" 2>&1 &
+    wait_for "$log" "window opened id=4 "
+    sleep 1.5
+    expect "a dialog floats" floating of dialog state
+    expect "a window of one size floats" floating of fixed state
+    expect "the large one joins" joined of large state
+    w=$(of large rect.w)
+    ((w >= 1248)) || fail "the large window got $w, less than its smallest"
+    w=$(field 1 rect.w)
+    ((w <= 1920 - 1248 - 36)) || fail "the other did not give way: $w"
+    sleep 0.5
+    shot large
+    pass "dialogs and fixed windows float; a large window gets its size and the other gives way"
+    before=$(rect 1)
+    msg restore 1 >/dev/null
+    msg action fullscreen >/dev/null
+    expect "full screen" "0 0 1920 1080" rect 1
+    msg action fullscreen >/dev/null
+    expect "back from full screen" "$before" rect 1
+    pass "full screen and back to its place"
+    stop_comp
+fi
+
+# Two screens of different scale, and one of them taken away.
+screens() { # second enabled
+    msg "{\"cmd\":\"configure-outputs\",\"outputs\":[{\"name\":\"winit\",\"enabled\":true,\"x\":0,\"y\":0,\"scale\":1.0},{\"name\":\"winit-2\",\"enabled\":$1,\"x\":960,\"y\":0,\"scale\":1.5}]}" >/dev/null
+    sleep 1
+}
+rm -f "$HOME/.local/state/nexusos/joined.json"
+start_comp unplug NEXUS_OUTPUTS=2
+full
+screens true
+open_foot 1
+open_foot 2
+join
+msg action window-to-right-output >/dev/null
+move 1400 500
+open_foot 3
+msg action join-windows >/dev/null
+sleep 1
+on=$(field 3 output)
+[[ $on == winit-2 ]] || fail "the third window is on $on"
+expect "joined on the second screen" joined field 3 state
+expect "apart on both" "apart 3" apart
+screens false
+expect "moved to the screen that is left" winit field 3 output
+expect "and joined there with the others" "apart 3" apart
+screens true
+expect "plugged in again" "apart 3" apart
+pass "two scales, and a screen unplugged while joined"
+stop_comp
