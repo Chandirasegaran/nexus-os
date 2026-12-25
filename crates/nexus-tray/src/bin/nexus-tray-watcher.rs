@@ -5,14 +5,13 @@
 use std::{os::unix::net::UnixDatagram, process::ExitCode};
 
 fn main() -> ExitCode {
-    let connection =
-        match nexus_tray::watcher::serve(|| nexus_config::load().settings.tray.show) {
-            Ok(connection) => connection,
-            Err(err) => {
-                eprintln!("nexus-tray-watcher: {err}");
-                return ExitCode::FAILURE;
-            }
-        };
+    let connection = match nexus_tray::watcher::serve(|| nexus_config::load().settings.tray.show) {
+        Ok(connection) => connection,
+        Err(err) => {
+            eprintln!("nexus-tray-watcher: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
     // The session starts the person's programs once the list is there.
     if let Some(path) = std::env::var_os("NEXUS_NOTIFY_SOCKET")
         && let Ok(socket) = UnixDatagram::unbound()

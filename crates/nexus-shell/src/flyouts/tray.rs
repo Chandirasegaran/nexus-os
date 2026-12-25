@@ -220,9 +220,7 @@ impl Panel for Menu {
                 continue;
             }
             high += LINE;
-            let ink = ui
-                .ink()
-                .scale_alpha(if entry.enabled { 1.0 } else { 0.45 });
+            let ink = ui.ink().scale_alpha(if entry.enabled { 1.0 } else { 0.45 });
             let mut line = row![].spacing(10).align_y(Alignment::Center);
             if signs {
                 let sign: Element<'a, Message> = match (entry.toggle, menu.picture(entry.id)) {
@@ -321,7 +319,9 @@ impl Panel for Menu {
         }
         let entry = |at: usize| at.checked_sub(sub).and_then(|i| lines.get(*stops.get(i)?));
         let chosen = if press.key == Key::Named(Named::ArrowRight) {
-            self.ring.at.filter(|&a| entry(a).is_some_and(|e| e.submenu))
+            self.ring
+                .at
+                .filter(|&a| entry(a).is_some_and(|e| e.submenu))
         } else {
             match self
                 .ring

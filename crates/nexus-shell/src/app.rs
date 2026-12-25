@@ -296,7 +296,8 @@ static POINTER_X: AtomicU32 = AtomicU32::new(0);
 
 fn listen(event: Event, status: iced::event::Status, id: window::Id) -> Option<Message> {
     match event {
-        Event::Mouse(mouse::Event::CursorMoved { position }) => {
+        Event::Mouse(mouse::Event::CursorMoved { position })
+        | Event::Touch(iced::touch::Event::FingerMoved { position, .. }) => {
             POINTER_X.store(position.x.max(0.0) as u32, Ordering::Relaxed);
             None
         }
@@ -306,7 +307,12 @@ fn listen(event: Event, status: iced::event::Status, id: window::Id) -> Option<M
         Event::Mouse(mouse::Event::CursorEntered) => Some(Message::CursorIn(id)),
         Event::Mouse(mouse::Event::CursorLeft) => Some(Message::CursorOut(id)),
         Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-        | Event::Touch(iced::touch::Event::FingerPressed { .. }) => Some(Message::Pressed),
+        => Some(Message::Pressed),
+        // A finger comes without having moved.
+        Event::Touch(iced::touch::Event::FingerPressed { position, .. }) => {
+            POINTER_X.store(position.x.max(0.0) as u32, Ordering::Relaxed);
+            Some(Message::Pressed)
+        }
         Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
         | Event::Touch(iced::touch::Event::FingerLifted { .. }) => Some(Message::Released),
         _ => None,

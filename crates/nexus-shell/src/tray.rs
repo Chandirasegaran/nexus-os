@@ -58,7 +58,10 @@ pub enum Act {
 /// A program's picture, ready to draw.
 #[derive(Clone)]
 pub enum Drawn {
-    Svg { handle: svg::Handle, plain: bool },
+    Svg {
+        handle: svg::Handle,
+        plain: bool,
+    },
     Image(image::Handle),
     /// One shape in the ink of the bar, and of the panels.
     Shape(image::Handle, image::Handle),
@@ -216,12 +219,13 @@ impl Tray {
     /// The items now. Returns settings to keep when a program is new.
     fn set(&mut self, items: Vec<Item>, ui: Ui, settings: &Settings) -> Option<Settings> {
         for item in &items {
-            let same = self.item(&item.key).is_some_and(|old| old.icon == item.icon);
+            let same = self
+                .item(&item.key)
+                .is_some_and(|old| old.icon == item.icon);
             if !same || !self.pictures.contains_key(&item.key) {
                 match &item.icon {
                     Some(icon) => {
-                        self.pictures
-                            .insert(item.key.clone(), Drawn::new(icon, ui));
+                        self.pictures.insert(item.key.clone(), Drawn::new(icon, ui));
                     }
                     None => {
                         self.pictures.remove(&item.key);
@@ -275,10 +279,7 @@ impl Tray {
 
     fn shown(&self, settings: &Settings) -> Vec<String> {
         let (bar, rest) = self.parts(settings);
-        bar.iter()
-            .chain(&rest)
-            .map(|i| i.program.clone())
-            .collect()
+        bar.iter().chain(&rest).map(|i| i.program.clone()).collect()
     }
 
     /// Put `key` where `target` is; on the bar or behind the arrow.
@@ -543,9 +544,18 @@ impl Then {
     }
 }
 
-fn cell<'a>(ui: Ui, content: Element<'a, Message>, over: bool, focus: bool) -> Element<'a, Message> {
+fn cell<'a>(
+    ui: Ui,
+    content: Element<'a, Message>,
+    over: bool,
+    focus: bool,
+) -> Element<'a, Message> {
     let veil = ui.rail_ink().scale_alpha(if over { 0.16 } else { 0.0 });
-    let ring = if focus { ui.accent() } else { Color::TRANSPARENT };
+    let ring = if focus {
+        ui.accent()
+    } else {
+        Color::TRANSPARENT
+    };
     container(content)
         .center_x(ROOM)
         .center_y(30)
@@ -593,15 +603,20 @@ pub fn face<'a>(
         Some(drawn) => drawn.view(size, ink, on_bar),
         None => {
             let first = item.name.chars().next().unwrap_or('?').to_uppercase();
-            container(text(first.to_string()).size(12).font(nexus_ui::bold()).color(ink))
-                .center_x(size)
-                .center_y(size)
-                .style(move |_| container::Style {
-                    background: Some(ink.scale_alpha(0.18).into()),
-                    border: iced::border::rounded(5),
-                    ..container::Style::default()
-                })
-                .into()
+            container(
+                text(first.to_string())
+                    .size(12)
+                    .font(nexus_ui::bold())
+                    .color(ink),
+            )
+            .center_x(size)
+            .center_y(size)
+            .style(move |_| container::Style {
+                background: Some(ink.scale_alpha(0.18).into()),
+                border: iced::border::rounded(5),
+                ..container::Style::default()
+            })
+            .into()
         }
     };
     dotted(picture, item.dot, size, ui)
@@ -644,7 +659,10 @@ mod tests {
         assert!(tray.set(items, ui, &settings).is_none(), "told only once");
         settings = tray.moved(&settings, "a", None, false).unwrap();
         let (bar, rest) = tray.parts(&settings);
-        assert_eq!((keys(&bar), keys(&rest)), (vec!["b".into(), "c".into()], vec!["a".to_owned()]));
+        assert_eq!(
+            (keys(&bar), keys(&rest)),
+            (vec!["b".into(), "c".into()], vec!["a".to_owned()])
+        );
         assert_eq!(tray.stops(&settings), 3);
         settings = tray.moved(&settings, "a", None, true).unwrap();
         assert!(tray.parts(&settings).1.is_empty());
@@ -659,11 +677,17 @@ mod tests {
         let mut tray = Tray::default();
         tray.set(vec![item("a"), item("b")], ui, &settings);
         let menu = |key: &str| Event::Menu(key.into(), Some(Vec::new()));
-        assert!(matches!(tray.event(menu("a"), ui, &settings), Then::Nothing));
+        assert!(matches!(
+            tray.event(menu("a"), ui, &settings),
+            Then::Nothing
+        ));
         tray.ask_menu("a", "out".into(), 5.0);
         tray.ask_menu("b", "out".into(), 9.0);
         // The first one answers too late.
-        assert!(matches!(tray.event(menu("a"), ui, &settings), Then::Nothing));
+        assert!(matches!(
+            tray.event(menu("a"), ui, &settings),
+            Then::Nothing
+        ));
         let Then::Menu(_, x, open) = tray.event(menu("b"), ui, &settings) else {
             panic!()
         };
