@@ -247,7 +247,7 @@ echo "swap=$(swapon --show=NAME --noheadings)"
 findmnt -no SOURCE /boot /boot/efi | sed 's/^/mounted=/'
 echo "secureboot=$(mokutil --sb-state 2>&1 | head -1)"
 efibootmgr 2>/dev/null | grep -E '^Boot(Order|[0-9A-F]{{4}})' | cut -f1
-grep -E '^menuentry|^submenu' /boot/grub/grub.cfg | cut -d"'" -f2 | sed 's/^/grub=/'
+grep -E '^menuentry|^submenu' /boot/grub/grub.cfg | grep -v '^menuentry "Undo the last update"' | cut -d"'" -f2 | sed 's/^/grub=/'
 """
         _, out = vm.sh(checks, 90)
         for line in out.splitlines():

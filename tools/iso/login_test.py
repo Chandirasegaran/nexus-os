@@ -224,7 +224,7 @@ def as_user(vm, script):
 
 def nexus(vm, request):
     """Asks the window manager of the user's session."""
-    return as_user(vm, "NEXUS_SOCKET=$(ls $XDG_RUNTIME_DIR/nexus-*.sock | head -1) nexus-msg '" + request + "'")
+    return as_user(vm, "NEXUS_SOCKET=$(ls $XDG_RUNTIME_DIR/nexus-wayland-*.sock | head -1) nexus-msg '" + request + "'")
 
 
 def installed_vm(s, **options):
