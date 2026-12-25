@@ -185,6 +185,11 @@ key Escape
 at 1 1 >/dev/null 2>&1 || true
 on sunset.png 3; is "menu" menu 'w["overlay"]'; shot menu
 key Escape
+on sunset.png 3; is "a picture can be the wallpaper" true '"Set as wallpaper" in w["rows"]'
+for _ in $(seq "$(st 'w["rows"].index("Set as wallpaper") + 1')"); do key Down; done; key Return
+sleep 0.5
+grep -q 'sunset.png' "$XDG_CONFIG_HOME/nexus/settings.toml" || fail "the wallpaper was not saved"
+pass "set as wallpaper"
 
 # Tabs.
 key ctrl+t; is "two tabs" 2 'len(a["tabs"])'

@@ -971,6 +971,11 @@ impl Files {
                 m.push(Row::new("Open with\u{2026}", Msg::OpenWith));
                 m.push(Row::new("Preview", Msg::Preview).detail("Space"));
                 if let Some(item) = t.chosen().next()
+                    && crate::app::can_be_wallpaper(&item.path)
+                {
+                    m.push(Row::new("Set as wallpaper", Msg::Wallpaper(item.path.clone())));
+                }
+                if let Some(item) = t.chosen().next()
                     && crate::cast::can(&item.path)
                 {
                     m.push(Row::new("Cast\u{2026}", Msg::Cast(item.path.clone())));
