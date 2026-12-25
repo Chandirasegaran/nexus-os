@@ -3,7 +3,7 @@
 //! the service leaves a minute after its last request.
 
 use crate::{
-    BUS_NAME, BUS_PATH, DebInfo, Plan, Status,
+    BUS_NAME, BUS_PATH, DebInfo, Plan, Status, Stop,
     work::{Job, Work},
 };
 use async_io::Timer;
@@ -96,6 +96,8 @@ struct Shared {
     /// One job at a time.
     job: async_lock::Mutex<()>,
     calls: AtomicUsize,
+    /// Whose job runs, and how to cancel it.
+    running: std::sync::Mutex<Option<(u32, Arc<Stop>)>>,
     /// Told to stop: what runs is finished, nothing new begins.
     stopping: AtomicBool,
     last: std::sync::Mutex<Instant>,
@@ -315,8 +317,35 @@ impl Apps {
         allowed(conn, &header, CHANGE).await?;
         let what = job(&what)?;
         own_copy(&what, conn, &header).await?;
-        self.work(&emitter, &header, move |w, p| w.run(&what, without_undo, p))
-            .await
+        let uid = caller(conn, &header).await?;
+        let shared = self.0.clone();
+        self.work(&emitter, &header, move |w, p| {
+            let stop = Arc::new(Stop::default());
+            let note = |now| {
+                *shared.running.lock().unwrap_or_else(|e| e.into_inner()) = now;
+            };
+            note(Some((uid, stop.clone())));
+            let done = w.run_until(&what, without_undo, &stop, p);
+            note(None);
+            done
+        })
+        .await
+    }
+
+    /// Cancel the caller's own job, while it only waits or downloads. False
+    /// when there is nothing of theirs that can still be stopped.
+    async fn cancel(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> Result<bool, Error> {
+        let _call = self.call();
+        allowed(conn, &header, LOOK).await?;
+        let uid = caller(conn, &header).await?;
+        let running = self.0.running.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(running
+            .as_ref()
+            .is_some_and(|(whose, stop)| *whose == uid && stop.ask()))
     }
 
     async fn undo(
@@ -387,6 +416,7 @@ pub fn serve() -> Result<(), String> {
         let shared = Arc::new(Shared {
             job: async_lock::Mutex::new(()),
             calls: AtomicUsize::new(0),
+            running: std::sync::Mutex::new(None),
             stopping: AtomicBool::new(false),
             last: std::sync::Mutex::new(Instant::now()),
         });
@@ -534,6 +564,10 @@ pub mod client {
         let what = serde_json::to_string(&job).map_err(|e| e.to_string())?;
         let p = proxy().await?;
         watched(&p, p.call::<_, _, ()>("Run", &(what, without_undo)), tell).await
+    }
+
+    pub async fn cancel() -> Result<bool, String> {
+        proxy().await?.call("Cancel", &()).await.map_err(words)
     }
 
     pub async fn undo(tell: impl Fn(u32, String)) -> Result<(), String> {

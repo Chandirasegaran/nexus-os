@@ -147,3 +147,17 @@ not said.
 
 "Cancel" is there while a job waits. If the program is killed (sign-out), the
 service finishes the job it has; the queue is lost.
+
+## Progress and Cancel
+
+`nexus-appd` sends a percent and a stage, never apt's or a package's words:
+`wait` (apt's locks are taken, by the background updates), `download <bytes>`,
+`keep` (packing the old versions), `install`, `remove`, `finish`. The window
+shows a number where there is one and a moving bar where there is none, in the
+sheet, at the top of every page and on the app's row. The task bar has no way to
+show progress, so Apps shows none there.
+
+What has to be fetched is downloaded first with `apt-get -d`, which changes
+nothing. `Cancel` (bus method `Cancel`, polkit `look`, only for the user whose
+job it is) kills that download or ends the wait for apt's locks. After that the
+job is closed to it (`Stop`), before the first package is touched.

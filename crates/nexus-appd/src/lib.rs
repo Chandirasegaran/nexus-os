@@ -13,12 +13,46 @@ pub mod update;
 pub mod work;
 
 use serde::{Deserialize, Serialize};
-use std::{fmt, fs, io, path::Path};
+use std::{
+    fmt, fs, io,
+    path::Path,
+    sync::atomic::{AtomicU8, Ordering},
+};
 
 pub const BUS_NAME: &str = "org.nexusos.Apps1";
 pub const BUS_PATH: &str = "/org/nexusos/Apps1";
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// What a cancelled job says.
+pub const STOPPED: &str = "Stopped before anything changed.";
+
+/// Lets a job be cancelled while it has changed nothing: open, asked for, or
+/// too late.
+#[derive(Debug, Default)]
+pub struct Stop(AtomicU8);
+
+impl Stop {
+    /// Ask it to stop. False when it is past the point where it can.
+    pub fn ask(&self) -> bool {
+        let was = self
+            .0
+            .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst);
+        matches!(was, Ok(_) | Err(1))
+    }
+
+    pub fn asked(&self) -> bool {
+        self.0.load(Ordering::SeqCst) == 1
+    }
+
+    /// From here on it is not stopped; an error if that was already asked.
+    pub fn close(&self) -> Result<()> {
+        self.0
+            .compare_exchange(0, 2, Ordering::SeqCst, Ordering::SeqCst)
+            .map(drop)
+            .map_err(|_| Error::Stopped)
+    }
+}
 
 /// Errors returned by `nexus-appd`, each with a plain sentence for people.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +70,8 @@ pub enum Error {
     NothingToUndo,
     IncompleteUndo,
     OddKernelName,
+    /// Cancelled while it only waited or downloaded.
+    Stopped,
     Command { program: String, detail: String },
     Io(String),
     Message(String),
@@ -63,6 +99,7 @@ impl fmt::Display for Error {
             Self::NothingToUndo => write!(f, "There is nothing to undo."),
             Self::IncompleteUndo => write!(f, "The kept packages are not complete."),
             Self::OddKernelName => write!(f, "Odd kernel name."),
+            Self::Stopped => write!(f, "{STOPPED}"),
             Self::Command { detail, .. } => write!(f, "{detail}"),
             Self::Io(e) | Self::Message(e) => write!(f, "{e}"),
         }
@@ -262,6 +299,16 @@ mod tests {
         ] {
             assert!(!package_name(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_stop_is_taken_only_before_the_point_of_no_return() {
+        let early = Stop::default();
+        assert!(early.ask() && early.ask());
+        assert_eq!(early.close(), Err(Error::Stopped));
+        let late = Stop::default();
+        late.close().unwrap();
+        assert!(!late.ask() && !late.asked());
     }
 
     #[test]

@@ -1,10 +1,11 @@
 //! Does the queued jobs, one at a time, through `nexus-appd`.
 
 use crate::{
-    jobs::{self, Item, State, What},
+    jobs::{self, Item, State, Step, What},
     user::Home,
 };
 use nexus_appd::{
+    STOPPED,
     service::client,
     work::{Job, NO_ROOM},
 };
@@ -85,10 +86,33 @@ fn once(item: &Item) -> Result<(), String> {
 }
 
 fn teller(id: u64) -> impl Fn(u32, String) {
-    move |_percent, _words| {
-        if jobs::read(|q| q.get(id).is_some_and(|i| i.state != State::Working)) {
-            set(id, State::Working);
+    move |percent, stage| {
+        let step = Step::read(&stage);
+        // Where there is no number, the bar moves instead.
+        let percent = match step {
+            Step::Download(_) | Step::Install | Step::Remove => Some(percent.min(100)),
+            Step::Other if percent > 0 => Some(percent.min(100)),
+            _ => None,
+        };
+        let state = State::Working(step, percent);
+        if jobs::read(|q| q.get(id).is_some_and(|i| i.state != state)) {
+            set(id, state);
         }
+    }
+}
+
+/// "Cancel": out of the line while it waits there, else the service is asked,
+/// which agrees only while nothing has changed.
+pub fn cancel(id: u64) {
+    if jobs::change(|q| q.cancel(id)) {
+        return;
+    }
+    if jobs::read(|q| q.get(id).is_some_and(Item::cancellable)) {
+        std::thread::spawn(|| {
+            if let Err(e) = block_on(client::cancel()) {
+                eprintln!("nexus-apps: not cancelled: {e}");
+            }
+        });
     }
 }
 
@@ -116,6 +140,11 @@ fn run(item: Item) {
             result => break result,
         }
     };
+    // Cancelled by the person: nothing to say.
+    if result.as_ref().is_err_and(|e| e == STOPPED) {
+        jobs::change(|q| q.items.retain(|i| i.id != id));
+        return;
+    }
     let state = match result {
         Ok(()) => {
             if let What::Remove { data, .. } = &item.what

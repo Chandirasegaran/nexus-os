@@ -16,7 +16,7 @@ printf '[appearance]\ndark = true\n' >"$XDG_CONFIG_HOME/nexus/settings.toml"
 work=$(mktemp -d)
 chmod 755 "$work"
 gate=$work/gate
-trap 'touch "$gate"; kill $(jobs -p) 2>/dev/null || true; pkill -f "$bin/nexus-app" 2>/dev/null || true; dpkg --purge --force-all nx-slow nx-quick nx-fail >/dev/null 2>&1 || true' EXIT
+trap 'touch "$gate"; kill $(jobs -p) 2>/dev/null || true; pkill -f "$bin/nexus-app" 2>/dev/null || true; rm -f /etc/apt/sources.list.d/nexus-jobs.list; dpkg --purge --force-all nx-slow nx-quick nx-fail nx-net nx-big >/dev/null 2>&1 || true' EXIT
 
 deb() { # name postinst [with a menu entry]
     local d="$work/build/$1"
@@ -149,6 +149,91 @@ shot installed-light
 theme true
 xdotool key Escape
 pass "installed, with Open"
+
+# A package file whose dependency comes slowly over the network.
+repo=$work/repo
+gate2=$work/gate2
+mkdir -p "$repo" "$work/build/nx-big/DEBIAN" "$work/build/nx-big/usr/share/nx-big" "$work/build/nx-net/DEBIAN"
+head -c 3000000 /dev/urandom >"$work/build/nx-big/usr/share/nx-big/data"
+printf 'Package: nx-big\nVersion: 1.0\nArchitecture: all\nMaintainer: Test <test@invalid>\nDescription: a large part\n' >"$work/build/nx-big/DEBIAN/control"
+printf '#!/bin/sh\nfor i in $(seq 600); do [ -e %s ] && exit 0; sleep 0.2; done; exit 1\n' "$gate2" >"$work/build/nx-big/DEBIAN/postinst"
+printf 'Package: nx-net\nVersion: 1.0\nArchitecture: all\nDepends: nx-big\nMaintainer: Test <test@invalid>\nDescription: needs a large part\n' >"$work/build/nx-net/DEBIAN/control"
+chmod 755 "$work/build/nx-big/DEBIAN/postinst"
+dpkg-deb --root-owner-group -Znone -b "$work/build/nx-big" "$repo/nx-big_1.0_all.deb" >/dev/null
+dpkg-deb --root-owner-group -b "$work/build/nx-net" "$HOME/nx-net.deb" >/dev/null
+(cd "$repo" && dpkg-deb -f nx-big_1.0_all.deb &&
+    printf 'Filename: ./nx-big_1.0_all.deb\nSize: %s\nSHA256: %s\n\n' \
+        "$(stat -c %s nx-big_1.0_all.deb)" "$(sha256sum nx-big_1.0_all.deb | cut -d' ' -f1)") >"$repo/Packages"
+# About 200 KB a second.
+python3 -u -c '
+import functools, http.server, sys, time
+class Slow(http.server.SimpleHTTPRequestHandler):
+    def copyfile(self, source, out):
+        while chunk := source.read(20000):
+            out.write(chunk); out.flush(); time.sleep(0.1)
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Slow, directory=sys.argv[1]))
+print("port", server.server_port, flush=True)
+server.serve_forever()
+' "$repo" >"$out/http.log" 2>&1 &
+wait_for "$out/http.log" '^port'
+port=$(awk '/^port/ {print $2}' "$out/http.log")
+list=/etc/apt/sources.list.d/nexus-jobs.list
+echo "deb [trusted=yes] http://127.0.0.1:$port/ ./" >"$list"
+apt-get update -q -o Dir::Etc::SourceList="$list" -o Dir::Etc::SourceParts=- -o APT::Get::List-Cleanup=0 >"$out/update.log" 2>&1 ||
+    fail "the test repository: $(tail -n 3 "$out/update.log")"
+
+open "$HOME/nx-net.deb"
+until_is 'a["sheet"].get("deb")' nx-net
+xdotool key Return
+until_is 'a["sheet"]["line"].startswith("Downloading, ") and a["sheet"]["percent"] > 5' true
+is "with the size" true 'a["sheet"]["line"].endswith(" of 3 MB")'
+is "and Cancel" true 'a["sheet"]["cancel"]'
+shot downloading-dark
+theme false
+shot downloading-light
+theme true
+xdotool key Tab Tab Return
+until_is 'len(a["jobs"])' 0
+is "the sheet goes" "" 'a["sheet"]'
+[[ $(status nx-big) != installed && $(status nx-net) != installed ]] || fail "cancelled, yet installed"
+pass "downloading shows percent and size, and can be cancelled"
+
+open "$HOME/nx-net.deb"
+until_is 'a["sheet"].get("deb")' nx-net
+xdotool key Return
+until_is 'a["sheet"]["line"].startswith("Installing, ")' true
+is "no Cancel while installing" false 'a["sheet"]["cancel"]'
+shot percent-dark
+theme false
+shot percent-light
+theme true
+xdotool key Escape
+shot percent-list-dark
+touch "$gate2"
+wait_for "$out/notes.txt" '^nx-net is installed'
+[[ $(status nx-net) == installed && $(status nx-big) == installed ]] || fail "not installed"
+pass "installing shows a percent and cannot be cancelled"
+
+# The background updates hold apt.
+dpkg --purge nx-quick >/dev/null
+python3 -u -c '
+import fcntl, time
+f = open("/var/lib/dpkg/lock-frontend", "w")
+fcntl.lockf(f, fcntl.LOCK_EX)
+print("held", flush=True)
+time.sleep(300)
+' >"$out/lock.log" 2>&1 &
+holder=$!
+wait_for "$out/lock.log" held
+open "$HOME/nx-quick.deb"
+until_is 'a["sheet"].get("deb")' nx-quick
+xdotool key Return
+until_is 'a["sheet"]["line"]' "Waiting for background updates"
+shot lock-dark
+kill "$holder"
+until_is 'a["sheet"]["line"]' "nx-quick is installed"
+xdotool key Escape
+pass "it waits for the background updates, then goes on"
 
 open "$HOME/nx-fail.deb"
 until_is 'a["sheet"].get("deb")' nx-fail

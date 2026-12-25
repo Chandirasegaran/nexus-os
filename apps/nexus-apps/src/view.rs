@@ -225,7 +225,7 @@ impl Apps {
         if line != doing {
             words = words.push(muted_line(ui, line));
         }
-        words = words.push(bar(cx, None, self.phase));
+        words = words.push(bar(cx, job.percent(), self.phase));
         let inner = row![
             words.width(Length::Fill),
             self.control_button(ui, "Show", Kind::Plain, Msg::Show(job.id)),

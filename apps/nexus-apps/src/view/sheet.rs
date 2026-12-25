@@ -38,7 +38,7 @@ pub fn sheet_modal<'a>(app: &'a Apps, cx: &'a Cx<Msg>, sheet: &'a Sheet) -> Elem
                 content = job_body(app, cx, content, job);
                 actions = actions.push(cancel("Close"));
                 let button = match &job.state {
-                    State::Waiting(_) => Some(("Cancel", Kind::Plain, Msg::Stop(id))),
+                    _ if job.cancellable() => Some(("Cancel", Kind::Plain, Msg::Stop(id))),
                     State::Done if app.installed_by(job).is_some() => {
                         Some(("Open", Kind::Solid, Msg::OpenDone(id)))
                     }
@@ -120,13 +120,13 @@ fn job_body<'a>(
                 "The disk is too full to keep the old versions. Free some space, or go on without a way back.",
             ));
         }
-        State::Waiting(_) | State::Starting | State::Working => {
+        State::Waiting(_) | State::Starting | State::Working(..) => {
             col = col.push(title(ui, &job.doing()));
             let line = job.line();
             if line != job.doing() {
                 col = col.push(muted_line(ui, line));
             }
-            col = col.push(bar(cx, None, app.phase));
+            col = col.push(bar(cx, job.percent(), app.phase));
         }
     }
     col

@@ -671,7 +671,7 @@ impl Apps {
                 return self.open_job(id);
             }
             Msg::Stop(id) => {
-                jobs::change(|q| q.cancel(id));
+                worker_jobs::cancel(id);
                 return self.jobs_changed(cx);
             }
             Msg::Retry(id) => {
@@ -869,6 +869,8 @@ impl App for Apps {
                         "job": j.name,
                         "line": j.line(),
                         "active": j.active(),
+                        "percent": j.percent(),
+                        "cancel": j.cancellable(),
                         "open": self.installed_by(j).is_some(),
                         "error": match &j.state { State::Failed(e) => Some(e), _ => None },
                     })

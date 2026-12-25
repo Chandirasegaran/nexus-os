@@ -261,8 +261,10 @@ pub fn sheet_controls(app: &Apps, sheet: &Sheet) -> Vec<Msg> {
         Sheet::Placing(_) => all.clear(),
         &Sheet::Job(id) => {
             if let Some(j) = app.job(id) {
+                if j.cancellable() {
+                    all.push(Msg::Stop(id));
+                }
                 match &j.state {
-                    State::Waiting(_) => all.push(Msg::Stop(id)),
                     State::Done if app.installed_by(j).is_some() => all.push(Msg::OpenDone(id)),
                     State::Failed(_) => all.push(Msg::Details),
                     State::NoRoom => all.push(Msg::Retry(id)),

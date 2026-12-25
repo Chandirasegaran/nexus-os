@@ -43,13 +43,45 @@ impl What {
     }
 }
 
+/// What a running job is at, as `nexus-appd` says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// apt is taken by the background updates or another program.
+    Lock,
+    /// With the bytes to fetch, 0 when not known.
+    Download(u64),
+    /// The old versions are being packed for an undo.
+    Keep,
+    Install,
+    Remove,
+    Other,
+}
+
+impl Step {
+    /// The stage word of the service's signal.
+    pub fn read(stage: &str) -> Self {
+        let mut words = stage.split(' ');
+        match words.next() {
+            Some("wait") => Self::Lock,
+            Some("download") => {
+                Self::Download(words.next().and_then(|n| n.parse().ok()).unwrap_or(0))
+            }
+            Some("keep") => Self::Keep,
+            Some("install") => Self::Install,
+            Some("remove") => Self::Remove,
+            _ => Self::Other,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum State {
     /// Behind another job; by its name, when it is one of this program's.
     Waiting(Option<String>),
     /// Asked for; a password may be wanted.
     Starting,
-    Working,
+    /// The step and, where there is one, the percent.
+    Working(Step, Option<u32>),
     Done,
     /// What the service said.
     Failed(String),
@@ -73,8 +105,23 @@ impl Item {
     pub fn active(&self) -> bool {
         matches!(
             self.state,
-            State::Waiting(_) | State::Starting | State::Working
+            State::Waiting(_) | State::Starting | State::Working(..)
         )
+    }
+
+    /// Whether it has changed nothing yet, so that it may be cancelled.
+    pub fn cancellable(&self) -> bool {
+        matches!(
+            self.state,
+            State::Waiting(_) | State::Working(Step::Lock | Step::Download(_), _)
+        )
+    }
+
+    pub fn percent(&self) -> Option<u32> {
+        match self.state {
+            State::Working(_, percent) => percent,
+            _ => None,
+        }
     }
 
     /// "Installing Brave".
@@ -118,7 +165,20 @@ impl Item {
             State::Waiting(Some(other)) => format!("Waiting for {other}"),
             State::Waiting(None) => "Waiting for another install".into(),
             State::Starting => "Starting".into(),
-            State::Working => self.doing(),
+            State::Working(step, percent) => {
+                let at = percent.map_or_else(String::new, |p| format!(", {p} %"));
+                match step {
+                    Step::Lock => "Waiting for background updates".into(),
+                    Step::Download(0) => format!("Downloading{at}"),
+                    Step::Download(bytes) => {
+                        format!("Downloading{at} of {}", crate::model::size(bytes.div_ceil(1000)))
+                    }
+                    Step::Keep => "Keeping the old versions for an undo".into(),
+                    Step::Install if percent.is_some() => format!("Installing{at}"),
+                    Step::Remove if percent.is_some() => format!("Removing{at}"),
+                    _ => self.doing(),
+                }
+            }
             State::Done | State::Failed(_) => self.outcome(),
             State::NoRoom => "No room to keep an undo".into(),
         }
@@ -318,7 +378,9 @@ mod tests {
         assert_eq!(q.add(install("brave"), "Brave".into()), brave);
         let vlc = q.add(install("vlc"), "VLC".into());
         assert_eq!(q.get(vlc).unwrap().line(), "Waiting for Brave");
-        q.set(brave, State::Working);
+        q.set(brave, State::Working(Step::Install, Some(30)));
+        assert_eq!(q.get(brave).unwrap().line(), "Installing, 30 %");
+        assert!(!q.get(brave).unwrap().cancellable() && q.get(vlc).unwrap().cancellable());
         assert_eq!(q.next().unwrap().id, brave);
         q.set(brave, State::Done);
         assert_eq!(q.next().unwrap().id, vlc);
@@ -329,7 +391,7 @@ mod tests {
         let mut q = Queue::default();
         let a = q.add(install("a"), "A".into());
         let b = q.add(install("b"), "B".into());
-        q.set(a, State::Working);
+        q.set(a, State::Working(Step::Install, None));
         assert!(!q.cancel(a));
         assert!(q.cancel(b));
         q.show(Some(a));
@@ -337,6 +399,18 @@ mod tests {
         assert!(q.get(a).is_some());
         q.show(None);
         assert!(q.items.is_empty());
+    }
+
+    #[test]
+    fn the_services_stages_are_read() {
+        assert_eq!(Step::read("download 2500000"), Step::Download(2_500_000));
+        assert_eq!(Step::read("wait"), Step::Lock);
+        assert_eq!(Step::read("Unpacking vlc"), Step::Other);
+        let mut q = Queue::default();
+        let id = q.add(install("vlc"), "VLC".into());
+        q.set(id, State::Working(Step::Download(2_500_000), Some(45)));
+        assert_eq!(q.get(id).unwrap().line(), "Downloading, 45 % of 3 MB");
+        assert!(q.get(id).unwrap().cancellable());
     }
 
     #[test]
