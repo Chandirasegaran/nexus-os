@@ -46,7 +46,14 @@ Disk images only: beside Windows and beside Linux, each with every file of the
 other system compared by checksum; a Debian installed over `EFI/debian`
 afterwards; a changed table; a missing record; power cut after each step.
 
-## For the planner to decide
+## Decided (25 December 2026)
 
-Whether (a) may run at all when the record is missing (proposed: no), and
-whether (a) without (b) is worth shipping alone.
+- Without a record (a) does not run and nothing is deleted.
+- (a) and (b) ship together. (a) alone would leave a system on the disk that no
+  longer starts, and people would think the space is free.
+- The installer writes the record from the next version it is changed in, before
+  the page exists, so that computers installed from then on can use it.
+- Computers installed with 0.1.0 have no record. For them only (b), from the live
+  USB: it lists the partitions whose `os-release` says NexusOS, marks what it cannot
+  be sure of, deletes nothing that was not ticked by hand, and never ticks an EFI
+  partition itself.
