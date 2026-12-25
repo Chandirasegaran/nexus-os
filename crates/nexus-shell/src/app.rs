@@ -19,7 +19,7 @@ use crate::{
     topbar, wayland,
 };
 use iced::{
-    Alignment, Element, Event, Length, Padding, Subscription, Task as Do,
+    Alignment, Element, Event, Length, Subscription, Task as Do,
     keyboard::{self, Key, Modifiers, key::Named},
     mouse,
     widget::{Space, column, container, mouse_area, row, text},
@@ -181,6 +181,11 @@ struct Toast {
 struct Preview {
     id: window::Id,
     task: String,
+    output: String,
+    /// The windows it has a card for.
+    windows: Vec<u64>,
+    /// How wide each card is.
+    card: f32,
 }
 
 /// What a key handled by the firmware changes.
@@ -339,6 +344,36 @@ impl Early {
         });
         self.field = typed.to_owned();
         found
+    }
+}
+
+const CARD_PAD: f32 = 8.0;
+const CARD_GAP: f32 = 8.0;
+const CARD_TITLE: f32 = 30.0;
+const CARD_PICTURE: f32 = 120.0;
+const CARD_WIDTH: f32 = 200.0;
+
+/// The preview surface for `windows` cards on a screen `room` wide, and how
+/// wide each card is. Without a window it only says the app's name.
+fn preview_size(windows: usize, room: f32) -> (u32, u32, f32) {
+    if windows == 0 {
+        return (260, 52, 0.0);
+    }
+    let n = windows as f32;
+    let fit = (room - 16.0 - 2.0 * CARD_PAD - (n - 1.0) * CARD_GAP) / n;
+    let card = fit.min(CARD_WIDTH).floor();
+    let width = 2.0 * CARD_PAD + n * card + (n - 1.0) * CARD_GAP;
+    let height = 2.0 * CARD_PAD + CARD_TITLE + CARD_GAP / 2.0 + CARD_PICTURE;
+    (width as u32, height as u32, card)
+}
+
+/// Where the picture of card `n` lies inside the surface.
+fn picture_place(n: usize, card: f32) -> Rect {
+    Rect {
+        x: (CARD_PAD + n as f32 * (card + CARD_GAP)) as i32,
+        y: (CARD_PAD + CARD_TITLE + CARD_GAP / 2.0) as i32,
+        w: card as i32,
+        h: CARD_PICTURE as i32,
     }
 }
 
@@ -1840,9 +1875,10 @@ impl Shell {
     }
 
     fn close_preview(&mut self) -> Do<Message> {
-        self.preview
-            .take()
-            .map_or_else(Do::none, |p| close_surface(p.id))
+        self.preview.take().map_or_else(Do::none, |p| {
+            link::send(&Request::Previews { items: Vec::new() });
+            close_surface(p.id)
+        })
     }
 
     fn show_preview(&mut self) -> Do<Message> {
@@ -1852,6 +1888,10 @@ impl Shell {
         if self.flyout.is_some() || self.pressed.is_some() {
             return Do::none();
         }
+        self.preview_of(output, id)
+    }
+
+    fn preview_of(&mut self, output: String, id: String) -> Do<Message> {
         let tasks = self.data.tasks();
         let Some(i) = tasks.iter().position(|t| t.id == id) else {
             return self.close_preview();
@@ -1861,21 +1901,33 @@ impl Shell {
             return Do::none();
         };
         let l = bar::layout(&self.data, o.rect.w as f32, tasks.len());
-        let width = 260;
-        let height = 16 + 36 * task.windows.len().max(1) as u32;
+        let windows: Vec<u64> = task.windows.iter().map(|w| w.id).take(8).collect();
+        let (width, height, card) = preview_size(windows.len(), o.rect.w as f32);
         let left = (l.tasks[i].0 + l.tasks[i].1 / 2.0 - width as f32 / 2.0)
-            .clamp(8.0, o.rect.w as f32 - width as f32 - 8.0);
+            .clamp(8.0, (o.rect.w as f32 - width as f32 - 8.0).max(8.0));
         let closed = self.close_preview();
         let (surface, opened) =
             open_surface(surfaces::preview(&output, left as i32, width, height));
+        link::send(&Request::Previews {
+            items: windows
+                .iter()
+                .enumerate()
+                .map(|(n, id)| nexus_ipc::Preview {
+                    id: *id,
+                    rect: picture_place(n, card),
+                })
+                .collect(),
+        });
         self.preview = Some(Preview {
             id: surface,
             task: id,
+            output,
+            windows,
+            card,
         });
         Do::batch([closed, opened])
     }
 
-    /// Give the bars the keyboard (Win+T, Win+B), or take it back.
     fn focus_bar(&mut self, role: Role) -> Do<Message> {
         let here = self.here();
         let surface = self
@@ -2009,7 +2061,7 @@ impl Shell {
                     return self.show_preview();
                 }
                 if self.preview.is_none() {
-                    ext::after(450, Ext::Hover(self.hover_serial));
+                    ext::after(300, Ext::Hover(self.hover_serial));
                 }
                 Do::none()
             }
@@ -2214,15 +2266,25 @@ impl Shell {
                 }
                 self.announce_icons();
                 self.refresh_flyout();
-                let gone = self.preview.as_ref().is_some_and(|p| {
-                    !self
+                // A window closed or opened changes the cards.
+                if let Some(p) = &self.preview {
+                    let now: Vec<u64> = self
                         .data
                         .tasks()
                         .iter()
-                        .any(|t| t.id == p.task && !t.windows.is_empty())
-                });
-                if gone {
-                    return Do::batch([marks, self.close_preview()]);
+                        .find(|t| t.id == p.task)
+                        .map(|t| t.windows.iter().map(|w| w.id).take(8).collect())
+                        .unwrap_or_default();
+                    if now != p.windows {
+                        let (output, task, had) =
+                            (p.output.clone(), p.task.clone(), !p.windows.is_empty());
+                        let preview = if had && now.is_empty() {
+                            self.close_preview()
+                        } else {
+                            self.preview_of(output, task)
+                        };
+                        return Do::batch([marks, preview]);
+                    }
                 }
                 marks
             }
@@ -2797,24 +2859,27 @@ impl Shell {
         let data = &self.data;
         let ui = data.ui;
         let task = data.tasks().into_iter().find(|t| t.id == preview.task);
-        let mut list = column![];
+        let mut cards = row![].spacing(CARD_GAP);
         match task {
             Some(task) if !task.windows.is_empty() => {
-                for w in &task.windows {
+                for w in task.windows.iter().filter(|w| preview.windows.contains(&w.id)) {
                     let title = if w.title.is_empty() {
                         task.name.clone()
                     } else {
                         w.title.clone()
                     };
                     let id = w.id;
-                    let show = ui
+                    let show = || Some(Message::Do(Effect::Ipc(Request::Focus { id })));
+                    let name = ui
                         .row_button(
-                            container(text(title).wrapping(text::Wrapping::None)).clip(true),
-                            Some(Message::Do(Effect::Ipc(Request::Focus { id }))),
+                            container(text(title).size(13).wrapping(text::Wrapping::None))
+                                .clip(true),
+                            show(),
                             false,
                             false,
                         )
-                        .height(36);
+                        .width(Length::Fill)
+                        .height(CARD_TITLE);
                     let close = ui
                         .icon_button(
                             ui.symbol(glyph::CLOSE, 14.0),
@@ -2822,13 +2887,26 @@ impl Shell {
                             false,
                             false,
                         )
-                        .width(30)
-                        .height(30);
-                    list = list.push(row![show, close].align_y(Alignment::Center));
+                        .width(CARD_TITLE)
+                        .height(CARD_TITLE);
+                    // The window manager draws the picture over this.
+                    let picture = ui
+                        .row_button(
+                            Space::new().width(Length::Fill).height(Length::Fill),
+                            show(),
+                            false,
+                            false,
+                        )
+                        .height(CARD_PICTURE);
+                    cards = cards.push(
+                        column![row![name, close].align_y(Alignment::Center), picture]
+                            .spacing(CARD_GAP / 2.0)
+                            .width(preview.card),
+                    );
                 }
             }
             Some(task) => {
-                list = list.push(
+                cards = cards.push(
                     container(ui.text(task.name))
                         .height(36)
                         .align_y(Alignment::Center)
@@ -2838,8 +2916,8 @@ impl Shell {
             None => {}
         }
         let panel = ui
-            .panel(list, 12.0)
-            .padding(Padding::from([8, 6]))
+            .panel(cards, 12.0)
+            .padding(CARD_PAD)
             .width(Length::Fill)
             .height(Length::Fill);
         mouse_area(panel).on_enter(Message::PreviewKeep).into()
@@ -2971,6 +3049,18 @@ mod early_tests {
         assert_eq!(early(&e, none, Status::Ignored), Some("e".into()));
         assert_eq!(early(&e, none, Status::Captured), None);
         assert_eq!(early(&e, Modifiers::CTRL, Status::Ignored), None);
+    }
+
+    #[test]
+    fn preview_cards_fit_the_screen() {
+        for (n, room) in [(1, 1280.0), (3, 1280.0), (8, 1024.0)] {
+            let (width, height, card) = preview_size(n, room);
+            assert!(width as f32 <= room - 16.0);
+            let last = picture_place(n - 1, card);
+            assert!(last.x + last.w <= width as i32);
+            assert!(last.y + last.h <= height as i32);
+        }
+        assert_eq!(preview_size(0, 1280.0).0, 260);
     }
 
     #[test]

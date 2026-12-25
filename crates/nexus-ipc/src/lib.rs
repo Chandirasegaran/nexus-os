@@ -202,6 +202,13 @@ pub enum TestInput {
     TouchUp { finger: u32 },
 }
 
+/// A window and the place its small picture goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Preview {
+    pub id: u64,
+    pub rect: Rect,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "kebab-case")]
 pub enum Request {
@@ -253,6 +260,11 @@ pub enum Request {
         index: usize,
     },
     /// Where a minimized window of `app_id` should travel to.
+    /// Draw these windows small and live over the asking shell's preview
+    /// surface, at places inside it. An empty list ends it.
+    Previews {
+        items: Vec<Preview>,
+    },
     SetIconRect {
         app_id: String,
         rect: Rect,

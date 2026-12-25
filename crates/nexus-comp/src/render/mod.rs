@@ -840,6 +840,55 @@ fn layer_elements(
     }
 }
 
+/// The small live windows the shell's task bar preview asked for.
+fn preview_elements(
+    state: &mut Nexus,
+    renderer: &mut GlesRenderer,
+    pass: &Pass,
+    si: usize,
+    out: &mut Vec<Element>,
+) {
+    if state.previews.is_empty() {
+        return;
+    }
+    let screen = &state.screens[si];
+    let at = screen.output.current_location();
+    let surface_at = {
+        let map = layer_map_for_output(&screen.output);
+        map.layers()
+            .find(|l| crate::shell::layer::role(l.namespace()) == "nexus-preview")
+            .and_then(|l| map.layer_geometry(l))
+            .map(|geo| at + geo.loc)
+    };
+    let Some(surface_at) = surface_at else {
+        return;
+    };
+    for item in state.previews.clone() {
+        let Some(i) = state
+            .windows
+            .iter()
+            .position(|w| w.id == item.id && w.mapped)
+        else {
+            continue;
+        };
+        let slot = Rectangle::new(
+            (surface_at + Point::from((item.rect.x, item.rect.y))).to_f64(),
+            (f64::from(item.rect.w.max(1)), f64::from(item.rect.h.max(1))).into(),
+        );
+        let painter = state.gfx.painter.get_or_insert_with(Painter::new);
+        let theme = state.config.theme;
+        thumbnail(
+            renderer,
+            pass,
+            painter,
+            &mut state.windows[i],
+            slot,
+            theme,
+            out,
+        );
+    }
+}
+
 fn screen_elements(
     state: &mut Nexus,
     renderer: &mut GlesRenderer,
@@ -852,6 +901,7 @@ fn screen_elements(
     let rect = state.screens[si].rect();
     let name = state.screens[si].name();
 
+    preview_elements(state, renderer, pass, si, out);
     layer_elements(state, renderer, pass, si, &[Layer::Overlay], out);
     for x in state.x_popups.iter().rev() {
         let geo = x.geometry();

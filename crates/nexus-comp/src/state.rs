@@ -238,6 +238,8 @@ pub struct Nexus {
     /// Since when the screen is dimmed around the pointer to show where it is.
     pub spotlight: Option<Duration>,
     pub spotlight_hole: Option<smithay::backend::renderer::element::memory::MemoryRenderBuffer>,
+    /// Windows to draw small over the shell's preview surface.
+    pub previews: Vec<nexus_ipc::Preview>,
     pub suppressed_keys: HashSet<u32>,
     pub held_keys: HashSet<u32>,
     pub corner_timer: Option<smithay::reexports::calloop::RegistrationToken>,
@@ -446,6 +448,7 @@ impl Nexus {
             ctrl_twice: CtrlTwice::default(),
             spotlight: None,
             spotlight_hole: None,
+            previews: Vec::new(),
             suppressed_keys: HashSet::new(),
             held_keys: HashSet::new(),
             corner_timer: None,
