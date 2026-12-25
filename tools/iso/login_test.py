@@ -75,7 +75,11 @@ def terminal(s, vm):
     vm.key("ret")
     s.check("a terminal opens", until(lambda: vm.sh(
         f"for t in $(pgrep -u {USER} -x 'foot|nexus-terminal'); do pgrep -P $t -x zsh >/dev/null && exit 0; done; exit 1")[0] == 0, 30))
-    time.sleep(3)
+    # The shell in it runs before the window is there to take keys.
+    since = time.monotonic()
+    s.check("its window is there", until(lambda: "erminal" in nexus(vm, "windows"), 30))
+    s.note(f"window {time.monotonic() - since:.1f} s after its shell")
+    time.sleep(2)
 
 
 def installed():
