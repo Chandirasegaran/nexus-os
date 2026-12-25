@@ -2,7 +2,8 @@
 # Publish NexusOS, or change who gets the version that is out. See docs/upgrades.md.
 #
 #   release.sh VERSION DIR   publish the tested nexusos-VERSION.deb and
-#                            nexusos-VERSION-amd64.iso of DIR; 10 % get it at first
+#                            nexusos-VERSION-amd64.iso of DIR; 10 % get it at first,
+#                            and everybody who chose the channel "Test"
 #   release.sh promote N     give it to N % of the computers (50, then 100)
 #   release.sh stop          nobody more gets it
 #   release.sh refresh       sign the same list again; it expires after 30 days
@@ -34,23 +35,37 @@ if [[ ${1:-} == --try ]]; then
     mkdir -p "$try/server" "$try/github"
     shift 2
 fi
-[[ $# -gt 0 ]] || { sed -n '2,15p' "$0"; exit 2; }
+[[ $# -gt 0 ]] || { sed -n '2,16p' "$0"; exit 2; }
 
-now="$home/published" # the list that is out, with what was stopped
+now="$home/published" # the lists that are out, with what was stopped
+suites=(apt-index-test apt-index)
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 key() { cat "$home/fingerprint" 2>/dev/null || die "no release key in $home"; }
 
-sign() { # repo.sh options...
+# Make and sign the list of both channels: sign PERCENT repo.sh-options...
+# "Test" has the same version for everybody at once. PERCENT may be empty: as it is.
+sign() {
+    local percent="$1" suite phase=() from=() ring="$root/distro/keys/nexusos-archive-keyring.gpg"
+    shift
     [[ ! -t 0 ]] || { GPG_TTY="$(tty)"; export GPG_TTY; }
-    bash "$root/tools/deb/repo.sh" --out "$work/new" --key "$(key)" --gnupg "$home/gnupg" "$@" ||
-        die "the list was not signed; nothing was sent"
-    # As a computer checks it: with the public keys that ship, and no others.
-    local ring="$root/distro/keys/nexusos-archive-keyring.gpg"
     [[ -z $try ]] || ring="$home/public.gpg"
-    gpgv --quiet --keyring "$ring" "$work/new/index/apt-index/InRelease" >/dev/null 2>"$work/gpgv" ||
-        die "computers would refuse this signature: $(cat "$work/gpgv")"
+    for suite in "${suites[@]}"; do
+        phase=() from=()
+        if [[ -n $percent ]]; then
+            phase=(--phase "$percent")
+            [[ $suite == apt-index || $percent == 0 ]] || phase=(--phase 100)
+        fi
+        [[ $# -gt 0 && $1 != --version ]] || from=(--from "$now/$suite")
+        local channel=stable
+        [[ $suite == apt-index ]] || channel="test"
+        bash "$root/tools/deb/repo.sh" --out "$work/new" --key "$(key)" --gnupg "$home/gnupg" \
+            --channel "$channel" "${phase[@]}" "${from[@]}" "$@" || die "the list was not signed; nothing was sent"
+        # As a computer checks it: with the public keys that ship, and no others.
+        gpgv --quiet --keyring "$ring" "$work/new/index/$suite/InRelease" >/dev/null 2>"$work/gpgv" ||
+            die "computers would refuse this signature: $(cat "$work/gpgv")"
+    done
 }
 
 get() { # address name: print the file, or fail
@@ -66,57 +81,62 @@ same() { # address name file: whether the address gives exactly this file
     [[ $(get "$1" "$2" | sha256sum | cut -d' ' -f1) == $(sha256sum "$3" | cut -d' ' -f1) ]]
 }
 
-# The new list takes the old one's place in one step on the server: each has its
-# own folder, and one link is moved. GitHub, the second address, comes after it.
+# The new lists take the old ones' place in one step on the server: each time has
+# its own folder, and a link is moved. GitHub, the second address, comes after it.
 send_list() {
-    local new="$work/new/index/apt-index" stamp f
+    local stamp f suite
     stamp="$(date -u +%Y%m%d-%H%M%S-%3N)"
-    mkdir "$work/list"
-    for f in "${list[@]}"; do
-        [[ ! -f $new/$f ]] || cp "$new/$f" "$work/list/"
+    for suite in "${suites[@]}"; do
+        mkdir -p "$work/list/$suite"
+        for f in "${list[@]}"; do # what was stopped stays here only
+            [[ ! -f $work/new/index/$suite/$f ]] || cp "$work/new/index/$suite/$f" "$work/list/$suite/"
+        done
     done
-    # What was stopped stays here only.
-    local switch="set -e; cd \"\$1\"; ln -sfn \"lists/\$2\" .next; mv -T .next apt-index
+    local switch="set -e; cd \"\$1\"
+        for s in ${suites[*]}; do ln -sfn \"lists/\$2/\$s\" .next; mv -T .next \"\$s\"; done
         ls -1d lists/* | sort | head -n -3 | xargs -r rm -r --"
     if [[ -n $try ]]; then
         mkdir -p "$site/lists"
         cp -R "$work/list" "$site/lists/$stamp"
         bash -c "$switch" _ "$site" "$stamp"
-        mkdir -p "$hub/apt-index"
-        cp "$work/list"/* "$hub/apt-index/"
+        cp -R "$work/list"/* "$hub/"
     else
         # shellcheck disable=SC2029 # filled in here on purpose
         ssh "$server" "mkdir -p $folder/lists"
         rsync -r --chmod=D755,F644 "$work/list/" "$server:$folder/lists/$stamp/"
         ssh "$server" bash -s -- "$folder" "$stamp" <<<"$switch"
     fi
-    same "$site" apt-index/InRelease "$work/list/InRelease" || die "the server does not give the new list"
+    for suite in "${suites[@]}"; do
+        same "$site" "$suite/InRelease" "$work/list/$suite/InRelease" || die "the server does not give the new $suite"
+    done
     # Remembered as soon as it is out, whatever happens to the second address.
     rm -rf "$now.new"
-    cp -R "$new" "$now.new"
+    cp -R "$work/new/index" "$now.new"
     rm -rf "$now"
     mv "$now.new" "$now"
-    if [[ -z $try ]]; then
-        gh release view apt-index -R "$repo" >/dev/null 2>&1 ||
-            gh release create apt-index -R "$repo" --prerelease --title "Update list" \
-                --notes "The signed list that installed computers read when the website cannot be reached. Nothing to download here." >/dev/null
-        for f in "${list[@]}"; do
-            [[ ! -f $work/list/$f ]] || gh release upload apt-index -R "$repo" --clobber "$work/list/$f" >/dev/null
-        done
-    fi
-    same "$hub" apt-index/InRelease "$work/list/InRelease" ||
-        die "the server has the new list, GitHub not yet: run 'release.sh refresh' in a few minutes"
+    for suite in "${suites[@]}"; do
+        if [[ -z $try ]]; then
+            gh release view "$suite" -R "$repo" >/dev/null 2>&1 ||
+                gh release create "$suite" -R "$repo" --prerelease --title "Update list ($suite)" \
+                    --notes "The signed list that installed computers read when the website cannot be reached. Nothing to download here." >/dev/null
+            for f in "${list[@]}"; do
+                [[ ! -f $work/list/$suite/$f ]] || gh release upload "$suite" -R "$repo" --clobber "$work/list/$suite/$f" >/dev/null
+            done
+        fi
+        same "$hub" "$suite/InRelease" "$work/list/$suite/InRelease" ||
+            die "the server has the new list, GitHub not yet: run 'release.sh refresh' in a few minutes"
+    done
     say "both addresses have the new list"
 }
 
 version_out() { # the newest version in the list, or the one that was stopped
-    { cat "$now/Packages" "$now/Packages.stopped" 2>/dev/null || true; } | sed -n 's/^Version: //p' | sort -V | tail -1
+    { cat "$now/apt-index/Packages" "$now/apt-index/Packages.stopped" 2>/dev/null || true; } | sed -n 's/^Version: //p' | sort -V | tail -1
 }
 
 # A list made from an old copy would take a newer release away again.
 is_newest() {
-    [[ -f $now/InRelease ]] || die "nothing was published from this computer yet"
-    same "$site" apt-index/InRelease "$now/InRelease" ||
+    [[ -f $now/apt-index/InRelease ]] || die "nothing was published from this computer yet"
+    same "$site" apt-index/InRelease "$now/apt-index/InRelease" ||
         die "the server has another list than this computer remembers in $now; look at both first"
 }
 
@@ -139,7 +159,7 @@ publish() {
     [[ $(head -1 "$work/news.md") == "# NexusOS $v" ]] || die "What's new in the package is not about $v"
     cmp -s "$notes" <(head -c "$(stat -c %s "$notes")" "$work/news.md") ||
         die "$notes was changed after the package was built"
-    if [[ -f $now/Packages ]]; then
+    if [[ -f $now/apt-index/Packages ]]; then
         is_newest
         local was
         was="$(version_out)"
@@ -163,7 +183,7 @@ publish() {
     say "signing"
     mkdir "$work/debs" "$work/files"
     cp "$deb" "$work/debs/"
-    sign --phase 10 --news "$work/news.md" "$work/debs"
+    sign 10 --news "$work/news.md" "$work/debs"
     ln -s "$deb" "$iso" "$work/files/"
     (cd "$work/files" && sha256sum ./*.deb ./*.iso | sed 's|\./||' >SHA256SUMS)
     gpg --homedir "$home/gnupg" --yes --local-user "$(key)" --armor --detach-sign \
@@ -198,7 +218,7 @@ change() { # percent
     is_newest
     local v
     v="$(version_out)"
-    sign --from "$now" --version "$v" --phase "$1"
+    sign "$1" --version "$v"
     send_list
     if [[ $1 == 0 ]]; then say "$v is stopped"; else say "$v goes to $1 % of the computers"; fi
 }
@@ -211,7 +231,7 @@ case "$1" in
     stop) change 0 ;;
     refresh)
         is_newest
-        sign --from "$now"
+        sign ""
         send_list
         ;;
     status)
@@ -222,5 +242,5 @@ case "$1" in
         done
         ;;
     [0-9]*) publish "$1" "${2:-}" ;;
-    *) sed -n '2,15p' "$0"; exit 2 ;;
+    *) sed -n '2,16p' "$0"; exit 2 ;;
 esac

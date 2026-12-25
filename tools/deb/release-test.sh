@@ -41,7 +41,13 @@ offers() { # what both addresses must hold: version percent
     for a in server github; do
         [[ "$(sed -n 's/^Version: //p; s/^Phased-Update-Percentage: //p' "$place/$a/apt-index/Packages" | tr '\n' ' ')" == "$1" ]] ||
             { echo "FAIL: $a offers $(cat "$place/$a/apt-index/Packages"), wanted $1"; exit 1; }
-        gpgv --quiet --keyring "$place/key/public.gpg" "$place/$a/apt-index/InRelease" >/dev/null 2>&1 || { echo "FAIL: $a: signature"; exit 1; }
+        # The channel "Test": the same version, for everybody or for nobody.
+        [[ "$(sed -n 's/^Version: //p; s/^Phased-Update-Percentage: //p' "$place/$a/apt-index-test/Packages" | tr '\n' ' ')" == "${1%% *}${1:+ }" ]] ||
+            { echo "FAIL: $a: Test offers $(cat "$place/$a/apt-index-test/Packages"), wanted $1"; exit 1; }
+        grep -qx "Suite: test" "$place/$a/apt-index-test/Release"
+        for i in apt-index apt-index-test; do
+            gpgv --quiet --keyring "$place/key/public.gpg" "$place/$a/$i/InRelease" >/dev/null 2>&1 || { echo "FAIL: $a: signature of $i"; exit 1; }
+        done
     done
 }
 

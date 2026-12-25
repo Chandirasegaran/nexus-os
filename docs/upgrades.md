@@ -207,9 +207,11 @@ the page, only "check", "download", "install the offered set", "undo".
 3. It uploads to a draft release on GitHub, compares the sizes, publishes it, and
    fetches the package back to compare it.
 4. Last, the list on the server is switched over in one step (a link to a new
-   folder; the last three stay), then its copy in the GitHub release `apt-index`.
+   folder; the last three stay), then its copy in the GitHub releases `apt-index`
+   and `apt-index-test`.
 
-10 % of the computers get it at first. If it breaks off half-way, the same command
+10 % of the computers get it at first, and at once all that chose the channel
+"Test" (`apt-index-test`: the same version, without the slow start). If it breaks off half-way, the same command
 goes on from there.
 
 | Then | Does |
