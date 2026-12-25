@@ -42,6 +42,22 @@ fingerprint and face states go.
   running program only. A PIN switched off, or not yet allowed after start-up,
   leaves the password with one sentence saying why; no PIN, only the password.
   The fingerprint reader goes on beside either.
+- **The PIN opens by itself**, as on Windows: with as many characters typed as
+  it has, it is tried once, without Enter (Enter still sends fewer). A wrong one
+  is one try. `nexus-authd` keeps the length in the PIN's root-only file, written
+  when the PIN is set, or for an older one at its next right try (until then
+  Enter is needed), says it only in answer to `offer` and never logs it. Never
+  for a password, while the PIN is off, or during the wait after mistakes (then
+  Enter is needed). Keys pressed while it is checked are
+  dropped, and the screen keeps the keyboard until nothing was typed for half a
+  second, so typing past the end reaches neither desktop nor next field.
+  A password typed into the PIN box goes after that many characters and is one
+  wrong try.
+  **What the length gives away:** somebody who asks as that person or at the
+  login screen learns how many characters to guess. Accepted, with no switch:
+  five tries against the 10,000 PINs of four digits are one chance in 2,000,
+  the length only says among how many to guess, a longer PIN stays the harder
+  one, and after five the PIN is off.
 - **How the way travels:** greetd and polkit cannot name a PAM service for each
   try, so a PIN is sent with byte 0x01 before it (a field takes no control
   character). `pam_nexus_pin` checks only what is so marked, so a password typed

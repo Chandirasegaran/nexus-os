@@ -55,8 +55,15 @@ is "$(ask asha status asha)" "set 0" "no try is used up as a password"
 is "$(enter_pin "$pw")" "NEXUS-PAM NO" "the password typed as a PIN"
 # What the sign-in screens ask: the person, and the login screen.
 id _greetd >/dev/null 2>&1 || useradd -r -M _greetd
-is "$(ask asha offer asha)" ok "offered"
-is "$(ask _greetd offer asha)" ok "offered to the login screen"
+is "$(ask asha offer asha)" "ready 4" "offered, with the length"
+is "$(ask _greetd offer asha)" "ready 4" "offered to the login screen"
+# A PIN from before the length was kept: Enter once, then it is known.
+sed -i 4d "$state/4242"
+is "$(ask asha offer asha)" ok "an old PIN, no length"
+is "$(enter_pin 1111)" "NEXUS-PAM NO" "a wrong one"
+is "$(ask asha offer asha)" ok "a wrong PIN tells no length"
+is "$(enter_pin 2468)" "NEXUS-PAM YES" "the right one"
+is "$(ask asha offer asha)" "ready 4" "the length from the next right PIN on"
 is "$(ask _greetd status asha)" denied "the login screen learns no more"
 is "$(ask _greetd check asha 2468)" denied "the login screen tests a PIN"
 is "$(ask bala offer asha)" denied "another user asks"

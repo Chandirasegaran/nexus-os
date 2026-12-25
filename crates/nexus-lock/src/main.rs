@@ -193,6 +193,9 @@ impl Lock {
             }
             Message::Keyboard(news) => self.screen.keyboard(news),
             Message::Checked(answer) => match answer {
+                Some(Answer::Yes | Answer::Expired) if self.screen.still_typing() => {
+                    return Task::perform(ui::moment(), move |_| Message::Checked(answer));
+                }
                 // The password is right. One that has expired still opens the
                 // user's own running session, where it can be changed.
                 Some(Answer::Yes | Answer::Expired) => {

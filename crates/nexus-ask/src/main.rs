@@ -407,6 +407,12 @@ impl Asker {
             Message::Checked(Some((cookie, outcome))) => {
                 // An answer for a request that has gone is dropped.
                 if self.queue.front().is_some_and(|q| q.0.cookie == cookie) {
+                    if outcome == Outcome::Yes
+                        && self.screen.as_ref().is_some_and(ui::Screen::still_typing)
+                    {
+                        let again = Message::Checked(Some((cookie, outcome)));
+                        return Task::perform(ui::moment(), move |_| again.clone());
+                    }
                     match outcome {
                         Outcome::Yes => {
                             self.refused.remove(&self.program);

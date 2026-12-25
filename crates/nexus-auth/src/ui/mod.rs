@@ -136,6 +136,8 @@ pub struct Screen {
     pin: bool,
     /// The password was the last way used here.
     by_password: bool,
+    /// The check began with the PIN's last character, not with Enter.
+    by_itself: bool,
     /// PAM is being asked.
     pub checking: bool,
     /// Enter was pressed while the answer before was still checked or waited
@@ -195,6 +197,7 @@ impl Screen {
             offered: None,
             pin: false,
             by_password: false,
+            by_itself: false,
             checking: false,
             ahead: false,
             note: None,
@@ -268,13 +271,24 @@ impl Screen {
     /// with, unless the password was used last or something is typed already;
     /// one that stops working leaves the password.
     pub fn offer(&mut self, offered: Option<Reply>) {
-        let usable = offered == Some(Reply::Ok);
+        let usable = matches!(offered, Some(Reply::Ok | Reply::Ready(_)));
         if self.pin && !usable {
             self.turn_to(false);
         } else if usable && !self.by_password && self.secret.is_empty() {
             self.pin = true;
         }
         self.offered = offered;
+    }
+
+    fn has_pin(&self) -> bool {
+        matches!(self.offered, Some(Reply::Ok | Reply::Ready(_)))
+    }
+
+    /// Whether more keys may be on their way: after a PIN that went by itself
+    /// the program keeps the keyboard until nothing was typed for a moment, so
+    /// that what follows reaches neither the desktop nor another field.
+    pub fn still_typing(&self) -> bool {
+        self.by_itself && self.touched.elapsed() < QUIET
     }
 
     /// Someone else was chosen.
@@ -321,7 +335,7 @@ impl Screen {
 
     /// The button below the box, while there is a PIN to change to or from.
     pub fn switch_button(&self) -> Option<Element<'_, Message>> {
-        (self.offered == Some(Reply::Ok)).then(|| {
+        self.has_pin().then(|| {
             let label = if self.pin { "Use password instead" } else { "Use PIN instead" };
             let on = self.focused(Control::Switch);
             self.chip(label.to_owned(), Message::Act(Act::Switch), on, false)
@@ -492,6 +506,7 @@ impl Screen {
                     return None;
                 }
                 self.ahead = false;
+                self.by_itself = false;
                 self.checking = true;
                 self.note = None;
                 Some(Act::Submit)
@@ -505,7 +520,7 @@ impl Screen {
             Act::ChooseUser(_) => None,
             Act::Switch => {
                 self.stirred();
-                if !self.checking && self.offered == Some(Reply::Ok) {
+                if !self.checking && self.has_pin() {
                     self.turn_to(!self.pin);
                     self.by_password = !self.pin;
                     self.focus = Some(0);
@@ -524,7 +539,7 @@ impl Screen {
         let mut out = Vec::new();
         if self.step == Step::Password {
             out.extend([Control::Field, Control::Eye]);
-            if self.offered == Some(Reply::Ok) {
+            if self.has_pin() {
                 out.push(Control::Switch);
             }
             if self.people.len() > 1 {
@@ -731,14 +746,18 @@ impl Screen {
                     {
                         self.caps = c.is_ascii_uppercase() != modifiers.shift();
                     }
-                    self.enter_text(t);
+                    return self.enter_text(t);
                 }
             }
         }
         None
     }
 
-    fn enter_text(&mut self, text: &str) {
+    fn enter_text(&mut self, text: &str) -> Option<Act> {
+        // Keys pressed while a PIN is checked are not kept.
+        if self.pin && self.checking {
+            return None;
+        }
         self.focus = Some(0);
         if std::mem::take(&mut self.ahead) {
             // One answer was finished with Enter: this starts another.
@@ -747,17 +766,25 @@ impl Screen {
         if !self.secret.push(text) {
             self.note = Some("That is as long as a password can be".into());
         }
+        // As many characters as the PIN has: tried once, without Enter.
+        let whole = self.offered == Some(Reply::Ready(self.secret.chars()));
+        if !(self.pin && whole && self.open()) {
+            return None;
+        }
+        let act = self.act(Act::Submit);
+        self.by_itself = act.is_some();
+        act
     }
 
     fn tap(&mut self, key: osk::Key) -> Option<Act> {
         match key {
             osk::Key::Char(row, at) => {
                 if let Some(t) = self.osk.typed(row, at) {
-                    self.enter_text(&t);
                     self.osk.consume_oneshot();
+                    return self.enter_text(&t);
                 }
             }
-            osk::Key::Space => self.enter_text(" "),
+            osk::Key::Space => return self.enter_text(" "),
             osk::Key::Back => {
                 self.ahead = false;
                 self.secret.pop();
@@ -1268,6 +1295,14 @@ pub fn blocking<T: Send + 'static>(
     async { receive.await.ok() }
 }
 
+/// How long nothing may be typed before a PIN that went by itself lets go.
+const QUIET: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// A short wait off the screen's thread, to look again after.
+pub fn moment() -> impl std::future::Future<Output = Option<()>> + Send {
+    blocking(|| std::thread::sleep(std::time::Duration::from_millis(100)))
+}
+
 /// Seconds until the minute changes, for the clock.
 pub fn to_next_minute() -> std::time::Duration {
     use chrono::Timelike;
@@ -1460,6 +1495,43 @@ mod tests {
         press(&mut s, None, "se");
         s.offer(Some(Reply::Ok));
         assert!(!s.takes_pin() && s.secret.as_str() == "se");
+    }
+
+    #[test]
+    fn a_whole_pin_goes_by_itself_and_only_once() {
+        let mut s = screen();
+        s.offer(Some(Reply::Ready(4)));
+        assert_eq!(press(&mut s, None, "2"), None);
+        assert_eq!(press(&mut s, None, "4"), None);
+        assert_eq!(press(&mut s, None, "6"), None, "a shorter one waits");
+        assert_eq!(press(&mut s, None, "8"), Some(Act::Submit));
+        assert!(s.still_typing());
+        assert_eq!(s.take_secret().as_bytes(), b"\x012468");
+        // Typed past the end: nothing of it is kept, and no second try.
+        for key in ["1", "2", "3", "4"] {
+            assert_eq!(press(&mut s, None, key), None);
+        }
+        assert_eq!(press(&mut s, Some(Named::Enter), ""), None);
+        assert!(s.secret.is_empty());
+        s.wrong("Wrong PIN");
+        assert!(!s.send_ahead() && s.secret.is_empty());
+        // Enter still sends fewer, and the program need not wait then.
+        press(&mut s, None, "24");
+        assert_eq!(press(&mut s, Some(Named::Enter), ""), Some(Act::Submit));
+        assert!(!s.still_typing());
+        // Never a password, however long.
+        let mut s = screen();
+        s.offer(Some(Reply::Ready(4)));
+        s.update(Message::Act(Act::Switch));
+        for key in ["2", "4", "6", "8", "9"] {
+            assert_eq!(press(&mut s, None, key), None);
+        }
+        // A PIN whose length is not known yet needs Enter.
+        let mut s = screen();
+        s.offer(Some(Reply::Ok));
+        for key in ["2", "4", "6", "8"] {
+            assert_eq!(press(&mut s, None, key), None);
+        }
     }
 
     fn lock_screen() -> Screen {

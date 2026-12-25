@@ -9,7 +9,7 @@ password takes seconds after a mistake.
 ```rust
 use nexus_auth::pin::{self, Reply};
 let socket = std::path::Path::new(pin::SOCKET);
-pin::offer(user);                                           // Some(Ok | PasswordFirst | Off | None)
+pin::offer(user);                                           // Some(Ready(n) | Ok | PasswordFirst | Off | None)
 pin::ask(socket, &[b"status", user])?;                       // None | Set{at_start} | Off{at_start}
 pin::ask(socket, &[b"set", user, password, new_pin])?;       // Ok | No | Wait(s) | BadPin
 pin::ask(socket, &[b"remove", user, password])?;             // Ok | No | Wait(s)
@@ -23,7 +23,7 @@ pin::ask(socket, &[b"at-start", user, password, b"1"])?;     // or b"0"
   with the password switches it on again.
 - `at_start`: the PIN also works for the first sign-in after start-up (the
   keyring then asks once). Off unless set.
-- `offer` is what a sign-in screen asks: `Ok` means show the PIN. The login
+- `offer` is what a sign-in screen asks: `Ok` or `Ready(length)` means show the PIN. The login
   screen (`_greetd`) may ask this about any account, and nothing else.
 - To check a PIN through PAM, send it as `Secret::as_pin` (marked); unmarked
   text is a password and never reaches the PIN.

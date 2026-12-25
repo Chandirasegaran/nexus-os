@@ -29,6 +29,8 @@ struct Record {
     fails: u32,
     peppered: bool,
     hash: String,
+    /// Characters in the PIN. None for one set before this was kept.
+    length: Option<usize>,
 }
 
 /// Replace `path` so that a power cut leaves the old file or the new one.
@@ -66,12 +68,16 @@ impl Store {
             fails: lines.next()?.parse().ok()?,
             peppered: lines.next()? == "p",
             hash: lines.next()?.to_owned(),
+            length: lines.next().and_then(|l| l.parse().ok()),
         })
     }
 
     fn write(&self, uid: u32, r: &Record) -> io::Result<()> {
         let kind = if r.peppered { "p" } else { "-" };
-        let text = format!("{}\n{kind}\n{}\n", r.fails, r.hash);
+        let mut text = format!("{}\n{kind}\n{}\n", r.fails, r.hash);
+        if let Some(length) = r.length {
+            text = format!("{text}{length}\n");
+        }
         replace(&self.record(uid), text.as_bytes())
     }
 
@@ -99,7 +105,8 @@ impl Store {
             .hash_password(pin, &salt)
             .map_err(|_| failed())?
             .to_string();
-        self.write(uid, &Record { fails: 0, peppered, hash })
+        let length = characters(pin);
+        self.write(uid, &Record { fails: 0, peppered, hash, length })
     }
 
     pub fn remove(&self, uid: u32) {
@@ -119,7 +126,12 @@ impl Store {
     /// Whether the PIN can be used now.
     pub fn offer(&self, uid: u32) -> Reply {
         match self.status(uid) {
-            Reply::Set { .. } if self.used_since_start(uid) => Reply::Ok,
+            Reply::Set { .. } if self.used_since_start(uid) => {
+                match self.read(uid).and_then(|r| r.length) {
+                    Some(length) => Reply::Ready(length),
+                    None => Reply::Ok,
+                }
+            }
             Reply::Set { .. } => Reply::PasswordFirst,
             other => other,
         }
@@ -174,6 +186,7 @@ impl Store {
         });
         if right {
             r.fails = 0;
+            r.length = characters(pin);
             // Failing to write leaves the try counted, which is safe.
             let _ = self.write(uid, &r);
             Reply::Ok
@@ -183,6 +196,10 @@ impl Store {
             Reply::No
         }
     }
+}
+
+fn characters(pin: &[u8]) -> Option<usize> {
+    std::str::from_utf8(pin).ok().map(|p| p.chars().count())
 }
 
 #[cfg(test)]

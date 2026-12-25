@@ -36,6 +36,7 @@ stays() { typed "$1"; expect "$2" true stat_of locked; }
 unlocks() { typed "$1"; expect "$2" false stat_of locked; sleep 0.5; }
 # From the box: the eye, then the button below.
 switch() { key Tab; key Tab; key Return; sleep 0.5; }
+keys() { xdotool type --delay 40 "$1"; sleep 2; }
 
 start_comp "" NEXUS_LOCKER="$bin/nexus-lock" NEXUS_XWAYLAND=0
 for theme in light dark; do
@@ -58,8 +59,40 @@ unlocks $pin "the PIN, after six times typed as the password"
 pass "a PIN typed as the password is refused and costs no try"
 
 lock
+keys 246
+expect "a shorter one waits" true stat_of locked
+keys 8
+expect "the last character opens it" false stat_of locked
+lock
+keys 1111
+expect "a wrong one of full length" true stat_of locked
+sleep 2 # PAM is slow to say no, and keys are dropped until it does.
+keys $pin
+expect "and the right one after it" false stat_of locked
+# Typed past the end: the window under the lock gets none of it.
+open_foot 1 sh -c "stty -echo -icanon; exec cat >'$out/typed'"
+sleep 1
+lock
+xdotool type --delay 100 ${pin}97531
+sleep 2
+expect "it opened" false stat_of locked
+[[ ! -s $out/typed ]] || fail "keys reached the window: $(cat "$out/typed")"
+xdotool type after
+sleep 0.5
+[[ $(cat "$out/typed") == after ]] || fail "the window has no keyboard: $(cat "$out/typed")"
+kill "$foot_pid"
+# Four wrong of full length, then the right one: five tries in all would be off.
+lock
+for _ in 1 2 3 4; do keys 1111; sleep 4; done # past the growing wait
+sleep 12
+keys $pin
+expect "a wrong one costs one try, not more" false stat_of locked
+pass "the PIN opens without Enter, once, and nothing typed after it gets through"
+
+lock
 stays "$pw" "the password typed as a PIN"
-for _ in 1 2 3 4; do stays 1111 "a wrong PIN"; sleep 2; done
+sleep 4 # its first four characters went by themselves
+for _ in 1 2 3 4; do keys 1111; sleep 4; done # past the growing wait
 sleep 12
 shot lock-off
 [[ $(ask status root) == "off 1" ]] || fail "five wrong tries: $(ask status root)"
@@ -144,14 +177,14 @@ for theme in light dark; do
     shot "greeter-$theme-password"
     (($(differ "greeter-$theme-pin" "greeter-$theme-password") > 200)) || fail "the login screen: the button changes nothing"
     if [[ $theme == light ]]; then
-        typed $pin
+        typed $pin # as the password: with Enter, and unmarked
         wait_for "$out/greetd.log" 'post_auth_message_response error'
         sleep 2
         switch
     else
         switch
     fi
-    typed $pin
+    keys $pin
     status=0
     wait "$comp_pid" || status=$?
     ((status == 0)) || fail "the PIN did not sign in: $status"

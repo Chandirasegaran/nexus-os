@@ -27,6 +27,9 @@ pub enum Reply {
     No,
     /// Five wrong PINs: the password has to be used first.
     Blocked,
+    /// The PIN can be used, and has this many characters: it may be tried as
+    /// soon as that many are typed. Only `offer` says this.
+    Ready(usize),
     /// There is no PIN.
     None,
     /// The password has not been used since the computer started.
@@ -49,6 +52,7 @@ impl Reply {
             Self::Ok => "ok".into(),
             Self::No => "no".into(),
             Self::Blocked => "blocked".into(),
+            Self::Ready(length) => format!("ready {length}"),
             Self::None => "none".into(),
             Self::PasswordFirst => "password-first".into(),
             Self::Wait(s) => format!("wait {s}"),
@@ -73,12 +77,15 @@ impl Reply {
             "set 1" => Self::Set { at_start: true },
             "off 0" => Self::Off { at_start: false },
             "off 1" => Self::Off { at_start: true },
-            _ => Self::Wait(line.strip_prefix("wait ")?.parse().ok()?),
+            _ => match line.strip_prefix("ready ") {
+                Some(length) => Self::Ready(length.parse().ok()?),
+                None => Self::Wait(line.strip_prefix("wait ")?.parse().ok()?),
+            },
         })
     }
 }
 
-/// Whether `user` can sign in with a PIN now: `Ok`, or `PasswordFirst`, `Off`
+/// Whether `user` can sign in with a PIN now: `Ok` or `Ready`, or `PasswordFirst`, `Off`
 /// or `None`. Anything else, and no answer at all, means the password only.
 pub fn offer(user: &str) -> Option<Reply> {
     ask(Path::new(SOCKET), &[b"offer", user.as_bytes()]).ok()
@@ -116,7 +123,7 @@ mod tests {
     #[test]
     fn every_reply_reads_back_and_nothing_else_does() {
         use Reply::*;
-        for r in [Ok, No, Blocked, None, PasswordFirst, Wait(30), Denied, BadPin,
+        for r in [Ok, No, Blocked, None, PasswordFirst, Wait(30), Denied, BadPin, Ready(4),
             Set { at_start: true }, Off { at_start: false }]
         {
             assert_eq!(Reply::parse(&format!("{}\n", r.line())), Some(r));

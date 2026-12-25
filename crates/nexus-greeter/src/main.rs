@@ -140,6 +140,10 @@ impl Greeter {
             }
             Message::Answered(answer) => {
                 let (step, waiting) = answer.unwrap_or((Step::Broken, false));
+                if step == Step::Started && self.screen.still_typing() {
+                    let again = Message::Answered(Some((step, waiting)));
+                    return Task::perform(ui::moment(), move |_| again.clone());
+                }
                 self.asked = waiting;
                 match step {
                     Step::Started => {
