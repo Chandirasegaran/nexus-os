@@ -122,6 +122,7 @@ pub fn for_monitor<E: RenderElement<GlesRenderer>>(
         transform: Transform::Normal,
         sdr: sdr as f32,
         clear,
+        grey: crate::render::grey_white(state),
     };
     let slot = state.hdr.canvases.entry(name.to_owned()).or_default();
     let surfaces = &state.hdr.surfaces;

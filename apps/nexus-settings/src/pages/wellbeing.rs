@@ -204,6 +204,10 @@ pub fn groups(s: &State) -> Vec<Group> {
     if choice.evening {
         evening.push(time_row("evening-from", "From", &choice.evening_from));
         evening.push(time_row("evening-to", "To", &choice.evening_to));
+        evening.push(
+            Row::toggle("evening-grey", "Grey picture too", choice.evening_grey)
+                .help("The screens turn grey. Screenshots and recordings stay in colour."),
+        );
     }
     let evening = group("Evening", evening);
     let Some(seen) = &s.wellbeing else {
@@ -256,6 +260,7 @@ pub fn act(s: &mut State, id: &str, value: Value, fx: &mut Fx) {
         }
         // The shell sees the file change and does the rest.
         ("evening", _) => s.save(fx, |set| set.wellbeing.evening ^= true),
+        ("evening-grey", _) => s.save(fx, |set| set.wellbeing.evening_grey ^= true),
         ("evening-from" | "evening-to", Value::Pick(i)) => {
             if let Some(t) = times().get(i).cloned() {
                 s.save(fx, |set| {

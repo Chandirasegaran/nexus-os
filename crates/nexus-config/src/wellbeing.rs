@@ -34,6 +34,8 @@ pub struct Wellbeing {
     /// `HH:MM`.
     pub evening_from: String,
     pub evening_to: String,
+    /// The screens turn grey too, at the evening's times.
+    pub evening_grey: bool,
 }
 
 impl Default for Wellbeing {
@@ -49,6 +51,7 @@ impl Default for Wellbeing {
             evening: false,
             evening_from: "22:00".into(),
             evening_to: "07:00".into(),
+            evening_grey: false,
         }
     }
 }
@@ -68,6 +71,11 @@ impl Wellbeing {
             && at(&self.evening_from)
                 .zip(at(&self.evening_to))
                 .is_some_and(|(from, to)| crate::between(from, to, now))
+    }
+
+    /// Whether the screens are grey at `now`: only ever with the evening.
+    pub fn grey_at(&self, now: u32) -> bool {
+        self.evening_grey && self.evening_at(now)
     }
 
     pub fn weeks(&self) -> u32 {

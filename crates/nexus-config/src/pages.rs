@@ -632,7 +632,7 @@ pub const ENTRIES: &[Entry] = &[
         "wellbeing",
         "evening",
         "Quiet and warm in the evening",
-        "bedtime night light do not disturb wellbeing",
+        "bedtime night light grey grayscale do not disturb wellbeing",
     ),
     e(
         "wellbeing",

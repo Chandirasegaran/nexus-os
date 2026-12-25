@@ -302,6 +302,9 @@ pub enum Request {
     /// Warm the screens' colours to this temperature; 0 turns it off.
     NightLight {
         kelvin: u32,
+        /// Show the screens in grey.
+        #[serde(default)]
+        grey: bool,
     },
     /// Turn the screens off, or on again. Any input also turns them on.
     Screens {

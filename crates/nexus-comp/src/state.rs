@@ -306,6 +306,8 @@ pub struct Nexus {
 
     /// Night light colour temperature in kelvin; 0 is off.
     pub night: u32,
+    /// The screens are shown in grey.
+    pub grey: bool,
     /// The monitor arrangement asked for while running; it wins over the
     /// settings file.
     pub wanted: crate::monitors::Wanted,
@@ -507,6 +509,7 @@ impl Nexus {
             frame_pending: false,
             last_frame: Duration::ZERO,
             night: 0,
+            grey: false,
             wanted: Default::default(),
             identify: None,
             repeating: None,

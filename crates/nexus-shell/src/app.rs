@@ -63,6 +63,8 @@ pub struct Data {
     pub screens: screens::Screens,
     /// The night light's colour temperature now; 0 is off.
     pub night_kelvin: u32,
+    /// The window manager was told to show the screens grey.
+    pub night_grey: bool,
     pub marks: marks::Marks,
     pub cast: crate::cast::View,
     pub tray: crate::tray::Tray,
@@ -517,6 +519,7 @@ impl Shell {
             status: status::Status::default(),
             screens: screens::Screens::default(),
             night_kelvin: 0,
+            night_grey: false,
             marks: marks::Marks::default(),
             cast: Default::default(),
             tray: Default::default(),
@@ -696,9 +699,11 @@ impl Shell {
         } else {
             0
         };
-        if kelvin != self.data.night_kelvin {
+        let grey = self.data.settings.wellbeing.grey_at(minutes);
+        if kelvin != self.data.night_kelvin || grey != self.data.night_grey {
             self.data.night_kelvin = kelvin;
-            link::send(&Request::NightLight { kelvin });
+            self.data.night_grey = grey;
+            link::send(&Request::NightLight { kelvin, grey });
         }
     }
 

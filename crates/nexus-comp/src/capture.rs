@@ -631,6 +631,7 @@ fn serve(
                         transform: Transform::Normal,
                         sdr: sdr as f32,
                         clear: clear.into(),
+                        grey: None,
                     };
                     vec![hdr::for_screenshot(
                         state, renderer, &mut c.hdr, look, build,
@@ -658,6 +659,7 @@ fn serve(
                         transform: Transform::Normal,
                         sdr: sdr as f32,
                         clear: [0.0; 4].into(),
+                        grey: None,
                     };
                     vec![hdr::for_screenshot(
                         state, renderer, &mut c.hdr, look, build,

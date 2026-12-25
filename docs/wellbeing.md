@@ -122,12 +122,17 @@ changed: the night light (at the warmth set for it) and do not disturb. Both
 switches stay as the person left them. The night light tile can still turn the
 warmth off until the evening is over. The shell does it, on its minute tick.
 
-**The grey picture is not built** and not offered: it needs a new drawing pass
-in the window manager, which also runs HDR and direct scanout, and could only
-be tried with software rendering.
+"Grey picture too", off at first and shown only while the evening is on, turns
+the screens grey at the same times. The warmth stays on top of the grey.
+Screenshots and recordings stay in colour. Ordinary screens get one pass of
+their own (`hdr::render::Plain`); HDR screens, and screens showing HDR content,
+do it in the pass they already end with. While grey, windows are not put on the
+screen directly, which costs some power, and each screen keeps one extra picture
+in graphics memory.
 
 Test: `tools/dev/smoke/wellbeing-evening.sh` and unit tests. Turning the night
-light off by hand during the evening is not driven by the test.
+light off by hand during the evening is not driven by the test. Grey on HDR is
+checked by a unit test of the shaders only, not on a real HDR screen.
 
 ### Cost, measured
 

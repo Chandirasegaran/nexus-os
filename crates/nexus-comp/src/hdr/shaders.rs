@@ -124,12 +124,17 @@ void main() {
 /// The linear picture as PQ, with a little noise against banding.
 const ENCODE: &str = r#"
 uniform float white;
+uniform float grey;
+uniform vec3 shade;
 vec3 pq_out(vec3 l) {
     vec3 p = pow(clamp(l, 0.0, 1.0), vec3(0.1593017578125));
     return pow((0.8359375 + 18.8515625 * p) / (1.0 + 18.6875 * p), vec3(78.84375));
 }
 void main() {
-    vec3 v = pq_out(max(texture2D(tex, v_coords).rgb, vec3(0.0)) * white);
+    vec3 l = max(texture2D(tex, v_coords).rgb, vec3(0.0));
+    if (grey > 0.5)
+        l = vec3(dot(l, vec3(0.2627, 0.6780, 0.0593))) * shade;
+    vec3 v = pq_out(l * white);
     float noise = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
     gl_FragColor = vec4(v + (noise - 0.5) / 1023.0, 1.0) * alpha;
 }
@@ -139,6 +144,8 @@ void main() {
 const TONE_MAP: &str = r#"
 uniform mat3 to709;
 uniform float peak;
+uniform float grey;
+uniform vec3 shade;
 float roll_off(float x) {
     if (peak <= 1.0)
         return min(x, 1.0);
@@ -154,6 +161,8 @@ void main() {
     if (top > 0.0)
         c *= roll_off(top) / top;
     c = clamp(c, 0.0, 1.0);
+    if (grey > 0.5)
+        c = vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))) * shade;
     c = mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
     gl_FragColor = vec4(c, 1.0) * t.a * alpha;
 }
@@ -167,12 +176,53 @@ pub fn plain(renderer: &mut GlesRenderer) -> Result<GlesTexProgram, GlesError> {
 pub fn encode(renderer: &mut GlesRenderer) -> Result<GlesTexProgram, GlesError> {
     renderer.compile_custom_texture_shader(
         format!("{HEAD}{ENCODE}"),
-        &[UniformName::new("white", UniformType::_1f)],
+        &[
+            UniformName::new("white", UniformType::_1f),
+            UniformName::new("grey", UniformType::_1f),
+            UniformName::new("shade", UniformType::_3f),
+        ],
     )
 }
 
-pub fn encode_uniforms(sdr: f32) -> Vec<Uniform<'static>> {
-    vec![Uniform::new("white", sdr / color::PQ_PEAK)]
+pub fn encode_uniforms(sdr: f32, grey: Option<[f32; 3]>) -> Vec<Uniform<'static>> {
+    let mut out = vec![Uniform::new("white", sdr / color::PQ_PEAK)];
+    out.extend(linear_grey(grey));
+    out
+}
+
+/// `grey` and `shade` for the programs that work on linear light.
+fn linear_grey(grey: Option<[f32; 3]>) -> [Uniform<'static>; 2] {
+    let [r, g, b] = grey.unwrap_or([1.0; 3]).map(|v| {
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    [
+        Uniform::new("grey", if grey.is_some() { 1.0f32 } else { 0.0 }),
+        Uniform::new("shade", (r, g, b)),
+    ]
+}
+
+/// A finished sRGB picture, grey and then tinted as the night light would.
+const GREY: &str = r#"
+uniform vec3 shade;
+void main() {
+    vec3 c = texture2D(tex, v_coords).rgb;
+    gl_FragColor = vec4(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))) * shade, 1.0) * alpha;
+}
+"#;
+
+pub fn grey(renderer: &mut GlesRenderer) -> Result<GlesTexProgram, GlesError> {
+    renderer.compile_custom_texture_shader(
+        format!("{HEAD}{GREY}"),
+        &[UniformName::new("shade", UniformType::_3f)],
+    )
+}
+
+pub fn grey_uniforms([r, g, b]: [f32; 3]) -> Vec<Uniform<'static>> {
+    vec![Uniform::new("shade", (r, g, b))]
 }
 
 pub fn tone_map(renderer: &mut GlesRenderer) -> Result<GlesTexProgram, GlesError> {
@@ -181,14 +231,18 @@ pub fn tone_map(renderer: &mut GlesRenderer) -> Result<GlesTexProgram, GlesError
         &[
             UniformName::new("to709", UniformType::Matrix3x3),
             UniformName::new("peak", UniformType::_1f),
+            UniformName::new("grey", UniformType::_1f),
+            UniformName::new("shade", UniformType::_3f),
         ],
     )
 }
 
 /// `peak` is the brightest content, in SDR whites; 1 without HDR content.
-pub fn tone_map_uniforms(peak: f32) -> Vec<Uniform<'static>> {
-    vec![
+pub fn tone_map_uniforms(peak: f32, grey: Option<[f32; 3]>) -> Vec<Uniform<'static>> {
+    let mut out = vec![
         matrix("to709", color::gamut(Primaries::Bt2020, Primaries::Srgb)),
         Uniform::new("peak", peak),
-    ]
+    ];
+    out.extend(linear_grey(grey));
+    out
 }
