@@ -6,6 +6,7 @@
 </p>
 
 <p align="center">
+  <a href="https://nexusos.chandirasegaran.dpdns.org"><b>Website</b></a> ·
   <a href="https://github.com/Chandirasegaran/nexus-os/releases"><b>Download</b></a> ·
   <a href="#install">Install</a> ·
   <a href="#build-and-test">Build</a> ·
