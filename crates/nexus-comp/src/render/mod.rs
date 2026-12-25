@@ -1779,7 +1779,7 @@ fn cursor_elements(
                     at.to_f64(),
                     &image.buffer,
                     None,
-                    None,
+                    Some(Rectangle::from_size(image.src)),
                     Some(image.size),
                     Kind::Cursor,
                 ) {

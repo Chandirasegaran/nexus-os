@@ -32,6 +32,8 @@ pub struct Image {
     pub buffer: MemoryRenderBuffer,
     /// In the screen's own pixels, as is the picture.
     pub hotspot: Point<i32, Physical>,
+    /// What of the picture to draw, and how large: see `placed`.
+    pub src: Size<f64, Logical>,
     pub size: Size<i32, Logical>,
     /// When the next picture is due; `None` for a still shape.
     pub next: Option<Duration>,
@@ -155,11 +157,13 @@ impl Cursor {
         let slow = if self.calm { CALM } else { 1 };
         let (frame, next) = shape.at(now.as_millis() as u64, slow);
         let to = |v: u32| (f64::from(v) * shape.zoom).round() as i32;
-        let logical = |v: u32| (f64::from(to(v)) / scale).round() as i32;
+        let (w, width) = placed(frame.size.0, shape.zoom, scale);
+        let (h, height) = placed(frame.size.1, shape.zoom, scale);
         Some(Image {
             buffer: frame.buffer.clone(),
             hotspot: (to(frame.hotspot.0), to(frame.hotspot.1)).into(),
-            size: (logical(frame.size.0), logical(frame.size.1)).into(),
+            src: (w, h).into(),
+            size: (width, height).into(),
             next: next.map(Duration::from_millis),
         })
     }
@@ -192,6 +196,24 @@ impl Cursor {
         );
         Some(shape)
     }
+}
+
+/// How to draw `pixels` of a picture on a screen of `scale`: how much of it to
+/// take, and the size in logical pixels.
+///
+/// Smithay takes sizes in whole logical pixels, and without a source it would
+/// cut the picture to that size. So the source is named. At zoom 1 it is as
+/// large as what comes out on the screen (at times a clear pixel more than the
+/// picture), so that pixels stay 1:1, which a cursor plane needs.
+fn placed(pixels: u32, zoom: f64, scale: f64) -> (f64, i32) {
+    let wanted = (f64::from(pixels) * zoom).round();
+    let logical = ((wanted - 0.5) / scale).ceil();
+    let src = if zoom == 1.0 {
+        (logical * scale).round()
+    } else {
+        f64::from(pixels)
+    };
+    (src, logical as i32)
 }
 
 /// All pictures of the size nearest to `wanted`, in the order of the file.
@@ -403,6 +425,20 @@ mod tests {
         c.cache.insert((CursorIcon::Default, 48), shape(&[(48, 0, 6)], 48));
         let i = c.image(CursorIcon::Default, 2.0, Duration::ZERO).unwrap();
         assert_eq!((i.size.w, i.hotspot.x), (24, 6));
+    }
+
+    #[test]
+    fn the_whole_picture_shows_pixel_for_pixel_at_every_scale() {
+        for step in 0..=8 {
+            let scale = 1.0 + f64::from(step) * 0.25;
+            for pixels in 8..=256u32 {
+                let (src, logical) = placed(pixels, 1.0, scale);
+                assert_eq!(src, (f64::from(logical) * scale).round(), "1:1");
+                let spare = src - f64::from(pixels);
+                assert!((0.0..=2.0).contains(&spare), "{pixels} at {scale}: {src}");
+            }
+        }
+        assert_eq!(placed(24, 2.0, 2.0), (24.0, 24));
     }
 
     #[test]

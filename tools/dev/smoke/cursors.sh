@@ -68,3 +68,37 @@ calm=$(rate)
 pass "with less motion it turns slowly ($calm against $full)"
 exec 8>&-
 stop_comp
+
+# On scaled screens the whole picture shows, pixel for pixel: every solid pixel
+# of the theme's arrow is where it belongs. (The point is a multiple of the
+# scale, so the pointer stands on whole logical pixels.)
+for at in "1 600" "1.25 600" "1.5 600" "1.75 560" "2 600"; do
+    read -r scale p <<<"$at"
+    start_comp "at-$scale" XCURSOR_THEME=Adwaita "NEXUS_SCALE=$scale" NEXUS_XWAYLAND=0
+    move $((p + 40)) 560
+    move "$p" 560
+    sleep 0.5
+    shot "at-$scale"
+    wrong=$(convert "$out/at-$scale.png" -depth 8 rgb:- | python3 -I -c '
+import struct, sys
+scale, px, py = float(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
+screen = sys.stdin.buffer.read()
+d = open("/usr/share/icons/Adwaita/cursors/default", "rb").read()
+want = int(24 * scale + 0.5)
+toc = [struct.unpack_from("<III", d, 16 + 12 * i) for i in range(struct.unpack_from("<I", d, 12)[0])]
+_, _, at = min((t for t in toc if t[0] == 0xfffd0002), key=lambda t: abs(t[1] - want))
+w, h, hx, hy = struct.unpack_from("<IIII", d, at + 16)
+solid = wrong = 0
+for y in range(h):
+    for x in range(w):
+        b, g, r, a = d[at + 36 + 4 * (y * w + x):][:4]
+        if a == 255:
+            solid += 1
+            i = 3 * ((py - hy + y) * 1280 + px - hx + x)
+            wrong += max(abs(screen[i] - r), abs(screen[i + 1] - g), abs(screen[i + 2] - b)) > 3
+print(wrong * 100 // solid)
+' "$scale" "$p" 560)
+    ((wrong == 0)) || fail "at scale $scale, $wrong % of the arrow is wrong"
+    stop_comp
+done
+pass "the whole arrow shows at 100 to 200 %, pixel for pixel"
