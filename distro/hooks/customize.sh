@@ -161,6 +161,12 @@ if [ -x "$root/usr/bin/nexus-archive" ]; then
   install -D -m 644 "$data/org.nexusos.Archive.desktop" "$root/usr/share/applications/org.nexusos.Archive.desktop"
   install -D -m 644 "$data/org.nexusos.Archive.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Archive.svg"
 fi
+# Remote desktop: menu entry (it also opens .rdp files) and icon.
+if [ -x "$root/usr/bin/nexus-remote" ]; then
+  data="$src/apps/nexus-remote/data"
+  install -D -m 644 "$data/org.nexusos.RemoteDesktop.desktop" "$root/usr/share/applications/org.nexusos.RemoteDesktop.desktop"
+  install -D -m 644 "$data/org.nexusos.RemoteDesktop.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.RemoteDesktop.svg"
+fi
 # Our file manager: menu entry, icon, folders open with it, and it answers
 # "show in folder".
 if [ -x "$root/usr/bin/nexus-files" ]; then

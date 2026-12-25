@@ -1,0 +1,19 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Remote desktop
+Name[ta]=தொலை மேசை
+GenericName=Remote desktop
+GenericName[ta]=தொலை மேசை
+Comment=Use another computer from this one (RDP)
+Comment[ta]=இங்கிருந்தே வேறொரு கணினியைப் பயன்படுத்த (RDP)
+Exec=nexus-remote %f
+TryExec=nexus-remote
+Icon=org.nexusos.RemoteDesktop
+Terminal=false
+Categories=Network;RemoteAccess;
+MimeType=application/x-rdp;
+Keywords=rdp;windows;connect;screen;
+Keywords[ta]=இணை;திரை;
+StartupNotify=true
+StartupWMClass=org.nexusos.RemoteDesktop
