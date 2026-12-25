@@ -13,13 +13,13 @@ got, want, within = list(map(int, sys.argv[1].split())), list(map(int, sys.argv[
 sys.exit(any(abs(g - w) > within for g, w in zip(got, want)))' "$got" "$4" "$5" "$6" "$7" ||
         fail "$1 at $2,$3 is $got, not $4 $5 $6"
 }
-# pq R G B [NITS]: the signal of an sRGB colour on a screen with that SDR white.
+# pq R G B [NITS]: the signal of an SDR colour on a screen with that SDR white.
 pq() {
     python3 - "$@" <<'PY'
 import sys
 r, g, b = (int(v) / 255 for v in sys.argv[1:4])
 nits = float(sys.argv[4]) if len(sys.argv) > 4 else 203
-lin = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in (r, g, b)]
+lin = [v ** 2.2 for v in (r, g, b)]
 m = ((0.627404, 0.329283, 0.043313), (0.069097, 0.919540, 0.011362), (0.016391, 0.088013, 0.895595))
 def enc(l):
     p = (l * nits / 10000) ** (2610 / 16384)
@@ -133,7 +133,7 @@ if peak > 1:
         d = min(hi, peak) - 0.75
         y = 0.75 + d / (1 + d * (4 - 1 / (peak - 0.75)))
 k = y / hi if hi else 0
-enc = lambda v: v * 12.92 if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055
+enc = lambda v: v ** (1 / 2.2)
 print(*(round(255 * enc(min(v * k, 1))) for v in c))
 PY
 }
@@ -157,6 +157,59 @@ shot scrgb-screen
 near scrgb-screen 640 400 124 124 124 2
 pass "extended linear content is 80 nits at 1.0"
 stop_comp
+
+# A browser playing HDR video: a page that says nothing, the video beside it.
+start_comp browser NEXUS_XWAYLAND=0 NEXUS_TEST_HDR=1
+paint_as browser 20 20 20 browser
+shot browser-screen
+read -r wr wg wb <<<"$(pq 20 20 20)"
+near browser-screen 150 650 "$wr" "$wg" "$wb" 2
+near browser-screen 640 350 160 120 90 2
+pass "a dark page is as dark as without HDR, its HDR video goes through as sent"
+grab browser-shot
+near browser-shot 150 650 20 20 20 2
+read -r wr wg wb <<<"$(tone 160 120 90 203 1000)"
+near browser-shot 640 350 "$wr" "$wg" "$wb" 2
+pass "screenshots of the page and the video"
+stop_comp
+
+# The Firefox we ship only looks for HDR when told to.
+python3 -c '
+import json, sys
+p = json.load(open(sys.argv[1]))["policies"]["Preferences"]["gfx.color_management.hdr"]
+sys.exit(p != {"Value": True, "Status": "default"})' "$(dirname "$0")/../../../distro/overlay/etc/firefox/policies/policies.json" ||
+    fail "Firefox is not told to use HDR"
+pass "Firefox is told to use HDR"
+
+# A real Firefox (the container's ESR): does it offer websites HDR video?
+# NAME, then the preference.
+ask_firefox() {
+    local profile="$HOME/ff-$1"
+    mkdir -p "$profile"
+    cat >"$out/dr.html" <<'HTML'
+<!doctype html><title>dr</title><body><script>
+document.body.style.background =
+    matchMedia('(video-dynamic-range: high)').matches ? '#00ff00' : '#ff0000';
+</script></body>
+HTML
+    printf 'user_pref("%s", %s);\n' browser.shell.checkDefaultBrowser false \
+        browser.aboutwelcome.enabled false datareporting.policy.dataSubmissionEnabled false \
+        toolkit.telemetry.reportingpolicy.firstRun false gfx.color_management.hdr "$2" >"$profile/user.js"
+    start_comp "$1" NEXUS_XWAYLAND=0 NEXUS_TEST_HDR=1
+    env WAYLAND_DISPLAY="$sock" MOZ_ENABLE_WAYLAND=1 firefox-esr --no-remote --profile "$profile" \
+        "file://$out/dr.html" >"$out/$1.firefox" 2>&1 &
+    local ff=$!
+    for _ in $(seq 600); do [[ $(stat_of windows) != 0 ]] && break; sleep 0.1; done
+    sleep 8
+    grab "$1"
+    kill "$ff"
+    stop_comp
+}
+ask_firefox ff-hdr true
+near ff-hdr 640 500 0 255 0 3
+ask_firefox ff-plain false
+near ff-plain 640 500 255 0 0 3
+pass "Firefox offers HDR video with the preference, and not without it"
 
 start_comp pq-off NEXUS_XWAYLAND=0 NEXUS_TEST_HDR=1
 paint_as sdr 160 120 90 pq

@@ -43,24 +43,23 @@ pub enum Primaries {
 pub struct Source {
     pub tf: Tf,
     pub primaries: Primaries,
+    /// The pixels are YUV, which the driver turns into RGB on its own; see
+    /// [`yuv_fix`].
+    pub yuv: bool,
 }
 
-pub fn srgb_decode(v: f32) -> f32 {
-    if v <= 0.040_45 {
-        v.max(0.0) / 12.92
-    } else {
-        ((v + 0.055) / 1.055).powf(2.4)
-    }
+/// What a monitor in SDR really does with a pixel, so that turning HDR on
+/// leaves dark shades as they were. sRGB content gets it too, as under GNOME
+/// and KDE: the sRGB curve itself would lift the shadows.
+pub const SDR_GAMMA: f32 = 2.2;
+
+pub fn sdr_decode(v: f32) -> f32 {
+    v.max(0.0).powf(SDR_GAMMA)
 }
 
 #[cfg(test)]
-pub fn srgb_encode(v: f32) -> f32 {
-    let v = v.clamp(0.0, 1.0);
-    if v <= 0.003_130_8 {
-        v * 12.92
-    } else {
-        1.055 * v.powf(1.0 / 2.4) - 0.055
-    }
+pub fn sdr_encode(v: f32) -> f32 {
+    v.clamp(0.0, 1.0).powf(1.0 / SDR_GAMMA)
 }
 
 pub const PQ_M1: f32 = 2610.0 / 16384.0;
@@ -140,6 +139,33 @@ pub fn gamut(from: Primaries, to: Primaries) -> Mat {
     matmul(&inverse(&to_xyz(to)), &to_xyz(from))
 }
 
+/// Red and blue weights of the luma of BT.601, BT.709 and BT.2020.
+const BT601: (f32, f32) = (0.299, 0.114);
+const BT709: (f32, f32) = (0.2126, 0.0722);
+const BT2020: (f32, f32) = (0.2627, 0.0593);
+
+/// Luma and chroma differences to RGB.
+pub fn from_yuv((kr, kb): (f32, f32)) -> Mat {
+    let kg = 1.0 - kr - kb;
+    let (r, b) = (2.0 * (1.0 - kr), 2.0 * (1.0 - kb));
+    [
+        [1.0, 0.0, r],
+        [1.0, -b * kb / kg, -r * kr / kg],
+        [1.0, b, 0.0],
+    ]
+}
+
+/// The driver turns every YUV buffer into RGB as if it were BT.601, which is
+/// wrong for HDR video. Both conversions are straight lines through the same
+/// points of the limited range, so one matrix puts it right.
+pub fn yuv_fix(primaries: Primaries) -> Mat {
+    let right = match primaries {
+        Primaries::Bt2020 => BT2020,
+        Primaries::Srgb | Primaries::DisplayP3 => BT709,
+    };
+    matmul(&from_yuv(right), &inverse(&from_yuv(BT601)))
+}
+
 impl Source {
     /// What the decoded value is multiplied by on a screen whose SDR white is
     /// `sdr` nits. SDR content follows the slider; HDR content is absolute.
@@ -151,10 +177,18 @@ impl Source {
         }
     }
 
+    /// What to multiply the driver's RGB by, before the curve.
+    pub fn yuv_matrix(self) -> Mat {
+        if self.yuv {
+            yuv_fix(self.primaries)
+        } else {
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+        }
+    }
+
     fn curve(self, v: f32) -> f32 {
         match self.tf {
-            Tf::Srgb => srgb_decode(v),
-            Tf::Gamma22 => v.max(0.0).powf(2.2),
+            Tf::Srgb | Tf::Gamma22 => sdr_decode(v),
             Tf::Pq => pq_decode(v),
             Tf::ExtLinear | Tf::ScRgb => v,
         }
@@ -165,7 +199,7 @@ impl Source {
         let gain = self.gain(sdr);
         mul(
             &gamut(self.primaries, Primaries::Bt2020),
-            rgb.map(|v| self.curve(v) * gain),
+            mul(&self.yuv_matrix(), rgb).map(|v| self.curve(v) * gain),
         )
     }
 }
@@ -202,7 +236,7 @@ pub fn tone_map(linear: [f32; 3], peak: f32) -> [f32; 3] {
     } else {
         0.0
     };
-    rgb.map(|v| srgb_encode(v * k))
+    rgb.map(|v| sdr_encode(v * k))
 }
 
 #[cfg(test)]
@@ -214,13 +248,40 @@ mod tests {
     }
 
     #[test]
-    fn srgb_curve() {
-        near(srgb_decode(0.5), 0.214_041, 1e-6);
-        near(srgb_decode(1.0), 1.0, 1e-6);
-        near(srgb_decode(0.02), 0.02 / 12.92, 1e-7);
+    fn sdr_shades_are_as_bright_as_without_hdr() {
+        // Dark grey 20 on a gamma 2.2 monitor whose white is 203 nits.
+        let nits = Source::default().decode(203.0, [20.0 / 255.0; 3])[0] * 203.0;
+        near(nits, 203.0 * (20.0f32 / 255.0).powf(2.2), 0.01);
         for i in 0..=255 {
             let v = i as f32 / 255.0;
-            near(srgb_encode(srgb_decode(v)), v, 1e-5);
+            near(sdr_encode(sdr_decode(v)), v, 1e-5);
+        }
+    }
+
+    #[test]
+    fn yuv_video_gets_its_own_matrix() {
+        for (primaries, weights) in [(Primaries::Bt2020, BT2020), (Primaries::Srgb, BT709)] {
+            for rgb in [[0.6, 0.45, 0.3], [0.1, 0.7, 0.2], [0.5, 0.5, 0.5]] {
+                // As the video holds it, and as the driver reads it.
+                let yuv = mul(&inverse(&from_yuv(weights)), rgb);
+                let driver = mul(&from_yuv(BT601), yuv);
+                let video = Source {
+                    tf: Tf::Pq,
+                    primaries,
+                    yuv: true,
+                };
+                let right = Source {
+                    yuv: false,
+                    ..video
+                };
+                for (a, b) in video
+                    .decode(203.0, driver)
+                    .iter()
+                    .zip(right.decode(203.0, rgb))
+                {
+                    near(*a, b, b * 0.001 + 1e-4);
+                }
+            }
         }
     }
 
@@ -281,6 +342,7 @@ mod tests {
         let pq = Source {
             tf: Tf::Pq,
             primaries: Primaries::Bt2020,
+            yuv: false,
         };
         let v = pq_encode(0.1);
         for sdr in [80.0, 203.0, 480.0] {
@@ -291,6 +353,7 @@ mod tests {
         let linear = Source {
             tf: Tf::ExtLinear,
             primaries: Primaries::Srgb,
+            yuv: false,
         };
         // The content's own white follows the slider.
         for v in linear.decode(160.0, [1.0; 3]) {
@@ -299,6 +362,7 @@ mod tests {
         let scrgb = Source {
             tf: Tf::ScRgb,
             primaries: Primaries::Srgb,
+            yuv: false,
         };
         for v in scrgb.decode(160.0, [2.0; 3]) {
             near(v, 1.0, 1e-4);

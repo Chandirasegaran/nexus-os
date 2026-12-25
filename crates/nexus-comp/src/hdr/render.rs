@@ -55,7 +55,7 @@ pub fn can_float(renderer: &mut GlesRenderer) -> bool {
 struct Linear<'a, E> {
     inner: &'a E,
     program: &'a GlesTexProgram,
-    uniforms: [Uniform<'static>; 3],
+    uniforms: [Uniform<'static>; 4],
 }
 
 impl<E: Element> Element for Linear<'_, E> {
@@ -450,18 +450,27 @@ mod tests {
             Source {
                 tf: Tf::Gamma22,
                 primaries: Primaries::DisplayP3,
+                yuv: false,
             },
             Source {
                 tf: Tf::Pq,
                 primaries: Primaries::Bt2020,
+                yuv: false,
+            },
+            Source {
+                tf: Tf::Pq,
+                primaries: Primaries::Bt2020,
+                yuv: true,
             },
             Source {
                 tf: Tf::ExtLinear,
                 primaries: Primaries::Srgb,
+                yuv: false,
             },
             Source {
                 tf: Tf::ScRgb,
                 primaries: Primaries::Srgb,
+                yuv: false,
             },
         ];
         for source in sources {
@@ -506,8 +515,11 @@ mod tests {
                     for c in 0..3 {
                         let got = f32::from(got[i * 4 + c]);
                         // The dark end of the sRGB curve magnifies half-float steps.
+                        // What half floats leave of a zero, the 2.2 curve
+                        // makes a shade of 3 or 4 in screenshots.
+                        let black = name != "PQ" && want[c] * 255.0 < 1.0 && got <= 4.0;
                         assert!(
-                            (got - want[c] * 255.0).abs() <= 2.0,
+                            black || (got - want[c] * 255.0).abs() <= 2.0,
                             "{name} {source:?} pixel {i}: {got} is not {}",
                             want[c] * 255.0
                         );

@@ -43,7 +43,7 @@ pub struct Decode {
 }
 
 impl Decode {
-    pub fn uniforms(&self, id: &Id) -> [Uniform<'static>; 3] {
+    pub fn uniforms(&self, id: &Id) -> [Uniform<'static>; 4] {
         let source = self.surfaces.get(id).map(|d| d.source).unwrap_or_default();
         shaders::decode_uniforms(source, self.sdr)
     }

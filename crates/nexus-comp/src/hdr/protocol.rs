@@ -8,7 +8,10 @@ use super::{
 };
 use crate::state::Nexus;
 use smithay::{
-    backend::renderer::element::Id,
+    backend::{
+        allocator::{Buffer as _, Fourcc},
+        renderer::{element::Id, utils::RendererSurfaceStateUserData},
+    },
     output::Output,
     reexports::{
         wayland_protocols::wp::color_management::v1::server::{
@@ -27,8 +30,12 @@ use smithay::{
             backend::GlobalId, protocol::wl_surface::WlSurface,
         },
     },
-    wayland::compositor::{
-        Cacheable, TraversalAction, get_parent, with_states, with_surface_tree_downward,
+    wayland::{
+        compositor::{
+            Cacheable, SurfaceData, TraversalAction, get_parent, with_states,
+            with_surface_tree_downward,
+        },
+        dmabuf::get_dmabuf,
     },
 };
 use std::{
@@ -59,6 +66,7 @@ impl Info {
         source: Source {
             tf: Tf::Srgb,
             primaries: Primaries::Srgb,
+            yuv: false,
         },
         min: 0.2,
         max: 80.0,
@@ -160,6 +168,7 @@ fn screen_info(state: &Nexus, name: &str) -> Info {
         source: Source {
             tf: Tf::Pq,
             primaries: Primaries::Bt2020,
+            yuv: false,
         },
         min: 0.005,
         max: super::color::PQ_PEAK,
@@ -222,22 +231,46 @@ pub fn commit(state: &mut Nexus, surface: &WlSurface) {
     }
     // A synchronised subsurface takes effect with its parent's commit.
     let mut seen = Vec::new();
+    let mut yuv = Vec::new();
     with_surface_tree_downward(
         surface,
         (),
         |_, _, _| TraversalAction::DoChildren(()),
         |surface, states, _| {
+            if holds_yuv(states) {
+                yuv.push(Id::from_wayland_resource(surface));
+            }
             let colour = *states.cached_state.get::<Colour>().current();
             seen.push((Id::from_wayland_resource(surface), colour.0));
         },
         |_, _, _| true,
     );
     for (id, info) in seen {
-        match info.and_then(|i| i.described()) {
+        match info.and_then(|i| i.described()).map(|mut d| {
+            d.source.yuv = yuv.contains(&id);
+            d
+        }) {
             Some(described) => state.hdr.surfaces.insert(id, described),
             None => state.hdr.surfaces.remove(&id),
         };
     }
+}
+
+/// Whether the surface shows a YUV buffer, as video does.
+fn holds_yuv(states: &SurfaceData) -> bool {
+    use Fourcc::{Nv12, Nv21, P010, P012, P016, Yuv420, Yvu420};
+    states
+        .data_map
+        .get::<RendererSurfaceStateUserData>()
+        .and_then(|data| {
+            let data = data.lock().unwrap_or_else(|e| e.into_inner());
+            let format = get_dmabuf(data.buffer()?).ok()?.format().code;
+            Some(matches!(
+                format,
+                Nv12 | Nv21 | P010 | P012 | P016 | Yuv420 | Yvu420
+            ))
+        })
+        .unwrap_or(false)
 }
 
 pub fn destroyed(state: &mut Nexus, surface: &WlSurface) {
@@ -383,6 +416,7 @@ impl Dispatch<WpColorManagerV1, ()> for Nexus {
                     source: Source {
                         tf: Tf::ScRgb,
                         primaries: Primaries::Srgb,
+                        yuv: false,
                     },
                     min: 0.2,
                     max: 80.0,
@@ -603,7 +637,11 @@ fn built(
     let hdr = tf == Tf::Pq;
     let reaches = p.max_cll.filter(|c| *c > 0.0).or(p.mastering_max);
     Ok(Info {
-        source: Source { tf, primaries },
+        source: Source {
+            tf,
+            primaries,
+            yuv: false,
+        },
         min,
         max: if tf == Tf::Pq {
             min + super::color::PQ_PEAK
