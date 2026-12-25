@@ -162,6 +162,8 @@ struct Open {
     appear: Appear,
     /// Frames left in which to give the text field the keyboard.
     focusing: u8,
+    /// What was typed while the field did not show it yet.
+    early: Option<Early>,
     /// When it was asked for, until its first picture is timed.
     asked: Option<Instant>,
 }
@@ -259,7 +261,7 @@ pub enum Message {
     TopBarMenu(String),
     Pointer(String, Pointer),
     PreviewKeep,
-    Key(window::Id, Key, Modifiers),
+    Key(window::Id, Key, Modifiers, iced::event::Status),
     CursorIn(window::Id),
     CursorOut(window::Id),
     Released,
@@ -284,14 +286,14 @@ pub enum Message {
 /// at it. Kept without a message, so that moving draws nothing.
 static POINTER_X: AtomicU32 = AtomicU32::new(0);
 
-fn listen(event: Event, _: iced::event::Status, id: window::Id) -> Option<Message> {
+fn listen(event: Event, status: iced::event::Status, id: window::Id) -> Option<Message> {
     match event {
         Event::Mouse(mouse::Event::CursorMoved { position }) => {
             POINTER_X.store(position.x.max(0.0) as u32, Ordering::Relaxed);
             None
         }
         Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
-            Some(Message::Key(id, key, modifiers))
+            Some(Message::Key(id, key, modifiers, status))
         }
         Event::Mouse(mouse::Event::CursorEntered) => Some(Message::CursorIn(id)),
         Event::Mouse(mouse::Event::CursorLeft) => Some(Message::CursorOut(id)),
@@ -299,6 +301,61 @@ fn listen(event: Event, _: iced::event::Status, id: window::Id) -> Option<Messag
         | Event::Touch(iced::touch::Event::FingerPressed { .. }) => Some(Message::Pressed),
         Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
         | Event::Touch(iced::touch::Event::FingerLifted { .. }) => Some(Message::Released),
+        _ => None,
+    }
+}
+
+/// How long after an early letter the field may still show less than we hold.
+const STALE: Duration = Duration::from_millis(150);
+
+/// A field that has just got the keyboard may still show less than was typed,
+/// with its cursor anywhere in it, and answers with that plus the new letter.
+struct Early {
+    /// What has really been typed.
+    held: String,
+    /// What the field last answered.
+    field: String,
+    at: Instant,
+}
+
+impl Default for Early {
+    fn default() -> Self {
+        Early {
+            held: String::new(),
+            field: String::new(),
+            at: Instant::now(),
+        }
+    }
+}
+
+impl Early {
+    /// The one letter `typed` adds to what the field showed: an old part of
+    /// what we hold, or its own last answer. `None` when it is something else,
+    /// such as a letter taken away.
+    fn news(&mut self, typed: &str) -> Option<char> {
+        let found = typed.char_indices().find_map(|(at, c)| {
+            let rest = format!("{}{}", &typed[..at], &typed[at + c.len_utf8()..]);
+            (self.held.starts_with(&rest) || rest == self.field).then_some(c)
+        });
+        self.field = typed.to_owned();
+        found
+    }
+}
+
+/// The character of a key that no text field took, while one is still on its
+/// way to the keyboard. A taken one is in the field already: adding it again
+/// is how "test" became "teest".
+fn early(key: &Key, modifiers: Modifiers, status: iced::event::Status) -> Option<String> {
+    if status == iced::event::Status::Captured
+        || modifiers.control()
+        || modifiers.alt()
+        || modifiers.logo()
+    {
+        return None;
+    }
+    match key {
+        Key::Character(c) => Some(c.to_string()),
+        Key::Named(Named::Space) => Some(" ".into()),
         _ => None,
     }
 }
@@ -1184,9 +1241,27 @@ impl Shell {
             output,
             panel,
             focusing: 4,
+            early: None,
             asked: std::env::var_os("NEXUS_DEBUG_SEARCH").map(|_| asked),
         });
         Do::batch([closed, gone, leave, preview, opened])
+    }
+
+    /// A letter for a field that could not take it itself yet.
+    fn typed_early(&mut self, letter: String) -> Do<Message> {
+        let mut cursor = Do::none();
+        if let Some(open) = &mut self.flyout {
+            let early = open.early.get_or_insert_with(Early::default);
+            early.held.push_str(&letter);
+            early.at = Instant::now();
+            if let Some(field) = open.panel.field() {
+                cursor = iced::widget::operation::move_cursor_to_end(field);
+            }
+        }
+        Do::batch([
+            self.with_panel(|p, d| p.input(Input::Early(letter), d)),
+            cursor,
+        ])
     }
 
     fn refresh_flyout(&mut self) {
@@ -2443,6 +2518,16 @@ impl Shell {
             }
             Message::Do(effect) => self.effect(effect),
             Message::Input(input) => {
+                if let Input::Text(typed) = &input
+                    && let Some(early) = self.flyout.as_mut().and_then(|f| f.early.as_mut())
+                    && early.at.elapsed() < STALE
+                    && let Some(new) = early.news(typed)
+                {
+                    return self.typed_early(new.to_string());
+                }
+                if let Some(open) = &mut self.flyout {
+                    open.early = None;
+                }
                 let field = self.flyout.as_ref().and_then(|f| f.panel.field());
                 let task = self.with_panel(|p, d| p.input(input, d));
                 if let Some(open) = &mut self.flyout
@@ -2476,7 +2561,7 @@ impl Shell {
                 self.hover_serial += 1;
                 Do::none()
             }
-            Message::Key(id, key, modifiers) => {
+            Message::Key(id, key, modifiers, status) => {
                 if self.bar_focus.is_some_and(|f| f.1 == id) {
                     return self.bar_key(&key, modifiers.shift());
                 }
@@ -2491,18 +2576,11 @@ impl Shell {
                 }
                 // Typed before the field has been given the keyboard: kept.
                 if let Some(open) = &self.flyout
-                    && open.focusing == 4
-                    && matches!(open.kind, Kind::Search | Kind::Find)
-                    && !(modifiers.control() || modifiers.alt() || modifiers.logo())
+                    && open.focusing > 0
+                    && matches!(open.kind, Kind::Start | Kind::Search | Kind::Find)
+                    && let Some(early) = early(&key, modifiers, status)
                 {
-                    let early = match &key {
-                        Key::Character(c) => Some(c.to_string()),
-                        Key::Named(Named::Space) => Some(" ".into()),
-                        _ => None,
-                    };
-                    if let Some(early) = early {
-                        return self.with_panel(|p, d| p.input(Input::Early(early), d));
-                    }
+                    return self.typed_early(early);
                 }
                 if key == Key::Named(Named::Escape) {
                     if matches!(self.flyout.as_ref().map(|f| &f.kind), Some(Kind::Keep)) {
@@ -2867,5 +2945,39 @@ mod tests {
         let mut late = watched(50, false, true);
         late.airplane = Some((true, false, true));
         assert_eq!(outside(&before, &late), None);
+    }
+}
+
+#[cfg(test)]
+mod early_tests {
+    use super::*;
+    use iced::event::Status;
+
+    #[test]
+    fn a_letter_the_field_took_is_not_added_again() {
+        let e = Key::Character("e".into());
+        let none = Modifiers::default();
+        assert_eq!(early(&e, none, Status::Ignored), Some("e".into()));
+        assert_eq!(early(&e, none, Status::Captured), None);
+        assert_eq!(early(&e, Modifiers::CTRL, Status::Ignored), None);
+    }
+
+    #[test]
+    fn a_field_that_is_behind_adds_only_its_new_letter() {
+        let held = |held: &str| Early {
+            held: held.into(),
+            ..Early::default()
+        };
+        // "tes" typed early, the field still empty, then "t".
+        assert_eq!(held("tes").news("t"), Some('t'));
+        // It showed "te" with the cursor in the middle.
+        assert_eq!(held("te").news("tse"), Some('s'));
+        // Two letters before it was redrawn.
+        let mut two = held("t");
+        assert_eq!(two.news("e"), Some('e'));
+        two.held.push('e');
+        assert_eq!(two.news("es"), Some('s'));
+        // A letter taken away is not one added.
+        assert_eq!(held("tes").news(""), None);
     }
 }

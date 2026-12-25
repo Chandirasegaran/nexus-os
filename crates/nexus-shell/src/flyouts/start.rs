@@ -349,6 +349,10 @@ impl Panel for Start {
     }
 
     fn input(&mut self, input: Input, data: &Data) -> Vec<Effect> {
+        let input = match input {
+            Input::Early(t) => Input::Text(format!("{}{t}", self.query)),
+            other => other,
+        };
         match input {
             Input::Text(t) => {
                 self.query = t;
@@ -370,6 +374,9 @@ impl Panel for Start {
 
     fn refresh(&mut self, data: &Data) {
         self.hits = data.search(&self.query);
+        if std::env::var_os("NEXUS_DEBUG_SEARCH").is_some() {
+            eprintln!("start {:?}: {} hits", self.query, self.hits.len());
+        }
     }
 
     fn field(&self) -> Option<&'static str> {

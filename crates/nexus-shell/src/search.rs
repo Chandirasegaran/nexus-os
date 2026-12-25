@@ -75,11 +75,17 @@ pub fn results(query: &str, cx: &Context) -> Vec<Hit> {
             used: None,
         });
     }
+    let mut apps: Vec<_> = cx
+        .apps
+        .apps
+        .iter()
+        .filter(|a| word_match(&a.entry.name, &q) || word_match(&a.id, &q))
+        .collect();
+    // The app of exactly that name is never crowded out, and so stays above
+    // the command of the same name.
+    apps.sort_by_key(|a| a.entry.name.to_lowercase() != q);
     out.extend(
-        cx.apps
-            .apps
-            .iter()
-            .filter(|a| word_match(&a.entry.name, &q) || word_match(&a.id, &q))
+        apps.into_iter()
             .take(6)
             .map(|a| Hit {
                 group: "Apps",
@@ -238,5 +244,28 @@ mod tests {
         assert_eq!(groups, ["Apps", "Actions", "Web"]);
         assert_eq!(url_encode("a b&c"), "a%20b%26c");
         assert!(results("  ", &cx).is_empty());
+    }
+
+    #[test]
+    fn an_app_of_that_name_comes_before_the_command() {
+        let names = [
+            "A test", "B test", "C test", "D test", "E test", "F test", "Test",
+        ];
+        let apps = crate::apps::tests::catalogue(&names);
+        let cx = Context {
+            apps: &apps,
+            index: None,
+            home: Path::new("/h"),
+            dark: false,
+            dnd: false,
+            settings_app: false,
+            running: vec![],
+        };
+        let hits = results("test", &cx);
+        assert_eq!(hits[0].label, "Test");
+        assert!(
+            hits.iter().position(|h| h.group == "Run") > Some(0),
+            "the command row follows"
+        );
     }
 }
