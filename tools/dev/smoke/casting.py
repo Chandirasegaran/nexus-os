@@ -1,0 +1,100 @@
+"""The person's clicks for casting.sh: one program that stays on the bus, as
+the shell does. Runs only inside the test container."""
+
+import os
+import sys
+import time
+
+import dbus
+
+out = sys.argv[1]
+movie = sys.argv[2]
+if not os.path.exists("/.dockerenv"):
+    sys.exit(2)
+
+bus = dbus.SessionBus()
+cast = dbus.Interface(bus.get_object("org.nexusos.Cast1", "/org/nexusos/Cast1"), "org.nexusos.Cast1")
+
+
+def fail(why):
+    print("FAIL:", why, "status", [str(x) for x in cast.Status()])
+    sys.exit(1)
+
+
+def until(what, test, seconds=30):
+    end = time.time() + seconds
+    while time.time() < end:
+        if test():
+            return
+        time.sleep(0.2)
+    fail(what)
+
+
+def log(device):
+    try:
+        with open(f"{out}/{device}/log") as f:
+            return f.read()
+    except FileNotFoundError:
+        return ""
+
+
+def casting():
+    state = str(cast.Status()[0])
+    if state == "failed":
+        fail("the cast failed")
+    return state == "casting"
+
+
+def stop():
+    cast.Stop()
+    until("idle after stop", lambda: str(cast.Status()[0]) == "idle")
+
+
+cast.Open()
+names = {}
+
+
+def all_found():
+    for ident, name, kind in cast.List()[0]:
+        names[str(kind)] = str(ident)
+    return {"chromecast", "dlna", "miracast"} <= set(names)
+
+
+until(f"devices, have {names}", all_found)
+print("ok found", sorted(names))
+
+# A file to the Chromecast, pause, stop.
+cast.File(names["chromecast"], movie)
+until("chromecast file", casting)
+until("chromecast fetched", lambda: "fetched" in log("chromecast"))
+media = bus.get_object("org.mpris.MediaPlayer2.nexuscast", "/org/mpris/MediaPlayer2")
+media.PlayPause(dbus_interface="org.mpris.MediaPlayer2.Player")
+until("pause reached the device", lambda: "PAUSE" in log("chromecast"))
+stop()
+until("stop reached the device", lambda: "STOP" in log("chromecast"))
+os.rename(f"{out}/chromecast/log", f"{out}/chromecast/log.file")
+print("ok chromecast file")
+
+# The screen to the Chromecast, as a live stream.
+cast.Screen(names["chromecast"])
+until("chromecast screen", casting)
+until("live pieces fetched", lambda: "fetched" in log("chromecast"))
+stop()
+print("ok chromecast screen")
+
+# A file to the DLNA television.
+cast.File(names["dlna"], movie)
+until("dlna file", casting)
+until("dlna fetched", lambda: "fetched" in log("dlna"))
+stop()
+until("stop reached the television", lambda: "stop" in log("dlna"))
+print("ok dlna file")
+
+# The screen to the Miracast sink.
+cast.Screen(names["miracast"])
+until("miracast screen", casting)
+time.sleep(4)
+stop()
+until("teardown reached the screen", lambda: "teardown" in log("miracast"))
+print("ok miracast screen")
+cast.Close()

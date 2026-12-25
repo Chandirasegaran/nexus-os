@@ -12,12 +12,13 @@ if [[ -n ${SMOKE_CRATES:-} ]]; then
     read -ra names <<<"$SMOKE_CRATES"
     cargo build -q --release -p nexus-shell -p nexus-comp -p nexus-ipc -p nexus-portal "${names[@]/#/-p}"
 else
-cargo build -q --release -p nexus-shell -p nexus-comp -p nexus-ipc -p nexus-portal -p nexus-print -p nexus-calc -p nexus-snip -p nexus-files -p nexus-edit -p nexus-tasks -p nexus-admin -p nexus-lock -p nexus-greeter -p nexus-ask -p nexus-settings -p nexus-authd -p nexus-pam-pin -p nexus-setup -p nexus-photos -p nexus-forecast -p nexus-weather -p nexus-apps -p nexus-appd -p nexus-music -p nexus-agenda -p nexus-calendar -p nexus-clock -p nexus-archive
+cargo build -q --release -p nexus-shell -p nexus-comp -p nexus-ipc -p nexus-portal -p nexus-print -p nexus-calc -p nexus-snip -p nexus-files -p nexus-edit -p nexus-tasks -p nexus-admin -p nexus-lock -p nexus-greeter -p nexus-ask -p nexus-settings -p nexus-authd -p nexus-pam-pin -p nexus-setup -p nexus-photos -p nexus-forecast -p nexus-weather -p nexus-apps -p nexus-appd -p nexus-music -p nexus-agenda -p nexus-calendar -p nexus-clock -p nexus-archive -p nexus-castd
 fi
 cargo build -q --release -p nexus-portal --example inuse
 # The location question is asked by the program watching: here the example.
 cp "${CARGO_TARGET_DIR:-target}/release/nexus-portal-chooser" "${CARGO_TARGET_DIR:-target}/release/examples/"
 cargo build -q --release -p nexus-comp --example chaos --example probe
+cargo build -q --release -p nexus-castd --example pretend
 
 scenarios=("$@")
 if ((${#scenarios[@]} == 0)); then

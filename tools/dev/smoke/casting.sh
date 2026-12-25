@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Casting against a pretend Chromecast, DLNA television and Miracast screen on
+# the container's own network. Needs x264enc (or openh264enc), hlssink2 and
+# mpegtsmux (the image nexusos-feature-test).
+source "$(dirname "$0")/lib.sh"
+
+for e in hlssink2 mpegtsmux x264enc voaacenc avdec_h264; do
+    gst-inspect-1.0 "$e" >/dev/null 2>&1 || {
+        pass "skipped: no GStreamer element $e here"
+        exit 0
+    }
+done
+
+ip=$(ip -4 -o addr show scope global | awk '{sub(/\/.*/, "", $4); print $4; exit}')
+[[ -n $ip ]] || { pass "skipped: no network in this container"; exit 0; }
+
+export NEXUS_CAST_TEST=1 NEXUS_CAST_SINK=$ip
+if [[ -z ${NEXUS_CAST_INNER:-} ]]; then
+    NEXUS_CAST_INNER=1 exec dbus-run-session -- bash "$0"
+fi
+# The system bus is a private one with a pretend Avahi on it.
+system=$(dbus-daemon --session --fork --print-address=1 --print-pid=1)
+export DBUS_SYSTEM_BUS_ADDRESS=$(head -n 1 <<<"$system")
+system_pid=$(sed -n 2p <<<"$system")
+
+listening() { ss -Hlntu | awk '{print $1, $5}' | sort; }
+before=$(listening)
+
+mkdir -p "$out/chromecast" "$out/dlna" "$out/miracast"
+rm -f "$out"/{chromecast,dlna,miracast}/*
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=pretend \
+    -keyout "$XDG_RUNTIME_DIR/key.pem" -out "$XDG_RUNTIME_DIR/cert.pem" 2>/dev/null
+movie="$XDG_RUNTIME_DIR/A film.mp4"
+gst-launch-1.0 -q videotestsrc num-buffers=60 pattern=blue ! video/x-raw,width=320,height=240 ! \
+    x264enc ! mp4mux ! filesink location="$movie"
+
+pretend="$bin/examples/pretend"
+"$pretend" avahi "$ip" >"$out/avahi.log" 2>&1 &
+"$pretend" chromecast "$ip" "$out/chromecast" "$XDG_RUNTIME_DIR/cert.pem" "$XDG_RUNTIME_DIR/key.pem" >"$out/chromecast.log" 2>&1 &
+"$pretend" dlna "$ip" "$out/dlna" >"$out/dlna.log" 2>&1 &
+"$pretend" miracast "$ip" "$out/miracast" >"$out/miracast.log" 2>&1 &
+sleep 1
+"$bin/nexus-castd" >"$out/castd.log" 2>&1 &
+castd=$!
+wait_for 5 busctl --user status org.nexusos.Cast1 >/dev/null 2>&1 || true
+
+python3 "$root/tools/dev/smoke/casting.py" "$out" "$movie" || {
+    tail -n 20 "$out/castd.log"
+    kill "$system_pid"
+    fail "casting"
+}
+cmp "$movie" "$out/chromecast/file" 2>/dev/null || cmp "$movie" "$out/dlna/file" || fail "the file did not arrive whole"
+pass "a file arrives whole"
+
+# A picture out of a stream, and its colour in the middle.
+red() { # stream png
+    local raw="$XDG_RUNTIME_DIR/frames.rgb"
+    timeout 30 gst-launch-1.0 -q filesrc location="$1" ! tsdemux ! h264parse ! avdec_h264 ! \
+        videoconvert ! tee name=t ! queue ! pngenc snapshot=true ! filesink location="$2" \
+        t. ! queue ! videoscale ! videoconvert ! video/x-raw,format=RGB,width=320,height=240 ! \
+        filesink location="$raw" || return 1
+    # The middle of the first frame.
+    python3 - "$raw" <<'NX_PY_END'
+import sys
+with open(sys.argv[1], "rb") as f:
+    frame = f.read(320 * 240 * 3)
+r, g, b = frame[(120 * 320 + 160) * 3:][:3]
+sys.exit(0 if r > 180 and g < 80 and b < 80 else 1)
+NX_PY_END
+}
+red "$out/chromecast/live.ts" "$out/chromecast.png" || fail "no red picture in the Chromecast stream"
+pass "the live stream holds the picture"
+red "$out/miracast/miracast.ts" "$out/miracast.png" || fail "no red picture over RTP"
+pass "Miracast delivers the picture"
+
+# The pretend devices still listen; the cast program must not.
+castd_listens=$(ss -Hlntup | grep -c '"nexus-castd"' || true)
+((castd_listens == 0)) || fail "nexus-castd still listens"
+pass "nothing of ours listens afterwards"
+kill "$castd" 2>/dev/null || true
+kill $(jobs -p) 2>/dev/null || true
+kill "$system_pid"
