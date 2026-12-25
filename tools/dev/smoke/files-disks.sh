@@ -72,6 +72,9 @@ app=$!
 for _ in $(seq 100); do dbg state >/dev/null 2>&1 && [[ $(nwin) -ge 1 ]] && break; sleep 0.05; done
 sleep 1
 is "the stick is offered" true 'any(p[0]=="STICK" for p in a["side"])'
+# The Disks page: a card for each, and a click on one opens it.
+on Disks 1 side; is "the Disks page" disks 'a["place"]'
+sleep 0.5; shot disks-page
 on STICK 1 side; is "mounted and shown" "$stick" 'a["place"]'
 is "its files" "['on-stick.txt']" 'a["names"]'
 shot stick

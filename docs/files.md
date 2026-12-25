@@ -14,6 +14,8 @@ People's files are at stake: when unsure, it stops and asks; it never loses data
   names in tooltips; it changes with the selection ("Empty trash", "Extract").
 - Left: Home, Documents, Downloads, Music, Pictures, Videos, own pins (drag to
   add and sort), Recent, Trash; disks with free space bar and eject; network.
+  "Disks" opens a page with a card for each disk and partition (system ones such
+  as /home too); a click opens it, mounting or unlocking it first.
 - Right, can be hidden: preview and details.
 - Bottom: number of things, selection and its size, zoom of the icons.
 

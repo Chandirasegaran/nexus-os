@@ -5,6 +5,7 @@ mod actions;
 mod app;
 mod bars;
 mod cast;
+mod computer;
 mod disks;
 mod dnd;
 mod draw;
