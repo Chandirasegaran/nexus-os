@@ -96,7 +96,7 @@ class VM:
         # A bootindex makes OVMF drop other NVRAM entries (such as Windows), so
         # it is only used on a machine whose NVRAM is still blank.
         blank = firmware == "bios" or not os.path.exists(vars_file)
-        cmd = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "2048",
+        cmd = ["qemu-system-x86_64", "-enable-kvm", "-cpu", os.environ.get("NEXUS_VM_CPU", "host"), "-smp", "4", "-m", "2048",
                "-machine", "q35,smm=on" if firmware == "secureboot" else "q35",
                "-display", "none", "-vga", "none",
                "-device", gpu + (",xres={},yres={}".format(*os.environ["NEXUS_VM_RES"].split("x")) if os.environ.get("NEXUS_VM_RES") else ""),
