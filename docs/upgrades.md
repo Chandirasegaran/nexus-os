@@ -195,3 +195,19 @@ publishes, and last of all switches the index over. The packages live only in th
 GitHub release. The index stays on the server, because it must change in one step
 and the files of a GitHub release cannot; a copy of it on GitHub is the second
 mirror. `promote`, `stop` and `refresh` change only the index.
+
+## What's new
+
+Each version has one file, `docs/releases/VERSION.md`: a line on top, then New,
+Better, Fixed and Known limits, in plain words, with at most three pictures. It is
+the only place the text is written. `tools/release.sh` refuses a release without
+it, and makes from it the GitHub notes, the package's changelog and the page below.
+
+- **Before the update:** the system upgrade card shows the top line and the first
+  points; "See what's new" opens all of it, also for versions that were skipped.
+- **After the update:** one quiet notice at the first sign-in, "NexusOS 0.1.2 is
+  installed. See what's new". No window opens by itself.
+- **Later:** Settings > Update > History shows it for each installed version.
+
+The text comes from the signed index or the installed package, never from a web
+page, and is drawn as text and pictures only.
