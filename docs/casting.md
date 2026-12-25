@@ -1,7 +1,8 @@
 # Casting
 
-Win+K, or the Cast tile in quick settings (add it with "Edit"), lists screens
-and speakers nearby. One click starts; Stop is in the same panel and in the top
+Win+K, or the Cast tile in quick settings, lists screens and speakers nearby
+(Settings > Bluetooth and devices > Casting lists them too, with what each can
+do). One click starts; Stop is in the same panel and in the top
 bar mark. Right-click a film, song or photo in Files and choose **Cast…**.
 
 The work is done by `nexus-castd` (`/usr/libexec`), which D-Bus starts when the
@@ -22,7 +23,8 @@ screen.
 
 ## Safety
 
-- Only `nexus-shell` and `nexus-files` may start a cast; anybody may stop one.
+- Only `nexus-shell` and `nexus-files` may start a cast; `nexus-settings` may
+  only look for devices; anybody may stop one.
   Starting is the yes. For the screen, the portal's picker asks which screen or
   window.
 - Nothing listens until a cast starts. The web server serves exactly one file,
@@ -47,6 +49,18 @@ name. So:
 - What such a device could get is what was chosen to be shown: the address of
   the one file or live stream. The web server answers that device's address
   only, under a random path, and serves nothing else.
+
+## A fault of 0.1.0
+
+The daemon asked the bus who was calling without giving way while it waited, so
+every `Open` and cast hung until it timed out: casting did nothing at all. The
+tests skipped that question and did not see it; now they ask it too.
+
+Checked on an installed 0.1.0 in a virtual machine with the fixed daemon: every
+GStreamer element the pipelines name is installed (except `vah264enc`, which
+needs an encoder chip, and `avenc_aac`, the second choice), Avahi runs, a
+pretend Chromecast announced by Avahi is listed, and the firewall opens for the
+televisions' answers.
 
 ## Packages
 

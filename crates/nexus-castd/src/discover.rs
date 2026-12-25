@@ -57,13 +57,32 @@ pub struct Device {
 }
 
 #[derive(Default)]
-pub struct Found(Mutex<BTreeMap<String, Device>>);
+pub struct Found(Mutex<BTreeMap<String, Device>>, Mutex<Vec<String>>);
 
 impl Found {
     fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Device>> {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// What keeps some devices from being found, in words for the list.
+    pub fn troubles(&self) -> Vec<String> {
+        self.1
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn trouble(&self, words: Option<String>) {
+        let mut all = self
+            .1
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match words {
+            Some(words) => all.push(words),
+            None => all.clear(),
+        }
     }
 
     /// Whether the list changed.
@@ -104,11 +123,21 @@ pub struct Discovery {
 impl Discovery {
     pub fn start(found: Arc<Found>, changed: Changed) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
+        found.trouble(None);
         let wake = ssdp(found.clone(), changed.clone(), stop.clone())
-            .map_err(|e| eprintln!("nexus-castd: DLNA search: {e}"))
+            .map_err(|e| {
+                eprintln!("nexus-castd: DLNA search: {e}");
+                found.trouble(Some("DLNA televisions cannot be looked for.".into()));
+            })
             .ok();
         let avahi = avahi(found.clone(), changed)
-            .map_err(|e| eprintln!("nexus-castd: Avahi: {e}"))
+            .map_err(|e| {
+                eprintln!("nexus-castd: Avahi: {e}");
+                found.trouble(Some(
+                    "Chromecasts cannot be looked for: the network name service is not answering."
+                        .into(),
+                ));
+            })
             .ok();
         Self {
             found,
@@ -157,8 +186,11 @@ fn ssdp(found: Arc<Found>, changed: Changed, stop: Arc<AtomicBool>) -> Result<So
         .spawn(move || {
             // Televisions answer from their own address, which the firewall
             // would not take for an answer to a question to all.
-            let hole =
-                net::Hole::open("private", "udp", port).map_err(|e| eprintln!("nexus-castd: {e}"));
+            let hole = net::Hole::open("private", "udp", port).map_err(|e| {
+                eprintln!("nexus-castd: {e}");
+                found.trouble(Some(e));
+                changed();
+            });
             let mut again = Instant::now();
             let mut asked = Vec::<(IpAddr, String)>::new();
             let mut buffer = [0; 2048];

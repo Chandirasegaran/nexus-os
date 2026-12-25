@@ -40,6 +40,7 @@ pub const PAGES: &[Page] = &[
     page("mouse", "Touchpad and mouse", "devices", "Speed, tapping, scrolling, gestures"),
     page("keyboard", "Keyboard", "devices", "Layouts, repeat speed"),
     page("printers", "Printers and scanners", "devices", "Add printers, waiting pages, ink"),
+    page("casting", "Casting", "devices", "Show the screen on a television, find devices"),
     page("wifi", "Wi-Fi", "network", "Networks near you, saved networks"),
     page("ethernet", "Ethernet and IP", "network", "Cable connection, IP address"),
     page("hotspot", "Mobile hotspot", "network", "Share this connection with your phone"),
@@ -171,6 +172,12 @@ pub const ENTRIES: &[Entry] = &[
         "printer-add",
         "Add a printer",
         "printers print cups scanners ink queue",
+    ),
+    e(
+        "casting",
+        "cast-how",
+        "Cast to a TV or speaker",
+        "cast casting chromecast tv television miracast dlna wireless display mirror",
     ),
     e(
         "mouse",

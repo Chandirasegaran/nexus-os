@@ -5,6 +5,7 @@
 pub mod about;
 mod access;
 pub mod accounts;
+pub mod casting;
 pub mod devices;
 pub mod display;
 pub mod network;
@@ -79,6 +80,7 @@ pub enum Msg {
     Privacy(Box<privacy::Privacy>, Option<String>),
     About(Box<about::About>, Option<String>),
     Audio(Update<audio::State, audio::Event>),
+    Casting(casting::Seen),
     Thumb(PathBuf, iced::widget::image::Handle),
     /// One second of the countdown.
     Tick,
@@ -151,6 +153,7 @@ pub struct State {
     pub network: network::State,
     pub devices: devices::State,
     pub printers: printers::State,
+    pub casting: casting::State,
     pub time: Option<time::Time>,
     pub privacy: Option<privacy::Privacy>,
     pub about: Option<about::About>,
@@ -181,6 +184,7 @@ impl State {
             network: network::State::default(),
             devices: devices::State::default(),
             printers: printers::State::default(),
+            casting: casting::State::default(),
             time: None,
             privacy: None,
             about: None,
@@ -362,6 +366,7 @@ pub fn module(page: &str) -> &'static str {
         "shortcuts" => "shortcuts",
         "bluetooth" | "mouse" | "keyboard" => "devices",
         "printers" => "printers",
+        "casting" => "casting",
         "wifi" | "ethernet" | "hotspot" | "vpn" | "proxy" => "network",
         "colours" | "background" | "taskbar" | "motion" => "personalize",
         "account" | "signin" => "accounts",
@@ -416,6 +421,7 @@ pub fn groups(state: &State, page: &str) -> Vec<Group> {
         "network" => network::groups(state),
         "devices" => devices::groups(state),
         "printers" => printers::groups(state),
+        "casting" => casting::groups(state),
         "power" => power::groups(state),
         "time" => time::groups(state),
         "privacy" => privacy::groups(state),
@@ -470,6 +476,7 @@ pub fn enter(state: &mut State, at: &'static str, fx: &mut Fx) {
             "network" => network::enter(state, fx),
             "devices" => devices::enter(state, fx, at == "bluetooth"),
             "printers" => printers::enter(state, fx),
+            "casting" => casting::enter(state, fx),
             "power" => power::enter(state, fx),
             "time" => time::enter(fx),
             "privacy" => privacy::enter(state, fx),
@@ -490,6 +497,7 @@ pub fn leave(state: &mut State, page: &str) {
     match page {
         "sound" => sound::leave(state),
         "bluetooth" => devices::leave(state),
+        "casting" => casting::leave(state),
         "shortcuts" => shortcuts::leave(state),
         _ => {}
     }
@@ -531,6 +539,7 @@ pub fn message(state: &mut State, msg: Msg, fx: &mut Fx) {
         }
         Msg::Power(_) => {}
         Msg::Audio(update) => sound::update(state, update),
+        Msg::Casting(seen) => casting::update(state, seen),
         Msg::Thumb(path, handle) => {
             state.personalize.thumbs.insert(path, handle);
         }

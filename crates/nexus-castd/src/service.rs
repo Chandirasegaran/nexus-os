@@ -31,6 +31,8 @@ const PLAYER_PATH: &str = "/org/mpris/MediaPlayer2";
 /// Who may start a cast. Starting one is the person's yes, so only the parts of
 /// the desktop where the person clicks.
 const CALLERS: [&str; 2] = ["/usr/bin/nexus-shell", "/usr/bin/nexus-files"];
+/// Settings may look for devices too, and nothing more.
+const SETTINGS: &str = "/usr/bin/nexus-settings";
 const IDLE: Duration = Duration::from_secs(60);
 /// Off until shown to work on a real Wi-Fi card: no screens are looked for over
 /// Wi-Fi Direct, so none is listed. The talk with the screen is tested.
@@ -179,13 +181,16 @@ impl Shared {
 }
 
 /// The program behind `header` must be one of [`CALLERS`].
-fn ours(conn: &zbus::Connection, header: &Header<'_>) -> std::result::Result<String, Error> {
+///
+/// Asked without blocking: the answer arrives on the connection whose method we
+/// are in, so waiting for it in place would hang every call for good.
+async fn ours(
+    conn: &zbus::Connection,
+    header: &Header<'_>,
+    looking: bool,
+) -> std::result::Result<String, Error> {
     let refused = || Error::AccessDenied("only the desktop may cast".into());
     let sender = header.sender().ok_or_else(refused)?.to_string();
-    if testing() {
-        return Ok(sender);
-    }
-    let conn = blocking::Connection::from(conn.clone());
     let pid: u32 = conn
         .call_method(
             Some("org.freedesktop.DBus"),
@@ -194,12 +199,14 @@ fn ours(conn: &zbus::Connection, header: &Header<'_>) -> std::result::Result<Str
             "GetConnectionUnixProcessID",
             &(&sender,),
         )
+        .await
         .and_then(|r| r.body().deserialize())
         .map_err(|_| refused())?;
     let exe = std::fs::read_link(format!("/proc/{pid}/exe")).map_err(|_| refused())?;
-    CALLERS
-        .iter()
-        .any(|c| exe.as_os_str() == *c)
+    // The tests are not the desktop; they still come this way.
+    (testing()
+        || CALLERS.iter().any(|c| exe.as_os_str() == *c)
+        || looking && exe.as_os_str() == SETTINGS)
         .then_some(sender)
         .ok_or_else(refused)
 }
@@ -209,12 +216,12 @@ struct Cast(Arc<Shared>);
 #[zbus::interface(name = "org.nexusos.Cast1")]
 impl Cast {
     /// Look for devices until `Close`, or until the caller leaves.
-    fn open(
+    async fn open(
         &self,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &zbus::Connection,
     ) -> std::result::Result<(), Error> {
-        let sender = ours(conn, &header)?;
+        let sender = ours(conn, &header, true).await?;
         let mut state = self.0.lock();
         state.watchers.insert(sender);
         if state.discovery.is_none() {
@@ -242,11 +249,15 @@ impl Cast {
     fn list(&self) -> (Vec<(String, String, String)>, String) {
         let note = {
             let state = self.0.lock();
-            if MIRACAST && state.discovery.is_some() && state.direct.is_none() {
-                direct::NONE
+            let mut note = if state.discovery.is_some() {
+                self.0.found.troubles()
             } else {
-                ""
+                Vec::new()
+            };
+            if MIRACAST && state.discovery.is_some() && state.direct.is_none() {
+                note.push(direct::NONE.into());
             }
+            note.join(" ")
         };
         let mut all: Vec<_> = self
             .0
@@ -262,7 +273,7 @@ impl Cast {
             })
             .collect();
         all.sort_by_key(|d| d.1.to_lowercase());
-        (all, note.into())
+        (all, note)
     }
 
     /// (state, id, name, note)
@@ -273,37 +284,37 @@ impl Cast {
     }
 
     /// Show a screen or window on `id`; the portal asks which.
-    fn screen(
+    async fn screen(
         &self,
         id: &str,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &zbus::Connection,
     ) -> std::result::Result<(), Error> {
-        ours(conn, &header)?;
+        ours(conn, &header, false).await?;
         if !SCREEN && !testing() {
             return Err(Error::Failed("Showing the screen is not ready.".into()));
         }
         self.0.start(id, What::Screen).map_err(Error::Failed)
     }
 
-    fn sound(
+    async fn sound(
         &self,
         id: &str,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &zbus::Connection,
     ) -> std::result::Result<(), Error> {
-        ours(conn, &header)?;
+        ours(conn, &header, false).await?;
         self.0.start(id, What::Sound).map_err(Error::Failed)
     }
 
-    fn file(
+    async fn file(
         &self,
         id: &str,
         path: &str,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &zbus::Connection,
     ) -> std::result::Result<(), Error> {
-        ours(conn, &header)?;
+        ours(conn, &header, false).await?;
         let path = PathBuf::from(path);
         if !path.is_absolute() || !path.is_file() {
             return Err(Error::InvalidArgs("a file".into()));
@@ -319,7 +330,7 @@ impl Cast {
         #[zbus(connection)] conn: &zbus::Connection,
         #[zbus(signal_emitter)] emitter: zbus::object_server::SignalEmitter<'_>,
     ) -> std::result::Result<(), Error> {
-        ours(conn, &header)?;
+        ours(conn, &header, false).await?;
         if !std::path::Path::new(path).is_absolute() || !std::path::Path::new(path).is_file() {
             return Err(Error::InvalidArgs("a file".into()));
         }
@@ -334,12 +345,12 @@ impl Cast {
         path: &str,
     ) -> zbus::Result<()>;
 
-    fn play_pause(
+    async fn play_pause(
         &self,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &zbus::Connection,
     ) -> std::result::Result<(), Error> {
-        ours(conn, &header)?;
+        ours(conn, &header, false).await?;
         self.0.tell(Order::PlayPause);
         Ok(())
     }
