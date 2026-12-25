@@ -1288,6 +1288,7 @@ mod searched {
 
     /// Rows that only say how things are: nothing to look for.
     const SAID: &[&str] = &[
+        "test-update",
         "boot-state",
         "boot-busy",
         "boot-apply",

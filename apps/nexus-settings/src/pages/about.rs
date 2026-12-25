@@ -148,6 +148,8 @@ pub fn groups(s: &Shared) -> Vec<Group> {
             .map(|(id, name, value)| Row::info(*id, *name, value.clone())),
     );
     let more = vec![
+        Row::info("test-update", "Test update", "0.1.1.1 is here")
+            .help("Only for trying updates. Undo the last update takes this row away."),
         Row::button("licences", "Licences", "Show")
             .help("NexusOS is open source; so is what it is made of."),
         Row::button("copy-info", "Copy for support", "Copy").help("The details above, as text."),
