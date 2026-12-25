@@ -2,6 +2,9 @@
 # Start the NexusOS session, or a plain console shell if it cannot run.
 note() { [ -n "${XDG_RUNTIME_DIR:-}" ] && echo "$1" >"$XDG_RUNTIME_DIR/nexus-session-reached"; }
 unset LD_PRELOAD LD_AUDIT LD_LIBRARY_PATH
+# The login hands over none, and bash keeps its own to itself: without it every
+# "is this program installed?" in the session says no.
+export PATH=/usr/local/bin:/usr/bin:/bin:/usr/local/games:/usr/games
 if [ -x /usr/bin/nexus-session ]; then
   note nexus-session
   started=$SECONDS

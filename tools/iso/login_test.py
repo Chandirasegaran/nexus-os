@@ -114,6 +114,9 @@ def installed():
         s.check("login: the right password opens the desktop", until(lambda: running(vm, "nexus-shell"), 40))
         time.sleep(3)
         s.check("the password window program runs", running(vm, "nexus-ask"))
+        s.check("the session has a PATH", vm.sh("tr '\\0' '\\n' </proc/$(pgrep -o -x nexus-shell)/environ | grep -q '^PATH=/usr'")[0] == 0)
+        s.check("the home folder has its usual folders", vm.sh(
+            f"cd /home/{USER} && ls -d Desktop Documents Downloads Music Pictures Videos")[0] == 0)
         terminal(s, vm)
         desktop = steady(vm)
         vm.shot("desktop")
