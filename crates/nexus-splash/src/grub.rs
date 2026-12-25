@@ -80,6 +80,27 @@ fn theme(colours: &Colours, size: u32) -> String {
     )
 }
 
+/// For "large text" in the boot menu's settings, which brings the font: no
+/// mark, and the list over most of the screen. The same as
+/// `boot::service::larger` of nexus-system.
+fn larger(theme: &str) -> String {
+    theme
+        .lines()
+        .filter(|l| !l.starts_with("+ image"))
+        .map(|l| match (l.find("left = "), l.find("item_color")) {
+            (Some(from), Some(to)) if l.starts_with("+ boot_menu") && from < to => format!(
+                "{}left = 8% top = 8% width = 84% height = 80% {}\n",
+                &l[..from],
+                l[to..].replace(
+                    "item_height = 26",
+                    "item_height = 42 item_font = \"NexusLarge Regular 32\""
+                )
+            ),
+            _ => format!("{l}\n"),
+        })
+        .collect()
+}
+
 /// The kernel's text console starts in the splash's colour, so that taking
 /// over the firmware's screen does not paint it black.
 fn colours_cfg(colours: &Colours) -> String {
@@ -108,13 +129,7 @@ fn write_for(dir: &Path, colours: &Colours, screen: Option<(u32, u32)>) -> io::R
     )?;
     let theme = theme(colours, size);
     image::write_atomic(&dir.join("menu.txt"), theme.as_bytes())?;
-    // For "large text" in the boot menu's settings, which brings the font; in
-    // step with the colours here (nexus-system, `boot::service::larger`).
-    let large = theme.replace(
-        "item_height = 26",
-        "item_height = 42 item_font = \"NexusLarge Regular 32\"",
-    );
-    image::write_atomic(&dir.join("menu-large.txt"), large.as_bytes())?;
+    image::write_atomic(&dir.join("menu-large.txt"), larger(&theme).as_bytes())?;
     image::write_atomic(&dir.join("colours.cfg"), colours_cfg(colours).as_bytes())
 }
 
@@ -145,7 +160,9 @@ mod tests {
         let read = |n: &str| std::fs::read_to_string(dir.join(n)).unwrap();
         assert!(read("menu.txt").contains("desktop-color: \"#153a30\""));
         assert!(read("menu.txt").contains("boot_menu"));
-        assert!(read("menu-large.txt").contains("NexusLarge Regular 32"));
+        let large = read("menu-large.txt");
+        assert!(large.contains("NexusLarge Regular 32") && large.contains("width = 84%"));
+        assert!(!large.contains("+ image") && large.contains("+ label"));
         assert!(
             read("colours.cfg")
                 .contains("vt.default_red=0x15 vt.default_grn=0x3a vt.default_blu=0x30")
