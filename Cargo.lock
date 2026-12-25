@@ -3038,6 +3038,7 @@ version = "0.1.0"
 dependencies = [
  "iced",
  "nexus-config",
+ "nexus-exchange",
  "nexus-ipc",
  "nexus-motion",
  "nexus-ui",

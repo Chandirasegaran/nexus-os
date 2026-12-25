@@ -8,6 +8,7 @@ description = "What every NexusOS app window needs: title line, menus, dialogs, 
 [dependencies]
 shell-core = { path = "../shell-core" }
 nexus-config = { path = "../nexus-config" }
+nexus-exchange = { path = "../nexus-exchange" }
 nexus-ipc = { path = "../nexus-ipc" }
 nexus-ui = { path = "../nexus-ui" }
 nexus-motion = { path = "../nexus-motion" }

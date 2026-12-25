@@ -12,16 +12,17 @@ use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, Raw
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Write};
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, OwnedFd};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use wayland_backend::client::{Backend, ObjectId};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
+use std::time::Duration;
+use wayland_backend::client::{Backend, ObjectId, WaylandError};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{
     wl_buffer, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer,
     wl_data_source, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
 };
-use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum, delegate_noop};
+use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop};
 
 pub const URI_LIST: &str = "text/uri-list";
 pub const GNOME_FILES: &str = "x-special/gnome-copied-files";
@@ -139,10 +140,17 @@ impl Exchange {
             state: state.clone(),
             events: Arc::new(events),
         };
+        let (woken, wake) = rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC).ok()?;
+        let (done, ended) = mpsc::channel();
         std::thread::Builder::new()
             .name("exchange".into())
-            .spawn(move || while queue.blocking_dispatch(&mut worker).is_ok() {})
+            .spawn(move || {
+                listen(&mut queue, &mut worker, &woken);
+                drop(queue);
+                let _ = done.send(());
+            })
             .ok()?;
+        lock_any(&LISTENING).push(Listening { wake, ended });
         let _ = conn.flush();
         Some(Arc::new(Exchange {
             conn,
@@ -269,6 +277,59 @@ impl Exchange {
         }
         drop(state);
         let _ = self.conn.flush();
+    }
+}
+
+/// Our thread, to be ended before the window system frees the display.
+struct Listening {
+    wake: OwnedFd,
+    ended: mpsc::Receiver<()>,
+}
+
+static LISTENING: Mutex<Vec<Listening>> = Mutex::new(Vec::new());
+
+fn lock_any<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Stop listening. A program calls this before it leaves its event loop: that
+/// frees the display, and a thread still waiting on it would read freed memory.
+pub fn stop() {
+    for Listening { wake, ended } in std::mem::take(&mut *lock_any(&LISTENING)) {
+        // The other end closing is the signal.
+        drop(wake);
+        // It may be handing an event to the thread we are on: no endless wait.
+        let _ = ended.recv_timeout(Duration::from_millis(500));
+    }
+}
+
+/// `blocking_dispatch` until the display fails or `woken` closes.
+fn listen(queue: &mut EventQueue<Worker>, worker: &mut Worker, woken: &OwnedFd) {
+    use rustix::event::{PollFd, PollFlags, poll};
+    loop {
+        if queue.dispatch_pending(worker).is_err() || queue.flush().is_err() {
+            return;
+        }
+        // None: more events have come in the meantime.
+        let Some(guard) = queue.prepare_read() else {
+            continue;
+        };
+        let display = guard.connection_fd();
+        let mut fds = [
+            PollFd::new(&display, PollFlags::IN),
+            PollFd::new(woken, PollFlags::IN),
+        ];
+        match poll(&mut fds, None) {
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(_) => return,
+            Ok(_) if !fds[1].revents().is_empty() => return,
+            Ok(_) => {}
+        }
+        match guard.read() {
+            Err(WaylandError::Io(e)) if e.kind() != std::io::ErrorKind::WouldBlock => return,
+            Err(WaylandError::Protocol(_)) => return,
+            _ => {}
+        }
     }
 }
 

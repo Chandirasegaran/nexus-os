@@ -8,5 +8,5 @@ description = "Clipboard and drag and drop with any MIME type, on the window's o
 [dependencies]
 wayland-client = "0.31"
 wayland-backend = { version = "0.3", features = ["client_system"] }
-rustix = { version = "1.1", features = ["fs", "pipe"] }
+rustix = { version = "1.1", features = ["event", "fs", "pipe"] }
 raw-window-handle = "0.6"

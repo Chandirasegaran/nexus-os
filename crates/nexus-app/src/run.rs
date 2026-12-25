@@ -542,6 +542,7 @@ impl<A: App> Runtime<A> {
                     if let Some(path) = ipc::socket_path(self.info.slug) {
                         let _ = std::fs::remove_file(path);
                     }
+                    nexus_exchange::stop();
                     return iced::exit();
                 }
                 let ids: Vec<_> = self.windows.keys().copied().collect();
@@ -687,6 +688,7 @@ impl<A: App> Runtime<A> {
                     if let Some(path) = ipc::socket_path(self.info.slug) {
                         let _ = std::fs::remove_file(path);
                     }
+                    nexus_exchange::stop();
                     return iced::exit();
                 }
             }
