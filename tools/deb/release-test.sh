@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# tools/release.sh with a thrown-away key and two folders in place of the server
+# and GitHub: the good way, and everything it must refuse. Takes a few seconds,
+# needs dpkg-deb and gpg, and sends nothing anywhere.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+t="$(mktemp -d)"
+trap 'gpgconf --homedir "$t/place/key/gnupg" --kill all 2>/dev/null || true; rm -rf "$t"' EXIT
+place="$t/place" src="$t/src"
+mkdir -p "$place/key/gnupg" "$place/server" "$place/github" "$src/tools/deb" "$src/docs/releases" "$t/out"
+chmod 700 "$place/key/gnupg"
+cp "$root/tools/release.sh" "$src/tools/"
+cp "$root/tools/deb/repo.sh" "$src/tools/deb/"
+g=(gpg --homedir "$place/key/gnupg" --batch --quiet)
+"${g[@]}" --passphrase '' --quick-gen-key 'Thrown away <a@invalid>' ed25519 sign never 2>/dev/null
+"${g[@]}" --with-colons -K | awk -F: '/^fpr/ {print $10; exit}' >"$place/key/fingerprint"
+"${g[@]}" --export >"$place/key/public.gpg"
+
+make() { # version: notes, package and a small file as ISO
+    printf '# NexusOS %s\nWords of %s.\n\n## New\n- A thing.\n' "$1" "$1" >"$src/docs/releases/$1.md"
+    local d="$t/build-$1"
+    mkdir -p "$d/DEBIAN" "$d/usr/share/nexusos"
+    find "$src/docs/releases" -name '*.md' | sort -rV | xargs cat >"$d/usr/share/nexusos/news.md"
+    printf 'Package: nexusos\nVersion: %s\nArchitecture: all\nMaintainer: t <t@invalid>\nDescription: t\n' "$1" >"$d/DEBIAN/control"
+    dpkg-deb --root-owner-group -Znone -b "$d" "$t/out/nexusos-$1.deb" >/dev/null
+    echo "iso $1" >"$t/out/nexusos-$1-amd64.iso"
+}
+release() { bash "$src/tools/release.sh" --try "$place" "$@" >"$t/log" 2>&1; }
+ok() { release "$@" || { echo "FAIL: $*"; cat "$t/log"; exit 1; }; }
+no() { # words it must say, then the command
+    local words="$1" before after
+    shift
+    before="$(find "$place/server" "$place/github" -type f -exec sha256sum {} + 2>/dev/null | sort)"
+    ! release "$@" || { echo "FAIL: not refused: $*"; exit 1; }
+    grep -q -- "$words" "$t/log" || { echo "FAIL: $* did not say '$words'"; cat "$t/log"; exit 1; }
+    after="$(find "$place/server" "$place/github" -type f -exec sha256sum {} + 2>/dev/null | sort)"
+    [[ $before == "$after" ]] || { echo "FAIL: refused, but something changed: $*"; exit 1; }
+}
+offers() { # what both addresses must hold: version percent
+    local a
+    for a in server github; do
+        [[ "$(sed -n 's/^Version: //p; s/^Phased-Update-Percentage: //p' "$place/$a/apt-index/Packages" | tr '\n' ' ')" == "$1" ]] ||
+            { echo "FAIL: $a offers $(cat "$place/$a/apt-index/Packages"), wanted $1"; exit 1; }
+        gpgv --quiet --keyring "$place/key/public.gpg" "$place/$a/apt-index/InRelease" >/dev/null 2>&1 || { echo "FAIL: $a: signature"; exit 1; }
+    done
+}
+
+make 0.1.1
+no "nothing was published" promote 50
+no "both needed" 0.1.2 "$t/out"
+no "a version is like" 0.1 "$t/out"
+cp "$src/docs/releases/0.1.1.md" "$t/notes"
+echo "- One more." >>"$src/docs/releases/0.1.1.md"
+no "changed after the package" 0.1.1 "$t/out"
+cp "$t/notes" "$src/docs/releases/0.1.1.md"
+mv "$place/key/public.gpg" "$t/public.gpg"
+: >"$place/key/public.gpg"
+no "would refuse this signature" 0.1.1 "$t/out"
+mv "$t/public.gpg" "$place/key/public.gpg"
+echo "PASS: refusals, with nothing sent"
+
+ok 0.1.1 "$t/out"
+offers "0.1.1 10 "
+(cd "$place/github/v0.1.1" && sha256sum --quiet -c SHA256SUMS && gpgv --quiet --keyring "$place/key/public.gpg" SHA256SUMS.asc SHA256SUMS 2>/dev/null)
+for a in server github; do cmp "$place/$a/apt-index/news.md" "$src/docs/releases/0.1.1.md"; done
+file="$(sed -n 's/^Filename: //p' "$place/server/apt-index/Packages")"
+cmp "$place/github/$file" "$t/out/nexusos-0.1.1.deb"
+no "needs a higher number" 0.1.1 "$t/out"
+echo "PASS: published: list, package and sums on both addresses"
+
+ok promote 50
+offers "0.1.1 50 "
+ok promote 100
+offers "0.1.1 "
+no "how many percent" promote 0
+no "how many percent" promote 101
+ok stop
+offers ""
+ok refresh
+offers ""
+ok promote 100
+offers "0.1.1 "
+echo "PASS: 50 %, all, stopped, signed again, and back"
+
+make 0.1.2
+ok 0.1.2 "$t/out"
+offers "0.1.2 10 "
+[[ $(ls "$place/server/lists" | wc -l) -le 3 && -L $place/server/apt-index ]]
+echo x >>"$place/server/apt-index/InRelease"
+no "another list" promote 50
+no "another list" refresh
+echo "PASS: next version; a list that somebody changed is not built upon"

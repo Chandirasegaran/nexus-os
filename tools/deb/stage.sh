@@ -68,7 +68,7 @@ put "$src/distro/os-release" usr/share/nexusos/defaults/os-release
 # every version, newest first, and the units.
 put "$src/distro/keys/nexusos-archive-keyring.gpg" usr/share/keyrings/nexusos-archive-keyring.gpg
 mkdir -p "$root/usr/share/nexusos"
-find "$src/docs/releases" -name '[0-9]*.md' | sort -rV | xargs cat >"$root/usr/share/nexusos/news.md"
+find "$src/docs/releases" -name '[0-9]*.md' ! -name '*-checklist.md' | sort -rV | xargs cat >"$root/usr/share/nexusos/news.md"
 units="$src/tools/deb/units"
 for unit in tonight.service tonight.timer repair.service; do
   put "$units/nexus-update-$unit" "usr/lib/systemd/system/nexus-update-$unit"
