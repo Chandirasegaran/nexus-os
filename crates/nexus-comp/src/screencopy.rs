@@ -2,7 +2,12 @@
 //! drawn offscreen so the capture never depends on what the backend still has
 //! in its buffers.
 
-use crate::{capture, render, state::Nexus};
+use crate::{
+    capture,
+    hdr::{self, render::Look},
+    render,
+    state::Nexus,
+};
 use shell_core::theme::WALLPAPER;
 use smithay::{
     backend::{
@@ -256,9 +261,30 @@ fn copy(
     let transform = output.current_transform();
 
     let now = state.now();
-    let elements = render::without_marks(state, |state| {
-        render::elements(state, renderer, now, Some(index), data.cursor)
+    let cursor = data.cursor;
+    let build = |state: &mut Nexus, renderer: &mut GlesRenderer| {
+        render::without_marks(state, |state| {
+            render::elements(state, renderer, now, Some(index), cursor)
+        })
+    };
+    // An HDR screen is turned into sRGB, turned the right way on the way.
+    let linear = state.hdr.sdr(&data.screen).or_else(|| {
+        hdr::needs_linear(state, &data.screen).then_some(hdr::color::SDR_NITS.2)
     });
+    let (elements, transform) = match linear {
+        Some(sdr) => {
+            let look = Look {
+                size,
+                scale,
+                transform,
+                sdr: sdr as f32,
+                clear: WALLPAPER.to_f32().into(),
+            };
+            let shot = hdr::for_screenshot(state, renderer, &mut None, look, build)?;
+            (vec![shot], smithay::utils::Transform::Normal)
+        }
+        None => (build(state, renderer), transform),
+    };
     let mut texture: GlesTexture =
         renderer.create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())?;
     let mut target = renderer.bind(&mut texture)?;

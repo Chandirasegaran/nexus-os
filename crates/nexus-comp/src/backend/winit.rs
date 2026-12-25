@@ -1,7 +1,7 @@
 //! Runs the compositor inside a window on another desktop.
 
 use super::Backend;
-use crate::{capture, render, screencopy, state::Nexus};
+use crate::{capture, hdr, render, screencopy, state::Nexus};
 use shell_core::theme::WALLPAPER;
 use smithay::{
     backend::{
@@ -36,7 +36,7 @@ pub struct Winit {
 }
 
 impl Winit {
-    pub fn monitors(&self) -> Vec<crate::monitors::Info> {
+    pub fn monitors(&self, hdr: bool) -> Vec<crate::monitors::Info> {
         self.outputs
             .iter()
             .map(|o| {
@@ -53,6 +53,8 @@ impl Winit {
                     serial: String::new(),
                     modes: mode.into_iter().collect(),
                     mode,
+                    colour: Default::default(),
+                    hdr_refusal: (!hdr).then_some("This monitor does not report HDR."),
                 }
             })
             .collect()
@@ -86,8 +88,23 @@ pub fn apply(state: &mut Nexus) {
     if let Some(Backend::Winit(w)) = &mut state.backend {
         w.damage = damage;
     }
+    light_hdr(state, &names);
     state.arrange_screens();
     state.schedule_redraw();
+}
+
+/// The nested monitors have no link to set up: HDR is only the drawing.
+fn light_hdr(state: &mut Nexus, names: &[String]) {
+    if state.config.test_hdr.is_none() {
+        return;
+    }
+    for name in names {
+        match state.hdr_wanted(name) {
+            Some(nits) => state.hdr.on.insert(name.clone(), nits),
+            None => state.hdr.on.remove(name),
+        };
+    }
+    hdr::protocol::changed(state);
 }
 
 /// GL draws upside down relative to the window.
@@ -141,6 +158,8 @@ pub fn init(
         outputs.push(output);
     }
     layout_outputs(state, size);
+    let names: Vec<String> = outputs.iter().map(Output::name).collect();
+    light_hdr(state, &names);
 
     let formats = graphics.renderer().dmabuf_formats();
     state.dmabuf_global = Some(
@@ -280,8 +299,6 @@ fn draw(
     let size = winit.graphics.window_size();
     let damage = {
         let (renderer, mut framebuffer) = winit.graphics.bind()?;
-        let mut elements = render::elements(state, renderer, now, None, true);
-        render::share_frames(state, &mut elements, None);
         let warm_size = if state.screens.len() == 1 {
             state.screens[0]
                 .output
@@ -290,7 +307,43 @@ fn draw(
         } else {
             size
         };
-        render::warm(state, &mut elements, warm_size);
+        let build = |state: &mut Nexus, renderer: &mut GlesRenderer| {
+            let mut elements = render::elements(state, renderer, now, None, true);
+            render::share_frames(state, &mut elements, None);
+            render::warm(state, &mut elements, warm_size);
+            elements
+        };
+        // The one window shows all screens: it is HDR when the first is.
+        let name = state.screens.first().map(|s| s.name()).unwrap_or_default();
+        let elements = match state.hdr.sdr(&name) {
+            Some(sdr) => vec![hdr::for_monitor(
+                state,
+                renderer,
+                &name,
+                warm_size,
+                state.config.scale,
+                sdr,
+                WALLPAPER.to_f32().into(),
+                build,
+            )?],
+            None if hdr::needs_linear(state, &name) => {
+                state.hdr.drop_canvas(&name);
+                let look = hdr::render::Look {
+                    size: warm_size,
+                    scale: state.config.scale,
+                    transform: Transform::Normal,
+                    sdr: hdr::color::SDR_NITS.2 as f32,
+                    clear: WALLPAPER.to_f32().into(),
+                };
+                vec![hdr::for_screenshot(
+                    state, renderer, &mut None, look, build,
+                )?]
+            }
+            None => {
+                state.hdr.drop_canvas(&name);
+                build(state, renderer)
+            }
+        };
         let result = winit.damage.render_output(
             renderer,
             &mut framebuffer,

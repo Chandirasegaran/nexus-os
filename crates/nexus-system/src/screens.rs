@@ -47,6 +47,11 @@ pub struct Monitor {
     /// `"normal"`, `"90"`, `"180"`, or `"270"`.
     #[serde(default = "normal")]
     pub transform: String,
+    /// In HDR, with normal apps' white at `sdr_nits`.
+    #[serde(default)]
+    pub hdr: bool,
+    #[serde(default)]
+    pub sdr_nits: Option<u32>,
 }
 
 impl Default for Monitor {
@@ -62,6 +67,8 @@ impl Default for Monitor {
             modes: Vec::new(),
             mirror_of: None,
             transform: normal(),
+            hdr: false,
+            sdr_nits: None,
         }
     }
 }
@@ -119,6 +126,11 @@ pub struct Setting {
     pub mirror_of: Option<String>,
     #[serde(default = "normal")]
     pub transform: String,
+    /// Left out, as in layouts kept before HDR: leave it as it is.
+    #[serde(default)]
+    pub hdr: Option<bool>,
+    #[serde(default)]
+    pub sdr_nits: Option<u32>,
 }
 
 pub type Layout = Vec<Setting>;
@@ -136,6 +148,8 @@ pub fn current(monitors: &[Monitor]) -> Layout {
             mode: m.mode,
             mirror_of: m.mirror_of.clone(),
             transform: m.transform.clone(),
+            hdr: Some(m.hdr),
+            sdr_nits: m.sdr_nits,
         })
         .collect()
 }
@@ -186,6 +200,8 @@ pub fn arrange(monitors: &[Monitor], projection: Projection) -> Layout {
                 mode: m.mode.or_else(|| m.modes.first().copied()),
                 mirror_of,
                 transform: m.transform.clone(),
+                hdr: Some(m.hdr),
+                sdr_nits: m.sdr_nits,
             }
         })
         .collect();
@@ -316,6 +332,8 @@ pub fn from_outputs(outputs: &[nexus_ipc::OutputInfo]) -> Vec<Monitor> {
                 refresh: 0,
             }),
             transform: o.transform.clone(),
+            hdr: o.hdr.on,
+            sdr_nits: (o.hdr.sdr_nits > 0).then_some(o.hdr.sdr_nits),
             ..Monitor::default()
         })
         .collect()

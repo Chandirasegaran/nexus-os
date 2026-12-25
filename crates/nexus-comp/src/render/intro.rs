@@ -314,6 +314,7 @@ pub(super) fn elements(
         s,
         origin: rect.loc,
         shaders,
+        linear: state.gfx.linear.then(|| state.hdr.decode()),
     };
     let mut out = Vec::new();
 

@@ -130,15 +130,14 @@ pub struct Card {
 
 /// Why HDR cannot be offered, or `None` if it can.
 pub fn refusal(monitor: &Colour, card: &Card) -> Option<&'static str> {
-    monitor_refusal(monitor).or_else(|| {
-        if !card.metadata || !card.colorspace || card.max_bpc < 10 {
-            Some("The graphics driver cannot send HDR to this monitor.")
-        } else if !card.ten_bit || !card.float_target {
-            Some("The graphics chip cannot draw in HDR.")
-        } else {
-            None
-        }
-    })
+    let card = if !card.metadata || !card.colorspace || card.max_bpc < 10 {
+        Some("The graphics driver cannot send HDR to this monitor.")
+    } else if !card.ten_bit || !card.float_target {
+        Some("The graphics chip cannot draw in HDR.")
+    } else {
+        None
+    };
+    monitor_refusal(monitor).or(card)
 }
 
 #[cfg(test)]

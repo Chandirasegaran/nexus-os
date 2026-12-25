@@ -85,6 +85,7 @@ pub fn run(command: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         // whatever the environment says.
         state.config.test_input = false;
         state.config.test_capture = false;
+        state.config.test_hdr = None;
         backend::drm::init(&event_loop, &mut state)?;
         state.watch_idle(std::time::Duration::from_secs(5));
         if !greeter {
@@ -121,6 +122,7 @@ pub fn run(command: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     event_loop.run(None, &mut state, |state| state.after_dispatch())?;
+    backend::shutdown(&mut state);
     tracing::info!("exiting");
     if state.greeter_failed {
         return Err("the login screen failed".into());

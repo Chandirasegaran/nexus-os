@@ -32,13 +32,20 @@ impl Backend {
 /// Every connected monitor, lit or not.
 pub fn monitors(state: &Nexus) -> Vec<crate::monitors::Info> {
     match &state.backend {
-        Some(Backend::Winit(w)) => w.monitors(),
+        Some(Backend::Winit(w)) => w.monitors(state.config.test_hdr.is_some()),
         Some(Backend::Drm(d)) => d.monitors.clone(),
         None => Vec::new(),
     }
 }
 
 /// Make the screens match `state.wanted`.
+/// The compositor is ending: the screens are left as others expect them.
+pub fn shutdown(state: &mut Nexus) {
+    if matches!(state.backend, Some(Backend::Drm(_))) {
+        drm::shutdown(state);
+    }
+}
+
 pub fn apply_monitors(state: &mut Nexus) -> Result<(), String> {
     match &state.backend {
         Some(Backend::Winit(_)) => {

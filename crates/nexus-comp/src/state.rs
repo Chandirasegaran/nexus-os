@@ -254,6 +254,7 @@ pub struct Nexus {
 
     pub ipc: Ipc,
     pub gfx: crate::render::Graphics,
+    pub hdr: crate::hdr::State,
     /// Output and work areas at the last layout, to re-fit placed windows.
     pub last_areas: Vec<(Rect, Rect)>,
     pub xwm: Option<smithay::xwayland::X11Wm>,
@@ -381,6 +382,7 @@ impl Nexus {
         };
         crate::screencopy::create_global(&dh);
         crate::capture::create_globals(&dh);
+        crate::hdr::protocol::create_global(&dh);
         let ipc = Ipc::new(&handle, &socket_name)?;
 
         Ok(Self {
@@ -451,6 +453,7 @@ impl Nexus {
             nested: false,
             ipc,
             gfx: Default::default(),
+            hdr: Default::default(),
             last_areas: Vec::new(),
             xwm: None,
             x_display: None,
@@ -794,6 +797,23 @@ impl Nexus {
             .unwrap_or_else(|| self.config.transform_of(name))
     }
 
+    /// The nits of SDR white if the monitor `name` is to be in HDR.
+    pub fn hdr_wanted(&self, name: &str) -> Option<u32> {
+        let wanted = self.wanted.get(name);
+        let configured = self.config.monitors.get(name);
+        let on = wanted.and_then(|w| w.hdr).unwrap_or_else(|| {
+            self.config.test_hdr == Some(true) || configured.is_some_and(|c| c.hdr)
+        });
+        let (low, high, standard) = crate::hdr::color::SDR_NITS;
+        on.then(|| {
+            wanted
+                .and_then(|w| w.sdr_nits)
+                .or_else(|| configured.and_then(|c| c.sdr_nits))
+                .unwrap_or(standard)
+                .clamp(low, high)
+        })
+    }
+
     pub fn has_touch(&self) -> bool {
         match &self.backend {
             Some(Backend::Drm(d)) => d.has_touch(),
@@ -822,8 +842,17 @@ impl Nexus {
                 return Err(format!("unknown transform {t:?}"));
             }
         }
-        let wanted: crate::monitors::Wanted =
-            outputs.into_iter().map(|o| (o.name.clone(), o)).collect();
+        let wanted: crate::monitors::Wanted = outputs
+            .into_iter()
+            .map(|mut o| {
+                // What is left out stays as it was.
+                if let Some(before) = self.wanted.get(&o.name) {
+                    o.hdr = o.hdr.or(before.hdr);
+                    o.sdr_nits = o.sdr_nits.or(before.sdr_nits);
+                }
+                (o.name.clone(), o)
+            })
+            .collect();
         let connected = crate::backend::monitors(self);
         let stays_lit = connected.iter().any(|m| {
             wanted
