@@ -1,0 +1,13 @@
+# Sets the chosen charge limit again after a start: most laptops forget it.
+[Unit]
+Description=NexusOS battery charge limit
+ConditionPathExists=/var/lib/nexus/power/charge-limit
+After=systemd-udev-settle.service
+Wants=systemd-udev-settle.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/nexus-system-helper apply-charge
+
+[Install]
+WantedBy=multi-user.target

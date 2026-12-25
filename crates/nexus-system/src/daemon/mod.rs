@@ -11,6 +11,7 @@ pub mod privacy;
 use std::{
     collections::HashMap,
     os::fd::OwnedFd,
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -27,6 +28,7 @@ use zbus::{
 };
 
 use crate::{
+    charge,
     dbus::{self, get},
     helper::{AP_IFACE, BUS_NAME, BUS_PATH, PROFILE, TABLE, format_mac, running_access_point},
     netlink::{self, Nl80211},
@@ -373,8 +375,8 @@ impl System {
     ) -> Result<(), Error> {
         let _busy = self.busy();
         allowed(conn, &header, CHARGE).await?;
-        if !(20..=100).contains(&percent) {
-            return Err(Error::InvalidArgs("20 to 100".into()));
+        if percent != 80 && percent != 100 {
+            return Err(Error::InvalidArgs("80 or 100".into()));
         }
         charge_limit(percent).map_err(failed)
     }
@@ -530,17 +532,13 @@ pub fn clean() -> Result<(), String> {
 }
 
 fn charge_limit(percent: u8) -> Result<(), String> {
-    let mut done = false;
-    for entry in std::fs::read_dir("/sys/class/power_supply").map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let file = entry.path().join("charge_control_end_threshold");
-        if entry.file_name().to_string_lossy().starts_with("BAT") && file.exists() {
-            std::fs::write(file, percent.to_string()).map_err(|e| e.to_string())?;
-            done = true;
-        }
-    }
-    done.then_some(())
-        .ok_or_else(|| "this battery has no charge limit".into())
+    charge::write(Path::new("/sys"), percent)?;
+    charge::save(Path::new(charge::SAVED), percent)
+}
+
+/// After a start: the limit the person chose.
+pub fn restore_charge() -> Result<(), String> {
+    charge::restore(Path::new("/sys"), Path::new(charge::SAVED))
 }
 
 enum Wake {

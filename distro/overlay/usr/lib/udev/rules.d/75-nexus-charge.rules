@@ -1,0 +1,4 @@
+# A battery, or Lenovo's battery switch, that appears late gets the chosen charge
+# limit too (docs/system-helper.md).
+ACTION=="add", SUBSYSTEM=="power_supply", KERNEL=="BAT*", TEST=="/var/lib/nexus/power/charge-limit", RUN+="/usr/libexec/nexus-system-helper apply-charge"
+ACTION=="bind", SUBSYSTEM=="platform", DRIVER=="ideapad_acpi", TEST=="/var/lib/nexus/power/charge-limit", RUN+="/usr/libexec/nexus-system-helper apply-charge"

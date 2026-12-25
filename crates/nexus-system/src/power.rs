@@ -207,14 +207,6 @@ fn keyboard_light(root: &Path) -> Option<(String, PathBuf)> {
         .find(|(name, _)| name.ends_with("kbd_backlight"))
 }
 
-fn charge_limit(root: &Path) -> Option<u8> {
-    entries(&root.join("class/power_supply"))
-        .iter()
-        .filter(|(name, _)| name.starts_with("BAT"))
-        .find_map(|(_, p)| number(&p.join("charge_control_end_threshold")))
-        .and_then(|n| u8::try_from(n).ok())
-}
-
 pub fn percent_of(value: u32, max: u32) -> u8 {
     if max == 0 {
         0
@@ -595,7 +587,7 @@ impl Service {
                 seconds_to_empty: time("TimeToEmpty"),
                 seconds_to_full: time("TimeToFull"),
                 health_percent: health,
-                charge_limit: charge_limit(root),
+                charge_limit: crate::charge::read(root),
             });
         }
     }

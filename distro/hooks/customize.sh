@@ -33,7 +33,7 @@ fi
 # The root helper is started by D-Bus only and is no command for people.
 if [ -f "$root/usr/bin/nexus-system-helper" ]; then
   mv "$root/usr/bin/nexus-system-helper" "$root/usr/libexec/nexus-system-helper"
-  chroot "$root" systemctl enable nexus-privacy.service
+  chroot "$root" systemctl enable nexus-privacy.service nexus-charge.service
 fi
 # Casting is started by D-Bus only, and is no command for people.
 if [ -f "$root/usr/bin/nexus-castd" ]; then

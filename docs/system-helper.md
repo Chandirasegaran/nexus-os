@@ -19,7 +19,7 @@ opens it (use `sudo` there).
 | `FirewallDown()` | removes those rules | `hotspot` | yes |
 | `Block(mac)`, `Unblock(mac)` | cuts a joined device off | `hotspot` | yes |
 | `OpenPortFor(peer, protocol, port)`, `ClosePortFor(…)` | lets `peer` reach a port here | `open-port` | yes; only NexusOS's own programs |
-| `SetChargeLimit(percent)` | 20 to 100 | `charge-limit` | yes |
+| `SetChargeLimit(percent)` | 80 or 100 | `charge-limit` | yes |
 | `SetCameraOff`, `SetMicrophoneOff`, `SetLocationOff` with `true` | switches off | `privacy.off` | yes |
 | the same with `false` | switches on again | `privacy.on` | your password |
 
@@ -90,3 +90,13 @@ holds after a restart. `72-nexus-privacy.rules` refuses devices plugged in later
   without the password.
 - On the card itself (no second interface), there are a few milliseconds between
   the hotspot ending and the rules going. The rules name that interface.
+
+## Charge limit
+
+`SetChargeLimit` writes only these, found by the helper itself:
+`/sys/class/power_supply/BAT*/charge_control_end_threshold`, or, where no battery
+has one, Lenovo's `/sys/bus/platform/drivers/ideapad_acpi/*/conservation_mode`
+(1 for 80 %). The choice is kept in `/var/lib/nexus/power/charge-limit` and set
+again after a start (`nexus-charge.service`, and a udev rule for a battery that
+appears late). The row in Settings > Power shows only where one of the two
+files exists. Tried with pretend sysfs folders only, not on a laptop.

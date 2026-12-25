@@ -2,7 +2,8 @@
 //!
 //! Without arguments it is the D-Bus service. `clean` removes the hotspot's
 //! firewall rules (systemd runs it however the service ended), `apply` takes
-//! camera and microphone away again where their switches are off.
+//! camera and microphone away again where their switches are off, `apply-charge`
+//! sets the chosen battery charge limit again.
 
 use std::process::ExitCode;
 
@@ -15,7 +16,8 @@ fn main() -> ExitCode {
         [] => daemon::serve(),
         ["clean"] => daemon::clean(),
         ["apply"] => daemon::privacy::apply(),
-        _ => Err("usage: nexus-system-helper [clean|apply]".into()),
+        ["apply-charge"] => daemon::restore_charge(),
+        _ => Err("usage: nexus-system-helper [clean|apply|apply-charge]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

@@ -99,7 +99,7 @@ pub fn groups(s: &State) -> Vec<Group> {
         if let Some(limit) = b.charge_limit {
             battery.push(
                 Row::toggle("charge-limit", "Stop charging at 80 %", limit <= 80)
-                    .help("The battery lasts more years."),
+                    .help("The battery lasts more years. Some Lenovo laptops stop near 60 %."),
             );
         }
         let percent = match s.settings().battery.percent {
