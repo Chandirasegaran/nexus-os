@@ -2565,6 +2565,23 @@ impl Shell {
                 }
                 limit
             }
+            Compositor::Break { stand } => {
+                // Never into a call or in front of people watching the screen.
+                if self.data.marks.in_call() || self.data.marks.screen_is_seen() {
+                    return Do::none();
+                }
+                let (title, body) = if stand {
+                    ("Stand up", "You have been at the screen for an hour.")
+                } else {
+                    ("Look away for 20 seconds", "Look at something far off.")
+                };
+                self.next_toast += 1;
+                let mut note = Note::new(u32::MAX - self.next_toast, "NexusOS", title, body);
+                note.silent = true;
+                note.transient = true;
+                note.timeout_ms = Some(20_000);
+                self.notify(note)
+            }
             Compositor::Limit { window, app } => {
                 self.limit.due = window.map(|w| (w, app));
                 self.sync_limit()

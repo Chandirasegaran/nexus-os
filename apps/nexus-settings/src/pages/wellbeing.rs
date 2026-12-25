@@ -189,13 +189,23 @@ pub fn groups(s: &State) -> Vec<Group> {
                 .help("Only app names and times, kept on this computer."),
         ],
     )];
+    let breaks = group(
+        "Breaks",
+        vec![
+            Row::toggle("break-eyes", "Look away every 20 minutes", choice.break_eyes)
+                .help("A quiet reminder. Not during calls, films or screen sharing."),
+            Row::toggle("break-stand", "Stand up every hour", choice.break_stand),
+        ],
+    );
     let Some(seen) = &s.wellbeing else {
+        out.push(breaks);
         return out;
     };
     let any = !seen.history.days.is_empty();
     if choice.on {
         out.push(limits(seen, &choice.limits));
     }
+    out.push(breaks);
     if choice.on || any {
         out.extend(counted(seen));
         let mut rows = vec![Row::choice(
@@ -223,6 +233,14 @@ pub fn act(s: &mut State, id: &str, value: Value, fx: &mut Fx) {
     match (id, value) {
         ("wellbeing-on", _) => {
             s.save(fx, |set| set.wellbeing.on ^= true);
+            reread_compositor();
+        }
+        ("break-eyes", _) => {
+            s.save(fx, |set| set.wellbeing.break_eyes ^= true);
+            reread_compositor();
+        }
+        ("break-stand", _) => {
+            s.save(fx, |set| set.wellbeing.break_stand ^= true);
             reread_compositor();
         }
         ("wellbeing-keep", Value::Pick(i)) => {

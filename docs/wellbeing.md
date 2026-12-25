@@ -96,3 +96,21 @@ not need time counting.
 Test: `tools/dev/smoke/wellbeing-focus.sh`. "Until a time" is not driven by
 the test. Like the other pages of quick settings, the page is used with the
 pointer or touch; the keyboard only ends a focus on the tile.
+
+### Breaks
+
+Two switches, both off at first, which work with or without time counting (and
+keep nothing by themselves): "Look away every 20 minutes" and "Stand up every
+hour".
+
+- Time is time of use, by the same rules as above. Any stop (2 minutes without
+  input, or a lock) starts the 20 minutes again; a stop of about 3 minutes
+  more than that, or a lock that long, starts the hour again. So reading
+  without touching anything for 2 minutes counts as a rest.
+- The reminder is a message that goes after 20 seconds and is not kept. It is
+  left out, not put off, while a film keeps the screen on, over a full-screen
+  window, while camera or microphone is in use, or while the screen is shared
+  or recorded. With do not disturb or focus it does not pop up.
+
+Test: `tools/dev/smoke/wellbeing-breaks.sh` (seconds in place of minutes) and
+unit tests. The rules for calls and screen sharing are not driven by a test.

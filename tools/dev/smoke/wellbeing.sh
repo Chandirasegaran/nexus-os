@@ -29,7 +29,7 @@ pass "off at first: nothing is kept"
 start --page wellbeing
 is "the page" wellbeing 'a["page"]'
 value "the switch is off" off wellbeing-on
-is "nothing else is shown" true 'list(r) == ["wellbeing-on"]'
+is "no history or limits yet" true 'list(r) == ["wellbeing-on", "break-eyes", "break-stand"]'
 sleep 0.8
 shot off-dark
 at wellbeing-on
@@ -40,7 +40,11 @@ quit
 msg focus 1 >/dev/null
 use 7
 (($(counted foot) >= 4)) || fail "foot has $(counted foot) s"
-(($(counted total) >= $(counted foot))) || fail "total under the app"
+# Read once: a write may land between two reads.
+cp "$data" "$out/once.toml"
+python3 -c 'import sys,tomllib
+for d in tomllib.load(open(sys.argv[1],"rb"))["days"].values():
+    sys.exit(sum(d["hours"]) < sum(d["apps"].values()))' "$out/once.toml" || fail "total under the apps"
 [[ $(stat -c %a "$data") == 600 ]] || fail "mode $(stat -c %a "$data")"
 ! grep -qiE 'title|http|/' "$data" || fail "more than names and times is kept"
 pass "counted, in a file only the person can read"

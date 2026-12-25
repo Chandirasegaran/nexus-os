@@ -630,6 +630,18 @@ pub const ENTRIES: &[Entry] = &[
     ),
     e(
         "wellbeing",
+        "break-eyes",
+        "Look away every 20 minutes",
+        "break reminder eyes rest wellbeing",
+    ),
+    e(
+        "wellbeing",
+        "break-stand",
+        "Stand up every hour",
+        "break reminder move rest wellbeing",
+    ),
+    e(
+        "wellbeing",
         "limits",
         "App limits",
         "time limit per app a day block screen time wellbeing",

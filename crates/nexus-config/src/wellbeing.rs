@@ -25,6 +25,10 @@ pub struct Wellbeing {
     pub focus_until: i64,
     /// Apps whose messages are held back while focus runs.
     pub focus_hide: Vec<String>,
+    /// "Look away" every 20 minutes of use.
+    pub break_eyes: bool,
+    /// "Stand up" every hour of use.
+    pub break_stand: bool,
 }
 
 impl Default for Wellbeing {
@@ -35,6 +39,8 @@ impl Default for Wellbeing {
             limits: BTreeMap::new(),
             focus_until: 0,
             focus_hide: Vec::new(),
+            break_eyes: false,
+            break_stand: false,
         }
     }
 }

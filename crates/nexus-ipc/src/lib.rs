@@ -380,6 +380,10 @@ pub enum Event {
         window: Option<u64>,
         app: String,
     },
+    /// Time to look away, or to stand up.
+    Break {
+        stand: bool,
+    },
 }
 
 /// A blocking client connection.

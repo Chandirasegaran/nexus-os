@@ -22,6 +22,10 @@ const WRITE: Duration = Duration::from_secs(60);
 const SOON: i64 = 300;
 /// How long the page stays away after "Close", for a question about saving.
 const CLOSING: Duration = Duration::from_secs(60);
+const EYES: u64 = 20 * 60;
+const STAND: u64 = 60 * 60;
+/// A shorter stop than this is no rest at all.
+const REST: Duration = Duration::from_secs(5);
 /// The shell's page over an app that has reached its limit.
 const PAGE: &str = "nexus-limit";
 
@@ -76,6 +80,14 @@ impl Tracker {
         now.saturating_sub(self.since).as_secs() as u32
     }
 
+    /// Seconds since the last count.
+    pub fn unadded(&self, now: Duration) -> u32 {
+        if !self.counting(now) {
+            return 0;
+        }
+        now.saturating_sub(self.since).as_secs() as u32
+    }
+
     /// Count up to `now`. Whole seconds only; the rest is carried on.
     pub fn take(&mut self, now: Duration) -> Option<Span> {
         let end = if self.inhibited {
@@ -124,9 +136,60 @@ impl Tracker {
     }
 }
 
+/// Use since the last rest, for the reminders to take one.
+#[derive(Debug, Default)]
+pub struct Breaks {
+    /// Seconds; below zero while time already seen is still to be counted.
+    eyes: i64,
+    stand: i64,
+    last_end: Duration,
+}
+
+impl Breaks {
+    /// Count a span. A stop before it rested the eyes; one of `long` or more
+    /// also counts as having stood up.
+    pub fn add(&mut self, span: &Span, long: Duration) {
+        let start = span.end.saturating_sub(Duration::from_secs(span.seconds));
+        let stopped = start.saturating_sub(self.last_end);
+        if stopped >= REST {
+            self.eyes = 0;
+        }
+        if stopped >= long {
+            self.stand = 0;
+        }
+        self.eyes += span.seconds as i64;
+        self.stand += span.seconds as i64;
+        self.last_end = span.end;
+    }
+
+    /// Seconds until the next reminder, `more` being used and not yet added,
+    /// and whether it is the one to stand up.
+    pub fn next(&self, more: u32, eyes: Option<u64>, stand: Option<u64>) -> Option<(u64, bool)> {
+        let wait = |used: i64, every: u64| (every as i64 - used - i64::from(more)).max(0) as u64;
+        let eyes = eyes.map(|e| (wait(self.eyes, e), false));
+        let stand = stand.map(|e| (wait(self.stand, e), true));
+        // Both at once: standing up rests the eyes too.
+        stand
+            .into_iter()
+            .chain(eyes)
+            .min_by_key(|(wait, _)| *wait)
+    }
+
+    pub fn reminded(&mut self, stand: bool, more: u32) {
+        self.eyes = -i64::from(more);
+        if stand {
+            self.stand = -i64::from(more);
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Wellbeing {
     on: bool,
+    /// How often to remind, when asked for.
+    eyes: Option<u64>,
+    stand: Option<u64>,
+    breaks: Breaks,
     weeks: u32,
     tracker: Tracker,
     /// Counted and not yet written.
@@ -143,8 +206,8 @@ pub struct Wellbeing {
     warned: HashSet<String>,
     /// Apps asked to close, and until when their page stays away.
     closing: BTreeMap<String, Duration>,
-    /// When to look at the focused app's limit again.
-    limit_timer: Option<(Duration, RegistrationToken)>,
+    /// When a limit or a break is next due.
+    look_timer: Option<(Duration, RegistrationToken)>,
     /// The window the shell was last told to cover.
     told: Option<u64>,
 }
@@ -176,6 +239,10 @@ impl Wellbeing {
     /// Put a counted span into the days and hours it fell in.
     fn keep(&mut self, span: Option<Span>, now: Duration) {
         let Some(span) = span else { return };
+        self.breaks.add(&span, self.tracker.idle + self.tracker.idle / 2);
+        if !self.on {
+            return;
+        }
         let mut end = wall() - now.saturating_sub(span.end).as_secs() as i64;
         let mut left = span.seconds;
         if self.pending.days.is_empty() {
@@ -234,6 +301,11 @@ impl Wellbeing {
             .left(app, minutes, uncounted)
     }
 
+    /// Whether anything here needs to know what is on screen.
+    fn watching(&self) -> bool {
+        self.on || self.eyes.is_some() || self.stand.is_some()
+    }
+
     fn write(&mut self, now: Duration) {
         if self.pending.days.is_empty() {
             return;
@@ -256,18 +328,20 @@ impl Wellbeing {
 }
 
 /// Short times for the tests, only where test input is allowed.
-fn times(test: bool) -> (Duration, Duration) {
-    let set = std::env::var("NEXUS_TEST_WELLBEING")
+fn times(test: bool) -> (Duration, Duration, u64, u64) {
+    // Idle, write, eyes and standing, in seconds.
+    let set: Vec<u64> = std::env::var("NEXUS_TEST_WELLBEING")
         .ok()
         .filter(|_| test)
-        .and_then(|v| {
-            let (idle, write) = v.split_once(',')?;
-            Some((idle.parse().ok()?, write.parse().ok()?))
-        });
-    match set {
-        Some((idle, write)) => (Duration::from_secs(idle), Duration::from_secs(write)),
-        None => (IDLE, WRITE),
-    }
+        .map(|v| v.split(',').filter_map(|n| n.parse().ok()).collect())
+        .unwrap_or_default();
+    let or = |i: usize, usual: u64| set.get(i).copied().unwrap_or(usual);
+    (
+        Duration::from_secs(or(0, IDLE.as_secs())),
+        Duration::from_secs(or(1, WRITE.as_secs())),
+        or(2, EYES),
+        or(3, STAND),
+    )
 }
 
 impl Nexus {
@@ -279,10 +353,10 @@ impl Nexus {
         let choice = nexus_config::load().settings.wellbeing;
         let now = self.now();
         self.wellbeing.weeks = choice.weeks();
+        let watched = self.wellbeing.watching();
+        let (idle, _, eyes, stand) = times(self.config.test_input);
         if choice.on != self.wellbeing.on {
             if choice.on {
-                let (idle, _) = times(self.config.test_input);
-                self.wellbeing.tracker = Tracker::new(idle, now);
                 self.wellbeing.written = now;
             } else {
                 let span = self.wellbeing.tracker.take(now);
@@ -291,10 +365,24 @@ impl Nexus {
                 if let Some(timer) = self.wellbeing.timer.take() {
                     self.handle.remove(timer);
                 }
-                self.wellbeing_limit_at(None);
                 self.wellbeing_tell(None, "");
             }
+            // What was seen before counting began is not kept.
+            let span = self.wellbeing.tracker.take(now);
+            self.wellbeing.keep(span, now);
             self.wellbeing.on = choice.on;
+        }
+        self.wellbeing.eyes = choice.break_eyes.then_some(eyes);
+        self.wellbeing.stand = choice.break_stand.then_some(stand);
+        if !watched && self.wellbeing.watching() {
+            self.wellbeing.tracker = Tracker::new(idle, now);
+            self.wellbeing.breaks = Breaks {
+                last_end: now,
+                ..Breaks::default()
+            };
+        }
+        if !self.wellbeing.watching() {
+            self.wellbeing_look_at(None);
         }
         self.wellbeing.limits = choice.limits;
         let mut all = self.wellbeing.read();
@@ -309,7 +397,7 @@ impl Nexus {
 
     /// Input arrived.
     pub fn wellbeing_input(&mut self) {
-        if !self.wellbeing.on {
+        if !self.wellbeing.watching() {
             return;
         }
         let now = self.now();
@@ -319,7 +407,7 @@ impl Nexus {
 
     /// Take note of what has the focus. Cheap: called after every event.
     pub fn wellbeing_sync(&mut self) {
-        if !self.wellbeing.on {
+        if !self.wellbeing.watching() {
             return;
         }
         let now = self.now();
@@ -347,7 +435,7 @@ impl Nexus {
         let unlocked = self.wellbeing.tracker.unlocks(locked);
         let span = self.wellbeing.tracker.set(counted, locked, inhibited, now);
         self.wellbeing.keep(span, now);
-        if unlocked {
+        if unlocked && self.wellbeing.on {
             if self.wellbeing.pending.days.is_empty() {
                 self.wellbeing.pending_since = wall();
             }
@@ -355,9 +443,10 @@ impl Nexus {
         }
         self.wellbeing_limits(window.map(|w| w.0), &app, now);
         if self.wellbeing.timer.is_none()
+            && self.wellbeing.on
             && (self.wellbeing.tracker.counting(now) || !self.wellbeing.pending.days.is_empty())
         {
-            let (_, every) = times(self.config.test_input);
+            let (_, every, ..) = times(self.config.test_input);
             let wait = (self.wellbeing.written + every).saturating_sub(now);
             // After a pause the last write is long ago: gather for a full turn.
             let wait = if wait.is_zero() { every } else { wait };
@@ -419,7 +508,33 @@ impl Nexus {
                 }
             }
         }
-        self.wellbeing_limit_at(next);
+        let rest = self.wellbeing_breaks(now);
+        self.wellbeing_look_at(next.into_iter().chain(rest).min());
+    }
+
+    /// Remind of a break that is due, and say when the next one is.
+    fn wellbeing_breaks(&mut self, now: Duration) -> Option<Duration> {
+        if self.guarded() || !self.wellbeing.tracker.counting(now) {
+            return None;
+        }
+        let more = self.wellbeing.tracker.unadded(now);
+        let w = &self.wellbeing;
+        let (mut wait, stand) = w.breaks.next(more, w.eyes, w.stand)?;
+        if wait == 0 {
+            self.wellbeing.breaks.reminded(stand, more);
+            // Not into a film or a presentation; the next one comes as usual.
+            let watching = self.wellbeing.tracker.inhibited
+                || self
+                    .focused
+                    .and_then(|id| self.window(id))
+                    .is_some_and(|w| w.fullscreen);
+            if !watching {
+                self.ipc.broadcast(&nexus_ipc::Event::Break { stand });
+            }
+            let w = &self.wellbeing;
+            wait = w.breaks.next(more, w.eyes, w.stand)?.0;
+        }
+        Some(now + Duration::from_secs(wait.max(1)))
     }
 
     fn limit_notice(&mut self, app: &str, left: i64) {
@@ -449,14 +564,14 @@ impl Nexus {
         self.wellbeing.told = None;
     }
 
-    /// Have one timer for the next moment a limit changes something.
-    fn wellbeing_limit_at(&mut self, at: Option<Duration>) {
-        if let (Some((set, _)), Some(at)) = (&self.wellbeing.limit_timer, at)
+    /// Have one timer for the next moment a limit or a break is due.
+    fn wellbeing_look_at(&mut self, at: Option<Duration>) {
+        if let (Some((set, _)), Some(at)) = (&self.wellbeing.look_timer, at)
             && set.abs_diff(at) < Duration::from_millis(1500)
         {
             return;
         }
-        if let Some((_, timer)) = self.wellbeing.limit_timer.take() {
+        if let Some((_, timer)) = self.wellbeing.look_timer.take() {
             self.handle.remove(timer);
         }
         let Some(at) = at else { return };
@@ -465,13 +580,13 @@ impl Nexus {
             Timer::from_duration(wait),
             |_, _, state: &mut Nexus| {
                 // Looked at again after this dispatch.
-                state.wellbeing.limit_timer = None;
+                state.wellbeing.look_timer = None;
                 TimeoutAction::Drop
             },
         );
         match timer {
-            Ok(timer) => self.wellbeing.limit_timer = Some((at, timer)),
-            Err(err) => tracing::warn!("cannot time a limit: {err}"),
+            Ok(timer) => self.wellbeing.look_timer = Some((at, timer)),
+            Err(err) => tracing::warn!("cannot time a limit or break: {err}"),
         }
     }
 
@@ -565,6 +680,28 @@ mod tests {
         assert_eq!(t.set("player", false, false, s(600)), span(600, 600, "player"));
         // Then the two minutes run from the end of the film.
         assert_eq!(t.take(s(900)), span(720, 120, "player"));
+    }
+
+    #[test]
+    fn reminders_start_again_after_a_rest() {
+        let mut b = Breaks::default();
+        let long = s(180);
+        let next = |b: &Breaks, more| b.next(more, Some(1200), Some(3600));
+        b.add(&span(600, 600, "a").unwrap(), long);
+        b.add(&span(1100, 500, "b").unwrap(), long);
+        assert_eq!(next(&b, 40), Some((60, false)));
+        // A short stop rests the eyes, not the legs.
+        b.add(&span(1200, 40, "a").unwrap(), long);
+        assert_eq!(next(&b, 0), Some((1160, false)));
+        assert_eq!(b.next(0, None, Some(3600)), Some((2460, true)));
+        // A long one does both.
+        b.add(&span(2000, 10, "a").unwrap(), long);
+        assert_eq!(b.next(0, None, Some(3600)), Some((3590, true)));
+        // Both due together: stand up. And nothing asked, nothing said.
+        assert_eq!(b.next(5000, Some(1200), Some(3600)), Some((0, true)));
+        assert_eq!(b.next(0, None, None), None);
+        b.reminded(true, 30);
+        assert_eq!(next(&b, 30), Some((1200, false)));
     }
 
     #[test]
