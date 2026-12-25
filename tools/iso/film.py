@@ -141,8 +141,8 @@ def main(out, wanted):
         time.sleep(seconds)
 
     def settings(dark=True, accent="#F4C430"):
-        text = (f'[appearance]\\ndark = {str(dark).lower()}\\naccent = "{accent}"\\n\\n[weather.city]\\nname = "Chennai"\\n'
-                'latitude = 13.0878\\nlongitude = 80.2785\\n')
+        text = (f'[appearance]\\ndark = {str(dark).lower()}\\naccent = "{accent}"\\n\\n[weather.city]\\nname = "Lisbon"\\n'
+                'latitude = 38.7223\\nlongitude = -9.1393\\n')
         as_user(vm, f"mkdir -p ~/.config/nexus; printf '{text}' > ~/.config/nexus/settings.toml.new; "
                     "mv ~/.config/nexus/settings.toml.new ~/.config/nexus/settings.toml")
 
