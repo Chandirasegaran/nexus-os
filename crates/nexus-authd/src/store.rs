@@ -116,6 +116,15 @@ impl Store {
         }
     }
 
+    /// Whether the PIN can be used now.
+    pub fn offer(&self, uid: u32) -> Reply {
+        match self.status(uid) {
+            Reply::Set { .. } if self.used_since_start(uid) => Reply::Ok,
+            Reply::Set { .. } => Reply::PasswordFirst,
+            other => other,
+        }
+    }
+
     pub fn allow_at_start(&self, uid: u32, on: bool) -> io::Result<()> {
         if on {
             replace(&self.at_start_file(uid), b"")
@@ -196,6 +205,7 @@ mod tests {
         let s = store("tries", Some(b"a secret of this computer"));
         s.set(1000, b"2468", &[7; 16]).unwrap();
         // Not before the password was used since the start.
+        assert_eq!(s.offer(1000), Reply::PasswordFirst);
         assert_eq!(s.check(1000, b"2468"), Reply::PasswordFirst);
         s.password_used(1000).unwrap();
         assert_eq!(s.check(1000, b"2468"), Reply::Ok);
@@ -205,6 +215,8 @@ mod tests {
         assert_eq!(s.check(1000, b"1111"), Reply::Blocked);
         assert_eq!(s.check(1000, b"2468"), Reply::Blocked);
         assert_eq!(s.status(1000), Reply::Off { at_start: false });
+        assert_eq!(s.offer(1000), Reply::Off { at_start: false });
+        assert_eq!(s.offer(1001), Reply::None);
         s.password_used(1000).unwrap();
         assert_eq!(s.check(1000, b"2468"), Reply::Ok);
         assert_eq!(s.check(1001, b"2468"), Reply::None);

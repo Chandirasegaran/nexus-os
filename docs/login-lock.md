@@ -35,6 +35,27 @@ fingerprint and face states go.
   the PIN off until the password was used. The service takes the user from the
   socket's peer credentials and lets a user set only their own PIN, with their
   password.
+- **One box, one secret at a time**, as on Windows. With a PIN that works now,
+  the lock screen, the login screen and the password window start with "PIN" and
+  offer "Use password instead" (there "Use PIN instead"), by Tab and Enter,
+  mouse or touch. Changing empties the box. The last way used is kept by the
+  running program only. A PIN switched off, or not yet allowed after start-up,
+  leaves the password with one sentence saying why; no PIN, only the password.
+  The fingerprint reader goes on beside either.
+- **How the way travels:** greetd and polkit cannot name a PAM service for each
+  try, so a PIN is sent with byte 0x01 before it (a field takes no control
+  character). `pam_nexus_pin` checks only what is so marked, so a password typed
+  wrong costs no PIN try, and the mark makes a PIN typed in password mode, or a
+  password in PIN mode, fail `pam_unix`. The PAM files are unchanged: old ones
+  work, and without the module or `nexus-authd` the password works. A plain
+  text prompt (`pkttyagent`) takes the password only.
+- **What the login screen tells a stranger:** that an account has a PIN, or had
+  one that is now off. Accepted, as Windows does the same: it needs somebody at
+  the computer, who still has five tries at most, and after start-up no PIN at
+  all unless the owner chose so. The greeter's user may ask `offer` and nothing
+  else.
+- The on-screen keyboard does not change to digits: whether a PIN is all digits
+  is not kept, and keeping it would tell something about the PIN.
 - **Fingerprint:** `fprintd`. Three misses: password or PIN only. Enrolment needs
   the password.
 - **Face:** separate service, later step in this phase; see `PLAN.md`.
@@ -194,7 +215,7 @@ cover draws one frame a minute, and none for the music's position.
 - Shows: what will be done (polkit's text), the program that asks with its path
   and icon, the account used. "Details" shows the action id. A program's own
   words are marked as such and never replace ours.
-- Password or PIN goes to `polkit-agent-helper-1`, as in every polkit agent. The
+- Password or PIN (as chosen above) goes to `polkit-agent-helper-1`, as in every polkit agent. The
   fingerprint reader is a second helper for the same request, opened with an empty
   answer (`/etc/pam.d/polkit-1`). PIN and finger count only once the password was
   used since start-up. Face, later, only when turned on for this.
@@ -253,7 +274,9 @@ Caps Lock. Paste works in the password window, not on lock and login.
 - PAM helper that hangs, crashes, sends rubbish, exits 0 without a success: no
   unlock.
 - PIN: counter survives power cut and service kill between try and answer; other
-  users cannot read, set or test it; five wrong ones switch it off.
+  users cannot read, set or test it; five wrong ones switch it off; a PIN typed
+  as the password and a password typed as a PIN are refused without a try; the
+  password works with `nexus-authd` stopped.
 - Password text appears in no log, core file or IPC trace, and not in the memory
   of `nexus-lock` after unlock.
 - Secure prompt: a hostile client cannot cover it, read it, type into it or take

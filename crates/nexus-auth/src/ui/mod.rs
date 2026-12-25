@@ -15,7 +15,7 @@ pub use cover::{Cover, Media, Music, plain};
 use corner::{Kind, Menu};
 use sign::{Sensor, Sign, State};
 
-use crate::{look::Look, secret::Secret, wait::Wait};
+use crate::{look::Look, pin::Reply, secret::Secret, wait::Wait};
 use iced::{
     Alignment, Background, Border, Color, ContentFit, Element, Length,
     font::Weight,
@@ -62,6 +62,8 @@ pub enum Step {
 enum Control {
     Field,
     Eye,
+    /// Between the PIN and the password.
+    Switch,
     Person(usize),
     Button(usize),
     Media(Media),
@@ -73,6 +75,8 @@ enum Control {
 pub enum Act {
     Submit,
     ChooseUser(usize),
+    /// Handled here: the programs have nothing to do.
+    Switch,
     Button(usize),
     /// A button of the music card.
     Media(Media),
@@ -126,6 +130,12 @@ impl Person {
 pub struct Screen {
     pub secret: Secret,
     pub wait: Wait,
+    /// What the PIN service said of this person.
+    offered: Option<Reply>,
+    /// The box takes the PIN, and nothing else.
+    pin: bool,
+    /// The password was the last way used here.
+    by_password: bool,
     /// PAM is being asked.
     pub checking: bool,
     /// Enter was pressed while the answer before was still checked or waited
@@ -182,6 +192,9 @@ impl Screen {
         Self {
             secret: Secret::default(),
             wait: Wait::default(),
+            offered: None,
+            pin: false,
+            by_password: false,
             checking: false,
             ahead: false,
             note: None,
@@ -249,6 +262,70 @@ impl Screen {
             }
             Keyboard::Caps(on) => self.caps = on,
         }
+    }
+
+    /// What the PIN service says now. A PIN that works is what the box starts
+    /// with, unless the password was used last or something is typed already;
+    /// one that stops working leaves the password.
+    pub fn offer(&mut self, offered: Option<Reply>) {
+        let usable = offered == Some(Reply::Ok);
+        if self.pin && !usable {
+            self.turn_to(false);
+        } else if usable && !self.by_password && self.secret.is_empty() {
+            self.pin = true;
+        }
+        self.offered = offered;
+    }
+
+    /// Someone else was chosen.
+    pub fn another_person(&mut self) {
+        self.turn_to(false);
+        self.offered = None;
+        self.by_password = false;
+    }
+
+    /// The box takes a PIN.
+    pub fn takes_pin(&self) -> bool {
+        self.pin
+    }
+
+    /// The box is emptied: what was typed for one way is not for the other.
+    fn turn_to(&mut self, pin: bool) {
+        self.pin = pin;
+        self.secret.clear();
+        self.ahead = false;
+        self.revealed = false;
+        self.note = None;
+    }
+
+    /// What was typed, to be checked; marked when it is a PIN.
+    pub fn take_secret(&mut self) -> Secret {
+        self.by_password = !self.pin;
+        let secret = std::mem::take(&mut self.secret);
+        if self.pin { secret.as_pin() } else { secret }
+    }
+
+    /// What to say when the answer was wrong.
+    pub fn refused(&self) -> &'static str {
+        if self.pin { "Wrong PIN" } else { "Wrong password" }
+    }
+
+    /// The words in the empty box.
+    fn asks(&self) -> String {
+        if self.pin {
+            self.prompt.replacen("Password", "PIN", 1)
+        } else {
+            self.prompt.clone()
+        }
+    }
+
+    /// The button below the box, while there is a PIN to change to or from.
+    pub fn switch_button(&self) -> Option<Element<'_, Message>> {
+        (self.offered == Some(Reply::Ok)).then(|| {
+            let label = if self.pin { "Use password instead" } else { "Use PIN instead" };
+            let on = self.focused(Control::Switch);
+            self.chip(label.to_owned(), Message::Act(Act::Switch), on, false)
+        })
     }
 
     /// Ready to take keys: not checking and not in the wait after a mistake.
@@ -426,6 +503,15 @@ impl Screen {
                 Some(Act::ChooseUser(i))
             }
             Act::ChooseUser(_) => None,
+            Act::Switch => {
+                self.stirred();
+                if !self.checking && self.offered == Some(Reply::Ok) {
+                    self.turn_to(!self.pin);
+                    self.by_password = !self.pin;
+                    self.focus = Some(0);
+                }
+                None
+            }
             other => {
                 self.stirred();
                 Some(other)
@@ -438,6 +524,9 @@ impl Screen {
         let mut out = Vec::new();
         if self.step == Step::Password {
             out.extend([Control::Field, Control::Eye]);
+            if self.offered == Some(Reply::Ok) {
+                out.push(Control::Switch);
+            }
             if self.people.len() > 1 {
                 out.extend((0..self.people.len()).map(Control::Person));
             }
@@ -459,6 +548,7 @@ impl Screen {
         match control {
             Control::Field => self.act(Act::Submit),
             Control::Eye => self.update(Message::Eye),
+            Control::Switch => self.act(Act::Switch),
             Control::Person(i) => self.act(Act::ChooseUser(i)),
             Control::Button(i) => self.act(Act::Button(i)),
             Control::Media(m) => self.act(Act::Media(m)),
@@ -792,7 +882,7 @@ impl Screen {
             text(if self.checking {
                 "Checking…".to_owned()
             } else {
-                self.prompt.clone()
+                self.asks()
             })
             .size(16)
             .color(soft)
@@ -875,7 +965,11 @@ impl Screen {
         } else if self.caps {
             "Caps Lock is on".into()
         } else {
-            String::new()
+            match self.offered {
+                Some(Reply::Off { .. }) => "PIN off after wrong tries. Use your password".into(),
+                Some(Reply::PasswordFirst) => "PIN works after your password, once per start".into(),
+                _ => String::new(),
+            }
         }
     }
 
@@ -1060,6 +1154,9 @@ impl Screen {
         middle = middle
             .push(self.field())
             .push(text(self.line()).size(14).color(ink).height(20));
+        if let Some(switch) = self.switch_button() {
+            middle = middle.push(switch);
+        }
         if room >= 240.0 {
             middle = middle.push(text(self.layout.clone()).size(13).color(soft).height(18));
         }
@@ -1326,6 +1423,43 @@ mod tests {
         assert!(s.revealed);
         press(&mut s, None, "a");
         assert_eq!(s.focus, Some(0), "typing goes back to the field");
+    }
+
+    #[test]
+    fn the_box_takes_the_pin_or_the_password_and_never_both() {
+        let mut s = screen();
+        assert!(!s.takes_pin() && s.switch_button().is_none(), "no PIN, no button");
+        s.offer(Some(Reply::Ok));
+        assert!(s.takes_pin());
+        assert_eq!(s.asks(), "PIN");
+        press(&mut s, None, "2468");
+        assert_eq!(s.take_secret().as_bytes(), b"\x012468");
+        // Changing the way empties the box, and the choice stays.
+        press(&mut s, None, "24");
+        s.update(Message::Act(Act::Switch));
+        assert!(!s.takes_pin() && s.secret.is_empty());
+        press(&mut s, None, "2468");
+        assert_eq!(s.take_secret().as_bytes(), b"2468");
+        s.offer(Some(Reply::Ok));
+        assert!(!s.takes_pin(), "the password was used last");
+        // By keyboard: Tab, Tab to the button under the box.
+        press(&mut s, Some(Named::Tab), "");
+        press(&mut s, Some(Named::Tab), "");
+        press(&mut s, Some(Named::Enter), "");
+        assert!(s.takes_pin() && s.focus == Some(0));
+        // Five wrong ones: the password, by itself, with the reason.
+        press(&mut s, None, "12");
+        s.offer(Some(Reply::Off { at_start: false }));
+        assert!(!s.takes_pin() && s.secret.is_empty() && s.switch_button().is_none());
+        assert_eq!(s.line(), "PIN off after wrong tries. Use your password");
+        // Nobody answered: the password, and nothing said.
+        s.offer(None);
+        assert!(!s.takes_pin() && s.line().is_empty());
+        // Typed already when the answer comes: it stays a password.
+        let mut s = screen();
+        press(&mut s, None, "se");
+        s.offer(Some(Reply::Ok));
+        assert!(!s.takes_pin() && s.secret.as_str() == "se");
     }
 
     fn lock_screen() -> Screen {

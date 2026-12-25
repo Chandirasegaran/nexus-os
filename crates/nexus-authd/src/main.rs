@@ -47,6 +47,16 @@ fn account(peer: u32, name: &str, passwd: &str) -> Option<u32> {
     (peer == 0 || peer == uid).then_some(uid)
 }
 
+/// The account `peer` may ask about with `verb`. The login screen may ask how
+/// any account signs in, and nothing else.
+fn asked(peer: u32, verb: &str, name: &str, passwd: &str) -> Option<u32> {
+    account(peer, name, passwd).or_else(|| {
+        (verb == "offer" && account(peer, "_greetd", passwd).is_some())
+            .then(|| account(0, name, passwd))
+            .flatten()
+    })
+}
+
 /// `passwd -l` and an account without a password: no PIN either.
 fn password_locked(name: &str, shadow: &str) -> bool {
     shadow
@@ -92,7 +102,7 @@ impl Service {
             return Reply::Denied;
         };
         let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
-        let Some(uid) = account(peer, name, &passwd) else {
+        let Some(uid) = asked(peer, verb, name, &passwd) else {
             return Reply::Denied;
         };
         let Ok(store) = self.store.lock() else {
@@ -100,6 +110,15 @@ impl Service {
         };
         match (verb, words.get(2), words.get(3)) {
             ("status", None, None) => store.status(uid),
+            // What the sign-in screens show.
+            ("offer", None, None) => {
+                let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
+                if password_locked(name, &shadow) {
+                    Reply::None
+                } else {
+                    store.offer(uid)
+                }
+            }
             // The PAM modules of the sign-in screens, which run as root.
             ("boot", None, None) => {
                 if store.used_since_start(uid) {
@@ -321,6 +340,16 @@ mod tests {
         assert_eq!(account(0, "asha", passwd), Some(1000));
         assert_eq!(account(1000, "root", passwd), None);
         assert_eq!(account(1000, "nobody-here", passwd), None);
+    }
+
+    #[test]
+    fn the_login_screen_may_ask_how_and_nothing_more() {
+        let passwd = "_greetd:x:110:110::/h:/bin/sh\nasha:x:1000:1000::/h:/bin/sh\n";
+        assert_eq!(asked(110, "offer", "asha", passwd), Some(1000));
+        for verb in ["status", "check", "set", "remove", "boot", "used", "at-start"] {
+            assert_eq!(asked(110, verb, "asha", passwd), None, "{verb}");
+        }
+        assert_eq!(asked(1001, "offer", "asha", passwd), None);
     }
 
     #[test]

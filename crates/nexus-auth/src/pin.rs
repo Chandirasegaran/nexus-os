@@ -14,6 +14,9 @@ use std::{
 pub const SOCKET: &str = "/run/nexus-authd.sock";
 /// Longest request: a verb, a user name, a password and a PIN.
 pub const REQUEST_LIMIT: usize = 16 + 256 + LIMIT + LIMIT + 4;
+/// Put before what is typed, it tells `pam_nexus_pin` that this is a PIN. A
+/// field takes no control character, so no password begins with it.
+pub const MARK: u8 = 1;
 /// Shortest and longest PIN, in characters.
 pub const PIN_LENGTH: std::ops::RangeInclusive<usize> = 4..=32;
 
@@ -73,6 +76,12 @@ impl Reply {
             _ => Self::Wait(line.strip_prefix("wait ")?.parse().ok()?),
         })
     }
+}
+
+/// Whether `user` can sign in with a PIN now: `Ok`, or `PasswordFirst`, `Off`
+/// or `None`. Anything else, and no answer at all, means the password only.
+pub fn offer(user: &str) -> Option<Reply> {
+    ask(Path::new(SOCKET), &[b"offer", user.as_bytes()]).ok()
 }
 
 /// Send one request. `words` are the verb, the user and what the verb takes.

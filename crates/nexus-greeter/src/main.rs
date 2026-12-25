@@ -12,6 +12,7 @@ use iced_layershell::{
 };
 use nexus_auth::{
     look::{Look, SHARED},
+    pin,
     ui::{self, Act, Keyboard, Person, Screen, corner},
     user::{self, User},
 };
@@ -26,6 +27,8 @@ enum Message {
     Screen(ui::Message),
     Keyboard(Keyboard),
     Answered(Option<(Step, bool)>),
+    /// What the PIN service offers the person named.
+    Offered(Option<(String, Option<pin::Reply>)>),
     Tick,
     Powered(Option<Result<(), String>>),
 }
@@ -76,13 +79,24 @@ impl Greeter {
         screen.signs = ui::Signs::read();
         screen.someone = corner::someone_signed_in(Path::new("/run/systemd/sessions"));
         face(&mut screen, users[chosen].uid);
-        (
-            Self {
-                screen,
-                users,
-                asked: false,
-            },
-            Task::none(),
+        let greeter = Self {
+            screen,
+            users,
+            asked: false,
+        };
+        let task = greeter.offered();
+        (greeter, task)
+    }
+
+    /// Ask whether the chosen person can use a PIN.
+    fn offered(&self) -> Task<Message> {
+        let user = self.users[self.screen.chosen].name.clone();
+        Task::perform(
+            ui::blocking(move || {
+                let offered = pin::offer(&user);
+                (user, offered)
+            }),
+            Message::Offered,
         )
     }
 
@@ -99,6 +113,8 @@ impl Greeter {
                     self.screen.visible = false;
                     self.screen.set_look(&look(uid));
                     face(&mut self.screen, uid);
+                    self.screen.another_person();
+                    return self.offered();
                 }
                 Some(Act::Power(power)) => {
                     return Task::perform(ui::blocking(move || power.perform()), Message::Powered);
@@ -108,6 +124,12 @@ impl Greeter {
                 _ => {}
             },
             Message::Keyboard(news) => self.screen.keyboard(news),
+            Message::Offered(Some((user, offered))) => {
+                // Someone else may have been chosen meanwhile.
+                if self.users[self.screen.chosen].name == user {
+                    self.screen.offer(offered);
+                }
+            }
             Message::Powered(Some(Err(why))) => self.screen.note = Some(why),
             Message::Tick => {
                 if self.screen.send_ahead() {
@@ -126,6 +148,8 @@ impl Greeter {
                         return iced::exit();
                     }
                     Step::Ask { text, visible } => {
+                        // A further question is never for the PIN.
+                        self.screen.another_person();
                         self.screen.asked();
                         self.screen.prompt = text.trim_end_matches([':', ' ']).to_owned();
                         self.screen.visible = visible;
@@ -133,10 +157,17 @@ impl Greeter {
                     Step::Refused { note } => {
                         self.screen.prompt = "Password".into();
                         self.screen.visible = false;
-                        self.screen.wrong(&note.unwrap_or_else(|| "Sign-in failed. Check the password".into()));
+                        let said = if self.screen.takes_pin() {
+                            "Wrong PIN".into()
+                        } else {
+                            note.unwrap_or_else(|| "Sign-in failed. Check the password".into())
+                        };
+                        self.screen.wrong(&said);
+                        let offered = self.offered();
                         if self.screen.send_ahead() {
-                            return self.submit();
+                            return Task::batch([offered, self.submit()]);
                         }
+                        return offered;
                     }
                     Step::Broken => {
                         // Leave: the start script then offers the text login.
@@ -151,7 +182,7 @@ impl Greeter {
     }
 
     fn submit(&mut self) -> Task<Message> {
-        let secret = std::mem::take(&mut self.screen.secret);
+        let secret = self.screen.take_secret();
         let user = self.users[self.screen.chosen].name.clone();
         let waiting = self.asked;
         Task::perform(

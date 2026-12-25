@@ -10,6 +10,7 @@ use iced_sessionlock::{application, to_session_message};
 use nexus_auth::{
     look::Look,
     pam::{self, Answer},
+    pin,
     secret::Secret,
     ui::{self, Act, Keyboard, Music, Person, Screen, Step, sign},
     user,
@@ -34,6 +35,8 @@ enum Message {
     Screen(ui::Message),
     Keyboard(Keyboard),
     Checked(Option<Answer>),
+    /// What the PIN service offers.
+    Offered(Option<Option<pin::Reply>>),
     Tick,
     Notice(notices::Notice),
     /// The reader answered.
@@ -122,8 +125,14 @@ impl Lock {
             now: None,
             larger: (appearance.text_factor() as f32).max(ui::LARGER),
         };
-        let task = lock.touch();
+        let task = Task::batch([lock.touch(), lock.offered()]);
         (lock, task)
+    }
+
+    /// Ask whether the PIN can be used, without holding up the screen.
+    fn offered(&self) -> Task<Message> {
+        let user = self.user.clone();
+        Task::perform(ui::blocking(move || pin::offer(&user)), Message::Offered)
     }
 
     /// Wait for a finger, where there is a reader with one enrolled.
@@ -191,12 +200,16 @@ impl Lock {
                     return Task::done(Message::UnLock);
                 }
                 _ => {
-                    self.screen.wrong("Wrong password");
+                    self.screen.wrong(self.screen.refused());
+                    // The PIN may be switched off now.
+                    let offered = self.offered();
                     if self.screen.send_ahead() {
-                        return self.check();
+                        return Task::batch([offered, self.check()]);
                     }
+                    return offered;
                 }
             },
+            Message::Offered(offered) => self.screen.offer(offered.flatten()),
             Message::Notice(notice) if self.shows.notices => self.notice(notice),
             Message::Music(now) => {
                 self.now = now;
@@ -270,7 +283,7 @@ impl Lock {
 
     fn check(&mut self) -> Task<Message> {
         // The buffer itself moves to the checking thread and is wiped there.
-        let password: Secret = std::mem::take(&mut self.screen.secret);
+        let password: Secret = self.screen.take_secret();
         let user = self.user.clone();
         // Counted as wrong before it is checked: ending this program during the
         // check must not give a free try.
