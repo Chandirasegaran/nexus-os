@@ -61,10 +61,10 @@ key Escape
 press_row pin
 fill "$pw" $pin $pin
 expect "the PIN is set" true st '"pin-at-start" in r'
-authd_says() {
-    setpriv --reuid=4242 --regid=4242 --clear-groups python3 -I -c 'import socket
-s=socket.socket(socket.AF_UNIX); s.connect("/run/nexus-authd.sock"); s.sendall(b"status\0asha\0"); s.shutdown(socket.SHUT_WR)
-print(s.recv(64).decode(), end="")'
+authd_says() { # verb
+    setpriv --reuid=4242 --regid=4242 --clear-groups python3 -I -c 'import socket,sys
+s=socket.socket(socket.AF_UNIX); s.connect("/run/nexus-authd.sock"); s.sendall(sys.argv[1].encode()+b"\0asha\0"); s.shutdown(socket.SHUT_WR)
+print(s.recv(64).decode(), end="")' "${1:-status}"
 }
 expect "and the service has it" "set 0" authd_says
 sleep 0.5
@@ -73,6 +73,22 @@ at pin-at-start
 expect "asks the password first" true st 'a["sheet"] is not None'
 fill "$pw"
 expect "PIN right after start-up" "set 1" authd_says
+is "opening without Enter is on from the start" true 'r["pin-auto"]["value"] in (True, "true", "on")'
+at pin-auto
+expect "asks the password first" true st 'a["sheet"] is not None'
+sleep 0.3
+fill wrong-password
+expect "not without it" "That password is not right." st '(a["sheet"] or {}).get("error")'
+expect "still on" ok authd_says auto
+fill "$pw"
+expect "switched off" no authd_says auto
+sleep 0.5
+shot signin-auto-off
+at pin-auto
+expect "the sheet" true st 'a["sheet"] is not None'
+sleep 0.3
+fill "$pw"
+expect "and on again" ok authd_says auto
 # The second button is Remove.
 is "Change and Remove" true '"Remove" in r["pin"]["value"]'
 go_signin() { as_asha --page signin --row pin >>"$out/settings.log" 2>&1; expect "on the PIN row" pin st 'a["focus"]'; }
@@ -83,7 +99,7 @@ expect "the sheet" true st 'a["sheet"] is not None'
 sleep 0.3
 fill "$pw"
 expect "removed" none authd_says
-pass "PIN: set, at start-up and removed; the password asked each time"
+pass "PIN: set, at start-up, without Enter and removed; the password asked each time"
 
 as_asha --page account --row account-password >>"$out/settings.log" 2>&1
 expect "on the password row" account-password st 'a["focus"]'

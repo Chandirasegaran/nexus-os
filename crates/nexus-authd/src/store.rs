@@ -57,6 +57,11 @@ impl Store {
         self.state.join(format!("{uid}.start"))
     }
 
+    /// There when the PIN is not to open by itself.
+    fn enter_file(&self, uid: u32) -> PathBuf {
+        self.state.join(format!("{uid}.enter"))
+    }
+
     fn used_file(&self, uid: u32) -> PathBuf {
         self.run.join(uid.to_string())
     }
@@ -112,6 +117,7 @@ impl Store {
     pub fn remove(&self, uid: u32) {
         let _ = fs::remove_file(self.record(uid));
         let _ = fs::remove_file(self.at_start_file(uid));
+        let _ = fs::remove_file(self.enter_file(uid));
     }
 
     pub fn status(&self, uid: u32) -> Reply {
@@ -127,7 +133,9 @@ impl Store {
     pub fn offer(&self, uid: u32) -> Reply {
         match self.status(uid) {
             Reply::Set { .. } if self.used_since_start(uid) => {
-                match self.read(uid).and_then(|r| r.length) {
+                let length = self.read(uid).and_then(|r| r.length);
+                // With the switch off the length is told to nobody.
+                match length.filter(|_| self.opens_by_itself(uid)) {
                     Some(length) => Reply::Ready(length),
                     None => Reply::Ok,
                 }
@@ -138,14 +146,16 @@ impl Store {
     }
 
     pub fn allow_at_start(&self, uid: u32, on: bool) -> io::Result<()> {
-        if on {
-            replace(&self.at_start_file(uid), b"")
-        } else {
-            match fs::remove_file(self.at_start_file(uid)) {
-                Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
-                _ => Ok(()),
-            }
-        }
+        mark(&self.at_start_file(uid), on)
+    }
+
+    /// Whether the PIN is tried with its last character. On unless switched off.
+    pub fn opens_by_itself(&self, uid: u32) -> bool {
+        !self.enter_file(uid).exists()
+    }
+
+    pub fn open_by_itself(&self, uid: u32, on: bool) -> io::Result<()> {
+        mark(&self.enter_file(uid), !on)
     }
 
     /// The password was just right: the wrong PINs are forgiven.
@@ -198,6 +208,17 @@ impl Store {
     }
 }
 
+/// Make or remove an empty file that says yes by being there.
+fn mark(path: &Path, there: bool) -> io::Result<()> {
+    if there {
+        return replace(path, b"");
+    }
+    match fs::remove_file(path) {
+        Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
+        _ => Ok(()),
+    }
+}
+
 fn characters(pin: &[u8]) -> Option<usize> {
     std::str::from_utf8(pin).ok().map(|p| p.chars().count())
 }
@@ -205,6 +226,24 @@ fn characters(pin: &[u8]) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switched_off_the_length_is_not_told() {
+        let s = store("enter", None);
+        s.set(1000, b"2468", &[7; 16]).unwrap();
+        s.password_used(1000).unwrap();
+        assert_eq!(s.offer(1000), Reply::Ready(4));
+        s.open_by_itself(1000, false).unwrap();
+        assert_eq!(s.offer(1000), Reply::Ok);
+        assert_eq!(s.check(1000, b"2468"), Reply::Ok);
+        assert_eq!(s.offer(1000), Reply::Ok);
+        s.open_by_itself(1000, true).unwrap();
+        assert_eq!(s.offer(1000), Reply::Ready(4));
+        // A new PIN after removal starts with it on again.
+        s.open_by_itself(1000, false).unwrap();
+        s.remove(1000);
+        assert!(s.opens_by_itself(1000));
+    }
 
     fn store(name: &str, pepper: Option<&[u8]>) -> Store {
         let dir = std::env::temp_dir().join(format!("nexus-authd-{name}-{}", std::process::id()));

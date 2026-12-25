@@ -53,11 +53,13 @@ fingerprint and face states go.
   second, so typing past the end reaches neither desktop nor next field.
   A password typed into the PIN box goes after that many characters and is one
   wrong try.
-  **What the length gives away:** somebody who asks as that person or at the
-  login screen learns how many characters to guess. Accepted, with no switch:
-  five tries against the 10,000 PINs of four digits are one chance in 2,000,
-  the length only says among how many to guess, a longer PIN stays the harder
-  one, and after five the PIN is off.
+  **The switch:** Settings, Sign-in options, "PIN opens without Enter", on
+  unless switched off, and changing it takes the password. It is there because
+  the length is given out: somebody who asks as that person or at the login
+  screen learns how many characters to guess. Five tries against the 10,000 PINs
+  of four digits are one chance in 2,000, so it is on by default; who would
+  rather not tell switches it off, and then `offer` says only `ok`, so no screen
+  learns the length and every PIN takes Enter.
 - **How the way travels:** greetd and polkit cannot name a PAM service for each
   try, so a PIN is sent with byte 0x01 before it (a field takes no control
   character). `pam_nexus_pin` checks only what is so marked, so a password typed

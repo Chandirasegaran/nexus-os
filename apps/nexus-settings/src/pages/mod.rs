@@ -119,6 +119,7 @@ pub enum Then {
     PinSet,
     PinRemove,
     PinAtStart(bool),
+    PinAuto(bool),
     FingerAdd,
     FingerRemove,
     Shortcut(Box<shortcuts::Change>),
@@ -657,6 +658,7 @@ pub fn submit(
         | Then::PinSet
         | Then::PinRemove
         | Then::PinAtStart(_)
+        | Then::PinAuto(_)
         | Then::FingerAdd
         | Then::FingerRemove => accounts::submit(state, then, values, fx),
         Then::Shortcut(_) | Then::ShortcutReset => shortcuts::submit(state, then, fx),

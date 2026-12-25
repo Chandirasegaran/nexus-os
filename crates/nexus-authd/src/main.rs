@@ -119,6 +119,13 @@ impl Service {
                     store.offer(uid)
                 }
             }
+            ("auto", None, None) => {
+                if store.opens_by_itself(uid) {
+                    Reply::Ok
+                } else {
+                    Reply::No
+                }
+            }
             // The PAM modules of the sign-in screens, which run as root.
             ("boot", None, None) => {
                 if store.used_since_start(uid) {
@@ -136,7 +143,7 @@ impl Service {
                 }
             }
             // Everything that changes something takes the password.
-            ("used" | "set" | "remove" | "at-start", Some(password), extra) => {
+            ("used" | "set" | "remove" | "at-start" | "auto", Some(password), extra) => {
                 drop(store);
                 if let Err(no) = self.password(uid, name, password) {
                     return no;
@@ -151,6 +158,7 @@ impl Service {
                         Ok(())
                     }
                     ("at-start", Some(&on)) => store.allow_at_start(uid, on == b"1"),
+                    ("auto", Some(&on)) => store.open_by_itself(uid, on == b"1"),
                     ("set", Some(pin)) => {
                         let good = std::str::from_utf8(pin).is_ok_and(|p| {
                             PIN_LENGTH.contains(&p.chars().count())
@@ -346,7 +354,7 @@ mod tests {
     fn the_login_screen_may_ask_how_and_nothing_more() {
         let passwd = "_greetd:x:110:110::/h:/bin/sh\nasha:x:1000:1000::/h:/bin/sh\n";
         assert_eq!(asked(110, "offer", "asha", passwd), Some(1000));
-        for verb in ["status", "check", "set", "remove", "boot", "used", "at-start"] {
+        for verb in ["status", "check", "set", "remove", "boot", "used", "at-start", "auto"] {
             assert_eq!(asked(110, verb, "asha", passwd), None, "{verb}");
         }
         assert_eq!(asked(1001, "offer", "asha", passwd), None);

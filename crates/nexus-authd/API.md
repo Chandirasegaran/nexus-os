@@ -14,6 +14,8 @@ pin::ask(socket, &[b"status", user])?;                       // None | Set{at_st
 pin::ask(socket, &[b"set", user, password, new_pin])?;       // Ok | No | Wait(s) | BadPin
 pin::ask(socket, &[b"remove", user, password])?;             // Ok | No | Wait(s)
 pin::ask(socket, &[b"at-start", user, password, b"1"])?;     // or b"0"
+pin::ask(socket, &[b"auto", user])?;                         // Ok (on) | No (off)
+pin::ask(socket, &[b"auto", user, password, b"0"])?;         // or b"1"
 ```
 
 - `user` is the login name. A program run by a user reaches only its own
@@ -23,6 +25,8 @@ pin::ask(socket, &[b"at-start", user, password, b"1"])?;     // or b"0"
   with the password switches it on again.
 - `at_start`: the PIN also works for the first sign-in after start-up (the
   keyring then asks once). Off unless set.
+- `auto`: the PIN opens without Enter. On unless switched off; off, `offer`
+  says `Ok` instead of `Ready(length)`.
 - `offer` is what a sign-in screen asks: `Ok` or `Ready(length)` means show the PIN. The login
   screen (`_greetd`) may ask this about any account, and nothing else.
 - To check a PIN through PAM, send it as `Secret::as_pin` (marked); unmarked

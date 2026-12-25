@@ -796,6 +796,12 @@ pub const ENTRIES: &[Entry] = &[
         "sign in boot restart",
     ),
     e(
+        "signin",
+        "pin-auto",
+        "PIN opens without Enter",
+        "automatic unlock auto submit",
+    ),
+    e(
         "hotspot",
         "hotspot-setup",
         "Hotspot name and password",

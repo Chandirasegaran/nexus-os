@@ -56,6 +56,14 @@ is "$(enter_pin "$pw")" "NEXUS-PAM NO" "the password typed as a PIN"
 # What the sign-in screens ask: the person, and the login screen.
 id _greetd >/dev/null 2>&1 || useradd -r -M _greetd
 is "$(ask asha offer asha)" "ready 4" "offered, with the length"
+is "$(ask asha auto asha wrong 0)" no "not switched off with a wrong password"
+is "$(ask asha auto asha)" ok "still on"
+sleep 3 # past the wait after a wrong password
+is "$(ask asha auto asha "$pw" 0)" ok "switched off"
+is "$(ask asha auto asha)" no "and says so"
+is "$(ask _greetd offer asha)" ok "off: no length for the login screen"
+is "$(ask _greetd auto asha)" denied "nor the switch"
+is "$(ask asha auto asha "$pw" 1)" ok "on again"
 is "$(ask _greetd offer asha)" "ready 4" "offered to the login screen"
 # A PIN from before the length was kept: Enter once, then it is known.
 sed -i 4d "$state/4242"
