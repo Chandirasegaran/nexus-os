@@ -177,10 +177,11 @@ pub fn gather(paths: &[PathBuf]) -> Props {
     if paths.len() == 1 {
         let (words, kind, dir) = kind_of(&first);
         mime = kind;
-        rows.push(("Type", words));
-        if let Some(m) = mime.clone().or_else(|| types::mime("", dir)) {
-            rows.push(("Kind", m));
-        }
+        // One line: the plain word, and the exact kind after it.
+        rows.push(("Type", match mime.clone().or_else(|| types::mime("", dir)) {
+            Some(m) if !dir => format!("{words} ({m})"),
+            _ => words,
+        }));
         rows.push(("Where", place(paths)));
         if let Ok(meta) = first.symlink_metadata() {
             if meta.file_type().is_symlink() {
@@ -544,6 +545,8 @@ mod tests {
         assert_eq!(count(&both, &alive), None);
 
         let p = gather(&[dir.join("p.png")]);
+        assert_eq!(p.rows[0], ("Type", "Picture (image/png)".to_owned()));
+        assert!(p.rows.iter().all(|r| r.0 != "Kind"));
         let c = count(&p.paths, &Arc::downgrade(&p.alive)).unwrap();
         assert_eq!(c.look, Some(("Dimensions", "7 x 4".to_owned())));
         assert_eq!(length(187), "3:07");
