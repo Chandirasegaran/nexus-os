@@ -324,6 +324,22 @@ pub fn groups(s: &Shared) -> Vec<Group> {
                 .collect(),
             ORIENTATIONS.iter().position(|(t, _)| *t == o.transform),
         ));
+        match &o.hdr.refusal {
+            None => {
+                one.push(
+                    Row::toggle("hdr", "HDR", o.hdr.on)
+                        .help("Brighter highlights and more colours for HDR video and games."),
+                );
+                if o.hdr.on {
+                    one.push(
+                        Row::slider("hdr-brightness", "SDR brightness", o.hdr.sdr_nits, 80, 480, 10, " nits")
+                            .help("How bright normal apps are while HDR is on."),
+                    );
+                }
+            }
+            // A compositor without HDR says nothing at all.
+            Some(why) => one.push(Row::info("hdr", "HDR", why.clone())),
+        }
     }
 
     let mut light = Vec::new();
@@ -550,6 +566,24 @@ pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {
         ("orientation", _) => ORIENTATIONS
             .get(pick)
             .and_then(|(t, _)| changed(&s.display, |l| l.transform = (*t).to_owned())),
+        ("hdr", _) => {
+            let on = s.display.chosen().is_some_and(|o| o.hdr.on);
+            changed(&s.display, |l| l.hdr = Some(!on))
+        }
+        // Nothing to lose the picture by: no question, kept at once.
+        ("hdr-brightness", Value::Number(v)) => {
+            if let Some(layout) = changed(&s.display, |l| l.sdr_nits = Some(v))
+                && let Some(why) = tell_compositor(&request(&layout))
+            {
+                fx.say(format!("The screen did not take it: {why}"));
+            } else if let Some(layout) = changed(&s.display, |l| l.sdr_nits = Some(v)) {
+                let mut store = Store::load(None);
+                if let Err(e) = store.put(&monitors(&s.display.outputs), layout) {
+                    fx.say(format!("Not remembered: {e}"));
+                }
+            }
+            None
+        }
         ("brightness", Value::Number(v)) => {
             s.power(fx)
                 .send(power::Command::SetBrightness { percent: v as u8 });
