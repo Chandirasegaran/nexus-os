@@ -113,7 +113,7 @@ servers. It pulls `reqwest` (for Kerberos, which we do not use) into the build.
 
 ## Limits
 
-- No sound yet. No pictures or files on the clipboard, no shared folders.
+- No sound: later. No pictures or files on the clipboard, no shared folders.
 - Primary screen only; the other side cannot change its size.
 - Signing in when nobody is signed in: later.
 - Only the account that is signed in; there is no list of users.
@@ -129,13 +129,15 @@ servers. It pulls `reqwest` (for Kerberos, which we do not use) into the build.
 
 `tools/dev/smoke/remote-desktop.sh` and `remote-desktop-refusals.sh`: the real
 window manager, server and root helper, with our client and FreeRDP; polkit,
-NetworkManager and nft are stand-ins. Build and run:
+NetworkManager and nft are stand-ins. The switch in Settings is clicked with the
+stand-in polkit. Build and run:
 
 ```sh
 SMOKE_CRATES="nexus-remoted nexus-remote nexus-system nexus-lock nexus-settings" \
     tools/dev/smoke.sh remote-desktop remote-desktop-refusals
 ```
 
-Not tried: a real computer and network, the real nftables and NetworkManager,
+Not tried: Settings with the real password window (the real `polkitd` takes no
+agent in a container, which has no login session), a real computer and network, the real nftables and NetworkManager,
 Windows, Android, iPhone and Mac clients, the password window during a session,
 another session in front, several screens, HDR, a screen with scaling.
