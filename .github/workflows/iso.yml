@@ -40,7 +40,7 @@ jobs:
           bash tools/deb/build.sh --bins "$RUNNER_TEMP/bins" --out "$RUNNER_TEMP/out"
           df -h /
       - name: ISO
-        run: NEXUS_CPUS=4 bash tools/iso/build-desktop.sh --bins "$RUNNER_TEMP/bins" --out "$RUNNER_TEMP/out"
+        run: NEXUS_CPUS=4 bash tools/iso/build-desktop.sh --bins "$RUNNER_TEMP/bins" --deb "$RUNNER_TEMP"/out/nexusos-*.deb --out "$RUNNER_TEMP/out"
       - name: Sums
         run: cd "$RUNNER_TEMP/out" && sha256sum nexusos-* | tee SHA256SUMS && ls -l
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

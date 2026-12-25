@@ -16,7 +16,11 @@ mozilla=/etc/apt/keyrings/packages.mozilla.org.asc
 install -D -m 644 "$src/distro/overlay$mozilla" "$mozilla"
 
 # Our own files as the package an installed system also updates with.
-if [[ -d /bins ]]; then
+if [[ -f /nexusos.deb ]]; then
+  [[ "$(dpkg-deb -f /nexusos.deb Package) $(dpkg-deb -f /nexusos.deb Version)" == "nexusos $VERSION" ]] ||
+    { echo "that package is not nexusos $VERSION" >&2; exit 1; }
+  export NEXUS_DEB=/nexusos.deb
+elif [[ -d /bins ]]; then
   bash "$src/tools/deb/make.sh" "$src" /bins "$VERSION" "$work/deb"
   export NEXUS_DEB="$work/deb/nexusos-$VERSION.deb"
 fi

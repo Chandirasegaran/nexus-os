@@ -65,7 +65,7 @@ The same goes for a background service: point 4 is the one that gets forgotten. 
 
 ```bash
 tools/iso/build-bins.sh ../build/bins
-tools/iso/build-desktop.sh --bins ../build/bins --out ../build/iso
+tools/iso/build-desktop.sh --bins ../build/bins --deb ../build/out/nexusos-VERSION.deb --out ../build/iso
 ```
 
 It takes no root and no `--privileged`. The file must stay under 2 GB, the limit of a GitHub release. `NEXUS_CPUS` limits the processors, and `NEXUS_ISO_VOLUME` keeps two builds apart.
