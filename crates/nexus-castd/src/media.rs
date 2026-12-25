@@ -92,11 +92,22 @@ pub fn describe(
         Picture::Test => Some("videotestsrc is-live=true pattern=red".into()),
     };
     if let Some(source) = source {
+        let size = format!("width={width},height={height},pixel-aspect-ratio=1/1");
+        // A still screen sends its picture once: it is repeated at the rate the
+        // stream needs, until the next one comes.
+        let steady = match picture {
+            Picture::PipeWire { .. } => format!(
+                "videoconvert ! videoscale add-borders=true ! video/x-raw,format=I420,{size} ! \
+                 imagefreeze is-live=true allow-replace=true ! video/x-raw,framerate={rate}/1"
+            ),
+            _ => format!(
+                "videorate ! videoconvert ! videoscale add-borders=true ! \
+                 video/x-raw,format=I420,framerate={rate}/1,{size}"
+            ),
+        };
         all.push_str(&format!(
-            " {source} ! queue leaky=downstream max-size-buffers=3 ! videorate ! videoconvert ! \
-             videoscale add-borders=true ! video/x-raw,format=I420,width={width},height={height},\
-             framerate={rate}/1,pixel-aspect-ratio=1/1 ! {encoder} ! h264parse config-interval=-1 ! \
-             queue ! {video_pad}"
+            " {source} ! queue leaky=downstream max-size-buffers=3 ! {steady} ! {encoder} ! \
+             h264parse config-interval=-1 ! queue ! {video_pad}"
         ));
     }
     let source = match sound {
@@ -191,6 +202,7 @@ mod tests {
         )
         .unwrap();
         assert!(live.contains("fd=7 path=42") && live.contains("out.video"));
+        assert!(live.contains("imagefreeze"));
         assert!(live.contains("@DEFAULT_MONITOR@") && live.contains("out.audio"));
         let rtp = describe(
             &Picture::Test,
