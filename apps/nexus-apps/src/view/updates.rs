@@ -7,8 +7,11 @@ use iced::{
     widget::{Space, column, row},
 };
 use nexus_app::Cx;
-use nexus_appd::{Change, work::Job};
-use nexus_apps::model::{self, Updates};
+use nexus_appd::Change;
+use nexus_apps::{
+    jobs::What,
+    model::{self, Updates},
+};
 use nexus_ui::{Kind, Ui};
 
 pub fn view<'a>(
@@ -65,7 +68,7 @@ fn updates_list<'a>(
             ui,
             "Update all",
             Kind::Solid,
-            Msg::Run(Job::Update(Vec::new()), "Updating".into(), false),
+            Msg::Run(What::Update(Vec::new()), "updates".into()),
         ),
     ]
     .spacing(8)
@@ -87,17 +90,17 @@ fn update_row<'a>(app: &'a Apps, ui: Ui, at: usize, c: &'a Change, wide: bool) -
         Some(old) => format!("{old} \u{2192} {}", c.new.as_deref().unwrap_or_default()),
         None => format!("new, {}", c.new.as_deref().unwrap_or_default()),
     };
+    let job = app.job_on(&c.name);
+    let detail = job.map_or(detail, |j| j.line());
     let max_name = if wide { 48 } else { 26 };
     let left = two_lines(ui, &c.name, &detail, max_name);
     let mut right = row![size_cell(ui, c.kb)]
         .spacing(8)
         .align_y(Alignment::Center);
-    if c.old.is_some() {
-        let msg = Msg::Run(
-            Job::Update(vec![c.name.clone()]),
-            format!("Updating {}", c.name),
-            false,
-        );
+    if let Some(j) = job {
+        right = right.push(ui.button("Show", Kind::Plain, Some(Msg::Show(j.id)), false));
+    } else if c.old.is_some() {
+        let msg = Msg::Run(What::Update(vec![c.name.clone()]), c.name.clone());
         right = right.push(ui.button("Update", Kind::Plain, Some(msg), false));
     }
     let selected = at == app.selected;
@@ -124,7 +127,7 @@ fn extras_footer<'a>(
                 ui,
                 "Clean up",
                 Kind::Plain,
-                Msg::Run(Job::CleanUp, "Cleaning up".into(), false),
+                Msg::Run(What::CleanUp, "cleaning up".into()),
             ),
         ]
         .spacing(12)

@@ -85,6 +85,14 @@ fn app_row<'a>(
         detail.push(model::date(row_data.installed));
     }
     detail.retain(|d| !d.is_empty());
+    let job = match &row_data.source {
+        Source::Deb { package, .. } => app.job_on(package),
+        Source::User { .. } => None,
+    };
+    let detail = match job {
+        Some(j) => j.line(),
+        None => detail.join(" · "),
+    };
     let icon = app
         .app_icons
         .get(&row_data.id)
@@ -93,7 +101,7 @@ fn app_row<'a>(
     let max_name = if wide { 44 } else { 24 };
     let left = row![
         icon.view(32.0, 1.0),
-        two_lines(ui, &row_data.name, &detail.join(" · "), max_name)
+        two_lines(ui, &row_data.name, &detail, max_name)
     ]
     .spacing(12)
     .align_y(Alignment::Center)
@@ -102,9 +110,12 @@ fn app_row<'a>(
     if wide {
         right = right.push(size_cell(ui, row_data.kb));
     }
-    right = right
-        .push(ui.button("Open", Kind::Plain, Some(Msg::Open(i)), false))
-        .push(ui.button("Uninstall", Kind::Plain, Some(Msg::Uninstall(i)), false));
+    right = match job {
+        Some(j) => right.push(ui.button("Show", Kind::Plain, Some(Msg::Show(j.id)), false)),
+        None => right
+            .push(ui.button("Open", Kind::Plain, Some(Msg::Open(i)), false))
+            .push(ui.button("Uninstall", Kind::Plain, Some(Msg::Uninstall(i)), false)),
+    };
     let selected = at == app.selected;
     let focused = selected && app.ring.is_none();
     row_card(ui, at, selected, focused, left, right.into())

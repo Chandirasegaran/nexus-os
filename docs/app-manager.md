@@ -128,3 +128,22 @@ the program's own entry says it.
 Programs installed before are looked at again once, at sign-in
 (`nexus-apps --repair`, an autostart entry) and when Apps opens
 (`Record::looked`). An icon inside an Electron `app.asar` is not read.
+
+## The line of jobs
+
+Every install, update, removal, clean-up, undo and look for updates joins one
+queue (`jobs.rs`), worked through one at a time (`worker_jobs.rs`). The sheet
+becomes the job's progress the moment it is confirmed; closing it, or the
+window, stops nothing. The process stays without a window until the queue is
+empty (`keep_alive`), says how each unwatched job ended with a notification and
+then leaves. Opening Apps again shows the queue as it is.
+
+A second job says "Waiting for ...", and so does one that finds the service
+taken by Settings or the boot units (asked with `Status`, which needs no
+password). While the service is busy a `.deb` is read as the signed-in user
+(`model::peek_deb`). At its turn the file is handed over again and must still
+be the package and version that were confirmed, and may remove nothing that was
+not said.
+
+"Cancel" is there while a job waits. If the program is killed (sign-out), the
+service finishes the job it has; the queue is lost.

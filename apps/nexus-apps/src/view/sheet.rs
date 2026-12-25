@@ -1,14 +1,18 @@
 //! Modal sheet for an opened `.deb`, AppImage, archive, or unsupported file.
 
 use crate::app::{Apps, Msg, Sheet};
-use crate::view::{body_text, muted_line};
+use crate::view::{bar, body_text, muted_line};
 use iced::{
     Element, Length,
     widget::{Space, column, container, row, text},
 };
 use nexus_app::Cx;
 use nexus_appd::DebInfo;
-use nexus_apps::{model, user::Staged};
+use nexus_apps::{
+    jobs::{self, Item, State},
+    model,
+    user::Staged,
+};
 use nexus_ui::{Kind, Ui, bold};
 
 pub fn sheet_modal<'a>(app: &'a Apps, cx: &'a Cx<Msg>, sheet: &'a Sheet) -> Element<'a, Msg> {
@@ -23,7 +27,31 @@ pub fn sheet_modal<'a>(app: &'a Apps, cx: &'a Cx<Msg>, sheet: &'a Sheet) -> Elem
                 .push(muted_line(ui, "Looking inside"));
             actions = actions.push(cancel("Cancel"));
         }
-        Sheet::Deb(info, verb) => {
+        Sheet::Placing(name) => {
+            content = content
+                .push(title(ui, name))
+                .push(muted_line(ui, "Installing"))
+                .push(bar(cx, None, app.phase));
+        }
+        &Sheet::Job(id) => {
+            if let Some(job) = app.job(id) {
+                content = job_body(app, cx, content, job);
+                actions = actions.push(cancel("Close"));
+                let button = match &job.state {
+                    State::Waiting(_) => Some(("Cancel", Kind::Plain, Msg::Stop(id))),
+                    State::Done if app.installed_by(job).is_some() => {
+                        Some(("Open", Kind::Solid, Msg::OpenDone(id)))
+                    }
+                    State::Failed(_) => Some(("Details", Kind::Plain, Msg::Details)),
+                    State::NoRoom => Some(("Continue anyway", Kind::Solid, Msg::Retry(id))),
+                    _ => None,
+                };
+                if let Some((label, kind, msg)) = button {
+                    actions = actions.push(app.control_button(ui, label, kind, msg));
+                }
+            }
+        }
+        Sheet::Deb(info, verb, _) => {
             content = deb_body(ui, content, info);
             actions = actions.push(cancel("Cancel"));
             match &info.plan.refused {
@@ -67,6 +95,41 @@ pub fn sheet_modal<'a>(app: &'a Apps, cx: &'a Cx<Msg>, sheet: &'a Sheet) -> Elem
         .max_width(520)
         .max_height((cx.size.height - 80.0).max(200.0))
         .into()
+}
+
+fn job_body<'a>(
+    app: &'a Apps,
+    cx: &'a Cx<Msg>,
+    mut col: iced::widget::Column<'a, Msg>,
+    job: &'a Item,
+) -> iced::widget::Column<'a, Msg> {
+    let ui = cx.ui;
+    match &job.state {
+        State::Done => col = col.push(title(ui, &job.outcome())),
+        State::Failed(error) => {
+            col = col
+                .push(title(ui, &job.outcome()))
+                .push(body_text(ui, jobs::plainly(error)));
+            if app.details {
+                col = col.push(muted_line(ui, error.as_str()));
+            }
+        }
+        State::NoRoom => {
+            col = col.push(title(ui, "No room for an undo")).push(body_text(
+                ui,
+                "The disk is too full to keep the old versions. Free some space, or go on without a way back.",
+            ));
+        }
+        State::Waiting(_) | State::Starting | State::Working => {
+            col = col.push(title(ui, &job.doing()));
+            let line = job.line();
+            if line != job.doing() {
+                col = col.push(muted_line(ui, line));
+            }
+            col = col.push(bar(cx, None, app.phase));
+        }
+    }
+    col
 }
 
 fn title<'a>(ui: Ui, words: &str) -> Element<'a, Msg> {

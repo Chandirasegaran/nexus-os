@@ -1,8 +1,8 @@
 //! App state, message routing and `nexus_app::App` wiring.
 
 use crate::actions::{
-    ask_undo, busy_state, group_count, inspect_deb_task, inspect_user_task, refresh_stream,
-    run_job_stream, sheet_controls, show_install_plan, unsupported_sheet, updates_controls,
+    ask_undo, group_count, inspect_deb_task, inspect_user_task, sheet_controls, show_install_plan,
+    unsupported_sheet, updates_controls,
 };
 use crate::view;
 use crate::worker::{IconDone, IconKey, IconReq, IconWorker, off_or};
@@ -17,31 +17,31 @@ use nexus_appd::{
     work::{Job, Work},
 };
 use nexus_apps::{
+    jobs::{self, Item, State, What},
     model::{self, PAGES, Row, Source, Updates},
     store,
     unpack::{self, FileKind},
     user::{Home, Staged},
+    worker_jobs,
 };
 use nexus_ui::icons::Picture;
 use serde_json::{Value, json};
-use std::{collections::HashMap, path::PathBuf, time::Duration};
+use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Duration};
 
 pub const SEARCH: &str = "apps-search";
 
 #[derive(Debug, Clone)]
 pub enum Sheet {
     Reading(String),
-    Deb(Box<DebInfo>, &'static str),
+    /// What the file holds, the verb for its button and where it is.
+    Deb(Box<DebInfo>, &'static str, PathBuf),
     User(Box<Staged>, usize),
+    /// Being put in place: nothing left to press.
+    Placing(String),
+    /// How far a job is.
+    Job(u64),
     /// Title and words, for what cannot be installed. A name to look for.
     Text(String, String, Option<String>),
-}
-
-#[derive(Debug, Clone)]
-pub struct Busy {
-    pub title: String,
-    pub percent: u32,
-    pub words: String,
 }
 
 #[derive(Debug, Clone)]
@@ -62,17 +62,25 @@ pub enum Msg {
     Uninstall(usize),
     UninstallPlanned(usize, Result<Plan, String>, Vec<PathBuf>),
     RemoveDeb(String, Vec<PathBuf>),
-    DataTrashed(Result<(), String>),
     RemoveUser(String, Vec<PathBuf>),
     UserRemoved(Result<(), String>),
     Install(String),
     InstallPlanned(String, Result<Plan, String>),
-    Run(Job, String, bool),
+    Run(What, String),
     CheckUpdates,
     AskUndo,
     Undo,
-    Progress(u32, String),
-    Done(Result<(), String>, Option<Job>),
+    /// The queue changed.
+    Jobs,
+    /// Open the sheet of a job.
+    Show(u64),
+    /// Take a waiting job out of the line.
+    Stop(u64),
+    Retry(u64),
+    OpenDone(u64),
+    Details,
+    /// The moving bar takes a step.
+    Tick,
     Sheet(u64, Sheet),
     Choose(usize),
     Confirm,
@@ -97,7 +105,14 @@ pub struct Apps {
     pub selected: usize,
     pub ring: Option<usize>,
     pub sheet: Option<Sheet>,
-    pub busy: Option<Busy>,
+    /// The queue as last seen.
+    pub jobs: Vec<Item>,
+    pub details: bool,
+    /// Where the moving bar is, 0 to 1.
+    pub phase: f32,
+    ticking: bool,
+    /// Gone with the window: what watches the queue for it ends.
+    alive: Arc<()>,
     pub app_icons: HashMap<String, Picture>,
     pub store_icons: HashMap<String, Picture>,
     icon_worker: Option<IconWorker>,
@@ -109,8 +124,12 @@ pub struct Apps {
     pending_file: Option<PathBuf>,
     wanted: Option<String>,
     pub home: Home,
-    /// Data folders waiting for their package to be removed.
-    pub then_trash: Vec<PathBuf>,
+}
+
+impl Drop for Apps {
+    fn drop(&mut self) {
+        jobs::window_closed();
+    }
 }
 
 impl Apps {
@@ -150,12 +169,18 @@ impl Apps {
 
     pub fn controls(&self) -> Vec<Msg> {
         if let Some(sheet) = &self.sheet {
-            return sheet_controls(sheet);
+            return sheet_controls(self, sheet);
         }
         let mut all = Vec::new();
         if self.status.restart_needed || !self.status.repaired.is_empty() {
             all.push(Msg::SeenRepair);
         }
+        all.extend(
+            self.jobs
+                .iter()
+                .filter(|j| j.active())
+                .map(|j| Msg::Show(j.id)),
+        );
         match self.page {
             0 => all.extend([Msg::BySize(false), Msg::BySize(true)]),
             1 => all.extend(updates_controls(self)),
@@ -237,10 +262,83 @@ impl Apps {
         }
     }
 
-    pub fn run(&mut self, job: Option<Job>, title: String, without_undo: bool) -> Task<Msg> {
-        self.busy = Some(busy_state(title));
+    pub fn job(&self, id: u64) -> Option<&Item> {
+        self.jobs.iter().find(|j| j.id == id)
+    }
+
+    /// The job that is changing this package.
+    pub fn job_on(&self, package: &str) -> Option<&Item> {
+        self.jobs
+            .iter()
+            .find(|j| j.active() && j.what.touches(package))
+    }
+
+    /// Put `what` in the line and show how far it is.
+    pub fn start_job(&mut self, what: What, name: String) -> Task<Msg> {
+        let id = jobs::change(|q| q.add(what, name));
+        self.drop_sheet();
+        self.open_job(id)
+    }
+
+    fn open_job(&mut self, id: u64) -> Task<Msg> {
+        self.sheet = Some(Sheet::Job(id));
+        self.details = false;
         self.ring = None;
-        run_job_stream(job, without_undo)
+        jobs::change(|q| q.show(Some(id)));
+        self.jobs = jobs::read(|q| q.items.clone());
+        self.animate()
+    }
+
+    /// Step the moving bar, only while one is on show.
+    fn animate(&mut self) -> Task<Msg> {
+        if self.ticking || !self.jobs.iter().any(Item::active) {
+            return Task::none();
+        }
+        self.ticking = true;
+        off_or(
+            Msg::Nothing,
+            || std::thread::sleep(Duration::from_millis(80)),
+            |()| Msg::Tick,
+        )
+    }
+
+    fn jobs_changed(&mut self, cx: &mut Cx<Msg>) -> Task<Msg> {
+        let before: Vec<u64> = self
+            .jobs
+            .iter()
+            .filter(|j| j.active())
+            .map(|j| j.id)
+            .collect();
+        self.jobs = jobs::read(|q| q.items.clone());
+        if let Some(Sheet::Job(id)) = self.sheet
+            && self.job(id).is_none()
+        {
+            self.sheet = None;
+            self.ring = None;
+        }
+        // A look for updates has no sheet: say here that it failed.
+        let failed = self.jobs.iter().find_map(|j| match &j.state {
+            State::Failed(e) if j.what == What::Refresh => Some((j.id, e.clone())),
+            _ => None,
+        });
+        if let Some((id, error)) = failed {
+            jobs::change(|q| q.items.retain(|i| i.id != id));
+            self.jobs.retain(|i| i.id != id);
+            cx.dialog(nexus_app::Dialog {
+                title: "Checking for updates did not work".into(),
+                body: error,
+                actions: vec![("Close", None)],
+            });
+        }
+        let ended = before
+            .iter()
+            .any(|&id| !self.job(id).is_some_and(Item::active));
+        let step = self.animate();
+        if ended {
+            Task::batch([step, self.changed()])
+        } else {
+            step
+        }
     }
 
     pub fn changed(&mut self) -> Task<Msg> {
@@ -250,9 +348,6 @@ impl Apps {
     }
 
     fn open_file(&mut self, path: PathBuf) -> Task<Msg> {
-        if self.busy.is_some() {
-            return Task::none();
-        }
         self.drop_sheet();
         self.ring = None;
         self.sheet_seq += 1;
@@ -277,9 +372,17 @@ impl Apps {
     }
 
     pub fn drop_sheet(&mut self) {
-        if let Some(Sheet::User(staged, _)) = self.sheet.take() {
-            let home = self.home.clone();
-            std::thread::spawn(move || home.discard(&staged));
+        match self.sheet.take() {
+            Some(Sheet::User(staged, _)) => {
+                let home = self.home.clone();
+                std::thread::spawn(move || home.discard(&staged));
+            }
+            // The work goes on; it says so with a notification at the end.
+            Some(Sheet::Job(_)) => {
+                jobs::change(|q| q.show(None));
+                self.jobs = jobs::read(|q| q.items.clone());
+            }
+            _ => {}
         }
     }
 
@@ -353,7 +456,6 @@ impl Apps {
             | Msg::Uninstall(_)
             | Msg::UninstallPlanned(..)
             | Msg::RemoveDeb(..)
-            | Msg::DataTrashed(_)
             | Msg::RemoveUser(..)
             | Msg::UserRemoved(_)
             | Msg::Install(_)
@@ -362,8 +464,13 @@ impl Apps {
             | Msg::CheckUpdates
             | Msg::AskUndo
             | Msg::Undo
-            | Msg::Progress(..)
-            | Msg::Done(..)
+            | Msg::Jobs
+            | Msg::Show(_)
+            | Msg::Stop(_)
+            | Msg::Retry(_)
+            | Msg::OpenDone(_)
+            | Msg::Details
+            | Msg::Tick
             | Msg::SeenRepair => self.handle_job_msg(message, cx),
             Msg::Key(k) => self.typed(k, cx),
             Msg::Nothing => Task::none(),
@@ -483,7 +590,12 @@ impl Apps {
                 self.ring = None;
                 return self.load();
             }
-            Msg::UserInstalled(Err(e)) => cx.toast(e),
+            Msg::UserInstalled(Err(e)) => {
+                if matches!(self.sheet, Some(Sheet::Placing(_))) {
+                    self.sheet = None;
+                }
+                cx.toast(e);
+            }
             Msg::Cancel => {
                 if self.sheet.is_some() {
                     self.drop_sheet();
@@ -515,7 +627,6 @@ impl Apps {
             Msg::Uninstall(i) => return self.plan_uninstall(i),
             Msg::UninstallPlanned(i, plan, data) => self.ask_uninstall(i, plan, data, cx),
             Msg::RemoveDeb(package, data) => return self.remove_deb(package, data),
-            Msg::DataTrashed(Err(e)) => cx.toast(e),
             Msg::RemoveUser(id, data) => {
                 let home = self.home.clone();
                 return off_or(
@@ -545,22 +656,41 @@ impl Apps {
 
     fn handle_job_msg(&mut self, message: Msg, cx: &mut Cx<Msg>) -> Task<Msg> {
         match message {
-            Msg::Run(job, title, without_undo) => return self.run(Some(job), title, without_undo),
+            Msg::Run(what, name) => return self.start_job(what, name),
             Msg::CheckUpdates => {
                 self.page = 1;
-                self.updates = None;
-                self.busy = Some(busy_state("Checking for updates".into()));
-                return refresh_stream();
+                self.drop_sheet();
+                jobs::change(|q| q.add(What::Refresh, "a look for updates".into()));
+                return self.jobs_changed(cx);
             }
             Msg::AskUndo => ask_undo(&self.status, cx),
-            Msg::Undo => return self.run(None, "Undoing the last update".into(), false),
-            Msg::Progress(percent, words) => {
-                if let Some(busy) = &mut self.busy {
-                    busy.percent = percent;
-                    busy.words = words;
+            Msg::Undo => return self.start_job(What::Undo, "the undo".into()),
+            Msg::Jobs => return self.jobs_changed(cx),
+            Msg::Show(id) if self.job(id).is_some() => {
+                self.drop_sheet();
+                return self.open_job(id);
+            }
+            Msg::Stop(id) => {
+                jobs::change(|q| q.cancel(id));
+                return self.jobs_changed(cx);
+            }
+            Msg::Retry(id) => {
+                jobs::change(|q| q.retry_without_undo(id));
+                return self.jobs_changed(cx);
+            }
+            Msg::OpenDone(id) => {
+                let open = self.job(id).and_then(|j| self.installed_by(j));
+                self.drop_sheet();
+                if let Some(i) = open {
+                    return self.update_msg(Msg::Open(i), cx);
                 }
             }
-            Msg::Done(result, job) => return self.handle_done(result, job, cx),
+            Msg::Details => self.details = !self.details,
+            Msg::Tick => {
+                self.ticking = false;
+                self.phase = (self.phase + 0.04) % 1.0;
+                return self.animate();
+            }
             Msg::SeenRepair => {
                 self.status.repaired.clear();
                 self.status.restart_needed = false;
@@ -569,6 +699,15 @@ impl Apps {
             _ => {}
         }
         Task::none()
+    }
+
+    /// The row of what a finished install brought, if it can be opened.
+    pub fn installed_by(&self, job: &Item) -> Option<usize> {
+        match &job.what {
+            What::Install(names) => self.installed_package(names.first()?),
+            What::Deb { package, .. } => self.installed_package(package),
+            _ => None,
+        }
     }
 }
 
@@ -589,7 +728,11 @@ impl App for Apps {
             selected: 0,
             ring: None,
             sheet: None,
-            busy: None,
+            jobs: Vec::new(),
+            details: false,
+            phase: 0.0,
+            ticking: false,
+            alive: Arc::new(()),
             app_icons: HashMap::new(),
             store_icons: HashMap::new(),
             icon_worker: None,
@@ -601,8 +744,8 @@ impl App for Apps {
             pending_file: None,
             wanted: None,
             home: Home::from_system(),
-            then_trash: Vec::new(),
         };
+        jobs::window_opened();
         app.pending_file = app.take(args);
         app
     }
@@ -610,12 +753,22 @@ impl App for Apps {
     fn opened(&mut self, _cx: &mut Cx<Msg>) -> Task<Msg> {
         let (worker, icon_task) = IconWorker::start(Msg::Icon);
         self.icon_worker = Some(worker);
+        worker_jobs::start(nexus_app::quit);
+        let (send, receive) = iced::futures::channel::mpsc::unbounded();
+        let alive = Arc::downgrade(&self.alive);
+        jobs::watch(move || alive.strong_count() > 0 && send.unbounded_send(()).is_ok());
+        let watched = Task::run(receive, |()| Msg::Jobs);
+        // What an earlier window started goes on showing.
+        self.jobs = jobs::read(|q| q.items.clone());
+        let step = self.animate();
         let file = match self.pending_file.take() {
             Some(f) => self.open_file(f),
             None => Task::none(),
         };
         Task::batch([
             icon_task,
+            watched,
+            step,
             file,
             self.load(),
             self.page_task(),
@@ -647,6 +800,10 @@ impl App for Apps {
             self.request_store_icons();
         }
         Task::none()
+    }
+
+    fn keep_alive(&self) -> bool {
+        jobs::busy()
     }
 
     fn update(&mut self, message: Msg, cx: &mut Cx<Msg>) -> Task<Msg> {
@@ -701,10 +858,21 @@ impl App for Apps {
                 Some(Err(e)) => json!(e),
                 None => Value::Null,
             },
+            "jobs": self.jobs.iter().map(|j| json!({ "name": j.name, "line": j.line() })).collect::<Vec<_>>(),
             "sheet": match &self.sheet {
                 None => Value::Null,
                 Some(Sheet::Reading(n)) => json!({ "reading": n }),
-                Some(Sheet::Deb(i, verb)) => json!({ "deb": i.package, "verb": verb }),
+                Some(Sheet::Deb(i, verb, _)) => json!({ "deb": i.package, "verb": verb }),
+                Some(Sheet::Placing(n)) => json!({ "placing": n }),
+                Some(Sheet::Job(id)) => self.job(*id).map_or(Value::Null, |j| {
+                    json!({
+                        "job": j.name,
+                        "line": j.line(),
+                        "active": j.active(),
+                        "open": self.installed_by(j).is_some(),
+                        "error": match &j.state { State::Failed(e) => Some(e), _ => None },
+                    })
+                }),
                 Some(Sheet::User(s, _)) => json!({ "app": s.record.name, "version": s.record.version }),
                 Some(Sheet::Text(t, w, _)) => json!({ "title": t, "words": w }),
             },
