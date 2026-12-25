@@ -1878,7 +1878,7 @@ impl Shell {
     /// Call before something makes the workspace maps appear, so they move in.
     fn show_maps(&mut self) {
         let maps = &mut self.data.maps;
-        if !maps.dragging && maps.flash.is_none() && maps.hover.is_none() {
+        if maps.flash.is_none() && maps.hover.is_none() {
             let policy = nexus_ui::motion::policy(self.data.settings.appearance.reduce_motion);
             maps.appear = Some(Appear::new(nexus_motion::motion::MENU, policy));
         }
@@ -2409,13 +2409,6 @@ impl Shell {
                 note.transient = true;
                 note.timeout_ms = Some(9000);
                 self.notify(note)
-            }
-            Compositor::Drag { on } => {
-                if on {
-                    self.show_maps();
-                }
-                self.data.maps.dragging = on;
-                Do::none()
             }
             Compositor::Action { name, output } => self.action(&name, output.as_deref()),
             Compositor::Lock { caps, num } => {

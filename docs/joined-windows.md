@@ -48,3 +48,11 @@ the window there, and holding still for 0.7 s switches to it with the window in
 hand. The window turns see-through while it is over the maps, so that what is
 below can be seen. The top edge still maximises beside the maps. Works by touch,
 with several screens, and out of joined windows.
+
+### How it works
+
+- The compositor draws the strip (`nexus-comp/src/strip.rs`), under the top bar; the shell no longer brings its own maps down for a drag. The top bar's maps still take a drop when they are set to stay.
+- Holding switches the screen to that workspace with the window in hand; holding on "New" makes the workspace first. A workspace left empty goes away as usual, so the numbers close up.
+- A drop between two maps leaves the window where it is.
+
+Tried by `tools/dev/smoke/drag-maps.sh` (drop on "New", hold on a map and on "New", top edge, out of joined windows, a finger sent as test input, a second screen), and looked at beside the prototype. Not tried: a real touch screen, sixteen workspaces (the maps get smaller; only the unit test), reduced motion.

@@ -9,6 +9,7 @@ pub mod shaders;
 pub mod spotlight;
 pub mod snapshot;
 
+use crate::pointer::Grab;
 use crate::capture::Source;
 use crate::{
     layout::Rect,
@@ -491,7 +492,16 @@ fn placement(
     let screen = &state.screens[state.screen_index(&w.screen)];
     let ws = &screen.workspaces;
     let index = ws.index_of(w.workspace)?;
-    let offset = index as f64 - ws.position.value(now);
+    // A window in hand stays put while the workspaces slide under it.
+    let in_hand = matches!(
+        state.grab,
+        Some(Grab::Move { id, moved: true, .. }) if id == w.id
+    );
+    let offset = if in_hand {
+        0.0
+    } else {
+        index as f64 - ws.position.value(now)
+    };
     if offset.abs() >= 1.0 {
         return None;
     }
@@ -541,6 +551,10 @@ fn placement(
         alpha *= (1.0 - hidden * hidden) as f32;
     }
     to.loc.x += offset * f64::from(screen.rect().size.w + 40);
+    // See-through over the maps, so that what is below can be seen.
+    if in_hand && state.strip.as_ref().is_some_and(|s| s.over) {
+        alpha *= 0.7;
+    }
     Some(Placement { from, to, alpha })
 }
 
@@ -1009,6 +1023,7 @@ fn screen_elements(
             .window(id)
             .is_some_and(|w| w.screen == name && w.mapped)
     });
+    strip_maps(state, renderer, pass, si, out);
     if !drawn_dragged {
         snap_hint_elements(state, pass, si, out);
     }
@@ -1113,6 +1128,127 @@ fn seam_elements(state: &mut Nexus, pass: &Pass, si: usize, out: &mut Vec<Elemen
     for r in lines {
         let mut cache = None;
         if let Some(e) = outline(&mut cache, pass, r, accent, 1.0, 2.0, 1e5, 1.0) {
+            out.push(Element::Flat(Part::Shader(e)));
+        }
+    }
+}
+
+/// The workspace maps at the top, front to back: the word "New", the windows,
+/// the maps and the strip behind them.
+fn strip_maps(
+    state: &mut Nexus,
+    renderer: &mut GlesRenderer,
+    pass: &Pass,
+    si: usize,
+    out: &mut Vec<Element>,
+) {
+    if state.strip.as_ref().is_none_or(|s| s.screen != si) {
+        return;
+    }
+    let Some((outer, maps)) = state.strip_places(si) else {
+        return;
+    };
+    let dragged = state.grab.as_ref().and_then(|g| g.window());
+    let focused = state.focused;
+    let Some(screen) = state.screens.get(si) else {
+        return;
+    };
+    let (name, work) = (screen.name(), screen.work_area());
+    let count = screen.workspaces.len();
+    let current = screen.workspaces.active();
+    let spaces: Vec<Option<u64>> = (0..maps.len()).map(|i| screen.workspaces.id(i)).collect();
+    let theme = state.config.theme;
+    let pale = Color::rgb(0x9DBBAE);
+    let Some(strip) = &mut state.strip else {
+        return;
+    };
+    // The springs bring the strip down; its parts move with it.
+    let shift: Point<i32, Logical> =
+        (0, strip.anim.value(pass.now).loc.y.round() as i32 - outer.loc.y).into();
+    let moved = |mut r: Rect| {
+        r.loc += shift;
+        r
+    };
+    // (rectangle, colour, opacity, corner radius, line width)
+    let mut shapes: Vec<(Rect, Color, f32, f64, f64)> = Vec::new();
+    let mut label = None;
+    for (i, &map) in maps.iter().enumerate() {
+        let map = moved(map);
+        if strip.hover != Some(i) && i == current {
+            shapes.push((map, theme.accent, 1.0, 8.0, 2.0));
+        }
+        if let Some(ws) = spaces[i] {
+            // Front windows first.
+            for w in state.windows.iter().rev().filter(|w| {
+                w.mapped && !w.minimized && w.screen == name && w.workspace == ws
+            }) {
+                // A joined window in hand keeps its place until let go.
+                let r = if Some(w.id) == dragged && w.place == Place::Joined {
+                    w.slot
+                } else {
+                    w.outer()
+                };
+                let fill = if focused == Some(w.id) {
+                    theme.accent
+                } else {
+                    pale
+                };
+                let part = |at: i32, len: i32, size: i32, span: f64, edge: f64| {
+                    let f = f64::from(at) / f64::from(len.max(1));
+                    ((f * span + edge) * f64::from(size)).round() as i32
+                };
+                let small = Rectangle::new(
+                    (
+                        map.loc.x + part(r.loc.x - work.loc.x, work.size.w, map.size.w, 0.92, 0.04),
+                        map.loc.y + part(r.loc.y - work.loc.y, work.size.h, map.size.h, 0.88, 0.06),
+                    )
+                        .into(),
+                    (
+                        part(r.size.w, work.size.w, map.size.w, 0.92, 0.0).max(3),
+                        part(r.size.h, work.size.h, map.size.h, 0.88, 0.0).max(3),
+                    )
+                        .into(),
+                );
+                if let Some(small) = small.intersection(map) {
+                    shapes.push((small, theme.rail, 1.0, 3.0, 1.0));
+                    shapes.push((small, fill, 1.0, 3.0, 1e5));
+                }
+            }
+        }
+        if i >= count {
+            label = Some(map);
+        }
+        if strip.hover == Some(i) {
+            shapes.push((map, theme.accent, 1.0, 8.0, 1e5));
+        } else {
+            shapes.push((map, theme.rail_ink, 0.14, 8.0, 1e5));
+        }
+    }
+    shapes.push((moved(outer), theme.rail, 1.0, 16.0, 1e5));
+
+    if let Some(map) = label {
+        let ink = if strip.hover == Some(count) {
+            theme.on_accent
+        } else {
+            theme.rail_ink
+        };
+        let scale = pass.s.ceil() as i32;
+        let key = (map.size.w, map.size.h, scale, [ink.r, ink.g, ink.b, ink.a]);
+        if strip.label.as_ref().is_none_or(|(old, _)| *old != key) {
+            let painter = state.gfx.painter.get_or_insert_with(Painter::new);
+            strip.label = painter
+                .centred("New", 13.0, ink, map.size.w, map.size.h, scale)
+                .map(|buffer| (key, buffer));
+        }
+        if let Some((_, buffer)) = &strip.label
+            && let Some(e) = memory(renderer, pass, buffer, map.loc, 1.0)
+        {
+            out.push(e);
+        }
+    }
+    strip.slots.resize_with(shapes.len(), || None);
+    for (slot, (r, color, opacity, radius, width)) in strip.slots.iter_mut().zip(shapes) {
+        if let Some(e) = outline(slot, pass, r, color, opacity, radius, width, 1.0) {
             out.push(Element::Flat(Part::Shader(e)));
         }
     }
@@ -1602,6 +1738,7 @@ pub fn animating(state: &Nexus) -> bool {
             .iter()
             .any(|s| s.workspaces.position.moving(now))
         || state.snap_hint.is_some_and(|h| !h.is_done(now))
+        || state.strip.as_ref().is_some_and(|s| !s.anim.is_done(now))
         || state
             .spotlight
             .is_some_and(|since| now.saturating_sub(since) < spotlight::LENGTH)

@@ -20,8 +20,6 @@ const MAP_GAP: f32 = 8.0;
 /// Why the workspace maps are showing when they are not set to stay.
 #[derive(Debug, Default)]
 pub struct Maps {
-    /// A window is being dragged: the maps are places to drop it.
-    pub dragging: bool,
     /// The output that just changed workspace, and the timer's number.
     pub flash: Option<(String, u64)>,
     /// The map under the pointer.
@@ -31,8 +29,7 @@ pub struct Maps {
 
 impl Maps {
     pub fn shown(&self, output: &str) -> bool {
-        self.dragging
-            || self.flash.as_ref().is_some_and(|f| f.0 == output)
+        self.flash.as_ref().is_some_and(|f| f.0 == output)
             || self.hover.as_ref().is_some_and(|h| h.0 == output)
     }
 }

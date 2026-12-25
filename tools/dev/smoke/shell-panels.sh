@@ -133,18 +133,18 @@ key super+ctrl+Left
 sleep 2
 env WAYLAND_DISPLAY="$sock" foot >/dev/null 2>&1 &
 sleep 2
-# Drag its title to the second map.
+# Drag its title to the second of the maps that come down.
 read -r tx ty < <(msg windows | python3 -c 'import json,sys
 r=json.load(sys.stdin)["windows"][-1]["rect"]; print(r["x"]+r["w"]//2, r["y"]+16)')
 id=$(msg windows | python3 -c 'import json,sys; print(json.load(sys.stdin)["windows"][-1]["id"])')
 xdotool mousemove "$tx" "$ty"; sleep 0.2
 xdotool mousedown 1; sleep 0.2
 xdotool mousemove 640 300; sleep 0.2
-xdotool mousemove 667 20; sleep 0.8
+xdotool mousemove 640 90; sleep 0.3
 shot maps-dragging
 xdotool mouseup 1; sleep 0.5
 expect "dropping a window on a map sends it there" 1 field "$id" workspace
-pass "workspace maps are drop targets"
+pass "the maps that come down are drop targets"
 move 640 300
 sleep 1.5
 msg action 'layout-changed German' >/dev/null

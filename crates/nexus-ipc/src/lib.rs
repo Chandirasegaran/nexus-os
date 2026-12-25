@@ -334,10 +334,6 @@ pub enum Event {
         #[serde(default)]
         brief: bool,
     },
-    /// A window is being dragged by its title, or has been let go.
-    Drag {
-        on: bool,
-    },
     /// A shortcut meant for the shell, such as `start` or `clipboard-history`.
     Action {
         name: String,

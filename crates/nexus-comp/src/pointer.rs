@@ -591,6 +591,7 @@ impl Nexus {
                     }
                 }
                 self.configure_x11(id);
+                self.strip_follow(pos);
                 self.update_snap_hint(pos);
             }
             Grab::Resize {
@@ -730,8 +731,8 @@ impl Nexus {
 
     fn update_snap_hint(&mut self, pos: Point<f64, Logical>) {
         let si = self.screen_at(pos);
-        // A workspace map in the top bar is a target of its own.
-        if self.workspace_map_at(pos).is_some() {
+        // A workspace map is a target of its own.
+        if self.strip.as_ref().is_some_and(|s| s.over) || self.workspace_map_at(pos).is_some() {
             self.snap_hint = None;
             return;
         }
@@ -773,14 +774,26 @@ impl Nexus {
 
     fn finish_grab(&mut self, grab: Grab, pos: Point<f64, Logical>) {
         self.snap_hint = None;
+        let strip = self.strip.take();
         match grab {
             Grab::Move { id, moved, .. } => {
                 if !moved {
                     return;
                 }
-                if let Some(index) = self.workspace_map_at(pos) {
+                let on_map = strip.as_ref().and_then(|s| s.hover);
+                if let Some(index) = on_map.or_else(|| self.workspace_map_at(pos)) {
                     self.clamp_floating(id);
                     self.move_to_workspace(id, index);
+                    // Back to its place if that was the workspace shown.
+                    self.rejoin();
+                    if self.window(id).is_some_and(|w| w.place == Place::Joined) {
+                        self.arrange(id, true);
+                    }
+                    return;
+                }
+                // Between the maps: it stays where it is, not at an edge.
+                if strip.is_some_and(|s| s.over) {
+                    self.clamp_floating(id);
                     return;
                 }
                 let si = self.screen_at(pos);

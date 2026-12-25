@@ -236,6 +236,8 @@ pub struct Nexus {
     pub seam_pressed: Option<Duration>,
     /// The gap the pointer is on: screen, workspace and which.
     pub seam_hover: Option<(usize, u64, crate::layout::Seam)>,
+    /// The workspace maps, while a window is in hand.
+    pub strip: Option<crate::strip::Strip>,
     pub icon_rects: HashMap<String, Rect>,
     pub cursor: Cursor,
     pub gestures: Recognizer,
@@ -456,6 +458,7 @@ impl Nexus {
             seam_moved: false,
             seam_pressed: None,
             seam_hover: None,
+            strip: None,
             icon_rects: HashMap::new(),
             gestures: Recognizer::default(),
             gesture_screen: None,

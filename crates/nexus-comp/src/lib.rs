@@ -29,6 +29,7 @@ mod screencopy;
 mod shell;
 mod shortcuts;
 mod state;
+mod strip;
 mod touch;
 mod window;
 mod wm;

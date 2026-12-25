@@ -154,6 +154,7 @@ impl Nexus {
         if self.grab.as_ref().is_some_and(|g| g.window() == Some(id)) {
             self.grab = None;
             self.snap_hint = None;
+            self.strip = None;
         }
         self.mru.retain(|m| *m != id);
         self.desktop_hidden.retain(|m| *m != id);
