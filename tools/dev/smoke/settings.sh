@@ -99,6 +99,11 @@ pass "Personalize: theme, wallpaper with preview, task bar; changes from outside
 go windows snap
 key space
 kept "snapping off" false windows snap
+go windows join
+key space
+kept "new workspaces are joined" true windows join
+key space
+kept "new workspaces are not joined" false windows join
 go windows gap
 key Right
 kept "a wider gap" 16 windows gap

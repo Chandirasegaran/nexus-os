@@ -409,7 +409,7 @@ fn options(d: &Data) -> Group {
             Some(pause),
         )
         .help("Security fixes still come."),
-        Row::toggle("metered", "Do not use metered networks", c.avoid_metered),
+        Row::toggle("update-metered", "Do not use metered networks", c.avoid_metered),
         Row::list(
             "from",
             "I use the computer from",
@@ -608,7 +608,7 @@ pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {
         }),
         ("auto", _) => choose(s, fx, |c| c.auto_fixes ^= true),
         ("ask", _) => choose(s, fx, |c| c.ask_new_version ^= true),
-        ("metered", _) => choose(s, fx, |c| c.avoid_metered ^= true),
+        ("update-metered", _) => choose(s, fx, |c| c.avoid_metered ^= true),
         ("pause", Value::Pick(weeks)) => choose(s, fx, |c| {
             c.paused_until = if weeks == 0 {
                 0

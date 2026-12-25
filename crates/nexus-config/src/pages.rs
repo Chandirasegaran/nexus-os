@@ -132,8 +132,11 @@ pub const ENTRIES: &[Entry] = &[
     ),
     e("update", "news", "What's new", "update upgrade version release notes changes"),
     e("update", "auto", "Install fixes by themselves", "automatic update upgrade windows"),
+    e("update", "ask", "Ask before a new version", "update upgrade install automatic"),
+    e("update", "from", "I use the computer from", "active hours restart update until"),
     e("update", "pause", "Pause updates", "stop delay postpone upgrade"),
-    e("update", "metered", "Updates on metered networks", "data limit mobile hotspot upgrade"),
+    e("update", "update-metered", "Do not use metered networks for updates", "data limit mobile hotspot upgrade"),
+    e("notifications", "update-notices", "Say when an update is there", "notify upgrade new version"),
     e("update", "channel", "Update channel", "stable test beta version upgrade"),
     e("update", "undo", "Undo the last update", "go back rollback version upgrade history"),
     // Network
@@ -527,6 +530,7 @@ pub const ENTRIES: &[Entry] = &[
         "Recent files in Start",
         "start menu history",
     ),
+    e("taskbar", "tray", "Icons of running apps", "app tray system tray background icons indicator"),
     e("taskbar", "top-bar", "Top bar", "panel clock status"),
     e(
         "taskbar",
@@ -713,6 +717,12 @@ pub const ENTRIES: &[Entry] = &[
     e("shortcuts", "shortcut-search", "Keyboard shortcuts", "search the shortcuts keys hotkeys win super"),
     // Boot menu
     e("boot", "boot-time", "Boot menu waiting time", "grub timeout startup seconds"),
+    e("boot", "boot-last", "Start the one used last", "grub default remember system"),
+    e("boot", "boot-look", "Menu look", "boot menu grub theme colour plain accent"),
+    e("boot", "boot-large", "Text size of the boot menu", "grub large font"),
+    e("boot", "boot-older", "Older kernels in a submenu", "grub linux previous version"),
+    e("boot", "boot-safe", "Safe graphics entry", "nomodeset black screen boot grub"),
+    e("boot", "boot-words", "Extra kernel words", "parameters command line boot grub options"),
     e("boot", "boot-scan", "Scan for systems", "grub windows linux dual boot find"),
     e("boot", "boot-restore", "Restore the standard menu", "grub reset startup default"),
     // About

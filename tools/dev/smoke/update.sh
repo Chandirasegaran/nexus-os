@@ -247,7 +247,7 @@ is "the Update page" update 'a["page"]'
 is "says there are updates" "Updates available" '[x["name"] for x in a["rows"] if x["id"]=="state"][0]'
 is "offers 0.1.2" "NexusOS 0.1.2" '[x["name"] for x in a["rows"] if x["id"]=="card"][0]'
 is "with its notes" true '"news" in r and any(i.startswith("point:") for i in r)'
-is "options and history" true '{"auto","ask","pause","metered","from","to","channel"} <= set(r)'
+is "options and history" true '{"auto","ask","pause","update-metered","from","to","channel"} <= set(r)'
 at news
 is "what's new opens" true 'any(i.startswith("all:") for i in r)'
 sleep 0.5

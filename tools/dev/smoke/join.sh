@@ -299,3 +299,18 @@ screens true
 expect "plugged in again" "apart 3" apart
 pass "two scales, and a screen unplugged while joined"
 stop_comp
+
+# The switch in Settings: a workspace joins without being asked to.
+rm -f "$HOME/.local/state/nexusos/joined.json"
+mkdir -p "$XDG_CONFIG_HOME/nexus"
+printf '[windows]\njoin = true\n' >"$XDG_CONFIG_HOME/nexus/settings.toml"
+start_comp fresh
+full
+open_foot 1
+open_foot 2
+expect "the first joins by itself" joined field 1 state
+expect "and the second" joined field 2 state
+expect "side by side" "apart 2" apart
+rm -f "$XDG_CONFIG_HOME/nexus/settings.toml"
+pass "new workspaces join when Settings says so"
+stop_comp
