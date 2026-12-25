@@ -15,6 +15,17 @@ if [[ -x $bin/nexus-settings ]]; then
     wait_for "$log" 'window opened'
     sleep 3
     shot settings
+    # The switch itself; polkit is the stand-in, not the password window.
+    click 1075 215
+    wait_port closed
+    [[ ! -e /var/lib/nexus/remote/0.on ]] || fail "the switch did not turn it off"
+    sleep 2
+    shot settings-off
+    # Off, the page has one group and no heading: the switch sits higher.
+    click 1075 183
+    wait_port open
+    [[ -e /var/lib/nexus/remote/0.on ]] || fail "the switch did not turn it on again"
+    pass "the switch in Settings turns it off and on again"
     kill "$settings"
     wait "$settings" || true
 fi
