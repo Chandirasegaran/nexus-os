@@ -35,6 +35,7 @@ pub const PAGES: &[Page] = &[
     page("power", "Power and battery", "system", "Power mode, screen off, charge limit"),
     page("windows", "Windows and workspaces", "system", "Snapping, gaps, hot corners"),
     page("shortcuts", "Keyboard shortcuts", "system", "See and search every shortcut"),
+    page("boot", "Boot menu", "system", "What starts, in which order, after how long"),
     page("about", "About", "system", "This computer, hardware, versions"),
     page("bluetooth", "Bluetooth", "devices", "Earphones, keyboards, phones"),
     page("mouse", "Touchpad and mouse", "devices", "Speed, tapping, scrolling, gestures"),
@@ -659,6 +660,10 @@ pub const ENTRIES: &[Entry] = &[
     e("lock", "lock-notices", "Notifications on the lock screen", "locked count text"),
     // Shortcuts
     e("shortcuts", "shortcut-search", "Keyboard shortcuts", "keys hotkeys win super"),
+    // Boot menu
+    e("boot", "boot-time", "Boot menu waiting time", "grub timeout startup seconds"),
+    e("boot", "boot-scan", "Scan for systems", "grub windows linux dual boot find"),
+    e("boot", "boot-restore", "Restore the standard menu", "grub reset startup default"),
     // About
     e(
         "about",

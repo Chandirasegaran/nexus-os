@@ -443,6 +443,19 @@ impl Settings {
             self.back(fx);
             return;
         }
+        // Alt+Up and Alt+Down move a row that can be dragged.
+        if press.modifiers.alt()
+            && let Some(way @ (Named::ArrowUp | Named::ArrowDown)) = named
+            && let Focus::Row(i) = self.focus
+            && let Some(id) = self
+                .focusable()
+                .get(i)
+                .filter(|r| r.movable)
+                .map(|r| r.id.clone())
+        {
+            self.row_value(id, Value::Press(usize::from(way == Named::ArrowDown)), fx);
+            return;
+        }
         let rows = self.focusable().len();
         let count = CATEGORIES.len();
         let here = self.category();

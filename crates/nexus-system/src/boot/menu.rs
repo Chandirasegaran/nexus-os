@@ -299,29 +299,9 @@ impl Menu {
             .nexus_key()
             .ok_or("there is no NexusOS entry to keep")?
             .to_owned();
-        // Entries in the chosen order; those not named keep theirs, and the
-        // firmware's settings stay last among them.
         let listed = self.entries();
-        let mut order: Vec<&str> = choices
-            .order
-            .iter()
-            .filter_map(|k| listed.iter().find(|e| &e.key == k).map(|e| e.key.as_str()))
-            .collect();
-        let new: Vec<&Listed> = listed
-            .iter()
-            .filter(|e| !order.contains(&e.key.as_str()))
-            .collect();
-        for e in new {
-            let firmware = order.iter().position(|k| {
-                listed
-                    .iter()
-                    .any(|l| l.key == *k && l.kind == Kind::Firmware)
-            });
-            match firmware.filter(|_| e.kind != Kind::Firmware && !choices.order.is_empty()) {
-                Some(at) => order.insert(at, &e.key),
-                None => order.push(&e.key),
-            }
-        }
+        let keys: Vec<(&str, Kind)> = listed.iter().map(|e| (e.key.as_str(), e.kind)).collect();
+        let order = arrange(&choices.order, &keys);
         let shown: Vec<&str> = order
             .into_iter()
             .filter(|k| *k == nexus || !choices.hidden.iter().any(|h| h == k))
@@ -390,6 +370,33 @@ impl Menu {
         out.push_str(&tail(choices, &shown, &nexus));
         Ok(out)
     }
+}
+
+/// The entries in the chosen order: those not named keep theirs, and the
+/// firmware's settings stay last among them.
+pub fn arrange<'a>(order: &[String], listed: &[(&'a str, Kind)]) -> Vec<&'a str> {
+    let mut out: Vec<&str> = Vec::new();
+    for k in order {
+        if let Some(e) = listed.iter().find(|e| e.0 == k)
+            && !out.contains(&e.0)
+        {
+            out.push(e.0);
+        }
+    }
+    let ordered = !out.is_empty();
+    for &(key, kind) in listed {
+        if out.contains(&key) {
+            continue;
+        }
+        let firmware = out
+            .iter()
+            .position(|k| listed.iter().any(|l| l.0 == *k && l.1 == Kind::Firmware));
+        match firmware.filter(|_| ordered && kind != Kind::Firmware) {
+            Some(at) => out.insert(at, key),
+            None => out.push(key),
+        }
+    }
+    out
 }
 
 /// One unit as it goes into the menu.
