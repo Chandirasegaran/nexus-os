@@ -280,12 +280,25 @@ fn large(paths: &Paths, tools: &dyn Tools) -> Result<(), String> {
     )
 }
 
-/// As `nexus-splash` writes it (`crates/nexus-splash/src/grub.rs`).
+/// The theme with larger text, which needs the room: no mark, and the list
+/// over most of the screen. `nexus-splash` writes the same when the colours
+/// change (`crates/nexus-splash/src/grub.rs`).
 fn larger(theme: &str) -> String {
-    theme.replace(
-        "item_height = 26",
-        "item_height = 42 item_font = \"NexusLarge Regular 32\"",
-    )
+    theme
+        .lines()
+        .filter(|l| !l.starts_with("+ image"))
+        .map(|l| match (l.find("left = "), l.find("item_color")) {
+            (Some(from), Some(to)) if l.starts_with("+ boot_menu") && from < to => format!(
+                "{}left = 8% top = 8% width = 84% height = 80% {}\n",
+                &l[..from],
+                l[to..].replace(
+                    "item_height = 26",
+                    "item_height = 42 item_font = \"NexusLarge Regular 32\""
+                )
+            ),
+            _ => format!("{l}\n"),
+        })
+        .collect()
 }
 
 /// Builds the menu beside the old one, checks it and swaps it in. With
@@ -660,11 +673,18 @@ mod tests {
         untouched(&paths);
         let dir = paths.boot.join("grub/themes/nexus");
         fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("menu.txt"), "+ boot_menu { item_height = 26 }").unwrap();
+        fs::write(
+            dir.join("menu.txt"),
+            "+ image { left = 1 }\n+ boot_menu { left = 50%-280 top = 9 width = 560 height = 9 item_color = \"#fff\" item_height = 26 }\n",
+        )
+        .unwrap();
         apply(&paths, &tools, &request).unwrap();
         assert!(dir.join("large.pf2").is_file());
         let theme = fs::read_to_string(dir.join("menu-large.txt")).unwrap();
-        assert!(theme.contains("item_font = \"NexusLarge Regular 32\""));
+        assert_eq!(
+            theme,
+            "+ boot_menu { left = 8% top = 8% width = 84% height = 80% item_color = \"#fff\" item_height = 42 item_font = \"NexusLarge Regular 32\" }\n"
+        );
     }
 
     #[test]

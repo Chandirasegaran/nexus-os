@@ -11,7 +11,9 @@ NEXUS_VM_DIR. Only image files are ever given to QEMU.
 import json, os, re, shutil, sys, time
 
 import install_test as it
-from vmlib import VM, qcow2, login_screen
+from vmlib import VM, qcow2, login_screen, close as it_close
+
+ACCENT = (0xF4, 0xC4, 0x30)
 
 CALL = "busctl --timeout=300 --json=short call org.nexusos.Boot1 /org/nexusos/Boot1 org.nexusos.Boot1"
 
@@ -138,6 +140,14 @@ def update_package(vm, s):
     s.check("the menu names what it named before", names(before) == names(after),
             f"{names(before)} -> {names(after)}")
     vm.sh("systemctl daemon-reload; systemctl reload dbus", check=True)
+
+
+def menu_drawn(vm):
+    """Whether GRUB's list is on the screen: a chosen line in the accent
+    colour, under the mark, where the still picture has nothing."""
+    w, h, rgb = vm.screen()
+    return sum(it_close(rgb[(y * w + x) * 3:(y * w + x) * 3 + 3], ACCENT)
+               for y in range(h * 63 // 100, h * 87 // 100) for x in range(w * 28 // 100, w * 55 // 100)) > 40
 
 
 # ---- UEFI, three systems ----
@@ -268,21 +278,7 @@ ls /boot""", 600, check=True)
     # Off: at once, and Esc still opens the menu.
     m.work("off", lambda vm: apply(vm, s, chosen(timeout=0)), keys=("down", "ret"))
     _, took = m.starts("off", expect="nexus", shot_after=30)
-    with m.vm("off-esc") as vm:
-        end, opened = time.monotonic() + 40, False
-        while time.monotonic() < end and not re.search(r'starting Boot\w+ "NexusOS"', vm.log()):
-            time.sleep(0.05)
-        for _ in range(30):
-            vm.key("esc") if not opened else None
-            time.sleep(0.1)
-        time.sleep(6)
-        vm.shot("off-esc-menu")
-        try:
-            vm.line(time.monotonic() + 2)
-            opened = False
-        except TimeoutError:
-            opened = True
-        s.check("with the time off, Esc holds the menu", opened, vm.shot("off-esc-after"))
+    hidden_menu(s, m)
 
     # The one used last.
     m.work("last", lambda vm: apply(vm, s, chosen(default="last", timeout=6)))
@@ -384,6 +380,43 @@ ls /boot""", 600, check=True)
 
     m.work("restore", restore)
     m.starts("after-restore", expect="nexus", shot_after=0.5)
+
+
+def hidden_menu(s, m):
+    """With the waiting time off: Esc and Shift still open the menu."""
+    # One key at a time until the list is there: Esc again in the menu would
+    # leave it for GRUB's command line.
+    with m.vm("off-esc") as vm:
+        vm.wait_serial('"NexusOS"', 40)
+        opened, end = False, time.monotonic() + 8
+        while time.monotonic() < end and not opened:
+            vm.key("esc")
+            time.sleep(0.4)
+            opened = menu_drawn(vm)
+        time.sleep(6)
+        s.check("with the time off, Esc opens the menu and it stays", opened and menu_drawn(vm),
+                vm.shot("off-esc-menu"))
+    with m.vm("off-shift") as vm:
+        vm.wait_serial('"NexusOS"', 40)
+        vm.qmp.cmd("send-key", keys=[{"type": "qcode", "data": "shift"}], **{"hold-time": 8000})
+        time.sleep(12)
+        s.check("with the time off, Shift held opens the menu", menu_drawn(vm), vm.shot("off-shift-menu"))
+
+
+def looks(s, m, parts):
+    """Large text and the hidden menu only, on a fresh update."""
+    def first(vm):
+        update_package(vm, s)
+        return state(vm)
+
+    st = m.work("update", first)
+    windows = key_of(st, "windows")
+    base = st["choices"]
+    m.work("large", lambda vm: apply(vm, s, {**base, "timeout": 30, "large": True, "safe": True,
+                                             "names": {windows: "Windows 11"}}))
+    m.starts("large", keys=("ret",), shot_after=4, expect="nexus")
+    m.work("off", lambda vm: apply(vm, s, {**base, "timeout": 0}))
+    hidden_menu(s, m)
 
 
 def page(s, m):
@@ -504,6 +537,8 @@ def main():
             update_package(vm, s)
         m.work("update", setup)
         page(s, m)
+    elif parts == ["looks"]:
+        looks(s, m, parts)
     else:
         (uefi if firmware == "uefi" else bios)(s, m, parts)
     sys.exit(0 if s.finish() else 1)
