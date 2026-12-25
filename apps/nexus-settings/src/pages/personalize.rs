@@ -7,15 +7,19 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const ACCENTS: [(u32, &str); 8] = [
+const ACCENTS: [(u32, &str); 12] = [
     (0xF4C430, "Pollen"),
     (0xFFAA5C, "Tangerine"),
     (0xFF9478, "Coral"),
     (0xF5A3C0, "Rose"),
+    (0xE6A2E6, "Orchid"),
     (0xC9A9F2, "Lilac"),
+    (0xA6B6FA, "Iris"),
     (0x7CC4E8, "Sky"),
+    (0x70D4DA, "Lagoon"),
     (0x7FD8BE, "Mint"),
     (0xA5D67A, "Leaf"),
+    (0xCBDA5C, "Lime"),
 ];
 
 const NAMES: [(&str, &str); 4] = [
@@ -185,6 +189,10 @@ pub fn groups(s: &super::State) -> Vec<Group> {
         look.push(time_row("light-at", "Turn light at", &a.light_at));
         look.push(time_row("dark-at", "Turn dark at", &a.dark_at));
     }
+    look.push(
+        Row::toggle("accent-auto", "Accent colour from the wallpaper", a.accent_auto)
+            .help("Follows when the wallpaper changes."),
+    );
     look.push(Row::new(
         "accent",
         "Accent colour",
@@ -328,9 +336,13 @@ pub fn act(s: &mut super::State, id: &str, value: Value, fx: &mut Fx) {
         }
         "accent" => {
             if let Some((rgb, _)) = ACCENTS.get(pick) {
-                s.save(fx, |set| set.appearance.accent = format!("#{rgb:06X}"));
+                s.save(fx, |set| {
+                    set.appearance.accent = format!("#{rgb:06X}");
+                    set.appearance.accent_auto = false;
+                });
             }
         }
+        "accent-auto" => s.save(fx, |set| set.appearance.accent_auto ^= true),
         "start-screen" => {
             if let Some(name) = START_SCREENS.get(pick) {
                 s.save(fx, |set| set.appearance.start_screen = (*name).into());

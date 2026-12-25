@@ -422,6 +422,12 @@ pub const ENTRIES: &[Entry] = &[
     ),
     e(
         "colours",
+        "accent-auto",
+        "Accent colour from the wallpaper",
+        "automatic match picture dynamic theme",
+    ),
+    e(
+        "colours",
         "accent",
         "Accent colour",
         "color highlight theme",

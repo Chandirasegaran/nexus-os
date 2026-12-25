@@ -241,7 +241,10 @@ impl Row {
     /// Height when the row is `width` wide.
     pub fn height(&self, width: f32) -> f32 {
         match &self.control {
-            Control::Swatches { .. } => 100.0,
+            Control::Swatches { colours, .. } => {
+                let across = (((width - 32.0 + DOT_GAP) / (DOT + DOT_GAP)) as usize).max(1);
+                56.0 + colours.len().div_ceil(across) as f32 * (DOT + DOT_GAP)
+            }
             Control::Walls { items, .. } => {
                 let (columns, tile) = wall_grid(width);
                 let rows = items.len().div_ceil(columns) as f32;
@@ -520,6 +523,10 @@ fn surface<'a, M: 'a>(
         .into()
 }
 
+/// A colour to choose, and the room between two.
+const DOT: f32 = 30.0;
+const DOT_GAP: f32 = 14.0;
+
 /// A swatch or tile outline.
 fn outline(ui: Ui, on: bool) -> Border {
     Border {
@@ -680,16 +687,16 @@ pub fn draw<'a, M: Clone + 'a>(
         .into(),
         Control::Tile { .. } => tile(ui, r, width, focused, motion, act(Value::Press(0))),
         Control::Swatches { colours, selected } => {
-            let mut dots = row![].spacing(14);
+            let mut dots = row![].spacing(DOT_GAP);
             for (i, (rgb, _)) in colours.iter().enumerate() {
                 let fill = Color::from_rgb8((rgb >> 16) as u8, (rgb >> 8) as u8, *rgb as u8);
                 let chosen = *selected == Some(i);
                 let ink = ui.ink();
                 let dot =
-                    container(Space::new().width(30).height(30)).style(move |_| container::Style {
+                    container(Space::new().width(DOT).height(DOT)).style(move |_| container::Style {
                         background: Some(fill.into()),
                         border: Border {
-                            radius: 15.0.into(),
+                            radius: (DOT / 2.0).into(),
                             width: if chosen { 3.0 } else { 0.0 },
                             color: ink,
                         },
@@ -699,7 +706,11 @@ pub fn draw<'a, M: Clone + 'a>(
             }
             surface(
                 ui,
-                column![text(&r.name).size(14).color(ui.ink()), dots].spacing(12),
+                column![
+                    text(&r.name).size(14).color(ui.ink()),
+                    dots.wrap().vertical_spacing(DOT_GAP)
+                ]
+                .spacing(12),
                 height,
                 focused,
             )

@@ -270,7 +270,7 @@ impl State {
 
     /// Draw the wallpapers whose picture or size changed.
     fn draw(&mut self, qh: &QueueHandle<Self>) {
-        for screen in &mut self.screens {
+        for (n, screen) in self.screens.iter_mut().enumerate() {
             let Some(paper) = &mut screen.wall else {
                 continue;
             };
@@ -304,6 +304,10 @@ impl State {
                 });
             }
             let Some(pixels) = pixels else { continue };
+            // The first screen's picture may give the accent.
+            if n == 0 {
+                ext::send(Ext::Tone(shell_core::theme::accent_of(pixels.data())));
+            }
             match buffer(&self.shm, pixels.data(), w, h, qh) {
                 Ok(buffer) => {
                     paper.viewport.set_destination(lw as i32, lh as i32);

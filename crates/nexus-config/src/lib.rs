@@ -22,6 +22,8 @@ pub struct Appearance {
     pub dark: bool,
     /// `#RRGGBB`.
     pub accent: String,
+    /// The desktop picks the accent from the wallpaper and writes it above.
+    pub accent_auto: bool,
     pub reduce_motion: bool,
     /// Stronger lines and text.
     pub contrast: bool,
@@ -42,6 +44,7 @@ impl Default for Appearance {
         Self {
             dark: true,
             accent: "#F4C430".into(),
+            accent_auto: false,
             reduce_motion: false,
             contrast: false,
             text_scale: 1.0,

@@ -31,3 +31,25 @@ check sky true 7CC4E8 142026
 check rose true F5A3C0 261A1E
 check leaf-light false A5D67A FBFCFA
 pass "ring, bars and windows follow the accent"
+
+# From the wallpaper: it follows each new picture; a grey one changes nothing;
+# switched off, the accent stays.
+convert -size 1280x800 gradient:'#0E2A4A'-'#3C7FB8' "$out/sea.png"
+convert -size 1280x800 gradient:'#5A1410'-'#C8452F' "$out/brick.png"
+convert -size 1280x800 gradient:'#202020'-'#C0C0C0' "$out/stone.png"
+paper() { printf '[appearance]\ndark = true\naccent = "%s"\naccent_auto = %s\n[wallpaper]\npicture = "%s"\n' "$1" "$2" "$out/$3.png" >"$conf"; }
+accent() { sed -n 's/^accent = "#\(..\)\(..\)\(..\)"/\1 \2 \3/p' "$conf"; }
+most() { local r g b; read -r r g b < <(accent); r=$((16#$r)) g=$((16#$g)) b=$((16#$b))
+    if ((b > r && b > g)); then echo blue; elif ((r > g && r > b)); then echo red; else echo "other $r $g $b"; fi; }
+paper "#F4C430" true sea
+expect "blue from the sea" blue most
+sleep 0.6; shot from-sea
+blue=$(accent)
+sed -i "s|sea.png|stone.png|" "$conf"; sleep 1.5
+[[ $(accent) == "$blue" ]] || fail "a grey picture changed the accent: $(accent)"
+sed -i "s|stone.png|brick.png|" "$conf"
+expect "red from the bricks" red most
+sleep 0.6; shot from-brick
+paper "#7CC4E8" false brick; sleep 1.5
+[[ $(accent) == "7C C4 E8" ]] || fail "it follows although switched off: $(accent)"
+pass "the accent follows the wallpaper when that is wanted"
