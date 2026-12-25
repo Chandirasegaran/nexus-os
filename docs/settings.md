@@ -115,3 +115,9 @@ mocked services as in the quick settings tests; a refused password changes
 nothing and says so; every row is found by search; keyboard only; pages dark and
 light at 900 and 1400 px width; first picture under 0.4 s, under 100 MB, idle 0
 frames.
+
+## System > Boot menu
+
+See [boot-menu.md](boot-menu.md). Shown on an installed system only. Tested
+against a fake service (`tools/dev/smoke/boot-menu.sh`) and, for the real one,
+in virtual machines (`tools/iso/boot_menu_test.py`).

@@ -27,6 +27,7 @@ Last updated: 25 December 2026, on branch `main`. The design is in [docs/PLAN.md
 - [x] File chooser, printing and screen sharing for other programs
 - [x] Installer: erase, beside Windows or Linux, by hand, encrypted; clock in local time
 - [x] `cargo audit`: no known vulnerability in our crates (25 December)
+- [x] Boot menu in Settings: order, default, names, hiding, waiting time, restart into, scan, restore ([docs/boot-menu.md](docs/boot-menu.md)); in virtual machines only, not on a real computer, not with Secure Boot
 
 ## Before the first test release
 

@@ -5,6 +5,7 @@
 pub mod about;
 mod access;
 pub mod accounts;
+pub mod boot;
 pub mod casting;
 pub mod developer;
 pub mod devices;
@@ -87,6 +88,7 @@ pub enum Msg {
     Audio(Update<audio::State, audio::Event>),
     Casting(casting::Seen),
     Update(update::Event),
+    Boot(Box<boot::Seen>),
     Thumb(PathBuf, iced::widget::image::Handle),
     /// One second of the countdown.
     Tick,
@@ -121,6 +123,10 @@ pub enum Then {
     FingerRemove,
     Shortcut(Box<shortcuts::Change>),
     ShortcutReset,
+    BootName(String),
+    BootWords,
+    BootRestart(String),
+    BootRestore,
 }
 
 /// What a page asks of the window.
@@ -161,6 +167,7 @@ pub struct State {
     pub casting: casting::State,
     pub update: update::State,
     pub time: Option<time::Time>,
+    pub boot: boot::State,
     pub privacy: Option<privacy::Privacy>,
     pub about: Option<about::About>,
     /// The page or category on screen.
@@ -194,6 +201,7 @@ impl State {
             casting: casting::State::default(),
             update: update::State::new(),
             time: None,
+            boot: boot::State::default(),
             privacy: None,
             about: None,
             in_view: "",
@@ -280,6 +288,7 @@ impl State {
             "touch-edge-swipes" => self.has_touch,
             "battery" | "charge-limit" | "battery-percent" => has_battery(),
             "pin" | "finger" => std::path::Path::new(nexus_auth::pin::SOCKET).exists(),
+            "boot-time" | "boot-scan" | "boot-restore" => boot::offered(),
             "camera-allowed" | "microphone-allowed" | "location-allowed" => {
                 std::path::Path::new(nexus_system::helper::HELPER).exists()
             }
@@ -373,6 +382,7 @@ pub fn module(page: &str) -> &'static str {
         "windows" => "windows",
         "about" => "about",
         "developer" => "developer",
+        "boot" => "boot",
         "shortcuts" => "shortcuts",
         "bluetooth" | "mouse" | "keyboard" => "devices",
         "printers" => "printers",
@@ -442,6 +452,7 @@ pub fn groups(state: &State, page: &str) -> Vec<Group> {
         "about" => about::groups(state),
         "developer" => developer::groups(state),
         "update" => update::groups(state),
+        "boot" => boot::groups(state),
         _ => Vec::new(),
     };
     for g in &mut all {
@@ -496,6 +507,7 @@ pub fn enter(state: &mut State, at: &'static str, fx: &mut Fx) {
             "privacy" => privacy::enter(state, fx),
             "about" => about::enter(fx),
             "developer" => developer::enter(state, fx),
+            "boot" => boot::enter(state, fx),
             "shortcuts" => shortcuts::enter(state),
             "display" => display::enter(state, fx),
             "sound" => sound::enter(state, fx),
@@ -538,6 +550,7 @@ pub fn act(state: &mut State, page: &str, id: &str, value: Value, fx: &mut Fx) {
         "about" => about::act(state, id, value, fx),
         "developer" => developer::act(state, id, value, fx),
         "update" => update::act(state, id, value, fx),
+        "boot" => boot::act(state, id, value, fx),
         _ => {}
     }
 }
@@ -560,6 +573,7 @@ pub fn message(state: &mut State, msg: Msg, fx: &mut Fx) {
         Msg::Audio(update) => sound::update(state, update),
         Msg::Casting(seen) => casting::update(state, seen),
         Msg::Update(event) => update::event(state, event, fx),
+        Msg::Boot(seen) => boot::update(state, *seen, fx),
         Msg::Thumb(path, handle) => {
             state.personalize.thumbs.insert(path, handle);
         }
@@ -646,6 +660,9 @@ pub fn submit(
         | Then::FingerAdd
         | Then::FingerRemove => accounts::submit(state, then, values, fx),
         Then::Shortcut(_) | Then::ShortcutReset => shortcuts::submit(state, then, fx),
+        Then::BootName(_) | Then::BootWords | Then::BootRestart(_) | Then::BootRestore => {
+            boot::submit(state, then, values, fx)
+        }
     }
 }
 

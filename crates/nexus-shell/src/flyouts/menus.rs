@@ -53,6 +53,16 @@ impl Menu {
                 ));
             }
         }
+        if nexus_system::boot::offered() && crate::apps::in_path("nexus-settings") {
+            items.push(MenuItem::new(
+                "Restart into\u{2026}",
+                Effect::Exec(
+                    ["nexus-settings", "--page", "boot"]
+                        .map(String::from)
+                        .to_vec(),
+                ),
+            ));
+        }
         if crate::apps::in_path("nexus-tasks") {
             items.push(MenuItem::new(
                 "Task manager",

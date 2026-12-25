@@ -18,6 +18,8 @@ pub enum Head {
     Computer,
     Look,
     Battery,
+    /// A picture of the boot menu with this many lines.
+    Boot(u8),
 }
 
 impl Head {
@@ -26,6 +28,10 @@ impl Head {
             "home" => Self::Computer,
             "personalize" | "colours" | "background" | "taskbar" => Self::Look,
             "power" if !state.history.is_empty() => Self::Battery,
+            "boot" => match pages::boot::preview(state).map(|p| p.lines.len()) {
+                Some(n @ 1..) => Self::Boot(n.min(12) as u8),
+                _ => Self::None,
+            },
             _ => Self::None,
         }
     }
@@ -37,6 +43,7 @@ impl Head {
             Self::Computer => 112.0,
             Self::Look => 232.0,
             Self::Battery => 196.0,
+            Self::Boot(lines) => 70.0 + f32::from(lines) * 22.0 + 16.0,
         }
     }
 }
@@ -182,6 +189,54 @@ pub fn view<'a, M: 'a>(
                 .spacing(20)
                 .align_y(Alignment::Center)
                 .into()
+        }
+        Head::Boot(_) => {
+            let p = pages::boot::preview(state)?;
+            let (r, g, b) = p.colour;
+            let (back, ink, chosen) = if p.plain {
+                (
+                    Color::BLACK,
+                    Color::from_rgb8(0xaa, 0xaa, 0xaa),
+                    Color::from_rgb8(0x55, 0xff, 0xff),
+                )
+            } else {
+                (
+                    Color::from_rgb8(r, g, b),
+                    Color::from_rgb8(0xc9, 0xd6, 0xd0),
+                    ui.accent(),
+                )
+            };
+            let size = if p.large { 15.0 } else { 12.0 };
+            let mut lines = column![].align_x(Alignment::Center).width(Length::Fill);
+            for (name, default) in p.lines.into_iter().take(12) {
+                let line = text(name)
+                    .size(size)
+                    .color(if default { chosen } else { ink })
+                    .wrapping(iced::widget::text::Wrapping::None);
+                let line = if default { line.font(bold()) } else { line };
+                lines = lines.push(container(line).height(22).clip(true));
+            }
+            let picture = container(
+                column![
+                    lines,
+                    Space::new().height(Length::Fill),
+                    text(p.words).size(11).color(ink)
+                ]
+                .align_x(Alignment::Center),
+            )
+            .width(Length::Fill)
+            .height(head.height() - 16.0)
+            .padding(16)
+            .clip(true)
+            .style(move |_| container::Style {
+                background: Some(Background::Color(back)),
+                border: Border {
+                    radius: 12.0.into(),
+                    ..Border::default()
+                },
+                ..container::Style::default()
+            });
+            return Some(picture.into());
         }
         Head::Battery => {
             let day = &state.history;

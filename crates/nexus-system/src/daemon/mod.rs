@@ -5,6 +5,7 @@
 //! runs while rules of ours are loaded, and leaves 30 s after the last thing
 //! it was asked otherwise.
 
+pub mod boot;
 pub mod firewall;
 pub mod privacy;
 

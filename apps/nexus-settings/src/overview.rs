@@ -33,6 +33,7 @@ pub fn icon(id: &str) -> Icon {
         "windows" | "motion" | "movement" => Icon::Windows,
         "shortcuts" | "keyboard" | "language" => Icon::Keys,
         "about" => Icon::About,
+        "boot" => Icon::Power,
         "mouse" => Icon::Mouse,
         "printers" => Icon::Apps,
         "casting" => Icon::Display,
@@ -49,6 +50,7 @@ pub fn icon(id: &str) -> Icon {
 fn offered(state: &State, id: &str) -> bool {
     match id {
         "mouse" => pages::devices::has_pointer() || state.has_touch,
+        "boot" => pages::boot::offered(),
         "bluetooth" => state
             .devices
             .bluetooth

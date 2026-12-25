@@ -3,7 +3,8 @@
 //! Without arguments it is the D-Bus service. `clean` removes the hotspot's
 //! firewall rules (systemd runs it however the service ended), `apply` takes
 //! camera and microphone away again where their switches are off, `apply-charge`
-//! sets the chosen battery charge limit again.
+//! sets the chosen battery charge limit again. `boot` is the boot menu's service
+//! and `boot-menu` what `update-grub` runs once a person has chosen an order.
 
 use std::process::ExitCode;
 
@@ -17,7 +18,9 @@ fn main() -> ExitCode {
         ["clean"] => daemon::clean(),
         ["apply"] => daemon::privacy::apply(),
         ["apply-charge"] => daemon::restore_charge(),
-        _ => Err("usage: nexus-system-helper [clean|apply|apply-charge]".into()),
+        ["boot"] => daemon::boot::serve(),
+        ["boot-menu"] => daemon::boot::update_menu(),
+        _ => Err("usage: nexus-system-helper [clean|apply|apply-charge|boot|boot-menu]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

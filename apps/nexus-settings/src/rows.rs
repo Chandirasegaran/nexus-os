@@ -150,6 +150,8 @@ pub struct Row {
     pub badge: Option<Badge>,
     /// Its first button is the one thing to press on the page.
     pub main: bool,
+    /// Can be dragged onto another such row.
+    pub movable: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -172,6 +174,7 @@ impl Row {
             icon: None,
             badge: None,
             main: false,
+            movable: false,
         }
     }
 
@@ -695,6 +698,24 @@ pub fn draw<'a, M: Clone + 'a>(
                 )
                 .into(),
             )
+        }
+        // Taken at the row, let go over another: the buttons keep their own
+        // clicks.
+        Control::Buttons(labels) if r.movable => {
+            let mut buttons = row![].spacing(6);
+            for (i, label) in labels.iter().enumerate() {
+                buttons = buttons.push(ui.button(
+                    label.as_str(),
+                    Kind::Plain,
+                    message(Value::Press(i)),
+                    focus == Some(i),
+                ));
+            }
+            mouse_area(beside(buttons.into()))
+                .on_press(act(Value::Point(0, 0)))
+                .on_release(act(Value::Drop))
+                .interaction(iced::mouse::Interaction::Grab)
+                .into()
         }
         Control::Buttons(labels) => {
             let mut buttons = row![].spacing(8);
