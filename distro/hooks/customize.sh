@@ -35,6 +35,10 @@ if [ -f "$root/usr/bin/nexus-system-helper" ]; then
   mv "$root/usr/bin/nexus-system-helper" "$root/usr/libexec/nexus-system-helper"
   chroot "$root" systemctl enable nexus-privacy.service
 fi
+# Casting is started by D-Bus only, and is no command for people.
+if [ -f "$root/usr/bin/nexus-castd" ]; then
+  mv "$root/usr/bin/nexus-castd" "$root/usr/libexec/nexus-castd"
+fi
 # The PIN module of the sign-in screens.
 if [ -f /bins/libpam_nexus_pin.so ]; then
   install -D -m 644 /bins/libpam_nexus_pin.so "$root/usr/lib/x86_64-linux-gnu/security/pam_nexus_pin.so"

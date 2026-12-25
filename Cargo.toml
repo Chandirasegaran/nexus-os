@@ -3,6 +3,7 @@ resolver = "2"
 exclude = ["crates/vendor"]
 members = [
     "crates/shell-core",
+    "crates/nexus-castd",
     "crates/nexus-config",
     "crates/nexus-ui",
     "crates/nexus-auth",
