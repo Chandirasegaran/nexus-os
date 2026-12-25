@@ -41,6 +41,9 @@ impl Head {
     }
 }
 
+/// The bars of the battery graph while the charger was away.
+const ON_BATTERY: Color = Color::from_rgb8(0x6F, 0xB3, 0x98);
+
 fn block<'a, M: 'a>(width: f32, height: f32, colour: Color, radius: f32) -> Element<'a, M> {
     container(Space::new().width(width).height(height))
         .style(move |_| container::Style {
@@ -187,7 +190,7 @@ pub fn view<'a, M: 'a>(
                 let colour = if p.charging {
                     ui.accent()
                 } else {
-                    Color::from_rgb8(0x6F, 0xB3, 0x98)
+                    ON_BATTERY
                 };
                 block(each, (p.percent * 1.0).max(2.0), colour, 2.0)
             };
@@ -208,8 +211,15 @@ pub fn view<'a, M: 'a>(
                 });
             column![
                 chart,
-                ui.muted("Battery, the last 24 hours. Accent colour: charging.")
-                    .size(12)
+                row![
+                    ui.muted("Last 24 hours").size(12).width(Length::Fill),
+                    block(10.0, 10.0, ui.accent(), 3.0),
+                    ui.muted("Charging").size(12),
+                    block(10.0, 10.0, ON_BATTERY, 3.0),
+                    ui.muted("On battery").size(12),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center)
             ]
             .spacing(8)
             .into()
