@@ -125,6 +125,10 @@ pub enum Input {
     Go,
     /// Typed before the field had the keyboard.
     Early(String),
+    /// Win+P again while Win is still held: on to the next way.
+    Cycle,
+    /// Win let go after that.
+    Release,
     Cities(Result<Vec<nexus_config::City>, String>),
     Quick(quick::Do),
 }

@@ -94,6 +94,8 @@ fn buttons_only(data: &Data) -> Vec<String> {
 #[derive(Debug, Default)]
 pub struct Project {
     focus: usize,
+    /// Moved on by pressing P again, so letting go of Win chooses.
+    stepped: bool,
 }
 
 impl Project {
@@ -104,6 +106,7 @@ impl Project {
                 .shown()
                 .and_then(|p| CHOICES.iter().position(|c| *c == p))
                 .unwrap_or(0),
+            stepped: false,
         }
     }
 }
@@ -163,7 +166,20 @@ impl Panel for Project {
         Vec::new()
     }
 
-    fn input(&mut self, _input: Input, _data: &Data) -> Vec<Effect> {
+    fn input(&mut self, input: Input, data: &Data) -> Vec<Effect> {
+        if data.screens.monitors.len() < 2 {
+            return Vec::new();
+        }
+        match input {
+            Input::Cycle => {
+                self.focus = (self.focus + 1) % 4;
+                self.stepped = true;
+            }
+            Input::Release if std::mem::take(&mut self.stepped) => {
+                return vec![Effect::Project(CHOICES[self.focus])];
+            }
+            _ => {}
+        }
         Vec::new()
     }
 }

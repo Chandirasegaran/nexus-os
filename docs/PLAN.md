@@ -150,7 +150,7 @@ Windows shortcuts work the same way here. The window manager owns them, so they 
 | Win+. | Emoji and symbols | 2 |
 | Win+R | Run a command | 2 |
 | Win+X | Power menu | 2 |
-| Win+P | Screens: this one only, duplicate, extend, second only | 2 |
+| Win+P, P again steps, letting go applies | Screens: this one only, duplicate, extend, second only | 2 |
 | Win+K | Cast to a TV or speaker, or connect a Bluetooth device | 4 |
 | Win+L | Lock | 3 |
 | Ctrl+Alt+Delete | Lock, sign out, task manager | 3 |

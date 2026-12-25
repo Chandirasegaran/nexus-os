@@ -415,6 +415,12 @@ impl Nexus {
             },
         );
         if let Some(action) = action.flatten() {
+            // The shell is told when Win is let go again.
+            if matches!(&action, Action::Shell(name) if name == "project-screen")
+                && keyboard.modifier_state().logo
+            {
+                self.projecting = true;
+            }
             self.ipc.key_ran(&action);
             self.run_action(&action);
             if action.repeats_held() && pressed {
@@ -424,6 +430,10 @@ impl Nexus {
         // Letting go of Alt picks the highlighted window.
         if self.switcher.is_some() && !keyboard.modifier_state().alt {
             self.switcher_commit();
+        }
+        if self.projecting && !keyboard.modifier_state().logo {
+            self.projecting = false;
+            self.ipc.action("project-screen-release");
         }
     }
 

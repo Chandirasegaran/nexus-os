@@ -2071,6 +2071,17 @@ impl Shell {
         if let Some(place) = name.strip_prefix("desktop-menu ") {
             return self.desktop_menu(place, under);
         }
+        let choosing = matches!(self.flyout.as_ref().map(|f| &f.kind), Some(Kind::Project));
+        match name {
+            "project-screen" if choosing => {
+                return self.with_panel(|p, d| p.input(Input::Cycle, d));
+            }
+            "project-screen-release" if choosing => {
+                return self.with_panel(|p, d| p.input(Input::Release, d));
+            }
+            "project-screen-release" => return Do::none(),
+            _ => {}
+        }
         let here = under
             .filter(|o| self.data.output(o).is_some())
             .map_or_else(|| self.here(), str::to_owned);

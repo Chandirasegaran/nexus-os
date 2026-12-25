@@ -232,6 +232,8 @@ pub struct Nexus {
     pub gesture_screen: Option<usize>,
     pub touch: crate::touch::TouchRouter,
     pub win_tap: WinTap,
+    /// Win+P was pressed and Win is still down.
+    pub projecting: bool,
     pub suppressed_keys: HashSet<u32>,
     pub held_keys: HashSet<u32>,
     pub corner_timer: Option<smithay::reexports::calloop::RegistrationToken>,
@@ -436,6 +438,7 @@ impl Nexus {
             gesture_screen: None,
             touch: Default::default(),
             win_tap: WinTap::default(),
+            projecting: false,
             suppressed_keys: HashSet::new(),
             held_keys: HashSet::new(),
             corner_timer: None,
