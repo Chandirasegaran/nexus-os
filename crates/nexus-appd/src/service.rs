@@ -24,6 +24,7 @@ use zbus::{Connection, fdo::Error, message::Header, object_server::SignalEmitter
 const LOOK: &str = "org.nexusos.apps.look";
 const CHANGE: &str = "org.nexusos.apps.change";
 const UNDO: &str = "org.nexusos.apps.undo";
+const CHOICES: &str = "org.nexusos.apps.choices";
 const IDLE: Duration = Duration::from_secs(60);
 
 fn failed(e: impl ToString) -> Error {
@@ -220,6 +221,67 @@ impl Apps {
         let _call = self.call();
         allowed(conn, &header, LOOK).await?;
         self.work(&emitter, &header, |w, p| w.refresh(p)).await
+    }
+
+    /// Ask the sources what is new (Settings > Update and the background look).
+    async fn check(
+        &self,
+        only_ours: bool,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<String, Error> {
+        let _call = self.call();
+        allowed(conn, &header, LOOK).await?;
+        let checked = self
+            .work(&emitter, &header, move |w, _| w.check(only_ours))
+            .await?;
+        json(&checked)
+    }
+
+    /// Fetch the offered updates without installing them.
+    async fn download(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<(), Error> {
+        let _call = self.call();
+        allowed(conn, &header, LOOK).await?;
+        self.work(&emitter, &header, |w, p| w.download(p)).await
+    }
+
+    /// The switches of Settings > Update.
+    async fn set_choices(
+        &self,
+        choices: String,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> Result<(), Error> {
+        let _call = self.call();
+        allowed(conn, &header, CHOICES).await?;
+        if choices.len() > 4096 {
+            return Err(failed("too long"));
+        }
+        let choices: crate::update::choices::Choices = serde_json::from_str(&choices)
+            .map_err(|_| Error::InvalidArgs("not choices".into()))?;
+        off(move || Work::default().set_choices(&choices))
+            .await?
+            .map_err(failed)
+    }
+
+    /// Install the offered updates tonight, or not.
+    async fn tonight(
+        &self,
+        on: bool,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> Result<(), Error> {
+        let _call = self.call();
+        allowed(conn, &header, if on { CHANGE } else { CHOICES }).await?;
+        off(move || Work::default().schedule(on))
+            .await?
+            .map_err(failed)
     }
 
     /// Copy the open `.deb` and look at the copy.
@@ -431,6 +493,27 @@ pub mod client {
     pub async fn refresh(tell: impl Fn(u32, String)) -> Result<(), String> {
         let p = proxy().await?;
         watched(&p, p.call::<_, _, ()>("Refresh", &()), tell).await
+    }
+
+    pub async fn check(only_ours: bool) -> Result<crate::update::check::Checked, String> {
+        let p = proxy().await?;
+        let text: String = p.call("Check", &(only_ours,)).await.map_err(words)?;
+        read(&text)
+    }
+
+    pub async fn download(tell: impl Fn(u32, String)) -> Result<(), String> {
+        let p = proxy().await?;
+        watched(&p, p.call::<_, _, ()>("Download", &()), tell).await
+    }
+
+    pub async fn set_choices(choices: &crate::update::choices::Choices) -> Result<(), String> {
+        let text = serde_json::to_string(choices).map_err(|e| e.to_string())?;
+        let p = proxy().await?;
+        p.call("SetChoices", &(text,)).await.map_err(words)
+    }
+
+    pub async fn tonight(on: bool) -> Result<(), String> {
+        proxy().await?.call("Tonight", &(on,)).await.map_err(words)
     }
 
     pub async fn inspect(file: std::fs::File) -> Result<DebInfo, String> {

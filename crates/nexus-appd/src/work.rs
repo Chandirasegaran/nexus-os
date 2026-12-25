@@ -223,6 +223,9 @@ impl Work {
             self.keep(&plan)
                 .map_err(|e| Error::UndoSaveFailed(e.to_string()))?;
         }
+        if let Job::Update(_) = job {
+            room_to_download()?;
+        }
         let auto = auto_marked(job);
         self.mark_busy(true)?;
         let mut words = self.words(job)?;
@@ -324,6 +327,22 @@ impl Work {
         apt(&["update".into()], None, progress)
     }
 
+    /// Fetch what an update would install, so that installing is quick. It
+    /// changes nothing.
+    pub fn download(&self, progress: Progress) -> Result<()> {
+        let _lock = self.lock()?;
+        room_to_download()?;
+        apt(
+            &[
+                "-d".into(),
+                "upgrade".into(),
+                "--with-new-pkgs".into(),
+            ],
+            None,
+            progress,
+        )
+    }
+
     pub fn status(&self) -> Status {
         Status {
             busy: false,
@@ -365,6 +384,33 @@ fn inhibit() -> Option<zbus::zvariant::OwnedFd> {
         )
         .ok()?;
     reply.body().deserialize().ok()
+}
+
+/// Room for what has to be downloaded and unpacked, or nothing starts.
+fn room_to_download() -> Result<()> {
+    let uris = read(
+        "/usr/bin/apt-get",
+        &[
+            "--print-uris",
+            "-y",
+            "-qq",
+            "-o",
+            "Debug::NoLocking=1",
+            "upgrade",
+            "--with-new-pkgs",
+        ],
+    )?;
+    let need: u64 = crate::update::offer::sizes(&uris)
+        .iter()
+        .map(|s| s.1)
+        .sum();
+    // Unpacked it is some three times as large, beside the old files for a while.
+    let cache = free(Path::new("/var/cache/apt/archives"));
+    let root = free(Path::new("/usr"));
+    if need > 0 && (cache < need + (20 << 20) || root < need.saturating_mul(3) + SPARE) {
+        return Err(Error::NoSpace);
+    }
+    Ok(())
 }
 
 fn check_names(names: &[String]) -> Result<()> {
