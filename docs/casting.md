@@ -20,10 +20,6 @@ Wi-Fi Direct (`service::MIRACAST`), which only a real Wi-Fi card can show. The
 Miracast talk itself (M1 to M7, picture over RTP) is tested against a pretend
 screen.
 
-**Showing this computer's screen is switched off** (`service::SCREEN`): a
-Chromecast is listed for files only until the real screen, through the portal
-and PipeWire, has been seen to arrive.
-
 ## Safety
 
 - Only `nexus-shell` and `nexus-files` may start a cast; anybody may stop one.
@@ -77,9 +73,10 @@ installed.
   public networks, choosing a smooth or fast mode, adapting to Wi-Fi speed.
 - Chromecast, Cast speakers and DLNA have been tried against pretend receivers
   only; only real devices can show that they accept this.
-- The screen and sound of the desktop (the portal, PipeWire) are not in the
-  test, which sends a test picture and tone. The panel's clicks and "Cast…" in
-  Files are not tested either.
+- `casting.sh` sends a test picture and tone. The real screen (portal and
+  PipeWire) and real sound capture have been run once by hand against the
+  pretend receivers, with a compositor in the test container. The panel's clicks
+  and "Cast…" in Files are not tested.
 
 ## Tests
 

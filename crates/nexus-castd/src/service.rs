@@ -35,9 +35,9 @@ const IDLE: Duration = Duration::from_secs(60);
 /// Off until shown to work on a real Wi-Fi card: no screens are looked for over
 /// Wi-Fi Direct, so none is listed. The talk with the screen is tested.
 const MIRACAST: bool = false;
-/// Whether the desktop's own screen is offered. Off until it has been seen to
-/// arrive from the portal and PipeWire, not only as the tests' picture.
-const SCREEN: bool = false;
+/// Whether the desktop's own screen is offered. Seen to arrive through the
+/// portal and PipeWire at a pretend Chromecast (25 December).
+const SCREEN: bool = true;
 
 #[derive(Default, Clone)]
 struct Status {
