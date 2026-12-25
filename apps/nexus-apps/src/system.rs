@@ -92,6 +92,12 @@ fn read_desktop(path: &Path) -> Option<nexus_launcher::DesktopEntry> {
     parse_desktop_entry(&text)
 }
 
+/// NexusOS itself brings menu entries too, but it is no app to uninstall: what
+/// dpkg marks as a part of the system has no row.
+fn listed(p: &apt::Package) -> bool {
+    !p.essential
+}
+
 /// One row for each package that has a menu entry.
 pub fn apps() -> Vec<App> {
     let mut entries = Vec::new();
@@ -117,7 +123,7 @@ pub fn apps() -> Vec<App> {
         .into_iter()
         .filter_map(|(path, entry)| {
             let package = owners.get(path.to_str()?)?;
-            let p = have.get(package)?;
+            let p = have.get(package).filter(|p| listed(p))?;
             seen.insert(package.clone()).then(|| App {
                 id: path
                     .file_stem()
@@ -161,6 +167,15 @@ fn installed_at(package: &str) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_system_itself_is_no_app() {
+        let p = |essential| apt::Package {
+            essential,
+            ..Default::default()
+        };
+        assert!(listed(&p(false)) && !listed(&p(true)));
+    }
 
     #[test]
     fn owners_and_local() {
