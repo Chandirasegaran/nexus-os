@@ -3,7 +3,7 @@
 
 use iced::{
     Alignment, Background, Border, Color, ContentFit, Element, Length, Padding,
-    widget::{Space, column, container, image, mouse_area, row, stack, text},
+    widget::{Space, canvas, column, container, image, mouse_area, row, stack, text},
 };
 use nexus_ui::{
     Kind, Ui,
@@ -27,10 +27,10 @@ pub enum Value {
     Press(usize),
     /// Open the list of a long choice.
     List,
-    /// The pointer in the drawing of the screens, in desktop pixels.
-    Point(i32, i32),
-    /// The button was let go there.
-    Drop,
+    /// A screen was let go here, in desktop pixels: which, and its corner.
+    Dropped(usize, i32, i32),
+    /// An arrow key moves the chosen screen this far.
+    Nudge(i32, i32),
     /// What was typed into a row's field.
     Typed(Words),
 }
@@ -84,6 +84,8 @@ pub struct Screen {
     pub y: i32,
     pub w: i32,
     pub h: i32,
+    /// Its wallpaper, small.
+    pub picture: Option<image::Handle>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -250,7 +252,7 @@ impl Row {
                 let rows = items.len().div_ceil(columns) as f32;
                 44.0 + rows * (tile * 0.625 + 30.0)
             }
-            Control::Layout { .. } => 236.0,
+            Control::Layout { .. } => crate::arrange::HEIGHT + 56.0,
             Control::Tile { .. } => TILE,
             _ if self.icon.is_some() => 66.0,
             _ => 60.0,
@@ -278,9 +280,6 @@ impl Row {
                 at(colours.len(), *selected, by).map(Value::Pick)
             }
             Control::Walls { items, selected } => at(items.len(), *selected, by).map(Value::Pick),
-            Control::Layout { screens, selected } => {
-                at(screens.len(), Some(*selected), by).map(Value::Pick)
-            }
             _ => None,
         }
     }
@@ -765,54 +764,17 @@ pub fn draw<'a, M: Clone + 'a>(
             )
         }
         Control::Layout { screens, selected } => {
-            let left = screens.iter().map(|s| s.x).min().unwrap_or(0);
-            let top = screens.iter().map(|s| s.y).min().unwrap_or(0);
-            let right = screens.iter().map(|s| s.x + s.w).max().unwrap_or(1);
-            let bottom = screens.iter().map(|s| s.y + s.h).max().unwrap_or(1);
-            let scale = ((width - 64.0) / (right - left).max(1) as f32)
-                .min(170.0 / (bottom - top).max(1) as f32);
-            let mut layers = stack![Space::new().width(Length::Fill).height(180)];
-            for (i, s) in screens.iter().enumerate() {
-                let chosen = i == *selected;
-                let (fill, ink) = if chosen {
-                    (ui.accent(), ui.on_accent())
-                } else {
-                    (ui.line(), ui.ink())
-                };
-                let edge = ui.panel_fill();
-                let tile = container(text(format!("{}  {}", i + 1, s.name)).size(12).color(ink))
-                    .center(Length::Fill)
-                    .width((s.w as f32 * scale).max(40.0))
-                    .height((s.h as f32 * scale).max(30.0))
-                    .style(move |_| container::Style {
-                        background: Some(fill.into()),
-                        border: Border {
-                            radius: 8.0.into(),
-                            width: 2.0,
-                            color: edge,
-                        },
-                        ..container::Style::default()
-                    });
-                layers = layers.push(
-                    container(mouse_area(tile).on_press(act(Value::Pick(i)))).padding(
-                        Padding::ZERO
-                            .left((s.x - left) as f32 * scale)
-                            .top((s.y - top) as f32 * scale),
-                    ),
-                );
-            }
-            let point = act.clone();
-            let area = mouse_area(layers)
-                .on_move(move |p| {
-                    point(Value::Point(
-                        (p.x / scale) as i32 + left,
-                        (p.y / scale) as i32 + top,
-                    ))
-                })
-                .on_release(act(Value::Drop));
+            let picture = canvas::Canvas::new(crate::arrange::Picture {
+                screens,
+                selected: *selected,
+                ui,
+                act: Box::new(act),
+            })
+            .width(Length::Fill)
+            .height(crate::arrange::HEIGHT);
             surface(
                 ui,
-                column![text(&r.help).size(12).color(ui.mute()), area].spacing(10),
+                column![text(&r.help).size(12).color(ui.mute()), picture].spacing(10),
                 height,
                 focused,
             )

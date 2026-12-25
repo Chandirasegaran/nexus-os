@@ -564,12 +564,22 @@ impl Nexus {
             Action::SnapDown => self.arrow(Direction::Down),
             Action::OutputLeft => {
                 if let Some(id) = focused {
-                    self.move_to_screen(id, -1);
+                    self.move_to_screen(id, Direction::Left);
                 }
             }
             Action::OutputRight => {
                 if let Some(id) = focused {
-                    self.move_to_screen(id, 1);
+                    self.move_to_screen(id, Direction::Right);
+                }
+            }
+            Action::OutputUp => {
+                if let Some(id) = focused {
+                    self.move_to_screen(id, Direction::Up);
+                }
+            }
+            Action::OutputDown => {
+                if let Some(id) = focused {
+                    self.move_to_screen(id, Direction::Down);
                 }
             }
             Action::ShowDesktop => self.toggle_show_desktop(),

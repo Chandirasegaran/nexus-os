@@ -742,9 +742,15 @@ pub const ENTRIES: &[Entry] = &[
     ),
     e(
         "display",
-        "arrange-move",
-        "Move the chosen screen",
-        "monitor position left right arrange",
+        "main-screen",
+        "Main screen",
+        "primary monitor task bar taskbar which screen",
+    ),
+    e(
+        "display",
+        "identify",
+        "Which screen is which",
+        "identify detect number monitor",
     ),
     e(
         "background",

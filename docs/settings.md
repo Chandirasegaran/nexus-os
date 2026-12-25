@@ -46,6 +46,33 @@ Not built yet, so not shown: Apps and Update (with the app manager, the program
 keyboard in Accessibility, face sign-in, "ask for the password after", changing
 the account picture, shortcuts for a magnifier and for connecting a device.
 
+## Arranging screens
+
+System > Display shows every lit screen as a tile in the proportion of its
+logical size, numbered by connector name, with its wallpaper. It is dragged
+(mouse or finger) to any side of another at any height; near an edge or a middle
+it is held softly and a guide line shows. Arrow keys move the chosen one by 10
+pixels, with Shift by 1.
+
+The placing is pure and tested (`apps/nexus-settings/src/arrange.rs`): screens
+never overlap, share at least 32 pixels of edge so that the pointer can cross,
+and none is left alone. The arrangement is shifted so that its top left is 0, 0.
+
+A move is applied and kept at once; resolution, refresh rate, scale,
+orientation, projection and HDR still ask "Keep these settings?". Layouts are
+remembered for each set of monitors (`screens.json`) and the shell brings them
+back.
+
+- **Main screen** is listed first by the window manager, so the task bar is on
+  it (when not on every screen). After sign-in, before anyone touches anything,
+  the pointer and so the first windows begin there. The sign-in screen itself
+  does not know it: it runs before anyone's settings are read.
+- **Identify** asks the window manager to draw each number for 3 seconds.
+- `Win+Shift+arrow` moves a window to the screen that lies that way.
+
+Test: `tools/dev/smoke/arrange.sh` (2 and 3 virtual screens). Not tried on real
+monitors, with mixed scales, or by touch.
+
 ## Keyboard shortcuts
 
 Every shortcut of the window manager, in groups, found by words or by pressing

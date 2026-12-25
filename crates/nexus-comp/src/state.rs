@@ -285,6 +285,8 @@ pub struct Nexus {
     /// The monitor arrangement asked for while running; it wins over the
     /// settings file.
     pub wanted: crate::monitors::Wanted,
+    /// Until when each screen shows its number.
+    pub identify: Option<Duration>,
     /// A held key that repeats its action: key code and its timer.
     pub repeating: Option<(u32, smithay::reexports::calloop::RegistrationToken)>,
 }
@@ -470,6 +472,7 @@ impl Nexus {
             last_frame: Duration::ZERO,
             night: 0,
             wanted: Default::default(),
+            identify: None,
             repeating: None,
         })
     }
@@ -674,7 +677,9 @@ impl Nexus {
             let name = screen.name();
             let old = screen.rect().loc;
             // The nested backend shares one window and places screens itself.
-            let asked = matches!(self.backend, None | Some(Backend::Drm(_)))
+            // (Unless it is a test of where screens stand.)
+            let asked = (self.config.test_input
+                || matches!(self.backend, None | Some(Backend::Drm(_))))
                 .then(|| self.wanted.get(&name).map(|w| (w.x, w.y)))
                 .flatten();
             let new: Point<i32, Logical> = asked
@@ -683,7 +688,8 @@ impl Nexus {
             screen
                 .output
                 .change_current_state(None, None, None, Some(new));
-            x = new.x + screen.rect().size.w;
+            // One nobody has placed comes after all the others.
+            x = x.max(new.x + screen.rect().size.w);
             layer_map_for_output(&screen.output).arrange();
             if let Some(lock) = &screen.lock_surface {
                 let size = screen.rect().size;
@@ -861,6 +867,10 @@ impl Nexus {
         if !stays_lit {
             return Err("that would leave every screen dark".into());
         }
+        let main = |w: &crate::monitors::Wanted| {
+            w.values().find(|o| o.primary).map(|o| o.name.clone())
+        };
+        let had_main = main(&self.wanted).is_some();
         let before = std::mem::replace(&mut self.wanted, wanted);
         if let Err(err) = crate::backend::apply_monitors(self) {
             tracing::warn!("screen layout refused, going back: {err}");
@@ -870,7 +880,40 @@ impl Nexus {
             }
             return Err(err);
         }
+        // Signing in, before anyone has touched anything: the pointer, and so
+        // the first windows, begin on the main screen.
+        if !had_main
+            && self.last_input == Duration::ZERO
+            && let Some(name) = main(&self.wanted)
+            && let Some(s) = self.screens.iter().find(|s| s.name() == name)
+        {
+            let r = s.rect().to_f64();
+            let middle = (r.loc.x + r.size.w / 2.0, r.loc.y + r.size.h / 2.0).into();
+            self.pointer_moved(middle, self.now().as_millis() as u32);
+        }
         Ok(())
+    }
+
+    /// Each screen shows its number for three seconds.
+    pub fn identify_screens(&mut self) {
+        const SHOWN: Duration = Duration::from_secs(3);
+        self.identify = Some(self.now() + SHOWN);
+        self.schedule_redraw();
+        let gone = self.handle.insert_source(
+            Timer::from_duration(SHOWN),
+            |_, _, state: &mut Nexus| {
+                // Asked again meanwhile: its own timer takes it away.
+                if state.identify.is_some_and(|until| until <= state.now()) {
+                    state.identify = None;
+                    state.schedule_redraw();
+                }
+                TimeoutAction::Drop
+            },
+        );
+        if let Err(err) = gone {
+            tracing::warn!("cannot time the screen numbers: {err}");
+            self.identify = None;
+        }
     }
 
     pub fn stop_repeating(&mut self) {

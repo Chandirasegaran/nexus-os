@@ -646,6 +646,7 @@ impl<A: App> Runtime<A> {
             Msg::Resized(id, size) => {
                 if let Some(w) = self.windows.get_mut(&id) {
                     w.cx.size = size;
+                    w.app.resized(size);
                 }
             }
             Msg::Focus(id, on) => {

@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 // The same few lines that Archive asks the portal with.
+mod arrange;
 #[path = "../../nexus-archive/src/chooser.rs"]
 mod chooser;
 mod header;
@@ -509,6 +510,24 @@ impl Settings {
                 }
             }
             _ if press.captured => {}
+            // On the picture of the screens the arrows move the chosen one.
+            Some(
+                Named::ArrowLeft | Named::ArrowRight | Named::ArrowUp | Named::ArrowDown,
+            ) if current
+                .as_ref()
+                .is_some_and(|r| matches!(r.control, Control::Layout { .. })) =>
+            {
+                let by = if press.modifiers.shift() { 1 } else { 10 };
+                let (dx, dy) = match named {
+                    Some(Named::ArrowLeft) => (-by, 0),
+                    Some(Named::ArrowRight) => (by, 0),
+                    Some(Named::ArrowUp) => (0, -by),
+                    _ => (0, by),
+                };
+                if let Some(r) = current {
+                    self.row_value(r.id.clone(), Value::Nudge(dx, dy), fx);
+                }
+            }
             Some(Named::ArrowDown | Named::ArrowUp) => {
                 let by = if named == Some(Named::ArrowDown) {
                     1
@@ -554,8 +573,7 @@ impl Settings {
                         Control::Slider { .. }
                         | Control::Choice { .. }
                         | Control::Swatches { .. }
-                        | Control::Walls { .. }
-                        | Control::Layout { .. } => {
+                        | Control::Walls { .. } => {
                             if let Some(v) = r.step(by) {
                                 self.row_value(r.id.clone(), v, fx);
                             }
@@ -964,6 +982,10 @@ impl App for Settings {
         self.settle(Fx::default(), cx)
     }
 
+    fn resized(&mut self, size: Size) {
+        self.size = size;
+    }
+
     /// Screens nobody said to keep go back before the window goes.
     fn may_close(&self) -> Option<Msg> {
         self.state.keep_left().map(|_| Msg::Closing)
@@ -1132,6 +1154,7 @@ impl App for Settings {
                     "value": r.shown(),
                     "enabled": r.enabled,
                     "x": (left + x).round(),
+                    "w": p.w.round(),
                     "y": (BAR + p.y + p.h / 2.0 - self.scroll).round(),
                 })
             })

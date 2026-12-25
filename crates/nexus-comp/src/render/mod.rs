@@ -848,6 +848,7 @@ fn screen_elements(
     let rect = state.screens[si].rect();
     let name = state.screens[si].name();
 
+    identify_elements(state, pass, si, out);
     layer_elements(state, renderer, pass, si, &[Layer::Overlay], out);
     for x in state.x_popups.iter().rev() {
         let geo = x.geometry();
@@ -1395,6 +1396,68 @@ fn prompt_elements(
 }
 
 /// A screen darkened by `alpha`.
+/// The screen's number, large in its middle, as Settings counts them: by name.
+/// Seven bars, so that nothing needs a font.
+fn identify_elements(state: &mut Nexus, pass: &Pass, si: usize, out: &mut Vec<Element>) {
+    if state.identify.is_none_or(|until| until <= pass.now) {
+        return;
+    }
+    let rect = state.screens[si].rect();
+    let name = state.screens[si].name();
+    let lower = name.to_lowercase();
+    let before = |s: &&crate::state::Screen| s.name().to_lowercase() < lower;
+    let number = 1 + state.screens.iter().filter(before).count();
+    // Top, upper right, lower right, bottom, lower left, upper left, middle.
+    const DIGITS: [u8; 10] = [
+        0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f,
+    ];
+    const BARS: [(i32, i32, i32, i32); 7] = [
+        (0, 0, 6, 1),
+        (5, 0, 1, 6),
+        (5, 5, 1, 6),
+        (0, 10, 6, 1),
+        (0, 5, 1, 6),
+        (0, 0, 1, 6),
+        (0, 5, 6, 1),
+    ];
+    let unit = (rect.size.h / 36).max(4);
+    let corner = rect.loc + Point::from((rect.size.w / 2 - 3 * unit, rect.size.h / 2 - 11 * unit / 2));
+    let mut part = |state: &mut Nexus, key: String, x, y, w, h, colour: [f32; 4]| {
+        let at: Point<i32, Logical> = corner + Point::from((x, y));
+        let phys = Rectangle::new(
+            pass.phys(at),
+            smithay::utils::Size::<i32, Logical>::from((w, h))
+                .to_f64()
+                .to_physical(pass.s)
+                .to_i32_round(),
+        );
+        out.push(Element::Flat(state.gfx.solid(key, phys, colour)));
+    };
+    let lit = DIGITS[number % 10];
+    for (i, (x, y, w, h)) in BARS.into_iter().enumerate() {
+        if lit & (1 << i) != 0 {
+            part(
+                state,
+                format!("number-{name}-{i}"),
+                x * unit,
+                y * unit,
+                w * unit,
+                h * unit,
+                [1.0, 1.0, 1.0, 1.0],
+            );
+        }
+    }
+    part(
+        state,
+        format!("number-{name}-back"),
+        -3 * unit,
+        -3 * unit,
+        12 * unit,
+        17 * unit,
+        [0.0, 0.0, 0.0, 0.8],
+    );
+}
+
 fn shade(
     state: &mut Nexus,
     pass: &Pass,

@@ -152,6 +152,7 @@ mod tests {
                 mode: None,
                 mirror_of: mirror.map(Into::into),
                 transform: None,
+                primary: false,
                 hdr: None,
                 sdr_nits: None,
             },

@@ -149,6 +149,15 @@ fn walls(s: &super::State) -> Vec<(String, Wall)> {
     out
 }
 
+/// The wallpaper of one screen, small, for the picture of the screens.
+pub fn small(s: &super::State, output: &str) -> Option<image::Handle> {
+    let chosen = s.settings().wallpaper.for_output(output);
+    match NAMES.iter().position(|n| n.0 == chosen) {
+        Some(i) => s.personalize.builtin.get(i).cloned(),
+        None => s.personalize.thumbs.get(Path::new(chosen)).cloned(),
+    }
+}
+
 /// The wallpaper in use, small, for the preview.
 pub fn preview(s: &super::State) -> Option<image::Handle> {
     let chosen = &s.settings().wallpaper.picture;

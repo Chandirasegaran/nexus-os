@@ -148,6 +148,42 @@ pub fn snap_at(pos: Point<f64, Logical>, output: Rect) -> Option<Snap> {
     (y < EDGE).then_some(Snap::Maximize)
 }
 
+/// The screen that lies `dir` of screen `from`: of those beyond its edge the
+/// nearest, else the nearest whose middle is further that way.
+pub fn screen_toward(
+    screens: &[smithay::utils::Rectangle<i32, smithay::utils::Logical>],
+    from: usize,
+    dir: Direction,
+) -> Option<usize> {
+    let me = *screens.get(from)?;
+    // Along the way, and across it; doubled, to keep halves whole.
+    let seen = |r: smithay::utils::Rectangle<i32, smithay::utils::Logical>| {
+        let x = (2 * r.loc.x + r.size.w) - (2 * me.loc.x + me.size.w);
+        let y = (2 * r.loc.y + r.size.h) - (2 * me.loc.y + me.size.h);
+        match dir {
+            Direction::Left => (-x, y),
+            Direction::Right => (x, y),
+            Direction::Up => (-y, x),
+            Direction::Down => (y, x),
+        }
+    };
+    let beyond = |r: smithay::utils::Rectangle<i32, smithay::utils::Logical>| match dir {
+        Direction::Left => r.loc.x + r.size.w <= me.loc.x,
+        Direction::Right => r.loc.x >= me.loc.x + me.size.w,
+        Direction::Up => r.loc.y + r.size.h <= me.loc.y,
+        Direction::Down => r.loc.y >= me.loc.y + me.size.h,
+    };
+    screens
+        .iter()
+        .enumerate()
+        .filter(|(i, r)| *i != from && seen(**r).0 > 0)
+        .min_by_key(|(_, r)| {
+            let (along, across) = seen(**r);
+            (!beyond(**r), along + across.abs())
+        })
+        .map(|(i, _)| i)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
     Left,
@@ -592,4 +628,23 @@ mod tests {
         }
         assert_eq!(strip(3, area).len(), 4);
     }
+    #[test]
+    fn a_window_goes_to_the_screen_that_lies_that_way() {
+        use Direction as D;
+        let at = |x, y, w, h| {
+            smithay::utils::Rectangle::<i32, smithay::utils::Logical>::new(
+                (x, y).into(),
+                (w, h).into(),
+            )
+        };
+        // A laptop, a television above and to the right, a third to the right.
+        let s = [at(0, 1080, 1536, 864), at(700, 0, 1920, 1080), at(1536, 1080, 800, 600)];
+        assert_eq!(screen_toward(&s, 0, D::Up), Some(1));
+        assert_eq!(screen_toward(&s, 1, D::Down), Some(2));
+        assert_eq!(screen_toward(&s, 0, D::Right), Some(2));
+        assert_eq!(screen_toward(&s, 2, D::Left), Some(0));
+        assert_eq!(screen_toward(&s, 0, D::Left), None);
+        assert_eq!(screen_toward(&s, 0, D::Down), None);
+    }
+
 }
