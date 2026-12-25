@@ -210,6 +210,11 @@ the page, only "check", "download", "install the offered set", "undo".
    folder; the last three stay), then its copy in the GitHub releases `apt-index`
    and `apt-index-test`.
 
+GitHub can build the ISO: pushing a branch `iso/VERSION` builds the programs and
+the ISO there (`.github/workflows/iso.yml`) and puts the ISO into a draft release,
+which only the owner sees. Fetch it into `DIR` and test it. The release goes on
+with that draft when it holds this very ISO and nothing else.
+
 10 % of the computers get it at first, and at once all that chose the channel
 "Test" (`apt-index-test`: the same version, without the slow start). If it breaks off half-way, the same command
 goes on from there.
