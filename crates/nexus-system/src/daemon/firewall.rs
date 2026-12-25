@@ -8,9 +8,10 @@ use std::{
 use crate::{
     helper::{
         AP_IFACE, SYSTEM_TABLE, TABLE, allow_in_system_firewall, interface_name,
-        remove_from_system_firewall, ruleset,
+        remove_from_system_firewall, remove_tagged, ruleset,
     },
     netlink::{self, Nl80211},
+    ports::{self, Port},
 };
 
 fn nft_command() -> Command {
@@ -59,6 +60,21 @@ fn removal() -> String {
 
 pub fn remove() -> Result<(), String> {
     nft(&removal())
+}
+
+/// Replace the rules of the opened ports by those for `ports`, in one
+/// transaction. Without the system's firewall nothing is closed, so there is
+/// nothing to open.
+pub fn load_ports<'a>(ports: impl IntoIterator<Item = &'a Port>) -> Result<(), String> {
+    let Some(table) = system_table() else {
+        return Ok(());
+    };
+    let mut commands = remove_tagged(&table, ports::TAG);
+    commands.push_str(&ports::rules(SYSTEM_TABLE, ports));
+    if commands.is_empty() {
+        return Ok(());
+    }
+    nft(&commands)
 }
 
 /// Replace whatever of ours is there by the rules for one access point.

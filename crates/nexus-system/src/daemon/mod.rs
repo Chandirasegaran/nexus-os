@@ -31,6 +31,7 @@ use crate::{
     helper::{AP_IFACE, BUS_NAME, BUS_PATH, PROFILE, TABLE, format_mac, running_access_point},
     netlink::{self, Nl80211},
     network::{NM, NM_PATH},
+    ports::{self, Port},
     privacy::Device,
 };
 
@@ -39,6 +40,7 @@ const LOCAL: &str = "org.nexusos.system.hotspot.local-access";
 const CHARGE: &str = "org.nexusos.system.charge-limit";
 const OFF: &str = "org.nexusos.system.privacy.off";
 const ON: &str = "org.nexusos.system.privacy.on";
+const PORT: &str = "org.nexusos.system.open-port";
 
 /// How long a hotspot whose program has gone waits for it to come back.
 const ORPHAN: Duration = Duration::from_secs(30);
@@ -58,6 +60,8 @@ struct Up {
 
 struct Shared {
     up: Mutex<Option<Up>>,
+    /// The opened ports, each with the bus name of the program that asked.
+    ports: Mutex<Vec<(String, Port)>>,
     busy: AtomicUsize,
     last: std::sync::Mutex<Instant>,
     /// Tells the main loop to look again.
@@ -300,14 +304,7 @@ impl System {
         firewall::load(&name, index, local, upstream.as_deref()).map_err(failed)?;
         // A program that left while we worked was reported gone before its
         // rules were there; one that leaves from here on is seen by the loop.
-        let there = match zbus::fdo::DBusProxy::new(conn).await {
-            Ok(bus) => match new.owner.as_str().try_into() {
-                Ok(name) => bus.name_has_owner(name).await.unwrap_or(false),
-                Err(_) => false,
-            },
-            Err(_) => false,
-        };
-        new.orphaned = (!there).then(Instant::now);
+        new.orphaned = (!there(conn, &new.owner).await).then(Instant::now);
         *up = Some(new);
         Ok(())
     }
@@ -413,8 +410,105 @@ impl System {
             .await
     }
 
+    /// Let `peer` (a private address, or "private" for every private network)
+    /// reach `port` of this computer. It stays open until `ClosePortFor` or
+    /// until the caller leaves the bus. Only NexusOS's own programs may ask.
+    async fn open_port_for(
+        &self,
+        peer: String,
+        protocol: String,
+        port: u16,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> Result<(), Error> {
+        let _busy = self.busy();
+        let wanted =
+            ports::parse(&peer, &protocol, port).map_err(|e| Error::InvalidArgs(e.into()))?;
+        allowed(conn, &header, PORT).await?;
+        let owner = our_program(conn, &header).await?;
+        let mut open = self.0.ports.lock().await;
+        let new = (owner, wanted);
+        if open.contains(&new) {
+            return Ok(());
+        }
+        if open.len() >= ports::MOST {
+            return Err(failed("too many open ports"));
+        }
+        let mut next = open.clone();
+        next.push(new.clone());
+        firewall::load_ports(next.iter().map(|(_, p)| p)).map_err(failed)?;
+        *open = next;
+        // As in `firewall_up`: it may have left while we worked. One that
+        // leaves from here on is seen by the loop.
+        if !there(conn, &new.0).await {
+            forget(&mut open, |o| o.0 == new.0);
+        }
+        Ok(())
+    }
+
+    /// Close a port this caller opened.
+    async fn close_port_for(
+        &self,
+        peer: String,
+        protocol: String,
+        port: u16,
+        #[zbus(header)] header: Header<'_>,
+    ) -> Result<(), Error> {
+        let _busy = self.busy();
+        let wanted =
+            ports::parse(&peer, &protocol, port).map_err(|e| Error::InvalidArgs(e.into()))?;
+        let owner = header.sender().map(ToString::to_string).unwrap_or_default();
+        let mut open = self.0.ports.lock().await;
+        forget(&mut open, |o| o.0 == owner && o.1 == wanted);
+        Ok(())
+    }
+
     #[zbus(signal)]
     async fn privacy_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+}
+
+async fn there(conn: &Connection, name: &str) -> bool {
+    match zbus::fdo::DBusProxy::new(conn).await {
+        Ok(bus) => match name.try_into() {
+            Ok(name) => bus.name_has_owner(name).await.unwrap_or(false),
+            Err(_) => false,
+        },
+        Err(_) => false,
+    }
+}
+
+/// The caller's bus name, if it is one of [`ports::PROGRAMS`].
+async fn our_program(conn: &Connection, header: &Header<'_>) -> Result<String, Error> {
+    let refused = || Error::AccessDenied("only for NexusOS's own programs".into());
+    let sender = header.sender().ok_or_else(refused)?;
+    let pid = zbus::fdo::DBusProxy::new(conn)
+        .await
+        .map_err(|e| failed(e.to_string()))?
+        .get_connection_unix_process_id(sender.clone().into())
+        .await?;
+    let exe = std::fs::read_link(format!("/proc/{pid}/exe")).map_err(|_| refused())?;
+    // Still on the bus, so the number was still its own when we looked.
+    if !ports::PROGRAMS.iter().any(|p| exe.as_os_str() == *p) || !there(conn, sender).await {
+        return Err(refused());
+    }
+    Ok(sender.to_string())
+}
+
+/// Drop the entries `gone` names and close their ports.
+fn forget(open: &mut Vec<(String, Port)>, gone: impl Fn(&(String, Port)) -> bool) {
+    let before = open.len();
+    open.retain(|o| !gone(o));
+    if open.len() != before
+        && let Err(e) = firewall::load_ports(open.iter().map(|(_, p)| p))
+    {
+        eprintln!("nexus-system-helper: {e}");
+    }
+}
+
+/// Remove every rule of ours.
+pub fn clean() -> Result<(), String> {
+    let ports = firewall::load_ports([]);
+    firewall::remove().and(ports)
 }
 
 fn charge_limit(percent: u8) -> Result<(), String> {
@@ -500,6 +594,7 @@ async fn run() -> zbus::Result<()> {
     let (poke, pokes) = async_channel::bounded(1);
     let shared = Arc::new(Shared {
         up: Mutex::new(None),
+        ports: Mutex::new(Vec::new()),
         busy: AtomicUsize::new(0),
         last: std::sync::Mutex::new(Instant::now()),
         poke,
@@ -533,10 +628,11 @@ async fn run() -> zbus::Result<()> {
     let mut two = vec![0; 8192];
     loop {
         let deadline = {
+            let open = !shared.ports.lock().await.is_empty();
             let up = shared.up.lock().await;
             match up.as_ref() {
                 Some(up) => up.orphaned.map(|t| t + ORPHAN),
-                None => (shared.busy.load(Ordering::SeqCst) == 0).then(|| {
+                None => (!open && shared.busy.load(Ordering::SeqCst) == 0).then(|| {
                     *shared
                         .last
                         .lock()
@@ -586,6 +682,7 @@ async fn run() -> zbus::Result<()> {
             Wake::Poke => {}
             Wake::Network => still_wanted(&conn, &shared).await,
             Wake::Gone(name) => {
+                forget(&mut *shared.ports.lock().await, |o| o.0 == name);
                 let mut up = shared.up.lock().await;
                 if let Some(up) = up.as_mut().filter(|u| u.owner == name) {
                     up.orphaned = Some(Instant::now());
@@ -594,7 +691,9 @@ async fn run() -> zbus::Result<()> {
             Wake::Time => {
                 if shared.up.lock().await.is_some() {
                     still_wanted(&conn, &shared).await;
-                } else if shared.busy.load(Ordering::SeqCst) == 0 {
+                } else if shared.busy.load(Ordering::SeqCst) == 0
+                    && shared.ports.lock().await.is_empty()
+                {
                     let _ = conn.release_name(BUS_NAME).await;
                     return Ok(());
                 }
@@ -605,7 +704,7 @@ async fn run() -> zbus::Result<()> {
 
 pub fn serve() -> Result<(), String> {
     // Whatever a service that died before this one left is stale.
-    if let Err(e) = firewall::remove() {
+    if let Err(e) = clean() {
         eprintln!("nexus-system-helper: {e}");
     }
     async_io::block_on(run()).map_err(|e| e.to_string())
