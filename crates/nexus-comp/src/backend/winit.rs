@@ -222,6 +222,21 @@ pub fn init(
     Ok(())
 }
 
+/// Take over a changed size of the interface.
+pub fn reload(state: &mut Nexus) {
+    let Some(Backend::Winit(w)) = &state.backend else {
+        return;
+    };
+    let size = w.graphics.window_size();
+    layout_outputs(state, size);
+    let damage = damage_tracker(state, size);
+    if let Some(Backend::Winit(w)) = &mut state.backend {
+        w.damage = damage;
+    }
+    state.arrange_screens();
+    state.schedule_redraw();
+}
+
 /// Share the window between the outputs, side by side.
 fn layout_outputs(state: &mut Nexus, size: Size<i32, Physical>) {
     let n = state.screens.len().max(1) as i32;

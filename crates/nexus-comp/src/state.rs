@@ -265,6 +265,8 @@ pub struct Nexus {
     pub hdr: crate::hdr::State,
     /// Output and work areas at the last layout, to re-fit placed windows.
     pub last_areas: Vec<(Rect, Rect)>,
+    /// What the surfaces were last told.
+    pub told_scales: crate::scale::Seen,
     pub xwm: Option<smithay::xwayland::X11Wm>,
     pub x_display: Option<u32>,
     /// Override-redirect X11 windows: menus and tooltips.
@@ -467,6 +469,7 @@ impl Nexus {
             gfx: Default::default(),
             hdr: Default::default(),
             last_areas: Vec::new(),
+            told_scales: Default::default(),
             xwm: None,
             x_display: None,
             x_popups: Vec::new(),
@@ -576,6 +579,7 @@ impl Nexus {
             layer_map_for_output(&screen.output).cleanup();
         }
         self.sync_work_area();
+        self.sync_scales();
         self.refresh_pointer();
         crate::capture::refresh(self);
         self.publish();
@@ -981,6 +985,7 @@ impl Nexus {
         self.config.touch = config.touch;
         self.config.scale = config.scale;
         crate::backend::drm::reload(self);
+        crate::backend::winit::reload(self);
         tracing::info!("configuration reloaded");
     }
 
