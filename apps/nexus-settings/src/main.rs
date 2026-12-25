@@ -1260,6 +1260,8 @@ mod searched {
         "contributors-retry",
         "contributors-wait",
         "contributors-none",
+        // Only leads to another page.
+        "page:about",
         "printer-state",
         "ink",
         "printer-do",
@@ -1322,6 +1324,7 @@ mod searched {
             ("sleep", "screen-off"),
             ("developer", "developer"),
             ("who made", "developer"),
+            ("about this system", "version"),
             ("contributors", "developer"),
         ] {
             assert!(

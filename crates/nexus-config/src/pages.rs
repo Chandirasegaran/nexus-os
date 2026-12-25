@@ -684,7 +684,7 @@ pub const ENTRIES: &[Entry] = &[
         "Computer name",
         "hostname rename device",
     ),
-    e("about", "version", "Version", "nexusos os release"),
+    e("about", "version", "Version", "nexusos os release about this system"),
     e(
         "about",
         "hardware",
