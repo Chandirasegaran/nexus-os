@@ -36,6 +36,7 @@ pub const PAGES: &[Page] = &[
     page("windows", "Windows and workspaces", "system", "Snapping, gaps, hot corners"),
     page("shortcuts", "Keyboard shortcuts", "system", "See and search every shortcut"),
     page("about", "About", "system", "This computer, hardware, versions"),
+    page("developer", "Developer", "system", "Who makes NexusOS"),
     page("bluetooth", "Bluetooth", "devices", "Earphones, keyboards, phones"),
     page("mouse", "Touchpad and mouse", "devices", "Speed, tapping, scrolling, gestures"),
     page("keyboard", "Keyboard", "devices", "Layouts, repeat speed"),
@@ -691,6 +692,30 @@ pub const ENTRIES: &[Entry] = &[
         "processor memory disk graphics model cpu ram",
     ),
     e("about", "licences", "Licences", "license open source legal"),
+    e(
+        "about",
+        "developer",
+        "Developer",
+        "developer contributors github credits who made author chandirasegaran",
+    ),
+    e(
+        "developer",
+        "developer-card",
+        "Chandirasegaran",
+        "developer contributors github credits who made author chandirasegaran",
+    ),
+    e(
+        "developer",
+        "source",
+        "Source code",
+        "github nexus-os repository open source",
+    ),
+    e(
+        "developer",
+        "website",
+        "Website",
+        "nexusos home page online",
+    ),
     e(
         "about",
         "copy-info",

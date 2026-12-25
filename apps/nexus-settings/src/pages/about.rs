@@ -152,7 +152,16 @@ pub fn groups(s: &Shared) -> Vec<Group> {
             .help("NexusOS is open source; so is what it is made of."),
         Row::button("copy-info", "Copy for support", "Copy").help("The details above, as text."),
     ];
-    vec![group("This computer", facts), group("", more)]
+    let made = Row::new(
+        "developer",
+        "Developer",
+        crate::rows::Control::Open("Chandirasegaran".to_owned()),
+    );
+    vec![
+        group("This computer", facts),
+        group("", more),
+        group("", vec![made]),
+    ]
 }
 
 pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {

@@ -3,7 +3,7 @@
 
 use iced::{
     Alignment, Background, Border, Color, ContentFit, Element, Length, Padding,
-    widget::{Space, canvas, column, container, image, mouse_area, row, stack, text},
+    widget::{Space, canvas, column, container, image, mouse_area, row, stack, svg, text},
 };
 use nexus_ui::{
     Kind, Ui,
@@ -142,6 +142,16 @@ pub struct Row {
     pub dropdown: bool,
     /// Large rows and tiles have a moving picture.
     pub icon: Option<Icon>,
+    /// A still picture before the name.
+    pub badge: Option<Badge>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Badge {
+    /// The sign of NexusOS.
+    Sign,
+    /// A first letter in a circle.
+    Letter(char),
 }
 
 impl Row {
@@ -154,7 +164,13 @@ impl Row {
             enabled: true,
             dropdown: false,
             icon: None,
+            badge: None,
         }
+    }
+
+    pub fn badge(mut self, badge: Badge) -> Self {
+        self.badge = Some(badge);
+        self
     }
 
     pub fn icon(mut self, icon: Icon) -> Self {
@@ -488,7 +504,40 @@ fn name_block<'a, M: 'a>(ui: Ui, r: &'a Row) -> Element<'a, M> {
                 .wrapping(text::Wrapping::None),
         );
     }
-    container(words).width(Length::Fill).clip(true).into()
+    let words = container(words).width(Length::Fill).clip(true);
+    let badge: Element<'a, M> = match r.badge {
+        None => return words.into(),
+        Some(Badge::Sign) => {
+            let mark: &[u8] = if ui.dark {
+                include_bytes!("../../../assets/logo/mark-on-dark.svg")
+            } else {
+                include_bytes!("../../../assets/logo/mark-on-light.svg")
+            };
+            svg(svg::Handle::from_memory(mark))
+                .width(40)
+                .height(40)
+                .into()
+        }
+        Some(Badge::Letter(letter)) => {
+            let (fill, ink) = (ui.accent(), ui.on_accent());
+            container(text(letter.to_uppercase().to_string()).size(15).color(ink))
+                .center_x(32)
+                .center_y(32)
+                .style(move |_| container::Style {
+                    background: Some(fill.into()),
+                    border: Border {
+                        radius: 16.0.into(),
+                        ..Border::default()
+                    },
+                    ..container::Style::default()
+                })
+                .into()
+        }
+    };
+    row![badge, words]
+        .spacing(12)
+        .align_y(Alignment::Center)
+        .into()
 }
 
 fn surface<'a, M: 'a>(

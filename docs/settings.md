@@ -73,6 +73,26 @@ back.
 Test: `tools/dev/smoke/arrange.sh` (2 and 3 virtual screens). Not tried on real
 monitors, with mixed scales, or by touch.
 
+## Developer
+
+Settings > About > Developer (`pages/developer.rs`; also found by search). The
+name, links to GitHub, the source and the website, and the contributors.
+
+The list is asked of
+`api.github.com/repos/Chandirasegaran/nexus-os/contributors` with `curl` only
+when the page is opened: https only, 10 seconds, 256 KB, `User-Agent: NexusOS`
+and nothing about the person or computer. It is kept in
+`~/.cache/nexus/contributors.json` and not asked again within a day. Without an
+answer the kept list, or just the developer, is shown with "Try again".
+
+The answer is not trusted: bots and logins that are not letters, digits and
+hyphens are left out, names are cut at 64 characters without control marks, at
+most 100 rows, and every address is built here. Contributors are shown by their
+login, since that list carries no full names.
+
+Test: `tools/dev/smoke/developer.sh` (pretend server). Not tried against GitHub
+itself.
+
 ## Keyboard shortcuts
 
 Every shortcut of the window manager, in groups, found by words or by pressing

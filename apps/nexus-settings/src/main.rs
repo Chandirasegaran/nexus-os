@@ -386,6 +386,7 @@ impl Settings {
         if let Some(to) = id
             .strip_prefix("page:")
             .or_else(|| id.strip_prefix("tile:"))
+            .or_else(|| (id == "developer").then_some("developer"))
         {
             if let Some(page) = find(to) {
                 self.open(page.id, fx);
@@ -1235,6 +1236,7 @@ mod searched {
 
     const PAGES: &[&str] = &[
         include_str!("pages/about.rs"),
+        include_str!("pages/developer.rs"),
         include_str!("pages/access.rs"),
         include_str!("pages/accounts.rs"),
         include_str!("pages/devices.rs"),
@@ -1255,6 +1257,9 @@ mod searched {
     /// Rows that only say how things are: nothing to look for.
     const SAID: &[&str] = &[
         "password-note",
+        "contributors-retry",
+        "contributors-wait",
+        "contributors-none",
         "printer-state",
         "ink",
         "printer-do",
@@ -1315,6 +1320,9 @@ mod searched {
             ("mouse speed", "mouse-speed"),
             ("hdr", "hdr"),
             ("sleep", "screen-off"),
+            ("developer", "developer"),
+            ("who made", "developer"),
+            ("contributors", "developer"),
         ] {
             assert!(
                 search(typed).iter().take(5).any(|e| e.row == row),

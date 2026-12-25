@@ -244,7 +244,8 @@ fn open(state: &State, page: &Page) -> Row {
 pub fn category(state: &State, id: &str) -> Vec<Group> {
     let rows = PAGES
         .iter()
-        .filter(|p| p.category == id && offered(state, p.id))
+        // Developer is reached from About, not listed.
+        .filter(|p| p.category == id && p.id != "developer" && offered(state, p.id))
         .map(|p| open(state, p))
         .collect();
     vec![group("", rows)]

@@ -5,6 +5,7 @@
 pub mod about;
 mod access;
 pub mod accounts;
+pub mod developer;
 pub mod devices;
 pub mod display;
 pub mod network;
@@ -53,6 +54,7 @@ pub enum Msg {
     Switches(Update<switches::State, switches::Event>),
     /// What upower has of the battery's last day.
     History(Vec<Option<power::Point>>),
+    Developer(developer::Found),
     Query(String),
     Submit,
     Row(String, Value),
@@ -163,6 +165,7 @@ pub struct State {
     pub finger: Option<async_channel::Sender<()>>,
     pub switches: Option<Switches>,
     pub history: Vec<Option<power::Point>>,
+    pub developer: developer::State,
     /// What filters the shortcuts.
     pub filter: String,
     pub shortcuts: shortcuts::Keys,
@@ -191,6 +194,7 @@ impl State {
             finger: None,
             switches: None,
             history: Vec::new(),
+            developer: developer::State::default(),
             filter: String::new(),
             shortcuts: shortcuts::Keys::default(),
             has_touch: true,
@@ -360,6 +364,7 @@ pub fn module(page: &str) -> &'static str {
         "power" => "power",
         "windows" => "windows",
         "about" => "about",
+        "developer" => "developer",
         "shortcuts" => "shortcuts",
         "bluetooth" | "mouse" | "keyboard" => "devices",
         "printers" => "printers",
@@ -424,6 +429,7 @@ pub fn groups(state: &State, page: &str) -> Vec<Group> {
         "accounts" => accounts::groups(state, page),
         "shortcuts" => shortcuts::groups(state),
         "about" => about::groups(state),
+        "developer" => developer::groups(state),
         _ => Vec::new(),
     };
     for g in &mut all {
@@ -475,6 +481,7 @@ pub fn enter(state: &mut State, at: &'static str, fx: &mut Fx) {
             "time" => time::enter(fx),
             "privacy" => privacy::enter(state, fx),
             "about" => about::enter(fx),
+            "developer" => developer::enter(state, fx),
             "shortcuts" => shortcuts::enter(state),
             "display" => display::enter(state, fx),
             "sound" => sound::enter(state, fx),
@@ -513,6 +520,7 @@ pub fn act(state: &mut State, page: &str, id: &str, value: Value, fx: &mut Fx) {
         "accounts" => accounts::act(state, id, value, fx),
         "shortcuts" => shortcuts::act(state, id, value, fx),
         "about" => about::act(state, id, value, fx),
+        "developer" => developer::act(state, id, value, fx),
         _ => {}
     }
 }
@@ -584,6 +592,7 @@ pub fn message(state: &mut State, msg: Msg, fx: &mut Fx) {
         }
         Msg::Switches(update) => privacy::switched(update, fx),
         Msg::History(history) => state.history = history,
+        Msg::Developer(found) => developer::found(state, found),
         Msg::Closing => display::keep(state, false, fx),
         _ => {}
     }
