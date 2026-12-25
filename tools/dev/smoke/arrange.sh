@@ -93,6 +93,19 @@ sleep 3.2
 shot identified
 (($(differ identify identified) > 2000)) || fail "no numbers were shown"
 pass "Identify shows numbers, which go away"
+
+# The other screen as the main one: it comes first in the desktop's list.
+main() { msg outputs | python3 -c 'import json,sys; print(json.load(sys.stdin)["outputs"][0]["name"])'; }
+expect "the first screen is the main one" winit main
+go display main-screen
+key Right
+expect "the second is now" winit-2 main
+is "and the page says so" "2  winit-2" "r['main-screen']['value']"
+shot main-second
+go display main-screen
+key Left
+expect "and back" winit main
+pass "Main screen: the other one, and back"
 quit
 stop_comp
 
