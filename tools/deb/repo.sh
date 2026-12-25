@@ -15,8 +15,9 @@
 # DIR/index/apt-index[-test]/  Packages, Release, InRelease, Release.gpg, news.md
 # DIR/packages/vVERSION/FILE   the packages, for the GitHub release of VERSION
 #
-# The index is a flat apt repository. Its packages are named pool/vVERSION/FILE,
-# relative to the address of the source (not to the index's own folder).
+# The index is a flat apt repository. Its packages are named vVERSION/FILE,
+# relative to the address of the source. The files of a GitHub release have the
+# same names, so that both addresses in mirrors.list can give them.
 set -euo pipefail
 
 die() { echo "repo.sh: $*" >&2; exit 2; }
@@ -104,7 +105,7 @@ else
     cp "$deb" "$out/packages/v$v/$file"
     {
       dpkg-deb -f "$deb"
-      echo "Filename: pool/v$v/$file"
+      echo "Filename: v$v/$file"
       echo "Size: $(stat -c %s "$deb")"
       echo "SHA256: $(sha256sum "$deb" | cut -d' ' -f1)"
       [[ -z $phase || $phase -ge 100 ]] || echo "Phased-Update-Percentage: $phase"

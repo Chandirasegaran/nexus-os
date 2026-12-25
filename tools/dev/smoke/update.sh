@@ -62,8 +62,7 @@ publish() { # repo.sh options...
     rm -rf "$srv/apt/apt-index"
     cp -r "$work/index/index/apt-index" "$srv/apt/"
     if [[ -d $work/index/packages ]]; then
-        mkdir -p "$srv/apt/pool"
-        cp -r "$work/index/packages/." "$srv/apt/pool/"
+        cp -r "$work/index/packages/." "$srv/apt/"
     fi
     # Served by date: a new index must not look older than the one before.
     sleep 1.1
