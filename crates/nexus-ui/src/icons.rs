@@ -69,6 +69,8 @@ fn load(path: &Path) -> Option<Picture> {
 pub struct Icons {
     dirs: Vec<PathBuf>,
     cache: HashMap<String, Picture>,
+    /// The `Icon=` each was learned with.
+    from: HashMap<String, String>,
     dark: bool,
 }
 
@@ -77,6 +79,7 @@ impl Default for Icons {
         Self {
             dirs: data_dirs(),
             cache: HashMap::new(),
+            from: HashMap::new(),
             dark: false,
         }
     }
@@ -93,23 +96,35 @@ impl Icons {
 
     /// Make sure `name` is known. `icon` is the desktop file's `Icon=`.
     pub fn learn(&mut self, name: &str, icon: &str) {
-        if self.cache.contains_key(name) {
+        // Looked for again when the menu entry now names a file of its own,
+        // as after Apps has given an installed program its icon.
+        if self.cache.contains_key(name)
+            && (!icon.starts_with('/') || self.from.get(name).is_some_and(|had| had == icon))
+        {
             return;
         }
+        self.from.insert(name.to_owned(), icon.to_owned());
         let picture = own(name, self.dark)
             .or_else(|| own(icon, self.dark))
             .or_else(|| find(&self.dirs, icon).and_then(|p| load(&p)))
             .or_else(|| find(&self.dirs, name).and_then(|p| load(&p)))
-            .unwrap_or_else(|| Picture::of(IconId::Doc));
+            .unwrap_or_else(|| tile(name));
         self.cache.insert(name.to_owned(), picture);
     }
 
-    /// The picture for `name`; a plain sheet until it has been learned.
+    /// The picture for `name`; its letter until it has been learned.
     pub fn get(&self, name: &str) -> Picture {
         self.cache
             .get(name)
             .cloned()
             .or_else(|| own(name, self.dark))
-            .unwrap_or_else(|| Picture::of(IconId::Doc))
+            .unwrap_or_else(|| tile(name))
     }
+}
+
+/// For a program with no icon: its first letter, never a sheet of paper.
+pub fn tile(name: &str) -> Picture {
+    Picture::Vector(svg::Handle::from_memory(
+        shell_core::tile::svg(name).into_bytes(),
+    ))
 }

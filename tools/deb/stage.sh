@@ -39,6 +39,7 @@ done
 data="$src/apps/nexus-files/data"
 put "$data/org.freedesktop.FileManager1.service" usr/share/dbus-1/services/org.freedesktop.FileManager1.service
 put "$data/mimeapps.list" etc/xdg/mimeapps.list
+put "$src/apps/nexus-apps/data/nexusos-apps-repair.desktop" etc/xdg/autostart/nexusos-apps-repair.desktop
 for name in weather:nexus-forecast remind:nexus-agenda; do
   for unit in service timer; do
     put "$src/crates/${name#*:}/data/nexus-${name%:*}.$unit" "usr/lib/systemd/user/nexus-${name%:*}.$unit"

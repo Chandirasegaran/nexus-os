@@ -8,8 +8,7 @@ use iced::{
 };
 use nexus_app::Cx;
 use nexus_apps::model::{self, Row, Source};
-use nexus_ui::{Kind, Ui, icons::Picture};
-use shell_core::icons::IconId;
+use nexus_ui::{Kind, Ui};
 
 pub fn view<'a>(
     app: &'a Apps,
@@ -90,7 +89,7 @@ fn app_row<'a>(
         .app_icons
         .get(&row_data.id)
         .cloned()
-        .unwrap_or_else(|| Picture::of(IconId::Doc));
+        .unwrap_or_else(|| nexus_ui::icons::tile(&row_data.name));
     let max_name = if wide { 44 } else { 24 };
     let left = row![
         icon.view(32.0, 1.0),

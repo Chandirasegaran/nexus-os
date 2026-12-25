@@ -26,6 +26,12 @@ fn main() -> ExitCode {
             }
         };
     }
+    // At sign-in: programs installed by an earlier version get their names,
+    // icons and window ids, without a window.
+    if args.first().is_some_and(|w| w == "--repair") {
+        nexus_apps::user::Home::from_system().repair(true);
+        return ExitCode::SUCCESS;
+    }
     let mut info = Info::new("org.nexusos.Apps", "apps", "Apps");
     info.icon = Some(IconId::Apps);
     info.size = Size::new(760.0, 620.0);

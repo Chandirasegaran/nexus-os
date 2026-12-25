@@ -77,6 +77,9 @@ impl Apps {
                 .or_else(|| nexus_launcher::find_icon(&dirs, app_id))?;
             file(&path)
         });
+        // No icon at all: the letter of its name.
+        let letter = found.as_ref().map_or(app_id, |(_, e)| e.name.as_str());
+        let icon = icon.or_else(|| svg(shell_core::tile::svg(letter).as_bytes()));
         let name = match found {
             _ if matches!(app_id, "foot" | "org.nexusos.Terminal") => "Terminal".into(),
             Some((_, e)) => e.name,
@@ -99,6 +102,7 @@ mod tests {
         assert!(look.icon.is_some());
         assert_eq!(look.title("foot", "foot"), "Terminal");
         assert_eq!(look.title("~/src", "foot"), "~/src");
-        assert!(apps.look("no.such.Thing", true).icon.is_none());
+        // One that nobody knows still has a picture: its letter.
+        assert!(apps.look("no.such.Thing", true).icon.is_some());
     }
 }

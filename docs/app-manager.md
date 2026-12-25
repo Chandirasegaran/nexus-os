@@ -106,3 +106,25 @@ privileged Debian package operations as `root`.
 - **Desktop integration:** Start and taskbar right-click **Uninstall** invokes
   `nexus-apps --uninstall <id>`, and Files opens `.deb`, `.AppImage`, `.rpm`,
   and supported archives with `org.nexusos.Apps.desktop`.
+
+## Names, icons and windows of programs installed from a file
+
+What an AppImage or archive brings is looked over (`unpack::icon_in`, eight
+folders deep): the `Icon=` of its own menu entry, `.DirIcon`, `share/icons`,
+then square pictures named like the app, `icon` or `logo` (Flutter's
+`flutter_assets`, Electron's `resources`), the largest up to 512. Variants for
+a tray or one colour, and pictures of plug-ins, come last. The one chosen is
+copied to `files/.nexus-icon.png` or `.svg`; with none, that file is a coloured
+tile with the first letter (`shell_core::tile`, also what the shell and the
+title bar show for any program without an icon). The name is the menu entry's,
+else the file name's words.
+
+The window manager gives the windows of such a program the id of its menu
+entry, `nexus-app-<id>`, by the path of the process
+(`nexus_launcher::installed_by_apps`), so name, icon and pinning are right even
+when the program calls itself something else. `StartupWMClass` is written when
+the program's own entry says it.
+
+Programs installed before are looked at again once, at sign-in
+(`nexus-apps --repair`, an autostart entry) and when Apps opens
+(`Record::looked`). An icon inside an Electron `app.asar` is not read.

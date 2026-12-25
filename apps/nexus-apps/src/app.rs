@@ -170,7 +170,10 @@ impl Apps {
         let home = self.home.clone();
         off_or(
             Msg::Nothing,
-            move || model::rows(&home),
+            move || {
+                home.repair(true);
+                model::rows(&home)
+            },
             move |r| Msg::Loaded(seq, r),
         )
     }
