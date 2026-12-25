@@ -48,6 +48,8 @@ pub enum Notice {
     Layout(String),
     /// Something the window manager says, such as where a gap went.
     Said(String),
+    /// Off, Low, High or Auto.
+    KeyboardLight(String),
 }
 
 impl Notice {
@@ -223,6 +225,7 @@ pub fn words(notice: &Notice, data: &Data) -> (String, String) {
         )),
         Notice::Layout(name) => one(name.clone()),
         Notice::Said(text) => one(text.clone()),
+        Notice::KeyboardLight(level) => one(format!("Keyboard light: {level}")),
     }
 }
 
@@ -460,6 +463,7 @@ impl Pill {
             ),
             Notice::Layout(_) => art::glyph_picture(glyph::GLOBE, solid),
             Notice::Said(_) => art::glyph_picture(glyph::JOIN, solid),
+            Notice::KeyboardLight(_) => art::glyph_picture(glyph::KEYBOARD, solid),
         };
         let icon = art::picture(source, size::PILL_ICON, size::PILL_ICON, alpha);
         let (heading, under) = lines(&self.notice, data);

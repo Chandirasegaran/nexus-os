@@ -15,6 +15,12 @@ comp="main non-free-firmware"
 mozilla=/etc/apt/keyrings/packages.mozilla.org.asc
 install -D -m 644 "$src/distro/overlay$mozilla" "$mozilla"
 
+# Our own files as the package an installed system also updates with.
+if [[ -d /bins ]]; then
+  bash "$src/tools/deb/make.sh" "$src" /bins "$VERSION" "$work/deb"
+  export NEXUS_DEB="$work/deb/nexusos-$VERSION.deb"
+fi
+
 mmdebstrap --mode=root --variant=minbase --format=directory \
   --aptopt='APT::Install-Recommends "false"' \
   --include="$packages" \

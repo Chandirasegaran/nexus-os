@@ -80,6 +80,14 @@ fn orders() -> &'static mpsc::Sender<Order> {
                 };
                 if let Err(e) = result {
                     eprintln!("cast: {e}");
+                    // Said in the panel: a click that does nothing tells nothing.
+                    if !matches!(order, Order::Close) {
+                        ext::send(Ext::Cast(View {
+                            state: "failed".into(),
+                            trouble: format!("Casting did not answer: {e}"),
+                            ..View::default()
+                        }));
+                    }
                 }
             }
         });

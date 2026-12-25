@@ -6,7 +6,7 @@ use std::{
     ffi::{CStr, CString},
     io,
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use async_io::Timer;
@@ -15,10 +15,17 @@ use pulseaudio::protocol::{self as pa, Command as Pa};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Handle, Hub,
+    Handle, Hub, lights,
     pulse::{self, Incoming, Pulse},
 };
 
+mod routes;
+
+use routes::{Card, CardPort, Choice, Node, Profile};
+
+/// How long we insist on our pick after a plug event, while the sound server
+/// is still making up its own mind.
+const SETTLE: Duration = Duration::from_secs(3);
 /// The largest volume offered, as in other desktops' "over-amplification".
 pub const MAX_PERCENT: u32 = 150;
 const OUR_METER: &str = "nexus-peak-meter";
@@ -62,6 +69,16 @@ pub struct Device {
     pub default: bool,
     pub ports: Vec<Port>,
     pub active_port: Option<String>,
+    /// The card, only when two devices have the same description.
+    pub detail: Option<String>,
+}
+
+impl Device {
+    /// It plays right now. The others are in another profile of their card, or
+    /// another port: choosing one switches first.
+    pub fn ready(&self) -> bool {
+        !self.name.starts_with("card:")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]
@@ -175,6 +192,9 @@ struct Choices {
     auto_switch: bool,
     /// Devices the user switched away from: do not switch to them again.
     stay_off: BTreeSet<String>,
+    /// What the person picked, newest first.
+    chosen_outputs: Vec<String>,
+    chosen_inputs: Vec<String>,
 }
 
 impl Default for Choices {
@@ -182,6 +202,8 @@ impl Default for Choices {
         Self {
             auto_switch: true,
             stay_off: BTreeSet::new(),
+            chosen_outputs: Vec::new(),
+            chosen_inputs: Vec::new(),
         }
     }
 }
@@ -277,106 +299,198 @@ fn cstring(s: &str) -> CString {
     CString::new(s.replace('\0', "")).unwrap_or_default()
 }
 
-#[allow(clippy::too_many_arguments)] // one field of the reply each
-fn device(
-    index: u32,
-    name: &CStr,
-    description: Option<&CString>,
-    props: &pa::Props,
-    ports: &[pa::port_info::PortInfo],
-    active: usize,
-    cvolume: &pa::ChannelVolume,
-    muted: bool,
-    input: bool,
-) -> Device {
-    let name = text(name);
-    let port = ports.get(active);
-    let mut kind = kind_of(
-        &prop(props, pa::Prop::DeviceFormFactor).unwrap_or_default(),
-        &prop(props, pa::Prop::DeviceBus).unwrap_or_default(),
-        port.map_or(pa::port_info::PortType::Unknown, |p| p.port_type),
-        &name,
-    );
-    if input && !matches!(kind, Kind::Headset | Kind::Bluetooth) {
-        kind = Kind::Microphone;
-    }
-    Device {
-        index,
-        description: description.map_or_else(|| name.clone(), |d| text(d)),
-        kind,
-        volume: percent(cvolume),
-        muted,
-        default: false,
-        ports: ports
+fn to_card(c: &pa::CardInfo) -> Card {
+    let said = |key| prop(&c.props, key);
+    Card {
+        index: c.index,
+        name: text(&c.name),
+        description: said(pa::Prop::DeviceDescription).unwrap_or_else(|| text(&c.name)),
+        bus: said(pa::Prop::DeviceBus).unwrap_or_default(),
+        form: said(pa::Prop::DeviceFormFactor).unwrap_or_default(),
+        active: c.active_profile.as_deref().map(text).unwrap_or_default(),
+        profiles: c
+            .profiles
             .iter()
-            .map(|p| Port {
+            .map(|p| Profile {
+                name: text(&p.name),
+                // Old servers do not say; 0 is "no".
+                available: p.available != 0,
+                priority: p.priority,
+            })
+            .collect(),
+        ports: c
+            .ports
+            .iter()
+            .map(|p| CardPort {
                 name: text(&p.name),
                 description: p
                     .description
                     .as_ref()
                     .map_or_else(|| text(&p.name), |d| text(d)),
+                kind: p.port_type,
+                // The protocol's names are the wrong way round: 1 is what a
+                // sink has.
+                input: p.dir == pa::port_info::PortDirection::Output,
                 available: p.available != pa::port_info::PortAvailable::No,
+                priority: p.priority,
+                profiles: p.profiles.iter().map(|n| text(n)).collect(),
+                monitor: prop(&p.props, pa::Prop::DeviceProductName).filter(|m| !m.is_empty()),
             })
             .collect(),
-        active_port: port.map(|p| text(&p.name)),
-        name,
     }
+}
+
+/// What a sink and a source have in common.
+struct Raw<'a> {
+    index: u32,
+    name: &'a CString,
+    description: Option<&'a CString>,
+    props: &'a pa::Props,
+    card: Option<u32>,
+    ports: &'a [pa::port_info::PortInfo],
+    active: usize,
+    cvolume: &'a pa::ChannelVolume,
+    muted: bool,
+}
+
+/// The list for one direction, from the cards and what exists now.
+fn devices(
+    cards: &[Card],
+    raws: &[Raw<'_>],
+    default: Option<&CString>,
+    input: bool,
+) -> (Vec<Device>, Vec<Choice>) {
+    let nodes: Vec<Node> = raws
+        .iter()
+        .map(|r| Node {
+            name: text(r.name),
+            description: r.description.map_or_else(|| text(r.name), |d| text(d)),
+            bus: prop(r.props, pa::Prop::DeviceBus).unwrap_or_default(),
+            form: prop(r.props, pa::Prop::DeviceFormFactor).unwrap_or_default(),
+            card: r.card,
+            ports: r
+                .ports
+                .iter()
+                .map(|p| (text(&p.name), p.port_type))
+                .collect(),
+            active_port: r.ports.get(r.active).map(|p| text(&p.name)),
+            default: default == Some(r.name),
+        })
+        .collect();
+    let choices = routes::list(cards, &nodes, input);
+    let devices = choices
+        .iter()
+        .map(|c| {
+            let raw = c.node.filter(|_| c.active).map(|i| &raws[i]);
+            Device {
+                index: raw.map_or(u32::MAX, |r| r.index),
+                name: c.name.clone(),
+                description: c.label.clone(),
+                detail: c.detail.clone(),
+                kind: c.kind,
+                volume: raw.map_or(0, |r| percent(r.cvolume)),
+                muted: raw.is_some_and(|r| r.muted),
+                default: c.default,
+                ports: c
+                    .node
+                    .map(|i| raws[i].ports)
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|p| Port {
+                        name: text(&p.name),
+                        description: p
+                            .description
+                            .as_ref()
+                            .map_or_else(|| text(&p.name), |d| text(d)),
+                        available: p.available != pa::port_info::PortAvailable::No,
+                    })
+                    .collect(),
+                active_port: c.port.clone().filter(|_| c.active),
+            }
+        })
+        .collect();
+    (devices, choices)
 }
 
 /// Also keeps each device's channel count for setting volumes.
 struct Snapshot {
     state: State,
     channels: Vec<(Target, usize)>,
+    cards: Vec<Card>,
+    outputs: Vec<Choice>,
+    inputs: Vec<Choice>,
+    /// The names of the sinks and sources that exist, with their current ports.
+    sinks: Vec<(String, Vec<String>, Option<u32>)>,
+    sources: Vec<(String, Vec<String>, Option<u32>)>,
 }
 
 async fn snapshot(pulse: &mut Pulse) -> io::Result<Snapshot> {
     let server: pa::ServerInfo = pulse.request(&Pa::GetServerInfo).await?;
+    let cards: pa::CardInfoList = pulse.request(&Pa::GetCardInfoList).await?;
     let sinks: pa::SinkInfoList = pulse.request(&Pa::GetSinkInfoList).await?;
     let sources: pa::SourceInfoList = pulse.request(&Pa::GetSourceInfoList).await?;
     let inputs: pa::SinkInputInfoList = pulse.request(&Pa::GetSinkInputInfoList).await?;
     let outputs: pa::SourceOutputInfoList = pulse.request(&Pa::GetSourceOutputInfoList).await?;
+    let cards: Vec<Card> = cards.iter().map(to_card).collect();
     let mut channels = Vec::new();
     let mut state = State {
         available: true,
         ..State::default()
     };
-    for s in &sinks {
-        let mut d = device(
-            s.index,
-            &s.name,
-            s.description.as_ref(),
-            &s.props,
-            &s.ports,
-            s.active_port,
-            &s.cvolume,
-            s.muted,
-            false,
-        );
-        d.default = server.default_sink_name.as_ref() == Some(&s.name);
-        channels.push((Target::Output(d.name.clone()), s.cvolume.channels().len()));
-        state.outputs.push(d);
+    let raw_sinks: Vec<Raw<'_>> = sinks
+        .iter()
+        .map(|s| Raw {
+            index: s.index,
+            name: &s.name,
+            description: s.description.as_ref(),
+            props: &s.props,
+            card: s.card_index,
+            ports: &s.ports,
+            active: s.active_port,
+            cvolume: &s.cvolume,
+            muted: s.muted,
+        })
+        .collect();
+    let raw_sources: Vec<Raw<'_>> = sources
+        .iter()
+        .filter(|s| s.monitor_of_sink_index.is_none())
+        .map(|s| Raw {
+            index: s.index,
+            name: &s.name,
+            description: s.description.as_ref(),
+            props: &s.props,
+            card: s.card_index,
+            ports: &s.ports,
+            active: s.active_port,
+            cvolume: &s.cvolume,
+            muted: s.muted,
+        })
+        .collect();
+    for s in &raw_sinks {
+        channels.push((Target::Output(text(s.name)), s.cvolume.channels().len()));
     }
-    for s in sources.iter().filter(|s| s.monitor_of_sink_index.is_none()) {
-        let mut d = device(
-            s.index,
-            &s.name,
-            s.description.as_ref(),
-            &s.props,
-            &s.ports,
-            s.active_port,
-            &s.cvolume,
-            s.muted,
-            true,
-        );
-        d.default = server.default_source_name.as_ref() == Some(&s.name);
-        channels.push((Target::Input(d.name.clone()), s.cvolume.channels().len()));
-        state.inputs.push(d);
+    for s in &raw_sources {
+        channels.push((Target::Input(text(s.name)), s.cvolume.channels().len()));
     }
+    let (out, out_choices) = devices(
+        &cards,
+        &raw_sinks,
+        server.default_sink_name.as_ref(),
+        false,
+    );
+    let (into, in_choices) = devices(
+        &cards,
+        &raw_sources,
+        server.default_source_name.as_ref(),
+        true,
+    );
+    state.outputs = out;
+    state.inputs = into;
     for i in &inputs {
         if prop(&i.props, pa::Prop::MediaRole).as_deref() == Some("event") {
             continue;
         }
-        let Some(output) = state.outputs.iter().find(|o| o.index == i.sink_index) else {
+        let Some(output) = raw_sinks.iter().find(|o| o.index == i.sink_index) else {
             continue;
         };
         channels.push((Target::App(i.index), i.cvolume.channels().len()));
@@ -388,7 +502,7 @@ async fn snapshot(pulse: &mut Pulse) -> io::Result<Snapshot> {
             pid: prop(&i.props, pa::Prop::ApplicationProcessId).and_then(|p| p.parse().ok()),
             volume: percent(&i.cvolume),
             muted: i.muted,
-            output: output.name.clone(),
+            output: text(output.name),
             playing: !i.corked,
         });
     }
@@ -399,7 +513,68 @@ async fn snapshot(pulse: &mut Pulse) -> io::Result<Snapshot> {
                 .iter()
                 .any(|s| s.index == o.source_index && s.monitor_of_sink_index.is_some())
     });
-    Ok(Snapshot { state, channels })
+    let exist = |raws: &[Raw<'_>]| {
+        raws.iter()
+            .map(|r| {
+                (
+                    text(r.name),
+                    r.ports
+                        .get(r.active)
+                        .map(|p| text(&p.name))
+                        .into_iter()
+                        .collect(),
+                    r.card,
+                )
+            })
+            .collect()
+    };
+    let sinks = exist(&raw_sinks);
+    let sources = exist(&raw_sources);
+    Ok(Snapshot {
+        state,
+        channels,
+        cards,
+        outputs: out_choices,
+        inputs: in_choices,
+        sinks,
+        sources,
+    })
+}
+
+/// What we know about one direction between two looks at the sound server.
+#[derive(Default)]
+struct Side {
+    choices: Vec<Choice>,
+    /// Name of each sink or source, its current port and card.
+    nodes: Vec<(String, Vec<String>, Option<u32>)>,
+    /// Key of the one in use, and of those before it, newest first.
+    current: Option<String>,
+    recent: Vec<String>,
+    /// Held against the server's own pick until then.
+    intended: Option<(String, Instant)>,
+    /// Waiting for the card's new profile to appear.
+    pending: Option<(String, Instant)>,
+}
+
+impl Side {
+    fn note(&mut self, key: Option<String>) {
+        let Some(key) = key else { return };
+        if self.current.as_ref() == Some(&key) {
+            return;
+        }
+        if let Some(old) = self.current.replace(key) {
+            self.recent.retain(|k| *k != old);
+            self.recent.insert(0, old);
+            self.recent.truncate(8);
+        }
+    }
+
+    fn default_key(&self) -> Option<String> {
+        self.choices
+            .iter()
+            .find(|c| c.default)
+            .map(|c| c.key.clone())
+    }
 }
 
 struct Meter {
@@ -412,10 +587,14 @@ struct Meter {
 struct Session<'a> {
     pulse: Pulse,
     hub: &'a Hub<State, Event>,
+    lights: &'a lights::Follower,
     choices: Choices,
     channels: Vec<(Target, usize)>,
     meter: Option<Meter>,
     wanted_meter: Option<bool>,
+    cards: Vec<Card>,
+    output: Side,
+    input: Side,
     /// The device we switched to by ourselves.
     switched: Option<String>,
     first: bool,
@@ -429,46 +608,217 @@ impl Session<'_> {
     }
 
     async fn refresh(&mut self) -> io::Result<()> {
-        let before = self.hub.state();
         let mut snap = snapshot(&mut self.pulse).await?;
         snap.state.auto_switch = self.choices.auto_switch;
         self.channels = snap.channels;
+        self.cards = snap.cards;
+        let before = std::mem::replace(&mut self.output.choices, snap.outputs);
+        let before_in = std::mem::replace(&mut self.input.choices, snap.inputs);
+        self.output.nodes = snap.sinks;
+        self.input.nodes = snap.sources;
         if !self.first {
-            let arrived: Vec<Device> = snap
-                .state
-                .outputs
+            let arrived: Vec<Choice> = self
+                .output
+                .choices
                 .iter()
-                .filter(|d| {
-                    d.kind.personal()
-                        && !before
-                            .outputs
-                            .iter()
-                            .any(|b| b.name == d.name && b.kind == d.kind)
+                .filter(|c| {
+                    c.available
+                        && c.kind.personal()
+                        && !before.iter().any(|b| b.available && b.key == c.key)
                 })
                 .cloned()
                 .collect();
-            for d in arrived {
-                let switch = self.choices.auto_switch && !self.choices.stay_off.contains(&d.name);
-                if switch && !d.default {
-                    self.pulse
-                        .act(&Pa::SetDefaultSink(cstring(&d.name)))
-                        .await?;
-                    self.switched = Some(d.name.clone());
-                    for o in &mut snap.state.outputs {
-                        o.default = o.name == d.name;
-                    }
+            let mut taken = false;
+            for c in arrived {
+                let switch = self.choices.auto_switch && !self.choices.stay_off.contains(&c.key);
+                if switch {
+                    self.switched = Some(c.key.clone());
+                    self.output.intended = Some((c.key.clone(), Instant::now() + SETTLE));
+                    taken = true;
                 }
                 self.hub.event(Event::Headphones {
-                    name: d.name,
-                    description: d.description,
-                    kind: d.kind,
+                    name: c.name,
+                    description: c.label,
+                    kind: c.kind,
                     switched: switch,
                 });
             }
+            if !taken
+                && let Some(key) = routes::follow(
+                    &before,
+                    &self.output.choices,
+                    self.output.current.as_deref(),
+                    &self.choices.chosen_outputs,
+                    &self.output.recent,
+                )
+            {
+                self.output.intended = Some((key, Instant::now() + SETTLE));
+            }
+            if let Some(key) = routes::follow(
+                &before_in,
+                &self.input.choices,
+                self.input.current.as_deref(),
+                &self.choices.chosen_inputs,
+                &self.input.recent,
+            ) {
+                self.input.intended = Some((key, Instant::now() + SETTLE));
+            }
         }
         self.first = false;
+        for input in [false, true] {
+            if let Err(e) = self.settle(input, &snap.state.apps).await {
+                self.failed(e);
+            }
+        }
+        self.lights.hear(&snap.state);
         self.hub.publish(snap.state);
         self.follow_meter().await
+    }
+
+    fn side(&mut self, input: bool) -> &mut Side {
+        if input {
+            &mut self.input
+        } else {
+            &mut self.output
+        }
+    }
+
+    /// Finish a switch that waited for a profile, and keep what we intended.
+    async fn settle(&mut self, input: bool, apps: &[App]) -> io::Result<()> {
+        let now = Instant::now();
+        let side = self.side(input);
+        if let Some((key, until)) = side.pending.clone() {
+            let ready = side.choices.iter().any(|c| c.key == key && c.node.is_some());
+            if ready {
+                side.pending = None;
+                return self.activate(input, &key, apps).await;
+            }
+            if now > until {
+                side.pending = None;
+                side.intended = None;
+                return Err(io::Error::other("the device could not be switched on"));
+            }
+            return Ok(());
+        }
+        let in_use = side.default_key();
+        match side.intended.clone() {
+            Some((key, until)) if now <= until => {
+                side.current = side.current.take().or_else(|| in_use.clone());
+                let there = side.choices.iter().any(|c| c.key == key && c.available);
+                if there && in_use.as_ref() != Some(&key) {
+                    side.note(Some(key.clone()));
+                    self.activate(input, &key, apps).await?;
+                } else {
+                    side.note(in_use.filter(|k| *k == key));
+                }
+            }
+            _ => {
+                side.intended = None;
+                side.note(in_use);
+            }
+        }
+        Ok(())
+    }
+
+    /// Make this the one that plays or records, switching its card's profile
+    /// first if it is not there yet.
+    async fn activate(&mut self, input: bool, key: &str, apps: &[App]) -> io::Result<()> {
+        let side = if input { &self.input } else { &self.output };
+        let Some(choice) = side.choices.iter().find(|c| c.key == key).cloned() else {
+            return Ok(());
+        };
+        let Some(node) = choice.node.and_then(|i| side.nodes.get(i)).cloned() else {
+            let Some(card) = choice
+                .card
+                .and_then(|at| self.cards.iter().find(|c| c.index == at))
+            else {
+                return Ok(());
+            };
+            let Some(port) = choice.port.as_deref() else {
+                return Ok(());
+            };
+            // The port in use in the other direction, if it is on this card.
+            let other = if input { &self.output } else { &self.input };
+            let keep = other
+                .choices
+                .iter()
+                .find(|c| c.default && c.card == choice.card)
+                .and_then(|c| c.port.as_deref());
+            let profile = routes::best_profile(card, port, keep)
+                .ok_or_else(|| io::Error::other("no sound profile has this device"))?;
+            let command = Pa::SetCardProfile(pa::SetCardProfileParams {
+                card_index: Some(card.index),
+                card_name: None,
+                profile_name: cstring(&profile),
+            });
+            self.pulse.act(&command).await?;
+            self.side(input).pending = Some((key.to_owned(), Instant::now() + SETTLE * 2));
+            return Ok(());
+        };
+        let name = node.0;
+        if let Some(port) = &choice.port
+            && !node.1.contains(port)
+        {
+            let params = pa::SetPortParams {
+                index: None,
+                name: Some(cstring(&name)),
+                port_name: cstring(port),
+            };
+            let command = if input {
+                Pa::SetSourcePort(params)
+            } else {
+                Pa::SetSinkPort(params)
+            };
+            self.pulse.act(&command).await?;
+        }
+        if input {
+            return self.pulse.act(&Pa::SetDefaultSource(cstring(&name))).await;
+        }
+        self.pulse.act(&Pa::SetDefaultSink(cstring(&name))).await?;
+        // Apps already playing follow.
+        for app in apps {
+            if let Err(e) = self.move_app(app.index, &name).await {
+                self.failed(e);
+            }
+        }
+        Ok(())
+    }
+
+    /// The person picked a device.
+    async fn choose(&mut self, input: bool, name: &str, apps: &[App]) -> io::Result<()> {
+        let side = if input { &self.input } else { &self.output };
+        let Some(key) = side
+            .choices
+            .iter()
+            .find(|c| c.name == name)
+            .map(|c| c.key.clone())
+        else {
+            return Err(io::Error::other("that device is gone"));
+        };
+        if !input {
+            if let Some(auto) = &self.switched
+                && *auto != key
+                && self.output.choices.iter().any(|c| c.key == *auto)
+            {
+                self.choices.stay_off.insert(auto.clone());
+            }
+            self.switched = None;
+            self.choices.stay_off.remove(&key);
+        }
+        let chosen = if input {
+            &mut self.choices.chosen_inputs
+        } else {
+            &mut self.choices.chosen_outputs
+        };
+        chosen.retain(|k| *k != key);
+        chosen.insert(0, key.clone());
+        chosen.truncate(20);
+        self.choices.save();
+        let side = self.side(input);
+        side.intended = Some((key.clone(), Instant::now() + SETTLE));
+        side.pending = None;
+        side.note(Some(key.clone()));
+        self.activate(input, &key, apps).await
     }
 
     /// Start, stop or move the meter to match what was asked.
@@ -625,26 +975,8 @@ impl Session<'_> {
                 None => Ok(()),
             },
             Command::SetDefault { target } => match target {
-                Target::Output(name) => {
-                    if let Some(auto) = &self.switched
-                        && *auto != name
-                        && state.outputs.iter().any(|o| o.name == *auto)
-                    {
-                        self.choices.stay_off.insert(auto.clone());
-                    }
-                    self.switched = None;
-                    self.choices.stay_off.remove(&name);
-                    self.choices.save();
-                    self.pulse.act(&Pa::SetDefaultSink(cstring(&name))).await?;
-                    // Apps already playing follow the choice.
-                    for app in &state.apps {
-                        if let Err(e) = self.move_app(app.index, &name).await {
-                            self.failed(e);
-                        }
-                    }
-                    Ok(())
-                }
-                Target::Input(name) => self.pulse.act(&Pa::SetDefaultSource(cstring(&name))).await,
+                Target::Output(name) => self.choose(false, &name, &state.apps).await,
+                Target::Input(name) => self.choose(true, &name, &state.apps).await,
                 Target::App(_) => Ok(()),
             },
             Command::SetPort { target, port } => {
@@ -738,6 +1070,7 @@ impl Session<'_> {
 pub fn start() -> Handle<State, Command, Event> {
     crate::spawn("audio", async |hub: Arc<Hub<State, Event>>, commands, _| {
         let mut pause = 1;
+        let lights = lights::Follower::start();
         loop {
             if let Some(path) = pulse::socket_path() {
                 pulse::wait_for(&path).await;
@@ -748,10 +1081,14 @@ pub fn start() -> Handle<State, Command, Event> {
                     let mut session = Session {
                         pulse,
                         hub: &hub,
+                        lights: &lights,
                         choices: Choices::load(),
                         channels: Vec::new(),
                         meter: None,
                         wanted_meter: None,
+                        cards: Vec::new(),
+                        output: Side::default(),
+                        input: Side::default(),
                         switched: None,
                         first: true,
                     };

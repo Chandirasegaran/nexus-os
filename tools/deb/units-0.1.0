@@ -1,0 +1,17 @@
+nftables.service
+apparmor.service
+greetd.service
+nexus-privacy.service
+nexus-authd.socket
+nexus-appd-repair.service
+nexus-boot-good.service
+nexus-splash-local-fs.service
+nexus-splash-sysinit.service
+nexus-splash-basic.service
+nexus-splash-user-sessions.service
+nexus-splash-quit.service
+nexus-splash-fail.service
+nexus-splash-shutdown.service
+nexus-splash-end.service
+nexus-weather.timer
+nexus-remind.timer

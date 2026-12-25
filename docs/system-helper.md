@@ -19,7 +19,7 @@ opens it (use `sudo` there).
 | `FirewallDown()` | removes those rules | `hotspot` | yes |
 | `Block(mac)`, `Unblock(mac)` | cuts a joined device off | `hotspot` | yes |
 | `OpenPortFor(peer, protocol, port)`, `ClosePortFor(…)` | lets `peer` reach a port here | `open-port` | yes; only NexusOS's own programs |
-| `SetChargeLimit(percent)` | 20 to 100 | `charge-limit` | yes |
+| `SetChargeLimit(percent)` | 80 or 100 | `charge-limit` | yes |
 | `SetCameraOff`, `SetMicrophoneOff`, `SetLocationOff` with `true` | switches off | `privacy.off` | yes |
 | the same with `false` | switches on again | `privacy.on` | your password |
 
@@ -90,3 +90,41 @@ holds after a restart. `72-nexus-privacy.rules` refuses devices plugged in later
   without the password.
 - On the card itself (no second interface), there are a few milliseconds between
   the hotspot ending and the rules going. The rules name that interface.
+
+## Charge limit
+
+`SetChargeLimit` writes only these, found by the helper itself:
+`/sys/class/power_supply/BAT*/charge_control_end_threshold`, or, where no battery
+has one, Lenovo's `/sys/bus/platform/drivers/ideapad_acpi/*/conservation_mode`
+(1 for 80 %). The choice is kept in `/var/lib/nexus/power/charge-limit` and set
+again after a start (`nexus-charge.service`, and udev rules for a battery or a
+maker's driver that appears late; nothing waits for hardware at start-up). The row in Settings > Power shows only where one of the two
+files exists. Tried with pretend sysfs folders only, not on a laptop.
+
+## Keyboard light
+
+Levels go through logind's `SetBrightness`, no root. Only `auto` needs the
+helper: `SetKeyboardAuto(on)` writes 1 or 0 to
+`/sys/class/leds/*::kbd_backlight/als_enabled` (action `keyboard-light`, no
+password). Drivers without that file have no auto step (Lenovo's `ideapad_acpi`
+in current kernels: its Fn+Space auto mode is the firmware's own). Changes made
+by firmware keys are seen through `brightness_hw_changed` and shown on screen.
+Tried in unit tests only, not on a laptop.
+
+## Lights in the mute keys
+
+Many laptops have a light in the microphone or the speaker key, and Linux lets it
+follow one sound card only, or nothing. Here it follows what the person hears and
+says: the default microphone and the default output (`crates/nexus-system/src/lights.rs`).
+
+- Every light named `*::micmute` or `*::mute` is used, on any laptop. No light, no call.
+- `SetMicrophoneLight` and `SetSpeakerLight` take only on or off (action
+  `mute-light`: the person at the screen, no password).
+- Taking a light remembers its kernel trigger in `/run/nexus-system/lights`; it is
+  given back when the helper ends. While somebody is signed in, the desktop takes
+  it again at once, also after a crash of the helper.
+
+Tried in a virtual machine with three pretend lights, two sound cards and real key
+presses: mute, unmute, another default microphone, nine quick presses, helper
+stopped and killed, signed out, and a call by a stranger, which is refused. A light
+of another name stays alone. Not yet seen on a real laptop.

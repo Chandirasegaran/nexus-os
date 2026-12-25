@@ -11,6 +11,7 @@ pub mod privacy;
 use std::{
     collections::HashMap,
     os::fd::OwnedFd,
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -27,8 +28,11 @@ use zbus::{
 };
 
 use crate::{
+    charge,
     dbus::{self, get},
     helper::{AP_IFACE, BUS_NAME, BUS_PATH, PROFILE, TABLE, format_mac, running_access_point},
+    keyboard,
+    lights::{self, Light},
     netlink::{self, Nl80211},
     network::{NM, NM_PATH},
     ports::{self, Port},
@@ -38,6 +42,8 @@ use crate::{
 const HOTSPOT: &str = "org.nexusos.system.hotspot";
 const LOCAL: &str = "org.nexusos.system.hotspot.local-access";
 const CHARGE: &str = "org.nexusos.system.charge-limit";
+const KEYLIGHT: &str = "org.nexusos.system.keyboard-light";
+const MUTELIGHT: &str = "org.nexusos.system.mute-light";
 const OFF: &str = "org.nexusos.system.privacy.off";
 const ON: &str = "org.nexusos.system.privacy.on";
 const PORT: &str = "org.nexusos.system.open-port";
@@ -200,6 +206,19 @@ async fn hotspot_at(conn: &Connection, index: u32) -> Result<String, String> {
 }
 
 impl System {
+    async fn mute_light(
+        &self,
+        light: Light,
+        muted: bool,
+        header: Header<'_>,
+        conn: &Connection,
+    ) -> Result<(), Error> {
+        let _busy = self.busy();
+        allowed(conn, &header, MUTELIGHT).await?;
+        lights::set(Path::new("/sys"), Path::new(lights::HELD), light, muted);
+        Ok(())
+    }
+
     fn busy(&self) -> Busy {
         self.0.busy.fetch_add(1, Ordering::SeqCst);
         Busy(self.0.clone())
@@ -373,10 +392,40 @@ impl System {
     ) -> Result<(), Error> {
         let _busy = self.busy();
         allowed(conn, &header, CHARGE).await?;
-        if !(20..=100).contains(&percent) {
-            return Err(Error::InvalidArgs("20 to 100".into()));
+        if percent != 80 && percent != 100 {
+            return Err(Error::InvalidArgs("80 or 100".into()));
         }
         charge_limit(percent).map_err(failed)
+    }
+
+    async fn set_keyboard_auto(
+        &self,
+        on: bool,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> Result<(), Error> {
+        let _busy = self.busy();
+        allowed(conn, &header, KEYLIGHT).await?;
+        keyboard::set_auto(Path::new("/sys"), on).map_err(failed)
+    }
+
+    /// The light in the microphone's mute key: on means muted.
+    async fn set_microphone_light(
+        &self,
+        muted: bool,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> Result<(), Error> {
+        self.mute_light(Light::Microphone, muted, header, conn).await
+    }
+
+    async fn set_speaker_light(
+        &self,
+        muted: bool,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> Result<(), Error> {
+        self.mute_light(Light::Speaker, muted, header, conn).await
     }
 
     async fn set_camera_off(
@@ -525,22 +574,19 @@ fn owned(open: &[(String, Port)]) -> impl Iterator<Item = &Port> {
 
 /// Remove every rule of ours.
 pub fn clean() -> Result<(), String> {
+    lights::give_back(Path::new("/sys"), Path::new(lights::HELD));
     let ports = firewall::load_ports([]);
     firewall::remove().and(ports)
 }
 
 fn charge_limit(percent: u8) -> Result<(), String> {
-    let mut done = false;
-    for entry in std::fs::read_dir("/sys/class/power_supply").map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
-        let file = entry.path().join("charge_control_end_threshold");
-        if entry.file_name().to_string_lossy().starts_with("BAT") && file.exists() {
-            std::fs::write(file, percent.to_string()).map_err(|e| e.to_string())?;
-            done = true;
-        }
-    }
-    done.then_some(())
-        .ok_or_else(|| "this battery has no charge limit".into())
+    charge::write(Path::new("/sys"), percent)?;
+    charge::save(Path::new(charge::SAVED), percent)
+}
+
+/// After a start: the limit the person chose.
+pub fn restore_charge() -> Result<(), String> {
+    charge::restore(Path::new("/sys"), Path::new(charge::SAVED))
 }
 
 enum Wake {
@@ -654,7 +700,11 @@ async fn run() -> zbus::Result<()> {
             let up = shared.up.lock().await;
             let other = match up.as_ref() {
                 Some(up) => up.orphaned.map(|t| t + ORPHAN),
-                None => (!open && shared.busy.load(Ordering::SeqCst) == 0).then(|| {
+                // A light taken from the kernel is kept: leaving would give it back.
+                None => (!open
+                    && shared.busy.load(Ordering::SeqCst) == 0
+                    && !lights::holding(Path::new(lights::HELD)))
+                .then(|| {
                     *shared
                         .last
                         .lock()
@@ -717,6 +767,7 @@ async fn run() -> zbus::Result<()> {
                     still_wanted(&conn, &shared).await;
                 } else if shared.busy.load(Ordering::SeqCst) == 0
                     && shared.ports.lock().await.is_empty()
+                    && !lights::holding(Path::new(lights::HELD))
                 {
                     let _ = conn.release_name(BUS_NAME).await;
                     return Ok(());

@@ -4033,14 +4033,14 @@ dependencies = [
 
 [[package]]
 name = "nexus-accessories"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "shell-core",
 ]
 
 [[package]]
 name = "nexus-admin"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rustix 1.1.7",
  "sha2 0.10.9",
@@ -4048,7 +4048,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-agenda"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -4063,7 +4063,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "iced",
  "nexus-config",
@@ -4077,7 +4077,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-appd"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-channel",
  "async-io",
@@ -4092,7 +4092,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-apps"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "flate2",
@@ -4111,7 +4111,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-archive"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "iced",
@@ -4128,7 +4128,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-ask"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "iced",
  "iced_layershell",
@@ -4140,7 +4140,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-auth"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "iced",
@@ -4159,7 +4159,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-authd"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "argon2",
  "libc",
@@ -4168,7 +4168,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-calc"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "iced",
  "nexus-app",
@@ -4182,7 +4182,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-calendar"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -4197,7 +4197,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-castd"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "gstreamer",
  "nexus-system",
@@ -4211,7 +4211,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-clock"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -4227,7 +4227,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-comp"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "calloop 0.14.5",
  "cosmic-text",
@@ -4255,7 +4255,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-config"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rustix 1.1.7",
  "serde",
@@ -4264,21 +4264,21 @@ dependencies = [
 
 [[package]]
 name = "nexus-control-center"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "shell-core",
 ]
 
 [[package]]
 name = "nexus-drivers"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "shell-core",
 ]
 
 [[package]]
 name = "nexus-edit"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "encoding_rs",
  "iced",
@@ -4302,7 +4302,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-exchange"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "raw-window-handle",
  "rustix 1.1.7",
@@ -4312,7 +4312,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-files"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "iced",
@@ -4338,7 +4338,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-forecast"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "nexus-config",
  "serde",
@@ -4347,7 +4347,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-fs"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bzip2",
  "chrono",
@@ -4364,7 +4364,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-greeter"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "iced",
  "iced_layershell",
@@ -4377,7 +4377,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-installer"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "nexus-drivers",
  "serde",
@@ -4387,7 +4387,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-ipc"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -4395,14 +4395,14 @@ dependencies = [
 
 [[package]]
 name = "nexus-launcher"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "shell-core",
 ]
 
 [[package]]
 name = "nexus-lock"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "iced",
  "iced_sessionlock",
@@ -4418,11 +4418,11 @@ dependencies = [
 
 [[package]]
 name = "nexus-motion"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "nexus-music"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "futures-lite",
  "gstreamer",
@@ -4444,14 +4444,14 @@ dependencies = [
 
 [[package]]
 name = "nexus-notifications"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "zbus",
 ]
 
 [[package]]
 name = "nexus-pam-pin"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "nexus-auth",
@@ -4459,7 +4459,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-photos"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "iced",
@@ -4484,7 +4484,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-portal"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "blocking",
  "chrono",
@@ -4514,14 +4514,14 @@ dependencies = [
 
 [[package]]
 name = "nexus-print"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rustix 1.1.7",
 ]
 
 [[package]]
 name = "nexus-remote"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "iced",
  "ironrdp",
@@ -4542,7 +4542,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-session"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "calloop 0.14.5",
  "libc",
@@ -4552,7 +4552,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-settings"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-channel",
  "async-io",
@@ -4576,7 +4576,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-setup"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-channel",
  "iced",
@@ -4593,7 +4593,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-shell"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "iced",
@@ -4628,7 +4628,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-snip"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "cosmic-text",
@@ -4652,7 +4652,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-splash"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "drm",
  "libc",
@@ -4664,7 +4664,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-system"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-channel",
  "async-executor",
@@ -4683,14 +4683,14 @@ dependencies = [
 
 [[package]]
 name = "nexus-taskbar"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "shell-core",
 ]
 
 [[package]]
 name = "nexus-tasks"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "iced",
  "nexus-admin",
@@ -4707,7 +4707,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-terminal"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "alacritty_terminal",
  "harfrust",
@@ -4743,7 +4743,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-ui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "iced",
  "image",
@@ -4759,7 +4759,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-weather"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "iced",
@@ -6559,7 +6559,7 @@ dependencies = [
 
 [[package]]
 name = "shell-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "num-bigint",
  "num-integer",

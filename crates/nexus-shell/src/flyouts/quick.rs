@@ -22,7 +22,7 @@ use nexus_config::Percent;
 use nexus_motion::Spring;
 use nexus_motion::motion;
 use nexus_system::{
-    Secret, audio, bluetooth, hotspot, media,
+    Secret, audio, bluetooth, hotspot, keyboard, media,
     network::{self, Failure, Link, Network, Security},
     power::{self, Charge},
 };
@@ -561,17 +561,13 @@ impl Quick {
             }
         }
         if let Some((level, max)) = p.keyboard_light.filter(|k| k.1 > 0) {
-            let next = if level >= max { 0 } else { level + 1 };
+            let auto = p.keyboard_auto;
             tiles.push(Tile {
                 id: "keyboard",
-                state: if level == 0 {
-                    "Off".into()
-                } else {
-                    format!("{level} of {max}")
-                },
-                on: level > 0,
-                press: toggle(send(Cmd::Power(power::Command::SetKeyboardLight {
-                    level: next,
+                state: keyboard::name(level, max, auto),
+                on: level > 0 || auto == Some(true),
+                press: toggle(send(Cmd::Power(power::Command::StepKeyboardLight {
+                    step: keyboard::Step::Cycle,
                 }))),
                 page: None,
             });
@@ -1196,7 +1192,7 @@ impl Quick {
         if self.outputs
             && let Some(pid) = player.pid
         {
-            for output in &sys.audio.outputs {
+            for output in sys.audio.outputs.iter().filter(|o| o.ready()) {
                 card = card.push(
                     ui.row_button(
                         one_line(output.description.clone(), 13),
@@ -1858,7 +1854,11 @@ impl Quick {
                 let level = data.sys.behind(&d.name).and_then(|b| Some((b, b.level()?)));
                 let ink = if d.default { ui.on_accent() } else { ui.ink() };
                 let ground = if d.default { ui.accent() } else { ui.panel_fill() };
-                let mut line = row![one_line(d.description.clone(), 14)]
+                let mut name = column![one_line(d.description.clone(), 14)];
+                if let Some(detail) = &d.detail {
+                    name = name.push(one_line(detail.clone(), 11));
+                }
+                let mut line = row![name]
                     .spacing(8)
                     .align_y(Alignment::Center);
                 if let Some((device, level)) = level {
@@ -1880,7 +1880,7 @@ impl Quick {
                         d.default,
                         false,
                     )
-                    .height(36),
+                    .height(if d.detail.is_some() { 44 } else { 36 }),
                 );
             }
             out

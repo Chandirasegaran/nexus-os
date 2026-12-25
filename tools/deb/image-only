@@ -1,0 +1,14 @@
+# Files of distro/overlay that belong to the image, never to the package:
+# the machine's own settings, and what the installer takes off an installed
+# system (LIVE_FILES in apps/nexus-installer), which an update must not bring back.
+etc/adjtime
+etc/hostname
+etc/hosts
+etc/locale.gen
+etc/default/locale
+root/.zshrc
+usr/libexec/nexus/live-setup
+usr/libexec/nexus/boot-report
+usr/libexec/nexus/live-welcome
+etc/systemd/system/nexus-live-setup.service
+etc/systemd/system/nexus-boot-report.service

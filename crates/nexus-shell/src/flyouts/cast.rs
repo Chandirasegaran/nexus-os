@@ -103,6 +103,11 @@ impl Panel for Cast {
                 ui.muted("Looking for screens and speakers\u{2026}")
                     .size(13),
             );
+            list = list.push(
+                ui.muted("Televisions with only Miracast are not supported yet.")
+                    .size(12)
+                    .width(Length::Fill),
+            );
         }
         for (name, says, act) in rows {
             let focused = act.is_some() && self.focus == at;

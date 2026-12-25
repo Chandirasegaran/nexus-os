@@ -105,7 +105,13 @@ fn device_rows(
         Row::list(
             prefix,
             name,
-            devices.iter().map(|d| d.description.clone()).collect(),
+            devices
+                .iter()
+                .map(|d| match &d.detail {
+                    Some(card) => format!("{} ({card})", d.description),
+                    None => d.description.clone(),
+                })
+                .collect(),
             Some(at),
         ),
         Row::slider(volume_id, volume_name, d.volume.min(100), 0, 100, 5, " %").help(if d.muted {

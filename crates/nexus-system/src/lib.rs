@@ -10,10 +10,13 @@
 pub mod audio;
 pub mod battery_adv;
 pub mod bluetooth;
+pub mod charge;
 pub mod daemon;
 pub mod dbus;
 pub mod helper;
 pub mod hotspot;
+pub mod keyboard;
+pub mod lights;
 pub mod media;
 pub mod netlink;
 pub mod network;

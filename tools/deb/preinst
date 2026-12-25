@@ -1,0 +1,41 @@
+#!/bin/sh
+# 0.1.0 put its files on the disk without a package. The first package takes
+# them over; settings the person changed under /etc are set aside here and put
+# back by postinst.
+# A power cut may stop this anywhere: each copy is whole or absent, and on the
+# disk before its original goes; installing again finishes the job.
+set -e
+lib=/var/lib/nexusos
+kept=$lib/kept
+take=
+if [ "$1" = install ] && [ -z "$2" ] && [ -e /usr/bin/nexus-comp ] &&
+  ! dpkg -S /usr/bin/nexus-comp >/dev/null 2>&1; then
+  take=1
+fi
+# An earlier try was cut short.
+if [ -e "$lib/takeover" ] && [ -d "$kept" ]; then take=1; fi
+[ -n "$take" ] || exit 0
+
+mkdir -p "$kept"
+: >"$lib/takeover"
+aside=
+# Each entry is <md5 of our file>:<path>.
+for entry in @CONFFILES@; do
+  ours="${entry%%:*}" file="${entry#*:}"
+  [ -f "$file" ] || [ -L "$file" ] || continue
+  # The same as ours: nothing to decide, it stays where it is.
+  if [ ! -L "$file" ] && [ "$(md5sum "$file" | cut -d' ' -f1)" = "$ours" ]; then continue; fi
+  mkdir -p "$kept$(dirname "$file")"
+  if [ -e "$kept$file" ] || [ -L "$kept$file" ]; then
+    # Set aside before; what was put there since is not thrown away either.
+    cmp -s "$file" "$kept$file" || cp -a --remove-destination "$file" "$file.nexusos-old"
+  else
+    cp -a --remove-destination "$file" "$kept$file.nx-tmp"
+    mv -T "$kept$file.nx-tmp" "$kept$file"
+  fi
+  aside="$aside $file"
+done
+sync
+for file in $aside; do
+  rm -f "$file"
+done
