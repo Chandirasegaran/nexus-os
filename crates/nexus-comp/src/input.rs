@@ -61,6 +61,15 @@ fn turn_of(transform: Transform) -> Turn {
     }
 }
 
+/// Never 0, which would end the scrolling, and never backwards.
+fn scroll_factor(wanted: f64) -> f64 {
+    if wanted.is_finite() {
+        wanted.clamp(0.1, 4.0)
+    } else {
+        1.0
+    }
+}
+
 impl Nexus {
     pub fn input<B: InputBackend>(&mut self, event: InputEvent<B>)
     where
@@ -90,12 +99,18 @@ impl Nexus {
                 };
                 self.win_tap.cancel();
                 let source = event.source();
+                let factor = if source == AxisSource::Finger {
+                    scroll_factor(self.config.touchpad.scroll_speed)
+                } else {
+                    1.0
+                };
                 let mut frame = AxisFrame::new(event.time_msec()).source(source);
                 for axis in [Axis::Horizontal, Axis::Vertical] {
                     let v120 = event.amount_v120(axis);
                     let amount = event
                         .amount(axis)
-                        .unwrap_or_else(|| v120.unwrap_or(0.0) * 15.0 / 120.0);
+                        .unwrap_or_else(|| v120.unwrap_or(0.0) * 15.0 / 120.0)
+                        * factor;
                     if amount != 0.0 {
                         frame = frame.value(axis, amount);
                         if let Some(v120) = v120 {
@@ -645,5 +660,19 @@ impl Nexus {
             ArrowResult::Minimize => self.set_minimized(id, true),
             ArrowResult::Nothing => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scroll_factor;
+
+    #[test]
+    fn scrolling_never_stops_or_turns_round() {
+        assert_eq!(scroll_factor(1.0), 1.0);
+        assert_eq!(scroll_factor(0.0), 0.1);
+        assert_eq!(scroll_factor(-3.0), 0.1);
+        assert_eq!(scroll_factor(99.0), 4.0);
+        assert_eq!(scroll_factor(f64::NAN), 1.0);
     }
 }

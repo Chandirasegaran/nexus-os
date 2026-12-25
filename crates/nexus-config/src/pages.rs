@@ -191,6 +191,12 @@ pub const ENTRIES: &[Entry] = &[
         "Touchpad speed",
         "trackpad pointer sensitivity",
     ),
+    e(
+        "mouse",
+        "touchpad-scroll",
+        "Touchpad scroll speed",
+        "trackpad scrolling two fingers faster slower sensitivity wheel",
+    ),
     e("mouse", "tap", "Tap to click", "touchpad trackpad tap"),
     e(
         "mouse",
@@ -278,6 +284,18 @@ pub const ENTRIES: &[Entry] = &[
         "brightness",
         "Brightness",
         "backlight dim screen",
+    ),
+    e(
+        "display",
+        "hdr",
+        "HDR",
+        "high dynamic range hdr10 wide colours color bright video games tv",
+    ),
+    e(
+        "display",
+        "hdr-brightness",
+        "SDR brightness",
+        "hdr nits normal apps white",
     ),
     e(
         "display",
@@ -732,6 +750,9 @@ mod tests {
         assert_eq!(first("dark"), Some("theme"));
         assert_eq!(first("Night li"), Some("night-light"));
         assert_eq!(first("trackpad tap"), Some("tap"));
+        for q in ["hdr", "HDR", "hd", "high dynamic range", "display hdr"] {
+            assert_eq!(first(q), Some("hdr"), "{q}");
+        }
         assert!(search("").is_empty() && search("zzz").is_empty());
     }
 
