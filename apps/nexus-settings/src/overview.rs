@@ -290,7 +290,7 @@ fn tiles(state: &State) -> Vec<Row> {
             (Some(b), _) => (name.clone(), format!("{b} % battery")),
             (None, _) => (name.clone(), "Connected".to_owned()),
         };
-        out.push(tile("bluetooth", Icon::Buds, value, words));
+        out.push(tile("bluetooth", Icon::Devices, value, words));
     }
     if let Some(b) = state
         .power
