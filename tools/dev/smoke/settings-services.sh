@@ -57,6 +57,10 @@ pass "network: Wi-Fi, metered and proxy reach their services"
 go mouse tap
 key space
 kept "tap to click off" false touchpad tap
+go mouse touchpad-scroll
+key Right
+kept "two fingers scroll faster" 1.1 touchpad scroll_speed
+shot touchpad
 go mouse mouse-left
 key space
 kept "left handed" true pointer left_handed

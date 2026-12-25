@@ -215,6 +215,7 @@ pub fn view<'a, M: 'a>(
                     ui.muted("Last 24 hours").size(12).width(Length::Fill),
                     block(10.0, 10.0, ui.accent(), 3.0),
                     ui.muted("Charging").size(12),
+                    Space::new().width(6),
                     block(10.0, 10.0, ON_BATTERY, 3.0),
                     ui.muted("On battery").size(12),
                 ]

@@ -61,9 +61,11 @@ fn turn_of(transform: Transform) -> Turn {
     }
 }
 
-/// Never 0, which would end the scrolling, and never backwards.
-fn scroll_factor(wanted: f64) -> f64 {
-    if wanted.is_finite() {
+/// How much further than it says a device scrolls. Only two fingers on a
+/// touchpad follow the setting. Never 0, which would end the scrolling, and
+/// never backwards.
+fn scroll_factor(source: AxisSource, wanted: f64) -> f64 {
+    if source == AxisSource::Finger && wanted.is_finite() {
         wanted.clamp(0.1, 4.0)
     } else {
         1.0
@@ -99,11 +101,7 @@ impl Nexus {
                 };
                 self.win_tap.cancel();
                 let source = event.source();
-                let factor = if source == AxisSource::Finger {
-                    scroll_factor(self.config.touchpad.scroll_speed)
-                } else {
-                    1.0
-                };
+                let factor = scroll_factor(source, self.config.touchpad.scroll_speed);
                 let mut frame = AxisFrame::new(event.time_msec()).source(source);
                 for axis in [Axis::Horizontal, Axis::Vertical] {
                     let v120 = event.amount_v120(axis);
@@ -665,14 +663,20 @@ impl Nexus {
 
 #[cfg(test)]
 mod tests {
-    use super::scroll_factor;
+    use super::{AxisSource, scroll_factor};
 
     #[test]
     fn scrolling_never_stops_or_turns_round() {
-        assert_eq!(scroll_factor(1.0), 1.0);
-        assert_eq!(scroll_factor(0.0), 0.1);
-        assert_eq!(scroll_factor(-3.0), 0.1);
-        assert_eq!(scroll_factor(99.0), 4.0);
-        assert_eq!(scroll_factor(f64::NAN), 1.0);
+        let fingers = |wanted| scroll_factor(AxisSource::Finger, wanted);
+        assert_eq!((fingers(0.5), fingers(1.0), fingers(2.0)), (0.5, 1.0, 2.0));
+        assert_eq!((fingers(0.0), fingers(-3.0), fingers(99.0)), (0.1, 0.1, 4.0));
+        assert_eq!(fingers(f64::NAN), 1.0);
+    }
+
+    #[test]
+    fn a_mouse_wheel_does_not_follow_the_touchpad() {
+        for source in [AxisSource::Wheel, AxisSource::WheelTilt, AxisSource::Continuous] {
+            assert_eq!(scroll_factor(source, 3.0), 1.0);
+        }
     }
 }
