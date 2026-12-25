@@ -51,6 +51,28 @@ offers() { # what both addresses must hold: version percent
     done
 }
 
+only() { # what Test must hold, and what the others must hold, on both addresses
+    local a
+    for a in server github; do
+        [[ "$(sed -n 's/^Version: //p' "$place/$a/apt-index-test/Packages")" == "$1" ]] || { echo "FAIL: $a: Test has not $1"; exit 1; }
+        [[ "$(sed -n 's/^Version: //p' "$place/$a/apt-index/Packages" 2>/dev/null)" == "$2" ]] || { echo "FAIL: $a: the others have not '$2'"; exit 1; }
+        gpgv --quiet --keyring "$place/key/public.gpg" "$place/$a/apt-index-test/InRelease" >/dev/null 2>&1 || { echo "FAIL: $a: signature of Test"; exit 1; }
+    done
+}
+
+# Before anything is out: a small version for the channel Test alone.
+make 0.1.0.1
+no "a test version is like" test 0.1.0 "$t/out"
+no "is needed" test 0.1.0.2 "$t/out"
+ok test 0.1.0.1 "$t/out"
+only 0.1.0.1 ""
+no "higher number" test 0.1.0.1 "$t/out"
+make 0.1.0.2
+ok test 0.1.0.2 "$t/out"
+only 0.1.0.2 ""
+echo "PASS: a test version reaches the channel Test and nobody else"
+rm "$src/docs/releases"/0.1.0.*.md
+
 make 0.1.1
 no "nothing was published" promote 50
 no "both needed" 0.1.2 "$t/out"
@@ -87,6 +109,17 @@ offers ""
 ok promote 100
 offers "0.1.1 "
 echo "PASS: 50 %, all, stopped, signed again, and back"
+
+# Test goes ahead; the others keep theirs, whatever is done with it.
+make 0.1.1.1
+ok test 0.1.1.1 "$t/out"
+only 0.1.1.1 0.1.1
+ok promote 50
+only 0.1.1.1 0.1.1
+ok refresh
+only 0.1.1.1 0.1.1
+ok promote 100
+echo "PASS: Test ahead of the others"
 
 make 0.1.2
 ok 0.1.2 "$t/out"

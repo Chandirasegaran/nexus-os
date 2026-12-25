@@ -214,6 +214,10 @@ the page, only "check", "download", "install the offered set", "undo".
 "Test" (`apt-index-test`: the same version, without the slow start). If it breaks off half-way, the same command
 goes on from there.
 
+`release.sh test 0.1.1.1 DIR` publishes a small version, four numbers and no ISO,
+to the channel "Test" alone, for trying updates on a real computer. The list of
+all others is not touched, and the next release takes its place.
+
 | Then | Does |
 |---|---|
 | `release.sh promote 50`, `promote 100` | gives it to more computers |

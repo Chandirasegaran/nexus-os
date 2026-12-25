@@ -4,6 +4,9 @@
 #   release.sh VERSION DIR   publish the tested nexusos-VERSION.deb and
 #                            nexusos-VERSION-amd64.iso of DIR; 10 % get it at first,
 #                            and everybody who chose the channel "Test"
+#   release.sh test VERSION DIR
+#                            publish DIR/nexusos-VERSION.deb, a version like
+#                            0.1.1.1, to the channel "Test" alone, without an ISO
 #   release.sh promote N     give it to N % of the computers (50, then 100)
 #   release.sh stop          nobody more gets it
 #   release.sh refresh       sign the same list again; it expires after 30 days
@@ -35,7 +38,7 @@ if [[ ${1:-} == --try ]]; then
     mkdir -p "$try/server" "$try/github"
     shift 2
 fi
-[[ $# -gt 0 ]] || { sed -n '2,16p' "$0"; exit 2; }
+[[ $# -gt 0 ]] || { sed -n '2,19p' "$0"; exit 2; }
 
 now="$home/published" # the lists that are out, with what was stopped
 suites=(apt-index-test apt-index)
@@ -111,7 +114,13 @@ send_list() {
     done
     # Remembered as soon as it is out, whatever happens to the second address.
     rm -rf "$now.new"
-    cp -R "$work/new/index" "$now.new"
+    mkdir "$now.new"
+    # The list of a channel that was left alone stays as it was.
+    [[ ! -d $now ]] || cp -R "$now/." "$now.new/"
+    for suite in "${suites[@]}"; do
+        rm -rf "${now:?}.new/$suite"
+        cp -R "$work/new/index/$suite" "$now.new/"
+    done
     rm -rf "$now"
     mv "$now.new" "$now"
     for suite in "${suites[@]}"; do
@@ -129,14 +138,14 @@ send_list() {
     say "both addresses have the new list"
 }
 
-version_out() { # the newest version in the list, or the one that was stopped
-    { cat "$now/apt-index/Packages" "$now/apt-index/Packages.stopped" 2>/dev/null || true; } | sed -n 's/^Version: //p' | sort -V | tail -1
+version_out() { # list: the newest version in it, or the one that was stopped
+    { cat "$now/$1/Packages" "$now/$1/Packages.stopped" 2>/dev/null || true; } | sed -n 's/^Version: //p' | sort -V | tail -1
 }
 
 # A list made from an old copy would take a newer release away again.
-is_newest() {
-    [[ -f $now/apt-index/InRelease ]] || die "nothing was published from this computer yet"
-    same "$site" apt-index/InRelease "$now/apt-index/InRelease" ||
+is_newest() { # list
+    [[ -f $now/$1/InRelease ]] || die "nothing was published from this computer yet"
+    same "$site" "$1/InRelease" "$now/$1/InRelease" ||
         die "the server has another list than this computer remembers in $now; look at both first"
 }
 
@@ -160,9 +169,9 @@ publish() {
     cmp -s "$notes" <(head -c "$(stat -c %s "$notes")" "$work/news.md") ||
         die "$notes was changed after the package was built"
     if [[ -f $now/apt-index/Packages ]]; then
-        is_newest
+        is_newest apt-index
         local was
-        was="$(version_out)"
+        was="$(version_out apt-index)"
         dpkg --compare-versions "$v" gt "$was" || die "$was is out already; a new one needs a higher number"
     elif [[ -z $try ]] && curl -fsS -o /dev/null --max-time 20 "$site/apt-index/InRelease" 2>/dev/null; then
         die "the server has a list, but this computer does not remember it"
@@ -214,10 +223,66 @@ publish() {
     say "NexusOS $v is out for 10 % of the computers. Later: release.sh promote 50, then 100"
 }
 
+# A small version for people who test: only the package, only the channel "Test".
+# The list of all other computers is not touched. A later release takes its place.
+publish_test() {
+    local v="$1" dir deb notes was suite
+    [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "a test version is like 0.1.1.1"
+    dir="$(realpath "${2:?the folder with the package}")"
+    deb="$dir/nexusos-$v.deb" notes="$root/docs/releases/$v.md"
+    suites=(apt-index-test)
+
+    say "looking at everything first"
+    [[ -f $deb ]] || die "$deb is needed"
+    [[ $(dpkg-deb -f "$deb" Package) == nexusos && $(dpkg-deb -f "$deb" Version) == "$v" ]] ||
+        die "$deb is not nexusos $v"
+    [[ -f $notes && $(head -1 "$notes") == "# NexusOS $v" ]] || die "$notes must begin with '# NexusOS $v'"
+    dpkg-deb --fsys-tarfile "$deb" | tar -xO ./usr/share/nexusos/news.md >"$work/news.md"
+    cmp -s "$notes" <(head -c "$(stat -c %s "$notes")" "$work/news.md") ||
+        die "$notes was changed after the package was built"
+    for suite in apt-index apt-index-test; do
+        if [[ -f $now/$suite/Packages ]]; then
+            is_newest "$suite"
+            was="$(version_out "$suite")"
+            dpkg --compare-versions "$v" gt "$was" || die "$was is out already; a new one needs a higher number"
+        elif [[ -z $try ]] && curl -fsS -o /dev/null --max-time 20 "$site/$suite/InRelease" 2>/dev/null; then
+            die "the server has a list, but this computer does not remember it"
+        fi
+    done
+    if [[ -z $try ]]; then
+        [[ -z $(git -C "$root" status --porcelain --untracked-files=no) ]] || die "there are changes that are not committed"
+        git -C "$root" fetch -q origin
+        [[ -n $(git -C "$root" branch -r --contains HEAD) ]] || die "this commit is not pushed"
+        ! gh release view "v$v" -R "$repo" >/dev/null 2>&1 || die "v$v is on GitHub already; take a higher number"
+        ssh -o BatchMode=yes "$server" "test -w $folder" || die "$server cannot be reached, or $folder not written"
+    fi
+
+    say "signing"
+    mkdir "$work/debs"
+    cp "$deb" "$work/debs/"
+    sign 100 --news "$work/news.md" "$work/debs"
+
+    say "uploading v$v"
+    if [[ -n $try ]]; then
+        mkdir -p "$hub/v$v"
+        cp "$deb" "$hub/v$v/"
+    else
+        gh release create "v$v" -R "$repo" --prerelease --latest=false --target "$(git -C "$root" rev-parse HEAD)" \
+            --title "NexusOS $v (test)" --notes "Only for trying updates, on the channel Test." "$deb" >/dev/null
+    fi
+    same "$hub" "v$v/nexusos-$v.deb" "$deb" || die "GitHub gives another package than ours; no computer was told"
+
+    say "telling the computers on the channel Test"
+    send_list
+    say "NexusOS $v is out on the channel Test, for nobody else"
+}
+
 change() { # percent
-    is_newest
+    is_newest apt-index
     local v
-    v="$(version_out)"
+    v="$(version_out apt-index)"
+    # "Test" may be ahead with a version of its own; that one stays.
+    [[ $(version_out apt-index-test) == "$v" ]] || suites=(apt-index)
     sign "$1" --version "$v"
     send_list
     if [[ $1 == 0 ]]; then say "$v is stopped"; else say "$v goes to $1 % of the computers"; fi
@@ -230,17 +295,20 @@ case "$1" in
         ;;
     stop) change 0 ;;
     refresh)
-        is_newest
+        is_newest apt-index
         sign ""
         send_list
         ;;
     status)
         for a in "$site" "$hub"; do
-            echo "$a"
-            get "$a" apt-index/InRelease 2>/dev/null | sed -n 's/^\(Date\|Valid-Until\): /  &/p' || echo "  nothing"
-            get "$a" apt-index/Packages 2>/dev/null | sed -n 's/^\(Version\|Phased-Update-Percentage\): /  &/p' || true
+            for l in "${suites[@]}"; do
+                echo "$a $l"
+                get "$a" "$l/InRelease" 2>/dev/null | sed -n 's/^\(Date\|Valid-Until\): /  &/p' || echo "  nothing"
+                get "$a" "$l/Packages" 2>/dev/null | sed -n 's/^\(Version\|Phased-Update-Percentage\): /  &/p' || true
+            done
         done
         ;;
+    test) publish_test "${2:?a version}" "${3:-}" ;;
     [0-9]*) publish "$1" "${2:-}" ;;
-    *) sed -n '2,16p' "$0"; exit 2 ;;
+    *) sed -n '2,19p' "$0"; exit 2 ;;
 esac
