@@ -20,6 +20,10 @@ Wi-Fi Direct (`service::MIRACAST`), which only a real Wi-Fi card can show. The
 Miracast talk itself (M1 to M7, picture over RTP) is tested against a pretend
 screen.
 
+**Showing this computer's screen is switched off** (`service::SCREEN`): a
+Chromecast is listed for files only until the real screen, through the portal
+and PipeWire, has been seen to arrive.
+
 ## Safety
 
 - Only `nexus-shell` and `nexus-files` may start a cast; anybody may stop one.
