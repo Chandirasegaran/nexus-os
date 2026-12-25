@@ -229,7 +229,12 @@ rm "$t/appeared.txt"; is "watched gone" false '"appeared.txt" in a["names"]'
 # One process for every window.
 env WAYLAND_DISPLAY="$sock" "$files" "$t/Photos" >>"$out/files.log" 2>&1 || fail "second start"
 expect "second window" 2 nwin
-[[ $(pgrep -xc nexus-files) == 1 ]] || fail "two processes"
+# Other scenarios run Files too: count only those with our folder.
+ours=0
+for pid in $(pgrep -x nexus-files); do
+    ! grep -qzx "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" "/proc/$pid/environ" 2>/dev/null || ours=$((ours + 1))
+done
+[[ $ours == 1 ]] || fail "$ours processes"
 sleep 0.5; key ctrl+w; expect "Ctrl+W" 1 nwin
 
 # Narrow, light.
