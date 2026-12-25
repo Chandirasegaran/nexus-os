@@ -35,6 +35,9 @@ const IDLE: Duration = Duration::from_secs(60);
 /// Off until shown to work on a real Wi-Fi card: no screens are looked for over
 /// Wi-Fi Direct, so none is listed. The talk with the screen is tested.
 const MIRACAST: bool = false;
+/// Whether the desktop's own screen is offered. Seen to arrive through the
+/// portal and PipeWire at a pretend Chromecast (25 December).
+const SCREEN: bool = true;
 
 #[derive(Default, Clone)]
 struct Status {
@@ -249,7 +252,14 @@ impl Cast {
             .0
             .devices()
             .into_iter()
-            .map(|d| (d.id, d.name, d.kind.name().to_string()))
+            .map(|d| {
+                // Without the screen a Chromecast takes files, as a DLNA TV does.
+                let kind = match d.kind {
+                    Kind::Chromecast if !SCREEN && !testing() => Kind::Dlna,
+                    kind => kind,
+                };
+                (d.id, d.name, kind.name().to_string())
+            })
             .collect();
         all.sort_by_key(|d| d.1.to_lowercase());
         (all, note.into())
@@ -270,6 +280,9 @@ impl Cast {
         #[zbus(connection)] conn: &zbus::Connection,
     ) -> std::result::Result<(), Error> {
         ours(conn, &header)?;
+        if !SCREEN && !testing() {
+            return Err(Error::Failed("Showing the screen is not ready.".into()));
+        }
         self.0.start(id, What::Screen).map_err(Error::Failed)
     }
 

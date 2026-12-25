@@ -187,7 +187,8 @@ impl Drop for Folder {
 /// The picture and sound source for `what`. The share must outlive them.
 fn sources(what: &What) -> Result<(Option<screen::Share>, Picture, Sound)> {
     let screen = matches!(what, What::Screen);
-    if testing() {
+    // "portal": a test with a compositor and a portal of its own.
+    if testing() && std::env::var("NEXUS_CAST_TEST").as_deref() != Ok("portal") {
         let picture = if screen { Picture::Test } else { Picture::None };
         return Ok((None, picture, Sound::Test));
     }

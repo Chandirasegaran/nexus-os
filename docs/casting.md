@@ -73,9 +73,10 @@ installed.
   public networks, choosing a smooth or fast mode, adapting to Wi-Fi speed.
 - Chromecast, Cast speakers and DLNA have been tried against pretend receivers
   only; only real devices can show that they accept this.
-- The screen and sound of the desktop (the portal, PipeWire) are not in the
-  test, which sends a test picture and tone. The panel's clicks and "Cast…" in
-  Files are not tested either.
+- `casting.sh` sends a test picture and tone. The real screen (portal and
+  PipeWire) and real sound capture have been run once by hand against the
+  pretend receivers, with a compositor in the test container. The panel's clicks
+  and "Cast…" in Files are not tested.
 
 ## Tests
 
