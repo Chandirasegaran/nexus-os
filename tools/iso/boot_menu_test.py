@@ -78,7 +78,11 @@ class Machine:
                 for k in keys:
                     vm.key(k)
                     time.sleep(0.2)
-            vm.ready(200)
+            try:
+                vm.ready(200)
+            except TimeoutError:
+                self.s.check(f"{label}: NexusOS comes up", False, "it did not")
+                return None
             vm.sh("systemctl is-system-running --wait; udevadm settle", 150)
             out = job(vm)
             vm.sh("sync; systemctl poweroff")
@@ -217,6 +221,9 @@ def uefi(s, m, parts):
 old=$(uname -r); new=99.0.0-nexustest-amd64
 cp /boot/vmlinuz-$old /boot/vmlinuz-$new; cp /boot/config-$old /boot/config-$new; cp -a /lib/modules/$old /lib/modules/$new
 run-parts --arg=$new --arg=/boot/vmlinuz-$new /etc/kernel/postinst.d 2>&1 | tail -5
+# The kernel under the new name is still the old one and looks for its old
+# modules: give it the start-up file that has them, or it cannot start at all.
+cp /boot/initrd.img-$old /boot/initrd.img-$new
 ls /boot""", 600, check=True)
         t = titles(vm)
         s.check("after a new kernel the order, name and hidden stay",
