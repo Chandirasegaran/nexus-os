@@ -1022,6 +1022,8 @@ impl App {
             };
             self.focus_pane(window, pane);
             self.drop_text(pane, &paste::dropped(&uris));
+            // Typing goes on here, not in the window the files came from.
+            nexus_ipc::present(self.title(window));
             return window::gain_focus(window);
         }
         if let Some(Some(e)) = EXCHANGE.get() {
