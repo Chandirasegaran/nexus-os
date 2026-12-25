@@ -32,6 +32,9 @@ pub struct Appearance {
     /// `HH:MM`, when `auto` turns to light and to dark.
     pub light_at: String,
     pub dark_at: String,
+    /// Behind the ring while the computer starts and stops: `follow` (a deep
+    /// tone of the accent), `black` or `green`.
+    pub start_screen: String,
 }
 
 impl Default for Appearance {
@@ -45,6 +48,7 @@ impl Default for Appearance {
             auto: false,
             light_at: "07:00".into(),
             dark_at: "19:00".into(),
+            start_screen: "follow".into(),
         }
     }
 }

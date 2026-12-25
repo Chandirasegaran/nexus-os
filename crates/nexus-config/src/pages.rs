@@ -409,6 +409,12 @@ pub const ENTRIES: &[Entry] = &[
         "color highlight theme",
     ),
     e(
+        "colours",
+        "start-screen",
+        "Start and shutdown screen",
+        "boot animation splash background black ring",
+    ),
+    e(
         "background",
         "wallpaper",
         "Wallpaper",

@@ -35,6 +35,8 @@ const FITS: [(Fit, &str); 4] = [
     (Fit::Center, "Centre"),
 ];
 
+const START_SCREENS: [&str; 3] = ["follow", "black", "green"];
+
 /// The most of the user's own pictures shown.
 const OWN: usize = 12;
 
@@ -194,6 +196,18 @@ pub fn groups(s: &super::State) -> Vec<Group> {
             selected: ACCENTS.iter().position(|c| c.0 == a.accent_rgb()),
         },
     ));
+    look.push(
+        Row::choice(
+            "start-screen",
+            "Start and shutdown screen",
+            &["Accent colour", "Black", "Green"],
+            START_SCREENS
+                .iter()
+                .position(|n| *n == a.start_screen)
+                .unwrap_or(0),
+        )
+        .help("The colour behind the ring while the computer starts and stops."),
+    );
 
     let mut wall = Vec::new();
     let screens: Vec<&str> = s
@@ -318,6 +332,11 @@ pub fn act(s: &mut super::State, id: &str, value: Value, fx: &mut Fx) {
         "accent" => {
             if let Some((rgb, _)) = ACCENTS.get(pick) {
                 s.save(fx, |set| set.appearance.accent = format!("#{rgb:06X}"));
+            }
+        }
+        "start-screen" => {
+            if let Some(name) = START_SCREENS.get(pick) {
+                s.save(fx, |set| set.appearance.start_screen = (*name).into());
             }
         }
         "wallpaper-screen" => s.personalize.screen = pick,

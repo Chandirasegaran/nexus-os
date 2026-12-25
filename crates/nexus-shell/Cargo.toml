@@ -29,6 +29,7 @@ nexus-portal = { path = "../nexus-portal" }
 qrcode = { version = "0.14", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+nexus-splash = { path = "../nexus-splash", default-features = false }
 zbus = "5"
 iced = { version = "0.14", default-features = false, features = [
     "tiny-skia",

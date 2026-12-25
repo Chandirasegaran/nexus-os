@@ -172,6 +172,16 @@ impl Background {
         }
     }
 
+    /// What [`Self::parse`] reads.
+    pub fn name(self) -> String {
+        match self {
+            Self::Follow => "follow".into(),
+            Self::Black => "black".into(),
+            Self::Green => "green".into(),
+            Self::Custom(c) => c.hex(),
+        }
+    }
+
     pub fn colour(self, accent: Rgb) -> Rgb {
         match self {
             Self::Follow => follow(accent),

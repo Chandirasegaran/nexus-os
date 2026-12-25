@@ -60,6 +60,49 @@ fn manager(bus: &Connection) -> zbus::Result<Proxy<'_>> {
     )
 }
 
+/// Tell the start and shutdown screens the colours chosen in the settings.
+pub fn start_colours() {
+    use nexus_splash::colours::{Background, Colours};
+    use std::{sync::Mutex, time::Duration};
+    static TURN: Mutex<()> = Mutex::new(());
+    if dry_run() {
+        return;
+    }
+    std::thread::spawn(|| {
+        let _turn = TURN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // The service takes one change a second: read what is chosen by then.
+        for attempt in 0..4 {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_millis(1100));
+            }
+            let look = nexus_config::load().settings.appearance;
+            let background = Background::parse(&look.start_screen).unwrap_or(Background::Follow);
+            let rgb = look.accent_rgb();
+            let accent =
+                nexus_splash::colours::Rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8);
+            if Colours::system() == Colours::new(accent, background) {
+                return;
+            }
+            let told = Connection::system().and_then(|bus| {
+                Proxy::new(
+                    &bus,
+                    "org.nexusos.Splash1",
+                    "/org/nexusos/Splash1",
+                    "org.nexusos.Splash1",
+                )?
+                .call::<_, _, ()>("SetColours", &(accent.hex(), background.name()))
+            });
+            match told {
+                Ok(()) => return,
+                Err(err) if attempt == 3 => eprintln!("the start screen keeps its colours: {err}"),
+                Err(_) => {}
+            }
+        }
+    });
+}
+
 fn inhibitors(verb: Verb) -> zbus::Result<Vec<String>> {
     type Row = (String, String, String, String, u32, u32);
     let bus = Connection::system()?;

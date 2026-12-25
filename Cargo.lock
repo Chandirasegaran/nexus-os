@@ -3542,6 +3542,7 @@ dependencies = [
  "nexus-motion",
  "nexus-notifications",
  "nexus-portal",
+ "nexus-splash",
  "nexus-system",
  "nexus-ui",
  "qrcode",

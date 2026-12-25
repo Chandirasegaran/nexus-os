@@ -104,23 +104,21 @@ class Hand:
         self.press(False)
 
 
+# The colour to film in: NEXUS_LOOK. Pollen has the wallpaper of the system; the
+# others need NEXUS_WALLS, a folder with one picture per colour.
+LOOKS = {"pollen": ("#F4C430", "#153A30", "#DCE9E2"), "sky": ("#7CC4E8", "#14304A", ""),
+         "coral": ("#FF9478", "#3F1F1B", ""), "lilac": ("#C9A9F2", "#2A2145", "")}
+
+
 def main(out, wanted):
+    look = os.environ.get("NEXUS_LOOK", "pollen")
+    accent0 = LOOKS[look][0]
     os.makedirs(out, exist_ok=True)
-    s = Scenario("film")
+    s = Scenario(f"film-{os.environ.get('NEXUS_LOOK', 'pollen')}")
     os.environ["NEXUS_VM_CPU"] = "host,model-id=Virtual processor"
     base = os.path.join(BASE, "uefi")
     disk = qcow2(s.path("disk.qcow2"), backing=os.path.join(base, "disk.qcow2"))
     machine = dict(vars_file=os.path.join(base, "vars.fd"), tablet=True)
-    # A name for the person and the computer, before the first picture.
-    with VM(s.dir, "before", "uefi", [disk], **machine) as first:
-        first.ready()
-        with open(os.path.join(os.path.dirname(__file__), "../../distro/overlay/usr/libexec/nexus/start-session"), "rb") as f:
-            first.sh(f"echo {base64.b64encode(f.read()).decode()} | base64 -d > /usr/libexec/nexus/start-session", check=True)
-        first.sh(f"usermod -c 'Sam' {USER}; echo nexus > /etc/hostname; sed -i 's/nexustest/nexus/g' /etc/hosts; rm -f /home/{USER}/.zsh_history")
-        first.sh("sync; systemctl poweroff --no-block")
-        first.proc.wait(60)
-    vm = VM(s.dir, "film", "uefi", [disk], **machine)
-    camera, hand = Camera(vm, out), Hand(vm)
 
     def windows():
         try:
@@ -140,11 +138,43 @@ def main(out, wanted):
         until(lambda: {w["id"] for w in windows()} - before, 20)
         time.sleep(seconds)
 
-    def settings(dark=True, accent="#F4C430"):
+    def settings(dark=True, accent=accent0, vm=None):
+        vm = vm or film
         text = (f'[appearance]\\ndark = {str(dark).lower()}\\naccent = "{accent}"\\n\\n[weather.city]\\nname = "Lisbon"\\n'
                 'latitude = 38.7223\\nlongitude = -9.1393\\n')
+        if look != "pollen":
+            text += '\\n[wallpaper]\\npicture = "/home/%s/.wall.png"\\n' % USER
         as_user(vm, f"mkdir -p ~/.config/nexus; printf '{text}' > ~/.config/nexus/settings.toml.new; "
                     "mv ~/.config/nexus/settings.toml.new ~/.config/nexus/settings.toml")
+
+    # A name for the person and the computer, before the first picture.
+    with VM(s.dir, "before", "uefi", [disk], **machine) as first:
+        first.ready()
+        with open(os.path.join(os.path.dirname(__file__), "../../distro/overlay/usr/libexec/nexus/start-session"), "rb") as f:
+            first.sh(f"echo {base64.b64encode(f.read()).decode()} | base64 -d > /usr/libexec/nexus/start-session", check=True)
+        first.sh(f"usermod -c 'Sam' {USER}; echo nexus > /etc/hostname; sed -i 's/nexustest/nexus/g' /etc/hosts; rm -f /home/{USER}/.zsh_history")
+        if look != "pollen":
+            with open(os.path.join(os.environ["NEXUS_WALLS"], f"{look}.png"), "rb") as f:
+                data = base64.b64encode(f.read()).decode()
+            for at in range(0, len(data), 60000):
+                first.sh(f"echo {data[at:at + 60000]} >> /tmp/wall", check=True)
+            first.sh(f"base64 -d /tmp/wall > /home/{USER}/.wall.png; chown {USER}: /home/{USER}/.wall.png", check=True)
+        # Sign in once, so the login screen and the start screen know the colours.
+        settings(vm=first)
+        first.wait_screen(login_screen, 60)
+        time.sleep(1.5)
+        first.type(PASSWORD + "\n")
+        until(lambda: session(first), 30)
+        time.sleep(6)
+        first.sh(f"grep -qi '{accent0}' /var/lib/nexus/splash.conf 2>/dev/null || "
+                 f"busctl call org.nexusos.Splash1 /org/nexusos/Splash1 org.nexusos.Splash1 SetColours ss '{accent0}' follow")
+        print(first.sh("cat /var/lib/nexus/splash.conf; ls /var/lib/nexus/greeter")[1], flush=True)
+        first.sh("sync; systemctl poweroff --no-block")
+        first.proc.wait(60)
+
+    vm = VM(s.dir, "film", "uefi", [disk], **machine)
+    film = vm
+    camera, hand = Camera(vm, out), Hand(vm)
 
     def still(name):
         os.replace(vm.shot(f"film-{name}"), os.path.join(out, f"{name}.png"))

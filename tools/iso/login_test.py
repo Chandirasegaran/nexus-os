@@ -117,6 +117,13 @@ def installed():
         s.check("the session has a PATH", vm.sh("tr '\\0' '\\n' </proc/$(pgrep -o -x nexus-shell)/environ | grep -q '^PATH=/usr'")[0] == 0)
         s.check("the home folder has its usual folders", vm.sh(
             f"cd /home/{USER} && ls -d Desktop Documents Downloads Music Pictures Videos")[0] == 0)
+        conf = f"/home/{USER}/.config/nexus/settings.toml"
+        as_user(vm, f"mkdir -p {os.path.dirname(conf)}; [ -e {conf} ] && cp {conf} /tmp/kept.toml; "
+                    f"printf '[appearance]\\naccent = \"#FF9478\"\\n' > {conf}.new && mv {conf}.new {conf}")
+        s.check("the start screen follows the accent", until(
+            lambda: vm.sh("grep -q 'accent=#FF9478' /var/lib/nexus/splash.conf")[0] == 0, 10), vm.sh("cat /var/lib/nexus/splash.conf")[1])
+        as_user(vm, f"if [ -e /tmp/kept.toml ]; then mv /tmp/kept.toml {conf}; else printf '' > {conf}; fi")
+        s.check("and back", until(lambda: vm.sh("grep -q 'accent=#F4C430' /var/lib/nexus/splash.conf")[0] == 0, 10))
         terminal(s, vm)
         desktop = steady(vm)
         vm.shot("desktop")

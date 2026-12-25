@@ -467,6 +467,7 @@ impl Shell {
         shell.data.sys.hotspot_settings();
         shell.start_sounds();
         toolkit::follow();
+        session::start_colours();
         shell.night();
         // Before the first picture, so that it is drawn in the right colours.
         let theme = shell.theme_by_time();
@@ -1565,6 +1566,7 @@ impl Shell {
             self.data.clips.clear();
         }
         if old.appearance != new.appearance {
+            session::start_colours();
             link::send(&Request::ReloadConfig);
             toolkit::follow();
         }
