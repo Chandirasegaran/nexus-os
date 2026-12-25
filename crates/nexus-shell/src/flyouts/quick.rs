@@ -22,7 +22,7 @@ use nexus_config::Percent;
 use nexus_motion::Spring;
 use nexus_motion::motion;
 use nexus_system::{
-    Secret, audio, bluetooth, hotspot, media,
+    Secret, audio, bluetooth, hotspot, keyboard, media,
     network::{self, Failure, Link, Network, Security},
     power::{self, Charge},
 };
@@ -567,17 +567,13 @@ impl Quick {
             }
         }
         if let Some((level, max)) = p.keyboard_light.filter(|k| k.1 > 0) {
-            let next = if level >= max { 0 } else { level + 1 };
+            let auto = p.keyboard_auto;
             tiles.push(Tile {
                 id: "keyboard",
-                state: if level == 0 {
-                    "Off".into()
-                } else {
-                    format!("{level} of {max}")
-                },
-                on: level > 0,
-                press: toggle(send(Cmd::Power(power::Command::SetKeyboardLight {
-                    level: next,
+                state: keyboard::name(level, max, auto),
+                on: level > 0 || auto == Some(true),
+                press: toggle(send(Cmd::Power(power::Command::StepKeyboardLight {
+                    step: keyboard::Step::Cycle,
                 }))),
                 page: None,
             });

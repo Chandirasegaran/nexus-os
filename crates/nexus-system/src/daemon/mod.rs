@@ -31,6 +31,7 @@ use crate::{
     charge,
     dbus::{self, get},
     helper::{AP_IFACE, BUS_NAME, BUS_PATH, PROFILE, TABLE, format_mac, running_access_point},
+    keyboard,
     netlink::{self, Nl80211},
     network::{NM, NM_PATH},
     ports::{self, Port},
@@ -40,6 +41,7 @@ use crate::{
 const HOTSPOT: &str = "org.nexusos.system.hotspot";
 const LOCAL: &str = "org.nexusos.system.hotspot.local-access";
 const CHARGE: &str = "org.nexusos.system.charge-limit";
+const KEYLIGHT: &str = "org.nexusos.system.keyboard-light";
 const OFF: &str = "org.nexusos.system.privacy.off";
 const ON: &str = "org.nexusos.system.privacy.on";
 const PORT: &str = "org.nexusos.system.open-port";
@@ -379,6 +381,17 @@ impl System {
             return Err(Error::InvalidArgs("80 or 100".into()));
         }
         charge_limit(percent).map_err(failed)
+    }
+
+    async fn set_keyboard_auto(
+        &self,
+        on: bool,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> Result<(), Error> {
+        let _busy = self.busy();
+        allowed(conn, &header, KEYLIGHT).await?;
+        keyboard::set_auto(Path::new("/sys"), on).map_err(failed)
     }
 
     async fn set_camera_off(

@@ -39,6 +39,9 @@ pub enum Action {
     Unblock {
         mac: [u8; 6],
     },
+    KeyboardAuto {
+        on: bool,
+    },
     ChargeLimit {
         percent: u8,
     },
@@ -246,6 +249,7 @@ pub async fn ask(action: &Action) -> Result<(), String> {
                         .await
                 }
                 Body::Byte(b) => conn.call_method(to.0, to.1, to.2, to.3, &(b,)).await,
+                Body::Flag(b) => conn.call_method(to.0, to.1, to.2, to.3, &(b,)).await,
                 Body::Port(peer, protocol, port) => {
                     conn.call_method(to.0, to.1, to.2, to.3, &(peer, protocol, port))
                         .await
@@ -270,6 +274,7 @@ pub async fn ask(action: &Action) -> Result<(), String> {
         Action::Block { mac } => call("Block")(Body::Mac(*mac)).await,
         Action::Unblock { mac } => call("Unblock")(Body::Mac(*mac)).await,
         Action::ChargeLimit { percent } => call("SetChargeLimit")(Body::Byte(*percent)).await,
+        Action::KeyboardAuto { on } => call("SetKeyboardAuto")(Body::Flag(*on)).await,
         Action::OpenPortFor {
             peer,
             protocol,
@@ -290,6 +295,7 @@ enum Body {
     Up(u32, bool, u32),
     Mac([u8; 6]),
     Byte(u8),
+    Flag(bool),
     Port(String, String, u16),
 }
 

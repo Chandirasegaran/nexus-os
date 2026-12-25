@@ -31,6 +31,15 @@
       <allow_active>yes</allow_active>
     </defaults>
   </action>
+  <action id="org.nexusos.system.keyboard-light">
+    <description>Let the keyboard light follow the room by itself</description>
+    <message>Authentication is required to change the keyboard light</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
   <action id="org.nexusos.system.privacy.off">
     <description>Switch camera, microphone or location off</description>
     <message>Authentication is required to switch this off</message>

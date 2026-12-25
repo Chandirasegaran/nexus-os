@@ -35,7 +35,7 @@ use iced_layershell::{
 use nexus_config::Settings;
 use nexus_ipc::{Event as Compositor, OutputInfo, Rect, Request, WindowInfo};
 use nexus_notifications::{self as notes, Center, Note, Urgency};
-use nexus_system::{Update, audio, media, power, sounds};
+use nexus_system::{Update, audio, keyboard as keylight, media, power, sounds};
 use nexus_ui::{Ui, glyph, icons::Icons, motion::Appear, status::Cell};
 use std::{
     collections::{HashMap, HashSet},
@@ -664,6 +664,14 @@ impl Shell {
                 let plugged = matches!(e, power::Event::ChargerIn);
                 tasks.push(self.show_notice(Notice::Charger(plugged)));
             }
+            Some(sys::Msg::Power(Update::Event(power::Event::KeyboardLight {
+                level,
+                max,
+                auto,
+            }))) => {
+                let words = keylight::name(level, max, auto);
+                tasks.push(self.show_notice(Notice::KeyboardLight(words)));
+            }
             Some(sys::Msg::Power(Update::Event(power::Event::Failed { message }))) => {
                 eprintln!("nexus-shell: power: {message}");
             }
@@ -788,6 +796,17 @@ impl Shell {
                 }
                 self.refresh_flyout();
                 task
+            }
+            "kbdlight-up" | "kbdlight-down" | "kbdlight-toggle" => {
+                // The notice comes with the answer, as for the firmware's keys.
+                self.data.sys.power.keyboard_light?;
+                let step = match name {
+                    "kbdlight-up" => keylight::Step::Up,
+                    "kbdlight-down" => keylight::Step::Down,
+                    _ => keylight::Step::Cycle,
+                };
+                sys::send(Cmd::Power(power::Command::StepKeyboardLight { step }));
+                Do::none()
             }
             "media-play-pause" | "media-pause" | "media-stop" | "media-next" | "media-previous" => {
                 let status = self.data.sys.media.active_player().map(|p| p.status)?;
@@ -1727,7 +1746,7 @@ impl Shell {
         let on = &self.data.settings.notices;
         let allowed = match notice {
             Notice::Volume => on.volume,
-            Notice::Brightness(_) => on.brightness,
+            Notice::Brightness(_) | Notice::KeyboardLight(_) => on.brightness,
             Notice::Microphone(_) => on.microphone,
             Notice::Caps(_) => on.caps_lock,
             Notice::Num(_) => on.num_lock,

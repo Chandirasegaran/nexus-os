@@ -100,3 +100,13 @@ has one, Lenovo's `/sys/bus/platform/drivers/ideapad_acpi/*/conservation_mode`
 again after a start (`nexus-charge.service`, and a udev rule for a battery that
 appears late). The row in Settings > Power shows only where one of the two
 files exists. Tried with pretend sysfs folders only, not on a laptop.
+
+## Keyboard light
+
+Levels go through logind's `SetBrightness`, no root. Only `auto` needs the
+helper: `SetKeyboardAuto(on)` writes 1 or 0 to
+`/sys/class/leds/*::kbd_backlight/als_enabled` (action `keyboard-light`, no
+password). Drivers without that file have no auto step (Lenovo's `ideapad_acpi`
+in current kernels: its Fn+Space auto mode is the firmware's own). Changes made
+by firmware keys are seen through `brightness_hw_changed` and shown on screen.
+Tried in unit tests only, not on a laptop.

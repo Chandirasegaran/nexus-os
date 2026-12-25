@@ -99,6 +99,7 @@ impl Action {
         matches!(self, Action::NextLayout)
             || matches!(self, Action::Shell(s)
             if s.starts_with("volume-") || s.starts_with("brightness-") || s.starts_with("media-")
+            || s.starts_with("kbdlight-")
             || s == "lock")
     }
 

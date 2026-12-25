@@ -64,6 +64,7 @@ pub fn default_list(has_wifi: bool) -> Vec<Tile> {
         "vpn",
         "screens",
         "cast",
+        "keyboard",
     ]
     .into_iter()
     .filter(|id| !has_wifi || *id != "ethernet")

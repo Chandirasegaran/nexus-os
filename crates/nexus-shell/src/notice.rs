@@ -46,6 +46,8 @@ pub enum Notice {
     Charger(bool),
     Media,
     Layout(String),
+    /// Off, Low, High or Auto.
+    KeyboardLight(String),
 }
 
 impl Notice {
@@ -220,6 +222,7 @@ pub fn words(notice: &Notice, data: &Data) -> (String, String) {
             },
         )),
         Notice::Layout(name) => one(name.clone()),
+        Notice::KeyboardLight(level) => one(format!("Keyboard light: {level}")),
     }
 }
 
@@ -456,6 +459,7 @@ impl Pill {
                 solid,
             ),
             Notice::Layout(_) => art::glyph_picture(glyph::GLOBE, solid),
+            Notice::KeyboardLight(_) => art::glyph_picture(glyph::KEYBOARD, solid),
         };
         let icon = art::picture(source, size::PILL_ICON, size::PILL_ICON, alpha);
         let (heading, under) = lines(&self.notice, data);

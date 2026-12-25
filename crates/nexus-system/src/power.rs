@@ -15,6 +15,7 @@ use crate::{
     Handle, Hub,
     dbus::{self, Props, get},
     helper::{self, Action},
+    keyboard,
     network::forward_into,
     uevent,
 };
@@ -89,6 +90,8 @@ pub struct State {
     pub brightness: Option<u8>,
     /// (level, highest) of the keyboard light.
     pub keyboard_light: Option<(u32, u32)>,
+    /// Whether the driver dims it by itself; `None` when it cannot.
+    pub keyboard_auto: Option<bool>,
     pub external: Vec<External>,
     /// Whether the monitors have been asked since the last `DetectMonitors`.
     pub detected: bool,
@@ -117,6 +120,12 @@ pub enum Event {
     /// Lock the screen now.
     Sleeping,
     Woke,
+    /// The keyboard light changed by a key of ours or of the firmware's.
+    KeyboardLight {
+        level: u32,
+        max: u32,
+        auto: Option<bool>,
+    },
     Failed {
         message: String,
     },
@@ -139,6 +148,9 @@ pub enum Command {
     },
     SetKeyboardLight {
         level: u32,
+    },
+    StepKeyboardLight {
+        step: keyboard::Step,
     },
     SetChargeLimit {
         percent: u8,
@@ -199,12 +211,6 @@ pub fn backlight(root: &Path) -> Option<(String, PathBuf)> {
                 _ => 2,
             }
         })
-}
-
-fn keyboard_light(root: &Path) -> Option<(String, PathBuf)> {
-    entries(&root.join("class/leds"))
-        .into_iter()
-        .find(|(name, _)| name.ends_with("kbd_backlight"))
 }
 
 pub fn percent_of(value: u32, max: u32) -> u8 {
@@ -347,6 +353,8 @@ enum Input {
     Changed,
     Sleep(bool),
     Monitors(Result<Vec<External>, String>),
+    /// The firmware changed the keyboard light.
+    Firmware,
     DdcFailed(String),
 }
 
@@ -393,6 +401,10 @@ pub fn start() -> Handle<State, Command, Event> {
             });
         }
         forward_into(executor, commands, queue.clone(), Input::Command);
+        if let Some((_, led)) = keyboard::find(&sysfs()) {
+            let queue = queue.clone();
+            keyboard::watch(&led, move || queue.try_send(Input::Firmware).is_ok());
+        }
         forward_into(executor, changes, queue.clone(), |()| Input::Changed);
         let (ddc_jobs, jobs) = async_channel::unbounded();
         executor.spawn(ddc_worker(jobs, queue.clone())).detach();
@@ -427,6 +439,10 @@ pub fn start() -> Handle<State, Command, Event> {
                     service.refresh().await;
                 }
                 Input::DdcFailed(e) => service.failed(e),
+                Input::Firmware => {
+                    service.refresh().await;
+                    service.light_changed();
+                }
                 Input::Sleep(before) => {
                     service
                         .hub
@@ -473,12 +489,13 @@ impl Service {
                 number(&p.join("max_brightness"))?,
             ))
         });
-        state.keyboard_light = keyboard_light(&root).and_then(|(_, p)| {
+        state.keyboard_light = keyboard::find(&root).and_then(|(_, p)| {
             Some((
                 number(&p.join("brightness"))?,
                 number(&p.join("max_brightness"))?,
             ))
         });
+        state.keyboard_auto = keyboard::find(&root).and_then(|(_, p)| keyboard::auto(&p));
         state.external = self.external.clone();
         state.detected = self.detected;
 
@@ -633,6 +650,41 @@ impl Service {
         }
     }
 
+    async fn step_light(&mut self, root: &Path, step: keyboard::Step) {
+        let Some((name, led)) = keyboard::find(root) else {
+            return;
+        };
+        let level = number(&led.join("brightness")).unwrap_or(0);
+        let max = number(&led.join("max_brightness")).unwrap_or(0);
+        let auto = keyboard::auto(&led);
+        let next = keyboard::next(step, level, max, auto);
+        // Out of auto before a level is set, else the driver overrules it.
+        if auto.is_some() && auto != Some(next.is_none()) {
+            let on = next.is_none();
+            if let Err(e) = helper::ask(&Action::KeyboardAuto { on }).await {
+                self.failed(e);
+                return;
+            }
+        }
+        if let Some(level) = next {
+            self.set_light("leds", &name, level).await;
+        }
+        self.refresh().await;
+        self.light_changed();
+    }
+
+    /// Say what the light is now.
+    fn light_changed(&self) {
+        let state = self.hub.state();
+        if let Some((level, max)) = state.keyboard_light {
+            self.hub.event(Event::KeyboardLight {
+                level,
+                max,
+                auto: state.keyboard_auto,
+            });
+        }
+    }
+
     async fn command(&mut self, command: Command) {
         let root = sysfs();
         match command {
@@ -661,11 +713,12 @@ impl Service {
                 }
             }
             Command::SetKeyboardLight { level } => {
-                if let Some((name, path)) = keyboard_light(&root) {
+                if let Some((name, path)) = keyboard::find(&root) {
                     let max = number(&path.join("max_brightness")).unwrap_or(0);
                     self.set_light("leds", &name, level.min(max)).await;
                 }
             }
+            Command::StepKeyboardLight { step } => self.step_light(&root, step).await,
             Command::SetChargeLimit { percent } => {
                 if let Err(e) = helper::ask(&Action::ChargeLimit { percent }).await {
                     self.failed(e);
