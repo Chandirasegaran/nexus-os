@@ -257,7 +257,13 @@ pub fn groups(s: &Settings) -> Vec<Group> {
         }
     }
     if time == 0 {
-        wait = wait.help("Shift or Esc still opens the menu.");
+        // UEFI firmware does not tell GRUB of Shift, and a second Esc leaves
+        // the menu again.
+        wait = wait.help(if got.uefi {
+            "Press Esc once as the computer starts to open the menu."
+        } else {
+            "Shift or Esc still opens the menu."
+        });
     }
     start.push(wait);
 

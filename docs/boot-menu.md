@@ -14,8 +14,10 @@ not start.
   marks new and vanished ones. Read only; a Windows that sleeps is not touched.
 - **Start by default:** a certain system, or the one used last (only offered
   where GRUB can write its environment file).
-- **Waiting time:** off, 1 to 60 seconds, or no limit. With "off", Shift or Esc
-  still opens the menu, and the page says so.
+- **Waiting time:** off, 1 to 60 seconds, or no limit. With "off", one press
+  of Esc in about the first second and a half still opens the menu; more presses
+  go on to GRUB's command line. Holding Shift works only on BIOS. The page says
+  what works on the computer.
 - **Restart into:** once, without changing the default. Also in the power menu (Win+X: "Restart into…" opens this page).
 - **Look:** follow the accent, plain, text size.
 - **This computer's own order (UEFI):** shows which loader the firmware starts

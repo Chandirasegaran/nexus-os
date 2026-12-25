@@ -57,7 +57,7 @@ pub struct Choices {
     pub names: BTreeMap<String, String>,
     /// An entry key, [`LAST`], or empty for NexusOS.
     pub default: String,
-    /// Seconds; 0 starts at once (Shift or Esc opens the menu), -1 waits.
+    /// Seconds; 0 starts at once (Esc, or Shift on BIOS, opens the menu), -1 waits.
     pub timeout: i32,
     pub look: Look,
     pub large: bool,

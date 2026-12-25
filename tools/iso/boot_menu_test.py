@@ -144,10 +144,11 @@ def update_package(vm, s):
 
 def menu_drawn(vm):
     """Whether GRUB's list is on the screen: a chosen line in the accent
-    colour, under the mark, where the still picture has nothing."""
+    colour, under the mark, where the still picture has nothing. BIOS draws
+    at 640x480 with the list near the left edge, so the whole width counts."""
     w, h, rgb = vm.screen()
     return sum(it_close(rgb[(y * w + x) * 3:(y * w + x) * 3 + 3], ACCENT)
-               for y in range(h * 63 // 100, h * 87 // 100) for x in range(w * 28 // 100, w * 55 // 100)) > 40
+               for y in range(h * 55 // 100, h * 90 // 100) for x in range(w)) > 40
 
 
 # ---- UEFI, three systems ----
@@ -383,24 +384,30 @@ ls /boot""", 600, check=True)
 
 
 def hidden_menu(s, m):
-    """With the waiting time off: Esc and Shift still open the menu."""
-    # One key at a time until the list is there: Esc again in the menu would
-    # leave it for GRUB's command line.
-    with m.vm("off-esc") as vm:
-        vm.wait_serial('"NexusOS"', 40)
-        opened, end = False, time.monotonic() + 8
-        while time.monotonic() < end and not opened:
-            vm.key("esc")
-            time.sleep(0.4)
-            opened = menu_drawn(vm)
-        time.sleep(6)
-        s.check("with the time off, Esc opens the menu and it stays", opened and menu_drawn(vm),
-                vm.shot("off-esc-menu"))
-    with m.vm("off-shift") as vm:
-        vm.wait_serial('"NexusOS"', 40)
-        vm.qmp.cmd("send-key", keys=[{"type": "qcode", "data": "shift"}], **{"hold-time": 8000})
-        time.sleep(12)
-        s.check("with the time off, Shift held opens the menu", menu_drawn(vm), vm.shot("off-shift-menu"))
+    """With the waiting time off the menu can still be opened: one press of
+    Esc (a second would leave the menu for GRUB's command line), and on BIOS
+    Shift too. UEFI firmware does not tell GRUB of Shift."""
+    def esc(vm):
+        # GRUB listens for about a second and a half once it has started.
+        time.sleep(3.0 if m.firmware == "bios" else 0.8)
+        vm.key("esc")
+
+    def shift(vm):
+        for _ in range(20):
+            vm.qmp.cmd("send-key", keys=[{"type": "qcode", "data": "shift"}], **{"hold-time": 300})
+            time.sleep(0.35)
+
+    ways = [("off-esc", "one press of Esc", esc)]
+    if m.firmware == "bios":
+        ways.append(("off-shift", "Shift", shift))
+    for label, what, press in ways:
+        with m.vm(label) as vm:
+            if m.firmware == "uefi":
+                vm.wait_serial('"NexusOS"', 40)
+            press(vm)
+            time.sleep(8)
+            s.check(f"with the time off, {what} opens the menu and it stays", menu_drawn(vm),
+                    vm.shot(f"{label}-menu"))
 
 
 def looks(s, m, parts):
@@ -517,6 +524,8 @@ def bios(s, m, parts):
         code, out = call(vm, "Restore", ok=False)
         s.check("Restore is done", code == 0 and titles(vm)[0].startswith("NexusOS"), out[-200:])
 
+    m.work("off", lambda vm: apply(vm, s, {**base, "timeout": 0}))
+    hidden_menu(s, m)
     m.work("restore", restore)
     m.starts("after-restore", expect="nexus")
 
