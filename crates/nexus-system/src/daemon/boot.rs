@@ -137,6 +137,21 @@ impl Tools for Machine {
         output(c).map(|_| ())
     }
 
+    fn large_font(&self, out: &Path) -> Result<(), String> {
+        let font = [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/nexusos/HankenGrotesk.ttf",
+        ]
+        .into_iter()
+        .find(|f| Path::new(f).is_file())
+        .ok_or("There is no font for large text")?;
+        let mut c = command("/usr/bin/grub-mkfont");
+        c.args(["-s", "32", "-n", "NexusLarge", "-o"])
+            .arg(out)
+            .arg(font);
+        output(c).map(|_| ())
+    }
+
     fn esp(&self) -> Option<String> {
         let info = mountinfo();
         let device = real_device(mount_of(&info, "/boot/efi")?.1);

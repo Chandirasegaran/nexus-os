@@ -4,7 +4,7 @@
 //! The rule above all others: whatever goes wrong, the old menu stays.
 
 use super::{
-    Choices, Entry, Found, Kind, LAST, State, VERSION, firmware,
+    Choices, Entry, Found, Kind, LAST, Look, State, VERSION, firmware,
     menu::{Listed, Menu},
     valid_key,
 };
@@ -61,6 +61,8 @@ pub trait Tools {
     fn set_next(&self, key: &str) -> Result<(), String>;
     /// The partition identifier of the EFI System Partition we start from.
     fn esp(&self) -> Option<String>;
+    /// A GRUB font of twice the size, written to `out`.
+    fn large_font(&self, out: &Path) -> Result<(), String>;
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -259,6 +261,33 @@ fn write_whole(path: &Path, data: &[u8], mode: u32) -> Result<(), String> {
     done.map_err(text)
 }
 
+/// The boot screen's theme once more with larger text: `large.pf2` and
+/// `menu-large.txt` beside it, which the end of the menu asks for.
+fn large(paths: &Paths, tools: &dyn Tools) -> Result<(), String> {
+    let dir = paths.boot.join("grub/themes/nexus");
+    let theme = fs::read_to_string(dir.join("menu.txt"))
+        .map_err(|_| "Large text needs the accent look's theme, which is not there")?;
+    let font = dir.join("large.pf2");
+    if !font.is_file() {
+        let new = dir.join("large.pf2.new");
+        tools.large_font(&new)?;
+        fs::rename(&new, &font).map_err(|e| format!("The large font: {e}"))?;
+    }
+    write_whole(
+        &dir.join("menu-large.txt"),
+        larger(&theme).as_bytes(),
+        0o644,
+    )
+}
+
+/// As `nexus-splash` writes it (`crates/nexus-splash/src/grub.rs`).
+fn larger(theme: &str) -> String {
+    theme.replace(
+        "item_height = 26",
+        "item_height = 42 item_font = \"NexusLarge Regular 32\"",
+    )
+}
+
 /// Builds the menu beside the old one, checks it and swaps it in. With
 /// `choices` it is in the person's order, without it is Debian's standard.
 pub fn build(paths: &Paths, tools: &dyn Tools, choices: Option<&Choices>) -> Result<(), String> {
@@ -284,6 +313,12 @@ pub fn build(paths: &Paths, tools: &dyn Tools, choices: Option<&Choices>) -> Res
             None => text.clone(),
         };
         let mode = fs::metadata(&cfg).map_or(0o444, |m| m.permissions().mode() & 0o777);
+        // Never a reason to lose the order: without it the text stays small.
+        if choices.is_some_and(|c| c.large)
+            && let Err(e) = large(paths, tools)
+        {
+            eprintln!("nexus-system-helper: {e}");
+        }
         write_whole(&new, wanted.as_bytes(), 0o600)?;
         tools.script_check(&new)?;
         Menu::parse(&wanted)?.check(|name| {
@@ -342,6 +377,9 @@ pub fn apply(paths: &Paths, tools: &dyn Tools, json: &str) -> Result<(), String>
     }
     if choices.default == LAST && !tools.writes() {
         return Err("This computer cannot remember what was started last".into());
+    }
+    if choices.large && choices.look == Look::Accent {
+        large(paths, tools)?;
     }
     fs::create_dir_all(&paths.etc).map_err(|e| e.to_string())?;
     let file = paths.choices();
@@ -506,6 +544,9 @@ mod tests {
         fn esp(&self) -> Option<String> {
             Some("bbb".into())
         }
+        fn large_font(&self, out: &Path) -> Result<(), String> {
+            fs::write(out, "font").map_err(|e| e.to_string())
+        }
     }
 
     struct Dir(PathBuf);
@@ -608,6 +649,22 @@ mod tests {
         assert!(!paths.choices().exists());
         assert!(fs::read_to_string(paths.cfg()).unwrap().contains("Debian"));
         assert!(update(&paths, &tools).is_err(), "left to Debian's script");
+    }
+
+    #[test]
+    fn large_text_needs_the_theme() {
+        let (_d, paths) = machine("large");
+        let tools = Fake::default();
+        let request = json(|c| c.large = true);
+        assert!(apply(&paths, &tools, &request).is_err());
+        untouched(&paths);
+        let dir = paths.boot.join("grub/themes/nexus");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("menu.txt"), "+ boot_menu { item_height = 26 }").unwrap();
+        apply(&paths, &tools, &request).unwrap();
+        assert!(dir.join("large.pf2").is_file());
+        let theme = fs::read_to_string(dir.join("menu-large.txt")).unwrap();
+        assert!(theme.contains("item_font = \"NexusLarge Regular 32\""));
     }
 
     #[test]
