@@ -58,7 +58,7 @@ Last updated: 25 December 2026, on branch `main`. The design is in [docs/PLAN.md
 - The clock of the live session can be off by the time zone until the network corrects it; an installed system is right
 - Alt+Tab does not work from the on-screen keyboard
 - GParted stays dark in light mode
-- The terminal has no dropped files, screen reader or pictures (sixel, kitty)
+- The terminal has no screen reader or pictures (sixel, kitty)
 - No screen reader or magnifier for the desktop
 - A power cut while Windows is being shrunk can leave its disk needing `chkdsk`
 

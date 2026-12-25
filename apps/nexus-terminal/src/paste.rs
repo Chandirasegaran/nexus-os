@@ -48,6 +48,39 @@ pub fn encode(text: &str, bracketed: bool) -> Vec<u8> {
     }
 }
 
+/// Files or links dropped on the terminal, as words for the shell. Nothing in a
+/// name can end the quotes, and a line break in it cannot run anything.
+pub fn dropped(uris: &[u8]) -> String {
+    let mut out = String::new();
+    for line in uris.split(|&b| b == b'\n' || b == b'\r' || b == 0) {
+        if line.is_empty() || line.starts_with(b"#") {
+            continue;
+        }
+        let word = match line.strip_prefix(b"file://") {
+            Some(rest) => {
+                let rest = rest.strip_prefix(b"localhost").unwrap_or(rest);
+                if rest.first() != Some(&b'/') {
+                    continue;
+                }
+                let path: Vec<u8> = percent_encoding::percent_decode(rest).collect();
+                String::from_utf8_lossy(&path).into_owned()
+            }
+            None => String::from_utf8_lossy(line).into_owned(),
+        };
+        out.push_str(&quoted(&word));
+    }
+    out
+}
+
+/// One word for the shell, with a space after it.
+pub fn quoted(word: &str) -> String {
+    let word: String = word
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    format!("'{}' ", word.replace('\'', r"'\''"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -59,6 +92,16 @@ mod tests {
         let sent = encode(evil, true);
         assert_eq!(sent.iter().filter(|&&b| b == 0x1b).count(), 2);
         assert_eq!(encode("a\r\nb", false), b"a\rb");
+    }
+
+    #[test]
+    fn dropped_files_become_quoted_words() {
+        let list = b"# note\r\nfile:///home/a/My%20file.txt\r\nfile://localhost/b\r\nfile://other/c\r\n";
+        assert_eq!(dropped(list), "'/home/a/My file.txt' '/b' ");
+        assert_eq!(dropped(b"file:///it%27s%3B%20rm"), r"'/it'\''s; rm' ");
+        assert_eq!(dropped(b"file:///a%0Arm%20-rf%1b%00"), "'/a rm -rf  ' ");
+        assert_eq!(dropped(b"https://example.org/?a=1&b=2"), "'https://example.org/?a=1&b=2' ");
+        assert_eq!(dropped(b""), "");
     }
 
     #[test]

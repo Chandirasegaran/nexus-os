@@ -92,15 +92,11 @@ pub fn tab_title(app: &App, tab: TabId, window: window::Id) -> String {
     }
 }
 
-/// Where a pane's widget starts inside its window.
-pub fn pane_origin(app: &App, window: window::Id, pane: PaneId) -> iced::Point {
-    let Some(win) = app.windows.get(&window) else {
-        return iced::Point::ORIGIN;
-    };
-    let top = STRIP + if win.search { SEARCH_BAR } else { 0.0 };
-    fn find(node: &Node, pane: PaneId, at: iced::Rectangle) -> Option<iced::Point> {
+/// Where the panes of the tab in front are inside their window.
+pub fn pane_areas(app: &App, window: window::Id) -> Vec<(PaneId, iced::Rectangle)> {
+    fn walk(node: &Node, at: iced::Rectangle, out: &mut Vec<(PaneId, iced::Rectangle)>) {
         match node {
-            Node::Leaf(p) => (*p == pane).then(|| at.position()),
+            Node::Leaf(p) => out.push((*p, at)),
             Node::Split {
                 side_by_side,
                 first,
@@ -116,18 +112,36 @@ pub fn pane_origin(app: &App, window: window::Id, pane: PaneId) -> iced::Point {
                     b.height = a.height;
                     b.y += a.height + 2.0;
                 }
-                find(first, pane, a).or_else(|| find(second, pane, b))
+                walk(first, a, out);
+                walk(second, b, out);
             }
         }
     }
-    let body = iced::Rectangle::new(
+    let mut out = Vec::new();
+    if let Some(win) = app.windows.get(&window)
+        && let Some(tab) = win.tabs.current()
+    {
+        walk(&tab.root, body(win), &mut out);
+    }
+    out
+}
+
+fn body(win: &Win) -> iced::Rectangle {
+    let top = STRIP + if win.search { SEARCH_BAR } else { 0.0 };
+    iced::Rectangle::new(
         iced::Point::new(0.0, top),
         iced::Size::new(win.size.width, win.size.height - top),
-    );
-    win.tabs
-        .current()
-        .and_then(|t| find(&t.root, pane, body))
-        .unwrap_or_else(|| body.position())
+    )
+}
+
+/// Where a pane's widget starts inside its window.
+pub fn pane_origin(app: &App, window: window::Id, pane: PaneId) -> iced::Point {
+    pane_areas(app, window)
+        .into_iter()
+        .find(|(p, _)| *p == pane)
+        .map(|(_, at)| at.position())
+        .or_else(|| app.windows.get(&window).map(|w| body(w).position()))
+        .unwrap_or(iced::Point::ORIGIN)
 }
 
 fn plain<'a>(background: Color) -> impl Fn(&iced::Theme) -> container::Style + 'a {
