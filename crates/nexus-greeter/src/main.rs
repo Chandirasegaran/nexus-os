@@ -217,15 +217,22 @@ fn cancel() {
 
 fn main() -> Result<(), iced_layershell::Error> {
     nexus_auth::private_memory();
+    ui::ground::install();
     // A daemon, so that there is one surface on every monitor.
     iced_layershell::daemon(Greeter::boot, || "nexus-greeter".into(), Greeter::update, Greeter::view)
         .subscription(Greeter::subscription)
         .scale_factor(|greeter: &Greeter, _| {
-            if greeter.screen.access.larger {
+            let factor = if greeter.screen.access.larger {
                 ui::LARGER
             } else {
                 1.0
-            }
+            };
+            ui::ground::scale(factor);
+            factor
+        })
+        .style(|_, theme| iced::theme::Style {
+            background_color: iced::Color::TRANSPARENT,
+            text_color: theme.palette().text,
         })
         .settings(Settings {
             layer_settings: LayerShellSettings {

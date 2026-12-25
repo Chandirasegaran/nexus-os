@@ -5,6 +5,7 @@
 mod back;
 pub mod corner;
 pub mod cover;
+pub mod ground;
 pub mod osk;
 mod print;
 pub mod sign;
@@ -34,6 +35,16 @@ const GO: &str = "M5 12h14M13 6l6 6-6 6";
 const DOTS: usize = 24;
 /// From the cover to the password and back.
 const TURN: Duration = Duration::from_millis(220);
+/// [`TURN`], which the tests stretch to take pictures in the middle of it.
+fn turn() -> Duration {
+    static SET: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    *SET.get_or_init(|| {
+        std::env::var("NEXUS_TURN_MS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .map_or(TURN, |ms: u64| Duration::from_millis(ms.max(1)))
+    })
+}
 /// Without a key for this long the password step goes back to the cover.
 pub const IDLE: Duration = Duration::from_secs(30);
 /// "Larger text" draws everything this much bigger.
@@ -373,7 +384,7 @@ impl Screen {
     }
 
     fn frame(&mut self, now: Instant) {
-        if self.turn.is_some_and(|t| now.duration_since(t) >= TURN) {
+        if self.turn.is_some_and(|t| now.duration_since(t) >= turn()) {
             self.turn = None;
         }
         if let Some(sign) = &mut self.sign {
@@ -385,7 +396,7 @@ impl Screen {
     fn shown(&self) -> f32 {
         let p = self
             .turn
-            .map_or(1.0, |t| (t.elapsed().as_secs_f32() / TURN.as_secs_f32()).min(1.0));
+            .map_or(1.0, |t| (t.elapsed().as_secs_f32() / turn().as_secs_f32()).min(1.0));
         let eased = 1.0 - (1.0 - p).powi(3);
         match self.step {
             Step::Password => eased,
@@ -673,20 +684,29 @@ impl Screen {
         None
     }
 
-    /// The wallpaper, `t` of the way from sharp to blurred, under a shade that
-    /// keeps the words readable.
-    fn wall<'a, M: 'a>(&'a self, t: f32) -> Element<'a, M> {
+    /// The colour over the wallpaper, and how much of it over the sharp and
+    /// the blurred one.
+    fn shade(&self) -> (Color, f32, f32) {
         let (tone, sharp, soft) = if self.ui.dark {
             (Color::BLACK, 0.28, 0.55)
         } else {
             (Color::WHITE, 0.35, 0.5)
         };
-        let alpha = if self.access.contrast {
-            0.8
+        if self.access.contrast {
+            (tone, 0.8, 0.8)
         } else {
-            sharp + (soft - sharp) * t
+            (tone, sharp, soft)
+        }
+    }
+
+    /// The wallpaper, `t` of the way from sharp to blurred, under a shade that
+    /// keeps the words readable.
+    fn wall<'a, M: 'a>(&'a self, t: f32) -> Element<'a, M> {
+        let (tone, sharp, soft) = self.shade();
+        let shade = Color {
+            a: sharp + (soft - sharp) * t,
+            ..tone
         };
-        let shade = Color { a: alpha, ..tone };
         let picture = |handle: &image::Handle, opacity: f32| {
             image(handle.clone())
                 .content_fit(ContentFit::Cover)
@@ -912,13 +932,33 @@ impl Screen {
     /// The whole screen.
     pub fn view(&self) -> Element<'_, Message> {
         let t = self.shown();
+        // The graphics card's wallpaper lies under the window, where it can.
+        let under = ground::active();
+        if under {
+            let (tone, sharp, soft) = self.shade();
+            let [r, g, b, _] = tone.into_rgba8();
+            ground::show(
+                ground::Want {
+                    sharp: self.wallpaper.clone(),
+                    soft: self.blurred.clone(),
+                    tone: [r, g, b],
+                    shade: (sharp, soft),
+                },
+                t,
+            );
+        }
         responsive(move |size| {
             let body = match self.step {
                 Step::Cover => self.cover_view(size),
                 Step::Password => self.password_view(size, t),
             };
             let tight = self.tight(size);
-            let mut all = stack![self.wall(t), body]
+            let behind: Element<'_, Message> = if under {
+                space().width(Length::Fill).height(Length::Fill).into()
+            } else {
+                self.wall(t)
+            };
+            let mut all = stack![behind, body]
                 .width(Length::Fill)
                 .height(Length::Fill);
             if self.corner {

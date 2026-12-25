@@ -391,16 +391,26 @@ fn keep_choices(access: ui::Access) {
 fn main() -> iced_sessionlock::Result {
     pam::serve_if_helper();
     nexus_auth::private_memory();
+    // The graphics card fades the wallpaper, where the window manager lets it.
+    ui::ground::install();
     // Nothing is pasted here.
     iced_sessionlock::disable_clipboard();
     application(Lock::boot, Lock::update, Lock::view)
         .subscription(Lock::subscription)
         .scale_factor(|lock: &Lock, _| {
-            if lock.screen.access.larger {
+            let factor = if lock.screen.access.larger {
                 lock.larger
             } else {
                 1.0
-            }
+            };
+            ui::ground::scale(factor);
+            factor
+        })
+        // See-through: the wallpaper may lie below, and under all of it the
+        // window manager's own opaque ground.
+        .style(|_, theme| iced::theme::Style {
+            background_color: iced::Color::TRANSPARENT,
+            text_color: theme.palette().text,
         })
         .font(nexus_ui::FONT_UI)
         .default_font(nexus_ui::ui_font())

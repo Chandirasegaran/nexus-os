@@ -58,6 +58,7 @@ use smithay::{
         socket::ListeningSocketSource,
         text_input::TextInputManagerState,
         viewporter::ViewporterState,
+        alpha_modifier::AlphaModifierState,
         virtual_keyboard::VirtualKeyboardManagerState,
         xdg_activation::XdgActivationState,
         xdg_foreign::XdgForeignState,
@@ -103,6 +104,15 @@ impl ClientData for ClientState {
 }
 
 /// Filter for privileged globals.
+/// Whether `client` is the lock or the login screen, which may have their
+/// wallpaper faded by the graphics card.
+pub fn is_cover(client: &Client) -> bool {
+    use crate::lockdown::Role;
+    client
+        .get_data::<ClientState>()
+        .is_some_and(|c| matches!(c.role, Role::Locker | Role::Greeter))
+}
+
 /// Whether `client` is the lock program the compositor started.
 pub fn is_locker(client: &Client) -> bool {
     client
@@ -319,6 +329,7 @@ pub struct Nexus {
 pub struct Globals {
     _output: OutputManagerState,
     _viewporter: ViewporterState,
+    _alpha: AlphaModifierState,
     _fractional: FractionalScaleManagerState,
     _relative: RelativePointerManagerState,
     _constraints: PointerConstraintsState,
@@ -394,6 +405,7 @@ impl Nexus {
         let globals = Globals {
             _output: OutputManagerState::new_with_xdg_output::<Self>(&dh),
             _viewporter: ViewporterState::new::<Self>(&dh),
+            _alpha: AlphaModifierState::new::<Self>(&dh),
             _fractional: FractionalScaleManagerState::new::<Self>(&dh),
             _relative: RelativePointerManagerState::new::<Self>(&dh),
             _constraints: PointerConstraintsState::new::<Self>(&dh),

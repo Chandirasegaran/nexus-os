@@ -13,7 +13,23 @@ pub struct Compositor {
     settings: Settings,
 }
 
+/// NexusOS: lets a program keep something of its own under every surface.
+/// Called with the Wayland display and surface when one is made (size `None`),
+/// and before each picture is shown, with its size in pixels and the scale.
+pub type Under = fn(
+    kept: &mut Option<Box<dyn std::any::Any>>,
+    display: *mut std::ffi::c_void,
+    surface: *mut std::ffi::c_void,
+    size: Option<(u32, u32)>,
+    scale: f32,
+);
+
+pub static UNDER: std::sync::OnceLock<Under> = std::sync::OnceLock::new();
+
 pub struct Surface {
+    // First, so that it goes before the surface it hangs under.
+    under: Option<Box<dyn std::any::Any>>,
+    handles: Option<(*mut std::ffi::c_void, *mut std::ffi::c_void)>,
     window: softbuffer::Surface<
         Box<dyn compositor::Display>,
         Box<dyn compositor::Window>,
@@ -61,6 +77,12 @@ impl crate::graphics::Compositor for Compositor {
         width: u32,
         height: u32,
     ) -> Self::Surface {
+        let handles = wayland_handles(&window);
+        let mut under = None;
+        if let (Some(hook), Some((display, parent))) = (UNDER.get(), handles) {
+            hook(&mut under, display, parent, None, 1.0);
+        }
+
         let window = softbuffer::Surface::new(
             &self.context,
             Box::new(window.clone()) as _,
@@ -68,6 +90,8 @@ impl crate::graphics::Compositor for Compositor {
         .expect("Create softbuffer surface for window");
 
         let mut surface = Surface {
+            under,
+            handles,
             window,
             clip_mask: tiny_skia::Mask::new(1, 1).expect("Create clip mask"),
             layer_stack: VecDeque::new(),
@@ -155,6 +179,16 @@ pub fn present(
 ) -> Result<(), compositor::SurfaceError> {
     let physical_size = viewport.physical_size();
 
+    if let (Some(hook), Some((display, parent))) = (UNDER.get(), surface.handles) {
+        hook(
+            &mut surface.under,
+            display,
+            parent,
+            Some((physical_size.width, physical_size.height)),
+            viewport.scale_factor(),
+        );
+    }
+
     let mut buffer = surface
         .window
         .buffer_mut()
@@ -217,6 +251,21 @@ pub fn present(
 
     on_pre_present();
     buffer.present().map_err(|_| compositor::SurfaceError::Lost)
+}
+
+fn wayland_handles<W: compositor::Window>(
+    window: &W,
+) -> Option<(*mut std::ffi::c_void, *mut std::ffi::c_void)> {
+    use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
+    match (
+        window.display_handle().ok()?.as_raw(),
+        window.window_handle().ok()?.as_raw(),
+    ) {
+        (RawDisplayHandle::Wayland(display), RawWindowHandle::Wayland(window)) => {
+            Some((display.display.as_ptr(), window.surface.as_ptr()))
+        }
+        _ => None,
+    }
 }
 
 /// NexusOS: each region redrawn walks every layer and clears the clip mask of

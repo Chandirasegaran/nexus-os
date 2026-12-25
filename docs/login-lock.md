@@ -95,6 +95,45 @@ wipes what was typed. A finger on the reader works on both.
 The login screen after a start begins at the password, with the same corner of
 buttons; it has no weather, music or notices.
 
+**The wallpaper is the graphics card's work.** Fading a full screen on the
+processor took about 240 ms a picture at 1920 x 1080 on two cores. The lock and
+login programs now hand `nexus-comp` the sharp and the blurred wallpaper once,
+each as a subsurface below their window, and send one number as the fade goes on
+(`wp_alpha_modifier_v1`, offered to these two programs only). The window itself
+is see-through and holds the clock, the field and the buttons, drawn on the
+processor as before: under 2 ms of its own time a picture there (numbers below),
+and the first picture after the key is no slower. Where the window
+manager does not offer it, the program draws the wallpaper itself.
+
+- Under all of the lock screen `nexus-comp` paints its own opaque ground, so a
+  missing picture, a dead program or a new screen shows plain colour, never the
+  desktop.
+- `tools/dev/smoke/fade.sh` checks, over a bright desktop: an ordinary program
+  is not offered the fade (only where `wayland-info` is installed); pictures of
+  the cover, early and midway in the move and of the password show nothing of
+  the desktop; nor do pictures taken after `nexus-lock` is killed midway, and
+  the screen stays locked.
+- The code is `nexus-auth`, `ui/ground.rs`, and a hook in our copy of
+  `iced_tiny_skia`. No wgpu and no OpenGL in these programs.
+
+**Not proven** (26 December 2026):
+
+- The aim is under 12 ms a picture on the i3-3220. **Not measured there.**
+  Measured on a faster computer in a quick build, `docker run --cpus 2`,
+  1920 x 1080, with the test's window manager drawing in software beside it:
+
+  | a picture of the move | before | after |
+  |---|---|---|
+  | the program's own processor time, median / most | 259 / 267 ms | 1.8 / 3.9 ms |
+  | elapsed, median / nine in ten / most | 259 / 266 / 268 ms | 2.9 / 33 / 71 ms |
+
+  The slow tenth of the elapsed times is waiting for a processor. Whether a real
+  graphics card removes it is not shown.
+- Real graphics hardware, and the login screen on a real display.
+- A screen plugged in while locked (the ground is painted for each screen, but
+  no test adds one).
+- The memory the pictures take in `nexus-comp`: not measured.
+
 **Finger and face, shown.** Our own sign, made from the Power ring, above the
 name; it tells the state in shape, movement and words, never by colour alone:
 
