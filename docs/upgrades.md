@@ -144,3 +144,45 @@ Files, accounts and settings stay as they are.
 
 Before a release the update is tried on a virtual disk with the 0.1.0 that people
 have, installed by its own installer.
+
+## One way for every computer
+
+Every NexusOS, on any hardware, asks the same source and gets the same packages.
+Nothing is made for one machine, and no list of users or computers is kept: the
+computer asks, the server never pushes.
+
+| Part | Choice | Why |
+|---|---|---|
+| Index (small, signed) | On our server, `/apt`, with a copy on GitHub as second mirror (`mirror+file:` list in the package) | If one is down, the other answers |
+| Packages (large) | Files of the GitHub release; the server redirects to them | Free and fast for any number of people |
+| Trust | Our signature on the index, checked by apt. Never the address | A lost domain or a broken-into server cannot install anything |
+| Slow start | `Phased-Update-Percentage`: 10 %, then 50 %, then all over three days; `test` gets it at once | A bad release is stopped before it reaches everybody |
+| Bad release | Set to 0 %, and a fixed one with a higher number follows | People who have it are repaired the same way |
+
+People with 0.1.0 have no source to ask, so they open `nexusos-0.1.1.deb` once,
+or install from the 0.1.1 ISO. The release page says so at the top.
+
+## Settings > Update
+
+Its own entry in the sidebar, like Windows Update. The Apps window keeps its list
+for apps and links here.
+
+- **On top:** one state in large type: "You're up to date", "Updates available",
+  "Downloading 40 %", "Restart to finish", or what went wrong in plain words with
+  "Try again". Below it when it last checked, and **Check for updates**.
+- **System upgrade card**, only when a new NexusOS is there: version, what is
+  new (from the release list), size, "Install now", "Tonight". For a new Debian
+  base it is a separate, calmer card with "Check this computer first".
+- **Other updates:** Debian, Firefox, drivers and firmware (fwupd), folded, with
+  versions and sizes.
+- **Options:** install fixes by themselves (on), ask before a new version (on),
+  pause for 1 to 4 weeks (security fixes still come), do not use metered
+  networks (on), times when I use the computer, channel "Stable" or "Test".
+- **History:** what was installed when, and "Undo the last update".
+- **Elsewhere:** one quiet notice, a dot on the Settings icon, and "Update and
+  restart" / "Update and shut down" in the power menu while one waits. Nothing
+  ever restarts by itself.
+
+The page runs as the person. Everything that needs root goes through the existing
+`nexus-appd` with its checks: it takes no package names, paths or addresses from
+the page, only "check", "download", "install the offered set", "undo".
