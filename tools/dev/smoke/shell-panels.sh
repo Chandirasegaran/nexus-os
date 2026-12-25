@@ -126,6 +126,9 @@ sleep 1.8
 shot maps-gone
 (($(differ_in 200x40+540+0 before-maps maps-gone) < 100)) || fail "the workspace maps stayed"
 pass "workspace maps appear after a switch and go"
+# A window keeps the second workspace: an empty one goes when it is left.
+env WAYLAND_DISPLAY="$sock" foot >/dev/null 2>&1 &
+sleep 2
 key super+ctrl+Left
 sleep 2
 env WAYLAND_DISPLAY="$sock" foot >/dev/null 2>&1 &

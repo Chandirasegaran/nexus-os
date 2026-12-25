@@ -21,6 +21,7 @@ fn uses(bus: &DBusProxy<'_>) -> Vec<Use> {
             pid,
             since: now(),
             target: String::new(),
+            muted: false,
             actions: vec![Action::StopRecording],
         })
         .into_iter()

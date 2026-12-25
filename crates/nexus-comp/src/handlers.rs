@@ -108,6 +108,7 @@ impl CompositorHandler for Nexus {
         self.layer_commit(&root);
         self.popup_commit(surface);
         self.lock_commit(surface);
+        self.scale_commit(surface, &root);
     }
 
     fn destroyed(&mut self, surface: &WlSurface) {

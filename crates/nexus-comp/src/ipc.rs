@@ -386,6 +386,11 @@ impl Nexus {
                 self.switch_workspace(si, index);
                 Reply::Ok
             }
+            Request::Previews { items } => {
+                self.previews = items.into_iter().take(12).collect();
+                self.schedule_redraw();
+                Reply::Ok
+            }
             Request::SetIconRect { app_id, rect } => {
                 if self.icon_rects.len() < 256 || self.icon_rects.contains_key(&app_id) {
                     self.icon_rects.insert(

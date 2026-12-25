@@ -23,6 +23,7 @@ mod monitors;
 mod pointer;
 mod recorder;
 mod render;
+mod scale;
 mod screencopy;
 mod shell;
 mod shortcuts;

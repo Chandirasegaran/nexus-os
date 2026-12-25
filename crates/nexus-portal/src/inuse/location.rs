@@ -141,6 +141,7 @@ fn publish(hub: &Hub, allowed: &Allowed, using: bool) {
                     pid: 0,
                     since: now(),
                     target: String::new(),
+                    muted: false,
                     actions: if id.is_empty() {
                         Vec::new()
                     } else {

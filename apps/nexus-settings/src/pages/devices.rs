@@ -179,8 +179,8 @@ fn bluetooth_groups(s: &Shared) -> Vec<Group> {
                 } else {
                     "Not connected".to_owned()
                 };
-                if let Some(b) = d.battery {
-                    words.push_str(&format!(", battery {b} %"));
+                if let Some(b) = d.battery_words() {
+                    words.push_str(&format!(" · {b}"));
                 }
                 let first = if d.connected { "Disconnect" } else { "Connect" };
                 mine.push(

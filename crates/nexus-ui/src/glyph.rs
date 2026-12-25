@@ -101,3 +101,29 @@ pub fn path_of<'a>(path: &str, size: f32, color: Color) -> Svg<'a> {
         .opacity(color.a)
         .style(move |_, _| svg::Style { color: Some(solid) })
 }
+
+/// A symbol of filled and drawn parts (SVG elements, black), 2 wide. `struck`
+/// draws the line of "off" through it, with a gap around.
+pub fn parts<'a>(parts: &str, struck: bool, size: f32, color: Color) -> Svg<'a> {
+    let (mask, line) = if struck {
+        (
+            "<mask id='m' maskUnits='userSpaceOnUse' x='0' y='0' width='24' height='24'>\
+             <rect width='24' height='24' fill='#fff' stroke='none'/>\
+             <path d='M3 3l18 18' stroke='#000' stroke-width='6'/></mask>",
+            "<path d='M4 4l16 16'/>",
+        )
+    } else {
+        ("", "")
+    };
+    let through = if struck { " mask='url(#m)'" } else { "" };
+    let image = format!(
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='#000' \
+         stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>{mask}<g{through}>{parts}</g>{line}</svg>"
+    );
+    let solid = Color { a: 1.0, ..color };
+    svg(svg::Handle::from_memory(image.into_bytes()))
+        .width(size)
+        .height(size)
+        .opacity(color.a)
+        .style(move |_, _| svg::Style { color: Some(solid) })
+}
