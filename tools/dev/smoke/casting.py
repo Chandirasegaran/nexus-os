@@ -131,11 +131,18 @@ for what, sentence, seconds in [
     ("stuck", "The device showed no picture.", 40),
 ]:
     mode(what)
+    loads = log("chromecast").count("load ")
     cast.Screen(names["chromecast"])
+    until(f"{what}: LOAD", lambda: log("chromecast").count("load ") > loads)
+    begun = time.time()
     until(f"{what}: the cast ends", refused, seconds)
+    took = time.time() - begun
     if refused() != sentence:
         fail(f"{what}: said {refused()!r}")
-    print(f"ok chromecast {what}")
+    # Without a picture it is given 20 s, no less and not much more.
+    if what == "stuck" and not 18 <= took <= 25:
+        fail(f"stuck: ended after {took:.1f} s, not 20")
+    print(f"ok chromecast {what}: {sentence!r} {took:.1f} s after LOAD")
 mode("")
 cast.Stop()
 

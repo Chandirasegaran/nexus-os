@@ -224,14 +224,19 @@ fn live_is_good(media: &serde_json::Value, folder: &Path) -> Result<(), String> 
         .lines()
         .filter(|l| !l.starts_with('#') && !l.is_empty());
     let mut stream = Vec::new();
-    let mut shows = false;
+    let mut shows = Vec::new();
     for (name, seconds) in names.zip(lengths) {
         let name = name.rsplit('/').next().unwrap_or(name);
         let piece = web(&format!("{base}/{name}"), "video/mp2t")?;
-        shows = piece_is_good(&piece, seconds).map_err(|e| format!("{name}: {e}"))?;
+        shows.push(piece_is_good(&piece, seconds).map_err(|e| format!("{name}: {e}"))?);
         stream.extend(piece);
     }
-    note(folder, if shows { "picture and sound" } else { "sound" });
+    let pictures = shows.iter().filter(|s| **s).count();
+    must(
+        pictures == 0 || pictures == shows.len(),
+        "a piece without the picture",
+    )?;
+    note(folder, if pictures > 0 { "picture and sound" } else { "sound" });
     std::fs::write(folder.join("live.ts"), stream).map_err(|e| e.to_string())
 }
 

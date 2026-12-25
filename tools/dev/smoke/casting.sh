@@ -82,7 +82,7 @@ red "$out/miracast/miracast.ts" "$out/miracast.png" || fail "no red picture over
 pass "Miracast delivers the picture"
 
 # The journal has what a fault on a real television needs, and no secret path.
-for line in 'encoder x264enc, 1280x720' 'the player: PLAYING' 'the player: IDLE ERROR' \
+for line in 'encoder x264enc, 1280x720' 'the player: PLAYING' 'the player: IDLE ERROR' 'the player: BUFFERING' \
     'the device fetched: .*piece' 'the device fetched: .*playlist'; do
     grep -q "$line" "$out/castd.log" || fail "the journal lacks: $line"
 done
