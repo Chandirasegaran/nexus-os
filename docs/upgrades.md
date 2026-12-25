@@ -118,3 +118,29 @@ again. A release that fails one is not published.
 3. Restore point and return by itself.
 4. "Repair or upgrade" in the installer.
 5. The Debian 14 channel, once Debian freezes it.
+
+## Releases, from 0.1.1
+
+Decided after the first real computers ran 0.1.0.
+
+| | What | When |
+|---|---|---|
+| 0.1.x | Fixes only, and small additions people miss at once | When a group of fixes is tested, about weekly at first |
+| 0.2, 0.3 | New features | Every 2 to 3 months |
+| 1.0 | Three months of daily use on several computers without a serious fault | When that is true |
+
+- `main` always builds and passes the full check. A release is a tag on it.
+- Each release has a list of what changed, a new ISO on GitHub, and packages in
+  the `test` channel. They move to `stable` after a week without a serious fault.
+- A serious fault (does not start, loses data, no sign-in, security) gets its own
+  release at once, with only that fix.
+- The programs show their version in Settings > About, and a problem report asks for it.
+
+**From 0.1.0 to 0.1.1 by hand, once.** 0.1.0 has no source to ask. 0.1.1 ships as
+one file, `nexusos-0.1.1.deb`, on the release page: open it, or
+`sudo apt install ./nexusos-0.1.1.deb`. It brings the programs, the key and the
+source, so 0.1.2 arrives through Settings > Update like Debian's own updates.
+Files, accounts and settings stay as they are.
+
+Before a release the update is tried on a virtual disk with the 0.1.0 that people
+have, installed by its own installer.
