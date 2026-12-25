@@ -30,11 +30,12 @@ use iced::{
     keyboard::{self, Key, Modifiers, key::Named},
     mouse, window,
 };
+use nexus_exchange::{Drag, Exchange};
 use std::{
     collections::{BTreeMap, HashMap},
     path::PathBuf,
     sync::{
-        Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicU64, Ordering},
         mpsc,
     },
@@ -70,6 +71,9 @@ pub enum Msg {
     Scale(window::Id, f32),
     Focus(window::Id, bool),
     FileDropped(window::Id, PathBuf),
+    /// The name [`EXCHANGE`] knows a window by.
+    Surface(window::Id, Option<u64>),
+    Drag(Drag),
     Ipc(Request),
     Debug(String, mpsc::Sender<String>),
     Config,
@@ -176,6 +180,7 @@ pub struct Win {
     pub toast: Option<(String, u64)>,
     pub attention: Vec<TabId>,
     pointer: iced::Point,
+    surface: Option<u64>,
 }
 
 struct Closed {
@@ -253,6 +258,9 @@ pub struct App {
 static INBOX: Mutex<Option<UnboundedReceiver<Msg>>> = Mutex::new(None);
 static SENDER: Mutex<Option<UnboundedSender<Msg>>> = Mutex::new(None);
 static BOOT: Mutex<Option<Request>> = Mutex::new(None);
+
+/// Drag and drop on the windows' own connection: winit has none on Wayland.
+static EXCHANGE: OnceLock<Option<Arc<Exchange>>> = OnceLock::new();
 
 pub fn send(msg: Msg) {
     if let Some(s) = session::lock(&SENDER).as_ref() {
@@ -469,6 +477,7 @@ impl App {
                 toast: None,
                 attention: Vec::new(),
                 pointer: iced::Point::ORIGIN,
+                surface: None,
             },
         );
         self.last_focused = Some(id);
@@ -826,6 +835,7 @@ impl App {
             if let Some(p) = crate::ipc::socket_path() {
                 let _ = std::fs::remove_file(p);
             }
+            nexus_exchange::stop();
             return window::close(window).chain(iced::exit());
         }
         self.save_session();
@@ -977,6 +987,65 @@ impl App {
     }
 
     /// Send input to a pane, as if typed.
+    fn drop_text(&mut self, id: PaneId, text: &str) {
+        if let Some(p) = self.panes.get(&id) {
+            let bracketed = p.mode().contains(TermMode::BRACKETED_PASTE);
+            self.type_in(id, paste::encode(text, bracketed));
+        }
+    }
+
+    /// Files dragged over a window go to the pane under the pointer.
+    fn dragged(&mut self, drag: Drag) -> Task<Msg> {
+        let (Drag::Over {
+            window: key, x, y, ..
+        }
+        | Drag::Drop {
+            window: key, x, y, ..
+        }) = drag
+        else {
+            return Task::none();
+        };
+        let target = self
+            .windows
+            .values()
+            .find(|w| w.surface == Some(key) && w.overlay.is_none())
+            .map(|w| w.id)
+            .and_then(|w| {
+                chrome::pane_areas(self, w)
+                    .into_iter()
+                    .find(|(_, at)| at.contains(iced::Point::new(x, y)))
+                    .map(|(pane, _)| (w, pane))
+            });
+        if let Drag::Drop { uris, .. } = drag {
+            let Some((window, pane)) = target else {
+                return Task::none();
+            };
+            self.focus_pane(window, pane);
+            self.drop_text(pane, &paste::dropped(&uris));
+            return window::gain_focus(window);
+        }
+        if let Some(Some(e)) = EXCHANGE.get() {
+            e.accept(target.map(|_| nexus_exchange::Action::Copy));
+        }
+        // The pane that would take them is the marked one.
+        if let Some((window, pane)) = target {
+            self.focus_pane(window, pane);
+        }
+        Task::none()
+    }
+
+    fn focus_pane(&mut self, window: window::Id, pane: PaneId) {
+        if self.focused_pane(window) != Some(pane)
+            && let Some(tab) = self
+                .windows
+                .get_mut(&window)
+                .and_then(|w| w.tabs.current_mut())
+        {
+            tab.focus = pane;
+            self.refresh_window(window);
+        }
+    }
+
     fn type_in(&mut self, id: PaneId, bytes: Vec<u8>) {
         let Some(p) = self.panes.get_mut(&id) else {
             return;
@@ -1406,6 +1475,13 @@ impl App {
                 return Task::batch([
                     window::scale_factor(id).map(move |s| Msg::Scale(id, s)),
                     window::gain_focus(id),
+                    window::run(id, |w| {
+                        EXCHANGE
+                            .get_or_init(|| Exchange::new(w, |d| send(Msg::Drag(d))))
+                            .as_ref()
+                            .and_then(|e| e.register(w))
+                    })
+                    .map(move |key| Msg::Surface(id, key)),
                 ]);
             }
             Msg::CloseRequested(id) => return self.request_close(id, CloseWhat::Window),
@@ -1456,16 +1532,16 @@ impl App {
                 }
             }
             Msg::FileDropped(window, path) => {
-                if let Some(id) = self.focused_pane(window)
-                    && let Some(p) = self.panes.get(&id)
-                {
-                    let quoted = format!("'{}' ", path.to_string_lossy().replace('\'', r"'\''"));
-                    let bracketed = p.mode().contains(TermMode::BRACKETED_PASTE);
-                    // A name with a newline must not run anything.
-                    let bytes = paste::encode(&quoted.replace(['\n', '\r'], " "), bracketed);
-                    self.type_in(id, bytes);
+                if let Some(id) = self.focused_pane(window) {
+                    self.drop_text(id, &paste::quoted(&path.to_string_lossy()));
                 }
             }
+            Msg::Surface(window, key) => {
+                if let Some(w) = self.windows.get_mut(&window) {
+                    w.surface = key;
+                }
+            }
+            Msg::Drag(drag) => return self.dragged(drag),
             Msg::Ipc(request) => {
                 let target = self
                     .last_focused
@@ -2420,6 +2496,16 @@ mod tests {
             Msg::Focus(w, true),
             Msg::Focus(w, false),
             Msg::FileDropped(w, "/tmp/a b".into()),
+            Msg::Surface(w, Some(1)),
+            Msg::Drag(Drag::Over { window: 1, x: 5.0, y: 90.0 }),
+            Msg::Drag(Drag::Drop {
+                window: 1,
+                x: 5.0,
+                y: 90.0,
+                uris: b"file:///tmp/a".to_vec(),
+                action: nexus_exchange::Action::Copy,
+            }),
+            Msg::Drag(Drag::Leave),
             Msg::Animate,
             Msg::Blink,
             Msg::Key {
