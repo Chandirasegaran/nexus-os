@@ -121,7 +121,22 @@ fn listen() -> zbus::Result<()> {
         .path(PATH)?
         .interface(NAME)?
         .build();
-    for message in MessageIterator::for_match_rule(rule, &conn, Some(32))? {
+    let signals = MessageIterator::for_match_rule(rule, &conn, Some(32))?;
+    // Already running, when the shell was started again: asking starts nothing.
+    let running: bool = conn
+        .call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "NameHasOwner",
+            &(NAME,),
+        )?
+        .body()
+        .deserialize()?;
+    if running && let Ok(view) = view(&conn) {
+        ext::send(Ext::Cast(view));
+    }
+    for message in signals {
         let message = message?;
         // Only the daemon itself is believed.
         let owner: Option<String> = conn

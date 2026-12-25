@@ -79,7 +79,10 @@ pub fn run(hub: Arc<Hub>) -> Result<()> {
             other.0.put((Kind::Screen, 2), uses(&other.1));
         }
     });
-    for _ in MessageIterator::for_match_rule(changed, &conn, Some(32))? {
+    let signals = MessageIterator::for_match_rule(changed, &conn, Some(32))?;
+    // One may be running already, when the desktop was started again.
+    hub.put((Kind::Screen, 2), uses(&conn));
+    for _ in signals {
         hub.put((Kind::Screen, 2), uses(&conn));
     }
     Ok(())
