@@ -187,6 +187,12 @@ pub const ENTRIES: &[Entry] = &[
     e("mouse", "mouse-left", "Left handed mouse", "swap buttons"),
     e(
         "mouse",
+        "find-pointer",
+        "Show the pointer with Ctrl twice",
+        "find locate lost cursor",
+    ),
+    e(
+        "mouse",
         "touchpad-speed",
         "Touchpad speed",
         "trackpad pointer sensitivity",
@@ -493,6 +499,12 @@ pub const ENTRIES: &[Entry] = &[
         "snap",
         "Snap to edges",
         "tile half quarter drag window",
+    ),
+    e(
+        "windows",
+        "join",
+        "Join new workspaces",
+        "tile tiling share space windows",
     ),
     e(
         "windows",

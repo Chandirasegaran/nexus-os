@@ -135,6 +135,8 @@ pub struct Quick {
     focus: usize,
     open_row: Option<String>,
     hidden: bool,
+    /// A search for networks or devices is going on on the page shown.
+    looking: bool,
     password: String,
     name: String,
     show: bool,
@@ -216,6 +218,15 @@ fn wifi_glyph<'a>(ui: Ui, strength: u8) -> Element<'a, Message> {
     iced::widget::stack(layers).width(18).height(18).into()
 }
 
+/// A sound device wears its battery under its sign.
+fn device_sign(ui: Ui, d: &bluetooth::Device) -> Element<'static, Message> {
+    if d.connected && d.kind.plays_sound() {
+        let palette = Palette::new(ui.ink(), ui.panel_fill());
+        return crate::status::sound(&palette, d.kind, d.level(), 22.0);
+    }
+    glyph::line(device_glyph(d.kind), 22.0, ui.ink()).into()
+}
+
 fn device_glyph(kind: bluetooth::Kind) -> &'static str {
     use bluetooth::Kind as K;
     match kind {
@@ -230,28 +241,6 @@ fn device_glyph(kind: bluetooth::Kind) -> &'static str {
         K::Display => glyph::MONITOR,
         _ => glyph::BLUETOOTH,
     }
-}
-
-/// Left, right and case when the device tells; else one level; never a guess.
-pub fn battery_words(device: &bluetooth::Device) -> Option<String> {
-    if let Some(parts) = device.parts.filter(|p| !p.is_empty()) {
-        let one = |name: &str, level: Option<nexus_system::battery_adv::Level>| {
-            level.map(|l| {
-                let bolt = if l.charging { " charging" } else { "" };
-                format!("{name} {}%{bolt}", l.percent)
-            })
-        };
-        let words: Vec<String> = [
-            one("L", parts.left),
-            one("R", parts.right),
-            one("Case", parts.case),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        return Some(words.join(" · "));
-    }
-    device.battery.map(|b| format!("Battery {b}%"))
 }
 
 /// Whether the helper that sets the charge limit is on this computer.
@@ -384,7 +373,12 @@ impl Quick {
             let state = match (b.powered, connected.len()) {
                 (false, _) => "Off".into(),
                 (_, 0) => "On".into(),
-                (_, 1) => connected[0].to_owned(),
+                (_, 1) => b
+                    .devices
+                    .iter()
+                    .find(|d| d.connected)
+                    .and_then(|d| Some(format!("{}, {}%", d.name, d.level()?.percent)))
+                    .unwrap_or_else(|| connected[0].to_owned()),
                 (_, n) => format!("{n} devices"),
             };
             tiles.push(Tile {
@@ -1258,6 +1252,14 @@ impl Quick {
         match self.page {
             Page::Wifi if sys.network.has_wifi => {
                 let on = sys.network.wifi_enabled;
+                if on {
+                    head = head.push(self.again(
+                        data,
+                        ui,
+                        sys.network.scanning,
+                        Cmd::Network(network::Command::Scan),
+                    ));
+                }
                 head = head.push(toggle(
                     on,
                     Cmd::Network(network::Command::WifiEnable { on: !on }),
@@ -1265,6 +1267,14 @@ impl Quick {
             }
             Page::Bluetooth if sys.bluetooth.available => {
                 let on = sys.bluetooth.powered;
+                if on {
+                    head = head.push(self.again(
+                        data,
+                        ui,
+                        sys.bluetooth.discovering,
+                        Cmd::Bluetooth(bluetooth::Command::Discover { on: true }),
+                    ));
+                }
                 head = head.push(toggle(
                     on,
                     Cmd::Bluetooth(bluetooth::Command::Power { on: !on }),
@@ -1290,6 +1300,27 @@ impl Quick {
             _ => {}
         }
         head.into()
+    }
+
+    /// "Look again" in a page's heading. It turns, and cannot be pressed,
+    /// while the looking is still going on.
+    fn again<'a>(&self, data: &'a Data, ui: Ui, busy: bool, command: Cmd) -> Element<'a, Message> {
+        // In steps, and as a new drawing each: the renderer cannot turn an
+        // icon without leaving traces of it behind.
+        let step = if busy && !data.settings.appearance.reduce_motion {
+            let since = self.opened.map_or(0.0, |at| at.elapsed().as_secs_f32());
+            (since.fract() * STEPS as f32) as u32
+        } else {
+            0
+        };
+        let ink = if busy { ui.mute() } else { ui.ink() };
+        ui.icon_button(
+            glyph::path_of(&arrow(step), 18.0, ink),
+            (!busy).then(|| Message::Do(send(command))),
+            false,
+            false,
+        )
+        .into()
     }
 
     fn note<'a>(&self, ui: Ui, words: impl text::IntoFragment<'a>) -> Element<'a, Message> {
@@ -1413,20 +1444,24 @@ impl Quick {
 
     fn wifi<'a>(&'a self, data: &'a Data, ui: Ui) -> Element<'a, Message> {
         let n = &data.sys.network;
-        let mut page = column![].spacing(2);
+        // Keyed: a note or a network that comes or goes above the row being
+        // typed in must not move the keyboard out of its password field.
+        let mut page = iced::widget::keyed::Column::new().spacing(2);
         if !n.available {
             return self.note(ui, "The network service is not running.");
         }
         for device in &n.wired {
             if device.link == Link::Connected {
-                page =
-                    page.push(self.note(ui, format!("Wired network connected ({})", device.name)));
+                page = page.push(
+                    key(&device.name),
+                    self.note(ui, format!("Wired network connected ({})", device.name)),
+                );
             }
         }
         if n.internet == network::Internet::Portal
             && let Some(uri) = &n.check_uri
         {
-            page = page.push(ui.button(
+            page = page.push(key("portal"), ui.button(
                 "Sign in to this network",
                 Button::Solid,
                 Some(Message::Do(Effect::OpenUrl(uri.clone()))),
@@ -1436,26 +1471,32 @@ impl Quick {
             n.internet,
             network::Internet::None | network::Internet::Limited
         ) {
-            page = page.push(self.note(ui, "Connected, but without internet."));
+            page = page.push(key("limited"), self.note(ui, "Connected, but without internet."));
         }
         if !n.has_wifi {
             for device in n.wired.iter().filter(|d| d.link != Link::Connected) {
-                page = page.push(self.note(ui, format!("{}: not connected", device.name)));
+                page = page.push(
+                    key(&device.name),
+                    self.note(ui, format!("{}: not connected", device.name)),
+                );
             }
             return page
-                .push(self.note(ui, "This computer has no Wi-Fi."))
+                .push(key("none"), self.note(ui, "This computer has no Wi-Fi."))
                 .into();
         }
         if !n.wifi_enabled {
-            return page.push(self.note(ui, "Wi-Fi is off.")).into();
+            return page
+                .push(key("off"), self.note(ui, "Wi-Fi is off."))
+                .into();
         }
         if n.networks.iter().all(|x| !x.in_range) {
-            page = page.push(self.note(ui, "Looking for networks"));
+            page = page.push(key("looking"), self.note(ui, "Looking for networks"));
         }
         for network in n.networks.iter().filter(|x| x.in_range).take(LIST) {
-            page = page.push(self.network_row(data, ui, network));
+            page = page.push(key(&network.ssid), self.network_row(data, ui, network));
         }
         page = page.push(
+            key("hidden"),
             ui.row_button(
                 row![
                     glyph::line(glyph::PLUS, 18.0, ui.ink()),
@@ -1471,16 +1512,20 @@ impl Quick {
         if self.hidden {
             page = page
                 .push(
+                    key("hidden-name"),
                     ui.text_field("Network name", &self.name)
                         .id("quick-name")
                         .on_input(|v| does(Do::Name(v)))
                         .on_submit(does(Do::JoinHidden)),
                 )
-                .push(self.password_field(ui, does(Do::JoinHidden)));
+                .push(
+                    key("hidden-password"),
+                    self.password_field(ui, does(Do::JoinHidden)),
+                );
             if let Some((name, failure)) = &data.sys.wifi_failure
                 && *name == self.name
             {
-                page = page.push(self.note(
+                page = page.push(key("hidden-failure"), self.note(
                     ui,
                     match failure {
                         Failure::WrongPassword => "Wrong password. Try again.",
@@ -1597,7 +1642,7 @@ impl Quick {
         if d.connected {
             under.push("Connected".to_owned());
         }
-        if let Some(battery) = battery_words(d) {
+        if let Some(battery) = d.battery_words() {
             under.push(battery);
         }
         if !under.is_empty() {
@@ -1612,7 +1657,7 @@ impl Quick {
             ("Connect", bluetooth::Command::Connect { address })
         };
         let line = row![
-            glyph::line(device_glyph(d.kind), 22.0, ui.ink()),
+            device_sign(ui, d),
             words,
             ui.button(
                 label,
@@ -1809,9 +1854,26 @@ impl Quick {
                 } else {
                     audio::Target::Output(d.name.clone())
                 };
+                // The battery of a Bluetooth device, beside its name.
+                let level = data.sys.behind(&d.name).and_then(|b| Some((b, b.level()?)));
+                let ink = if d.default { ui.on_accent() } else { ui.ink() };
+                let ground = if d.default { ui.accent() } else { ui.panel_fill() };
+                let mut line = row![one_line(d.description.clone(), 14)]
+                    .spacing(8)
+                    .align_y(Alignment::Center);
+                if let Some((device, level)) = level {
+                    line = line.push(text(format!("{}%", level.percent)).size(13)).push(
+                        crate::status::sound(
+                            &Palette::new(ink, ground),
+                            device.kind,
+                            Some(level),
+                            18.0,
+                        ),
+                    );
+                }
                 out = out.push(
                     ui.row_button(
-                        one_line(d.description.clone(), 14),
+                        line,
                         Some(Message::Do(send(Cmd::Audio(audio::Command::SetDefault {
                             target,
                         })))),
@@ -2059,6 +2121,30 @@ impl Quick {
     }
 }
 
+const STEPS: u32 = 16;
+
+/// The "again" arrow, turned by `step` of [`STEPS`].
+fn arrow(step: u32) -> String {
+    use std::f32::consts::{FRAC_PI_4, TAU};
+    let start = step as f32 / STEPS as f32 * TAU;
+    let end = start + TAU * 0.8;
+    let at = |a: f32| (12.0 + 7.0 * a.cos(), 12.0 + 7.0 * a.sin());
+    let ((sx, sy), (ex, ey)) = (at(start), at(end));
+    // The two sides of the head point back along the way it came.
+    let back = end - TAU / 4.0;
+    let side = |a: f32| (ex + 4.5 * a.cos(), ey + 4.5 * a.sin());
+    let ((ax, ay), (bx, by)) = (side(back + FRAC_PI_4), side(back - FRAC_PI_4));
+    format!(
+        "M{sx:.2} {sy:.2}A7 7 0 1 1 {ex:.2} {ey:.2}M{ax:.2} {ay:.2}L{ex:.2} {ey:.2}L{bx:.2} {by:.2}"
+    )
+}
+
+/// What a row of the Wi-Fi page is, so that it stays itself when rows move.
+fn key(what: &str) -> u64 {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    BuildHasherDefault::<DefaultHasher>::default().hash_one(what)
+}
+
 impl Panel for Quick {
     fn view<'a>(&'a self, data: &'a Data, ui: Ui, room: Room) -> Element<'a, Message> {
         let body: Element<'a, Message> = match self.page {
@@ -2119,6 +2205,12 @@ impl Panel for Quick {
     fn refresh(&mut self, data: &Data) {
         self.opened.get_or_insert_with(Instant::now);
         let still = data.settings.appearance.reduce_motion;
+        self.looking = !still
+            && match self.page {
+                Page::Wifi => data.sys.network.wifi_enabled && data.sys.network.scanning,
+                Page::Bluetooth => data.sys.bluetooth.powered && data.sys.bluetooth.discovering,
+                _ => false,
+            };
         let now: Vec<(&'static str, bool)> =
             self.tiles(data).iter().map(|t| (t.id, t.on)).collect();
         for &(id, on) in &now {
@@ -2176,7 +2268,8 @@ impl Panel for Quick {
     }
 
     fn animating(&self) -> bool {
-        self.slide.is_some_and(|s| !s.done())
+        self.looking
+            || self.slide.is_some_and(|s| !s.done())
             || self.changed.values().any(|at| at.elapsed() < CHANGE)
             || self.edit.as_ref().is_some_and(|e| e.animating())
             || self
@@ -2457,7 +2550,7 @@ mod tests {
             battery: Some(70),
             ..Default::default()
         };
-        assert_eq!(battery_words(&device).unwrap(), "Battery 70%");
+        assert_eq!(device.battery_words().unwrap(), "Battery 70%");
         let level = |percent, charging| Some(Level { percent, charging });
         device.parts = Some(Parts {
             left: level(80, false),
@@ -2465,12 +2558,12 @@ mod tests {
             case: level(40, true),
         });
         assert_eq!(
-            battery_words(&device).unwrap(),
+            device.battery_words().unwrap(),
             "L 80% · R 75% · Case 40% charging"
         );
         device.parts = None;
         device.battery = None;
-        assert_eq!(battery_words(&device), None);
+        assert_eq!(device.battery_words(), None);
     }
 
     #[test]

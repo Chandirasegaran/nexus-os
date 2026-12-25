@@ -9,9 +9,13 @@ use crate::{
 use nexus_motion::motion;
 use smithay::{
     desktop,
-    reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State as TopState,
+    reexports::{
+        calloop::timer::{TimeoutAction, Timer},
+        wayland_protocols::xdg::shell::server::xdg_toplevel::State as TopState,
+    },
     utils::{Logical, Rectangle, SERIAL_COUNTER, Size},
 };
+use std::time::Duration;
 
 /// The Alt+Tab list while Alt is held.
 #[derive(Debug, Clone)]
@@ -139,6 +143,8 @@ impl Nexus {
         w.geometry_anim = None;
         w.minimized = false;
         w.place = Place::Floating;
+        w.before = None;
+        w.held = None;
         w.fullscreen = false;
         w.hidden.set(0.0);
         if let Some(handle) = w.foreign.take() {
@@ -148,6 +154,7 @@ impl Nexus {
         if self.grab.as_ref().is_some_and(|g| g.window() == Some(id)) {
             self.grab = None;
             self.snap_hint = None;
+            self.strip = None;
         }
         self.mru.retain(|m| *m != id);
         self.desktop_hidden.retain(|m| *m != id);
@@ -296,6 +303,7 @@ impl Nexus {
             Place::Floating => return w.floating,
             Place::Maximized => s.work_area(),
             Place::Snapped(zone) => zone_rect(zone, s.work_area(), s.split(w.workspace)),
+            Place::Joined => w.slot,
         };
         let (min, max) = w.limits();
         Rectangle::new(
@@ -321,6 +329,7 @@ impl Nexus {
         let from = self.windows[i].presented(now);
         let target = self.target_rect(&self.windows[i]);
         let w = &mut self.windows[i];
+        w.held = None;
         w.loc = target.loc;
         let (place, fullscreen) = (w.place, w.fullscreen);
         if let Some(t) = w.inner.toplevel() {
@@ -344,7 +353,7 @@ impl Nexus {
                     TopState::TiledTop,
                     TopState::TiledBottom,
                 ] {
-                    set(state, zone.is_some());
+                    set(state, zone.is_some() || place == Place::Joined);
                 }
                 s.size = (target.size.w > 0 && target.size.h > 0).then_some(target.size);
             });
@@ -376,7 +385,7 @@ impl Nexus {
     }
 
     /// Remember the floating rectangle before it is replaced.
-    fn save_floating(&mut self, id: u64) {
+    pub(crate) fn save_floating(&mut self, id: u64) {
         if let Some(w) = self.window_mut(id)
             && w.place == Place::Floating
             && !w.fullscreen
@@ -407,6 +416,7 @@ impl Nexus {
             Place::Maximized => tracing::info!(id, width, height, "maximized"),
             Place::Snapped(z) => tracing::info!(id, width, height, zone = z.name(), "snapped"),
             Place::Floating => tracing::info!(id, width, height, "floating"),
+            Place::Joined => tracing::info!(id, width, height, "joined"),
         }
         self.arrange(id, true);
     }
@@ -588,6 +598,64 @@ impl Nexus {
         self.desktop_hidden.clear();
         self.focus_top();
         self.schedule_redraw();
+        self.prune_workspaces_later();
+    }
+
+    /// Empty workspaces that were left behind go away, once the slide from
+    /// one to the other has ended.
+    pub fn prune_workspaces_later(&mut self) {
+        let length = self.config.motion(motion::WORKSPACE).duration;
+        let inserted = self.handle.insert_source(
+            Timer::from_duration(length + Duration::from_millis(50)),
+            |_, _, state: &mut Nexus| {
+                state.prune_workspaces();
+                TimeoutAction::Drop
+            },
+        );
+        if let Err(err) = inserted {
+            tracing::error!("cannot tidy the workspaces later: {err}");
+        }
+    }
+
+    /// Remove every workspace without a window that nobody is looking at.
+    /// Not while the overview is open or a window is held: the places it
+    /// could be dropped on must stay where they are.
+    fn prune_workspaces(&mut self) {
+        if self.overview.target() > 0.0 || self.overview.is_held() || self.grab.is_some() {
+            return;
+        }
+        let now = self.now();
+        let (mut again, mut changed) = (false, false);
+        for s in &mut self.screens {
+            if s.workspaces.position.is_held() || s.workspaces.position.moving(now) {
+                again = true;
+                continue;
+            }
+            let name = s.name();
+            let before = s.workspaces.len();
+            for index in (0..before).rev() {
+                let Some(id) = s.workspaces.id(index) else {
+                    continue;
+                };
+                let used = self
+                    .windows
+                    .iter()
+                    .any(|w| w.screen == name && w.workspace == id);
+                if index != s.workspaces.active() && !used && s.workspaces.remove(index).is_some() {
+                    s.splits.remove(&id);
+                }
+            }
+            if s.workspaces.len() != before {
+                tracing::info!(count = s.workspaces.len(), "empty workspace removed");
+                changed = true;
+            }
+        }
+        if changed {
+            self.schedule_redraw();
+        }
+        if again {
+            self.prune_workspaces_later();
+        }
     }
 
     pub fn workspace_relative(&mut self, step: i32) {
@@ -678,8 +746,26 @@ impl Nexus {
         }
         let length = self.config.motion(motion::WORKSPACE).duration;
         self.overview.go(target, now, length);
+        if !open {
+            self.prune_workspaces_later();
+        }
         tracing::info!(open, "overview");
         self.schedule_redraw();
+    }
+
+    /// Ctrl twice: show where the pointer is, until the next thing happens.
+    pub fn find_pointer(&mut self) {
+        self.spotlight = Some(self.now());
+        tracing::info!(on = true, "find the pointer");
+        self.schedule_redraw();
+    }
+
+    /// A key, a click or a movement: the person has seen it.
+    pub fn end_spotlight(&mut self) {
+        if self.spotlight.take().is_some() {
+            tracing::info!(on = false, "find the pointer");
+            self.schedule_redraw();
+        }
     }
 
     pub fn switcher_step(&mut self, forward: bool) {

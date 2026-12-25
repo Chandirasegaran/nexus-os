@@ -132,6 +132,20 @@ impl Theme {
                 c.with_hue_of(accent)
             }
         };
+        // Whichever of the two reads better on it. A middling colour that
+        // neither is clear on gets pure black or white, one of which always is.
+        let inks = [Self::LIGHT.ink, Self::LIGHT.surface];
+        let best = |a: Color, b: Color| {
+            if contrast(a, accent) > contrast(b, accent) {
+                a
+            } else {
+                b
+            }
+        };
+        let mut on_accent = turn(best(inks[0], inks[1]));
+        if contrast(on_accent, accent) < 4.5 {
+            on_accent = best(Color::rgb(0x000000), Color::rgb(0xFFFFFF));
+        }
         Self {
             appearance,
             surface: turn(base.surface),
@@ -143,14 +157,7 @@ impl Theme {
             rail: turn(base.rail),
             rail_ink: turn(base.rail_ink),
             accent,
-            // Whichever of the two reads better on it.
-            on_accent: turn(
-                if contrast(Self::LIGHT.ink, accent) > contrast(Self::LIGHT.surface, accent) {
-                    Self::LIGHT.ink
-                } else {
-                    Self::LIGHT.surface
-                },
-            ),
+            on_accent,
         }
     }
 
@@ -244,8 +251,13 @@ mod tests {
                 assert!(contrast(t.ink, t.surface) > 11.0, "{accent:06x} ink");
                 assert!(contrast(t.mute, t.panel) > 4.5, "{accent:06x} mute");
                 assert!(contrast(t.rail_ink, t.rail) > 7.0, "{accent:06x} rail");
-                assert!(contrast(t.on_accent, t.accent) > 3.8, "{accent:06x} on it");
+                assert!(contrast(t.on_accent, t.accent) >= 4.5, "{accent:06x} on it");
             }
+        }
+        // Any colour at all, since one may come from the wallpaper.
+        for step in (0..=0xFF_FFFF).step_by(0x0903) {
+            let t = Theme::with_accent(Appearance::Dark, Color::rgb(step));
+            assert!(contrast(t.on_accent, t.accent) >= 4.5, "{step:06x}");
         }
         let sky = Theme::with_accent(Appearance::Dark, Color::rgb(0x7CC4E8)).surface;
         assert!(sky.b > sky.g && sky.g > sky.r, "{}", sky.hex());

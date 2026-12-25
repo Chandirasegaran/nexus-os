@@ -2,7 +2,7 @@
 
 use crate::{
     focus::Focus,
-    layout::{self, Edges, Rect, Seam, Snap, Zone},
+    layout::{self, Edges, Rect, Seam, Snap, Split, Zone},
     render::{decor::Button, overview},
     state::Nexus,
     window::{Place, RectAnim},
@@ -250,7 +250,9 @@ impl Nexus {
             .filter(|w| self.visible(w) && w.screen == screen.name())
         {
             let outer = w.presented(now);
-            let resizable = w.decorated() && w.place != Place::Maximized && !w.fullscreen;
+            let resizable = w.decorated()
+                && !matches!(w.place, Place::Maximized | Place::Joined)
+                && !w.fullscreen;
             if resizable && let Some(edges) = layout::edges_at(pos, w.outer()) {
                 return Hit::Edge {
                     window: w.id,
@@ -304,6 +306,16 @@ impl Nexus {
     fn seam_under(&self, si: usize, pos: Point<f64, Logical>) -> Option<(Seam, u64)> {
         let screen = self.screens.get(si)?;
         let workspace = screen.workspaces.active_id();
+        if let Some(join) = screen.joins.get(&workspace) {
+            let covered = self.windows.iter().any(|w| {
+                self.visible(w)
+                    && w.screen == screen.name()
+                    && (w.fullscreen || w.place == Place::Maximized)
+            });
+            return layout::seam_at(pos, &join.zones, screen.work_area(), join.split)
+                .filter(|_| !covered)
+                .map(|seam| (seam, workspace));
+        }
         let zones: Vec<Zone> = self
             .windows
             .iter()
@@ -367,6 +379,9 @@ impl Nexus {
         unaccel: Point<f64, Logical>,
         utime: u64,
     ) {
+        if delta.x != 0.0 || delta.y != 0.0 {
+            self.end_spotlight();
+        }
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
@@ -423,6 +438,30 @@ impl Nexus {
         } else {
             self.hit(pos)
         };
+        let seam = match (&hit, self.grab) {
+            (
+                &Hit::Seam {
+                    screen,
+                    workspace,
+                    seam,
+                },
+                _,
+            )
+            | (
+                _,
+                Some(Grab::Seam {
+                    screen,
+                    workspace,
+                    seam,
+                    ..
+                }),
+            ) => Some((screen, workspace, seam)),
+            _ => None,
+        };
+        if seam != self.seam_hover {
+            self.seam_hover = seam;
+            self.schedule_redraw();
+        }
         // Cursor shape: ours over our own parts, the client's over its own.
         let ours = match &hit {
             Hit::Edge { edges, .. } => Some(edges_cursor(*edges)),
@@ -552,6 +591,7 @@ impl Nexus {
                     }
                 }
                 self.configure_x11(id);
+                self.strip_follow(pos);
                 self.update_snap_hint(pos);
             }
             Grab::Resize {
@@ -610,20 +650,7 @@ impl Nexus {
                     return;
                 }
                 s.splits.insert(workspace, split);
-                let name = s.name();
-                let ids: Vec<u64> = self
-                    .windows
-                    .iter()
-                    .filter(|w| {
-                        w.screen == name
-                            && w.workspace == workspace
-                            && matches!(w.place, Place::Snapped(_))
-                    })
-                    .map(|w| w.id)
-                    .collect();
-                for id in ids {
-                    self.arrange(id, false);
-                }
+                self.seam_moved = true;
             }
             Grab::Overview {
                 id,
@@ -667,7 +694,7 @@ impl Nexus {
         let Some(w) = self.window(id) else {
             return Point::default();
         };
-        if w.place == Place::Floating && !w.fullscreen {
+        if matches!(w.place, Place::Floating | Place::Joined) && !w.fullscreen {
             return w.loc.to_f64() - pos;
         }
         let shown = w.presented(now);
@@ -704,12 +731,18 @@ impl Nexus {
 
     fn update_snap_hint(&mut self, pos: Point<f64, Logical>) {
         let si = self.screen_at(pos);
-        // A workspace map in the top bar is a target of its own.
-        if self.workspace_map_at(pos).is_some() {
+        // A workspace map is a target of its own.
+        if self.strip.as_ref().is_some_and(|s| s.over) || self.workspace_map_at(pos).is_some() {
             self.snap_hint = None;
             return;
         }
         let snapping = self.config.windows.snap;
+        // Among joined windows a drop swaps, and only the top edge snaps.
+        let joined = self.joined(si).is_some();
+        let swap = match self.grab {
+            Some(Grab::Move { id, .. }) if joined => self.join_target(id, pos).map(|t| t.1),
+            _ => None,
+        };
         let target = self.screens.get(si).filter(|_| snapping).and_then(|s| {
             layout::snap_at(pos, s.rect()).map(|snap| match snap {
                 Snap::Maximize => {
@@ -719,11 +752,13 @@ impl Nexus {
                     r.size -= (gap, gap).into();
                     r
                 }
+                Snap::Zone(_) if joined => Rect::default(),
                 Snap::Zone(z) => {
                     layout::zone_rect(z, s.work_area(), s.split(s.workspaces.active_id()))
                 }
             })
         });
+        let target = target.filter(|r| !r.size.is_empty()).or(swap);
         let now = self.now();
         let length = self.config.motion(motion::MAXIMIZE).duration;
         match (target, &mut self.snap_hint) {
@@ -739,14 +774,26 @@ impl Nexus {
 
     fn finish_grab(&mut self, grab: Grab, pos: Point<f64, Logical>) {
         self.snap_hint = None;
+        let strip = self.strip.take();
         match grab {
             Grab::Move { id, moved, .. } => {
                 if !moved {
                     return;
                 }
-                if let Some(index) = self.workspace_map_at(pos) {
+                let on_map = strip.as_ref().and_then(|s| s.hover);
+                if let Some(index) = on_map.or_else(|| self.workspace_map_at(pos)) {
                     self.clamp_floating(id);
                     self.move_to_workspace(id, index);
+                    // Back to its place if that was the workspace shown.
+                    self.rejoin();
+                    if self.window(id).is_some_and(|w| w.place == Place::Joined) {
+                        self.arrange(id, true);
+                    }
+                    return;
+                }
+                // Between the maps: it stays where it is, not at an edge.
+                if strip.is_some_and(|s| s.over) {
+                    self.clamp_floating(id);
                     return;
                 }
                 let si = self.screen_at(pos);
@@ -756,6 +803,27 @@ impl Nexus {
                     .filter(|_| self.config.windows.snap)
                     .and_then(|s| layout::snap_at(pos, s.rect()));
                 tracing::info!(id, "move finished");
+                if self.joined(si).is_some() {
+                    if snap == Some(Snap::Maximize) {
+                        self.set_place(id, Place::Maximized);
+                    } else if let Some((other, _)) = self.join_target(id, pos) {
+                        self.join_swap(id, other);
+                    }
+                    // Back to its place, or into one.
+                    if self.window(id).is_some_and(|w| w.place == Place::Joined) {
+                        self.arrange(id, true);
+                    }
+                    return;
+                }
+                // Dragged out of a joined screen or workspace: it floats here.
+                if let Some(w) = self.window_mut(id)
+                    && w.place == Place::Joined
+                {
+                    w.before = None;
+                    w.place = Place::Floating;
+                    w.floating.loc = w.loc;
+                    self.arrange(id, true);
+                }
                 match snap {
                     Some(Snap::Maximize) => {
                         self.clamp_floating(id);
@@ -811,7 +879,9 @@ impl Nexus {
                     self.activate(id);
                 }
             }
-            Grab::Seam { .. } => {}
+            Grab::Seam {
+                screen, workspace, ..
+            } => self.seam_released(screen, workspace),
         }
         self.schedule_redraw();
     }
@@ -943,7 +1013,7 @@ impl Nexus {
             },
         );
         // Maximized and full screen windows keep filling the screen.
-        if fullscreen || place == Place::Maximized {
+        if fullscreen || matches!(place, Place::Maximized | Place::Joined) {
             self.arrange(id, false);
             return;
         }
@@ -999,6 +1069,8 @@ impl Nexus {
         let serial = SERIAL_COUNTER.next_serial();
         let pos = pointer.current_location();
         self.win_tap.cancel();
+        self.ctrl_twice.cancel();
+        self.end_spotlight();
         // Asked for when let go: the shell sends keys to whichever of its
         // surfaces last saw a button.
         if button == BTN_RIGHT && state == ButtonState::Released && self.desktop_press {
@@ -1010,6 +1082,8 @@ impl Nexus {
             if state == ButtonState::Released && grab.button() == button {
                 self.grab = None;
                 self.finish_grab(grab, pos);
+                // It may have been carried away from an empty workspace.
+                self.prune_workspaces_later();
                 self.pointer_moved(pos, time);
             }
             return;
@@ -1092,7 +1166,24 @@ impl Nexus {
                 workspace,
                 seam,
             } => {
-                if button == BTN_LEFT {
+                let now = self.now();
+                let again = self.seam_pressed.replace(now);
+                let joined = self
+                    .screens
+                    .get(screen)
+                    .is_some_and(|s| s.joins.contains_key(&workspace));
+                // A double click puts the middle back.
+                if button == BTN_LEFT
+                    && joined
+                    && again.is_some_and(|t| now.saturating_sub(t) < DOUBLE_CLICK)
+                {
+                    self.seam_pressed = None;
+                    if let Some(s) = self.screens.get_mut(screen) {
+                        s.splits.insert(workspace, Split::default());
+                    }
+                    self.rejoin();
+                    self.remember_split(screen, workspace);
+                } else if button == BTN_LEFT {
                     self.grab = Some(Grab::Seam {
                         screen,
                         workspace,
@@ -1223,7 +1314,7 @@ impl Nexus {
 
     pub fn start_resize(&mut self, id: u64, edges: Edges, pos: Point<f64, Logical>, button: u32) {
         let Some(w) = self.window_mut(id) else { return };
-        if w.fullscreen || w.place == Place::Maximized {
+        if w.fullscreen || matches!(w.place, Place::Maximized | Place::Joined) {
             return;
         }
         // A snapped window becomes a floating one of the size it has now.

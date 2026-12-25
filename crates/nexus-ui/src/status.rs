@@ -113,6 +113,69 @@ pub fn glyph_picture(path: &str, ink: Color) -> String {
     document(24.0, &line(path, &hex(ink), size::STROKE, 1.0))
 }
 
+// ---- Sound devices ----
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sound {
+    Headphones,
+    Earbuds,
+    Speaker,
+}
+
+/// The box is as much higher above the sign as the bar needs below, so that the
+/// sign's middle stays the middle.
+pub const SOUND_HEIGHT: f32 = 31.0;
+
+/// The sign, and below it the battery as a bar: (percent, charging).
+pub fn sound(shape: Sound, level: Option<(u8, bool)>, p: &Palette) -> String {
+    let ink = hex(p.ink);
+    let sign = match shape {
+        Sound::Headphones => {
+            line("M4 14v-2a8 8 0 0 1 16 0v2", &ink, 2.0, 1.0)
+                + &format!(
+                    "<path d='M3 13.500h3.500a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2z\
+                     M21 13.500h-3.500a1 1 0 0 0-1 1V19a1 1 0 0 0 1 1H19a2 2 0 0 0 2-2z' fill='{ink}'/>"
+                )
+        }
+        Sound::Earbuds => solid(
+            "M7 4.500a3.500 3.500 0 1 0 0 7h.500V19h2.500V8A3.500 3.500 0 0 0 7 4.500z\
+             M17 4.500a3.500 3.500 0 1 1 0 7h-.500V19H14V8a3.500 3.500 0 0 1 3-3.500z",
+            &ink,
+            1.0,
+        ),
+        Sound::Speaker => format!(
+            "<path fill-rule='evenodd' fill='{ink}' d='M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z\
+             M12 5.500a1.700 1.700 0 1 0 .01 0zM12 11a3.600 3.600 0 1 0 .01 0z'/>"
+        ),
+    };
+    let bar = level.map_or_else(String::new, |(percent, charging)| {
+        let colour = hex(match (charging, percent) {
+            (true, _) => p.states.charge,
+            (_, 0..=20) => p.states.low,
+            _ => p.ink,
+        });
+        let long = (18.0 * f32::from(percent.min(100)) / 100.0).max(3.0);
+        let bolt = if charging {
+            let bolt = "M20 12l-4.500 5.500h3L17 22l4.500-5.500h-3z";
+            format!(
+                "<path d='{bolt}' fill='{0}' stroke='{0}' stroke-width='4' stroke-linejoin='round'/>\
+                 <path d='{bolt}' fill='{colour}'/>",
+                hex(p.ground)
+            )
+        } else {
+            String::new()
+        };
+        format!(
+            "{bolt}<rect x='3' y='23' width='18' height='3' rx='1.5' fill='{ink}' opacity='.3'/>\
+             <rect x='3' y='23' width='{long:.1}' height='3' rx='1.5' fill='{colour}'/>"
+        )
+    });
+    format!(
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 -3.5 24 {SOUND_HEIGHT}' width='24' \
+         height='{SOUND_HEIGHT}'>{sign}{bar}</svg>"
+    )
+}
+
 // ---- Battery ----
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -360,9 +423,12 @@ pub fn wifi(signal: Signal, bars: u8, p: &Palette, t: f32) -> String {
         Signal::Off => 3,
         Signal::Idle => 0,
     };
-    let mut body = format!("<circle cx='12' cy='18.5' r='1.7' fill='{ink}'/>");
+    // Joined to nothing: all of it is equally faint, the dot too.
+    let faint = if signal == Signal::Idle { 0.35 } else { 0.28 };
+    let dot = if signal == Signal::Idle { faint } else { 1.0 };
+    let mut body = format!("<circle cx='12' cy='18.5' r='1.7' fill='{ink}' opacity='{dot}'/>");
     for (i, r) in [5.5, 9.8, 14.0].into_iter().enumerate() {
-        let opacity = if (i as u8) < lit { 1.0 } else { 0.28 };
+        let opacity = if (i as u8) < lit { 1.0 } else { faint };
         body += &line(&arc(r), &ink, size::STROKE, opacity);
     }
     document(
@@ -370,8 +436,20 @@ pub fn wifi(signal: Signal, bars: u8, p: &Palette, t: f32) -> String {
         &match signal {
             Signal::Off => slashed(&body, t, &ink),
             Signal::NoInternet => warning(&body, p, t),
+            // Faint alone would read as a weak signal, so the cross is bright.
+            Signal::Idle => cross(&body, &ink),
             _ => body,
         },
+    )
+}
+
+/// A small cross low right, with a gap around it: on, but joined to nothing.
+fn cross(body: &str, ink: &str) -> String {
+    let d = "M15 14l7 7M22 14l-7 7";
+    format!(
+        "{}<g mask='url(#c)'>{body}</g>{}",
+        mask("c", &line(d, "#000", 5.0, 1.0)),
+        line(d, ink, size::STROKE, 1.0)
     )
 }
 
@@ -697,6 +775,16 @@ pub fn tile(name: &str, on: bool, t: f32, ink: Color, ground: Color) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn not_connected_is_not_a_weak_signal() {
+        let p = Palette::new(Color::WHITE, Color::BLACK);
+        let none = wifi(Signal::Idle, 1, &p, 1.0);
+        assert!(none.contains("url(#c)"));
+        assert!(!none.contains("fill='#ffffff' opacity='1'"), "the dot is faint too");
+        assert!(!wifi(Signal::Up, 1, &p, 1.0).contains("url(#c)"));
+        assert_ne!(none, wifi(Signal::Off, 1, &p, 1.0));
+    }
     use crate::Ui;
     use nexus_config::Appearance;
 

@@ -378,7 +378,7 @@ fn belongs(page: &str, group: &str, id: &str) -> bool {
         "bluetooth" => matches!(group, "Bluetooth" | "Nearby"),
         "mouse" => matches!(
             group,
-            "Mouse" | "Touchpad" | "Touch screen" | "Three fingers"
+            "Mouse" | "Pointer" | "Touchpad" | "Touch screen" | "Three fingers"
         ),
         "keyboard" => group == "Keyboard",
         "wifi" => matches!(
@@ -392,7 +392,7 @@ fn belongs(page: &str, group: &str, id: &str) -> bool {
         "colours" => group == "Look",
         "background" => group == "Wallpaper",
         "motion" => id == "motion",
-        "taskbar" => group == "Task bar and Start" || matches!(id, "top-bar" | "clock-date"),
+        "taskbar" => matches!(group, "Task bar and Start" | "App icons") || matches!(id, "top-bar" | "clock-date"),
         "date" => group == "Date and time",
         "language" => matches!(group, "Language and region" | "Typing"),
         "seeing" => id != "less-motion",

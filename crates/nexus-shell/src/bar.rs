@@ -78,10 +78,12 @@ pub fn layout(data: &Data, width: f32, count: usize) -> Layout {
         .map(|i| (x + i as f32 * (task_w + GAP), task_w))
         .collect();
     let right = DESKTOP_SLIVER
+        + button
+        + GAP
         + if data.settings.top_bar.show {
             0.0
         } else {
-            CLOCK
+            CLOCK + data.tray.width(&data.settings)
         };
     let weather_x = weather.map(|w| match s.align {
         Align::Center => 8.0,
@@ -98,7 +100,7 @@ pub fn layout(data: &Data, width: f32, count: usize) -> Layout {
     }
 }
 
-fn bar_menu(data: &Data, x: f32) -> Kind {
+pub fn bar_menu(data: &Data, x: f32) -> Kind {
     let s = &data.settings.taskbar;
     let mut items = Vec::new();
     if crate::apps::in_path("nexus-settings") {
@@ -134,6 +136,10 @@ fn bar_menu(data: &Data, x: f32) -> Kind {
             "Hide automatically"
         },
         Effect::AutoHide(!s.auto_hide),
+    ));
+    items.push(MenuItem::new(
+        "Join or separate windows",
+        Effect::Action("join-windows".into()),
     ));
     items.push(MenuItem::new(
         "Show desktop",
@@ -295,7 +301,7 @@ pub fn view<'a>(data: &'a Data, output: &'a OutputInfo, state: State<'_>) -> Ele
                 }
             }),
         )
-        .on_right_release(open(bar_menu(data, l.start_x)))
+        .on_right_release(Message::TaskBarMenu(output.name.clone()))
         .into(),
     ];
 
@@ -510,6 +516,48 @@ pub fn view<'a>(data: &'a Data, output: &'a OutputInfo, state: State<'_>) -> Ele
                 .on_release(open(Kind::Calendar))
                 .on_right_release(open(Kind::Quick))
                 .interaction(iced::mouse::Interaction::Pointer),
+        ));
+    }
+    let apps = data.tray.width(&data.settings);
+    let joined = output.joined;
+    let mut taken = DESKTOP_SLIVER;
+    if !data.settings.top_bar.show {
+        taken += CLOCK + apps;
+    }
+    let join = chip(
+        ui,
+        glyph::line(glyph::JOIN, 20.0, ink),
+        (l.button, l.button),
+        10.0,
+        match (joined, hovered("@join")) {
+            (true, _) => 0.18,
+            (false, true) => 0.10,
+            _ => 0.0,
+        },
+        false,
+    );
+    layers.push(at(
+        width - taken - l.button - 4.0,
+        top,
+        mouse_area(join)
+            .on_release(Message::Do(Effect::Ipc(Request::ToggleJoin {
+                output: output.name.clone(),
+            })))
+            .on_enter(Message::Pointer(
+                output.name.clone(),
+                Pointer::Enter("@join".into()),
+            ))
+            .on_exit(Message::Pointer(
+                output.name.clone(),
+                Pointer::Exit("@join".into()),
+            ))
+            .interaction(iced::mouse::Interaction::Pointer),
+    ));
+    if !data.settings.top_bar.show && apps > 0.0 {
+        layers.push(at(
+            width - DESKTOP_SLIVER - CLOCK - apps,
+            (l.height - 30.0) / 2.0,
+            data.tray.view(data, &output.name, None, false),
         ));
     }
     let line = container(dot(2.0, 22.0, ink.scale_alpha(0.35)))

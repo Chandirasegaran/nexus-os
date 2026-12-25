@@ -114,6 +114,24 @@ impl Painter {
         (buffer, width)
     }
 
+    /// One short word in the middle of a transparent picture.
+    pub fn centred(
+        &mut self,
+        word: &str,
+        px: f32,
+        color: Color,
+        w: i32,
+        h: i32,
+        scale: i32,
+    ) -> Option<MemoryRenderBuffer> {
+        let mut pm = Pixmap::new((w * scale).max(1) as u32, (h * scale).max(1) as u32)?;
+        let px = px * scale as f32;
+        let width = self.layout(word, px, Weight::SEMIBOLD).1;
+        let (room, mid) = (pm.width() as f32, pm.height() as f32 / 2.0);
+        self.text(&mut pm, word, px, color, (room - width) / 2.0, mid, room);
+        Some(upload(&pm, scale))
+    }
+
     /// Draw one line at `x`, centred on `mid`, cut with an ellipsis to `max`.
     #[allow(clippy::too_many_arguments)]
     pub fn text(

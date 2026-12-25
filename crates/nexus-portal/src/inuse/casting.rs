@@ -46,6 +46,7 @@ fn uses(conn: &Connection) -> Vec<Use> {
             pid: 0,
             since: now(),
             target: device,
+            muted: false,
             actions: vec![Action::StopCasting],
         })
         .into_iter()

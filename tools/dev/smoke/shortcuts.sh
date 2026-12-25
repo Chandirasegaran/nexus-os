@@ -130,15 +130,15 @@ key Return
 expect "the programs" menu over
 key Down Return
 waiting
-key super+j
+key super+o
 closed "program keys"
-binds "program" super+j app:mark
-key super+j
+binds "program" super+o app:mark
+key super+o
 expect "the program started" yes sh -c "[ -e '$XDG_RUNTIME_DIR/launched' ] && echo yes"
 go shortcuts keys-find
 key Return
 waiting
-key super+j
+key super+o
 is "found by pressing" "['key:app:mark']" '[x for x in r if x.startswith("key:")]'
 shot found
 pass "own program shortcut, and search by pressing keys"

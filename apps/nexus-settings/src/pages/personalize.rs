@@ -289,10 +289,30 @@ pub fn groups(s: &super::State) -> Vec<Group> {
         Row::toggle("clock-date", "Date beside the clock", set.clock.show_date),
         Row::toggle("motion", "Animations", !a.reduce_motion),
     ];
+    let mut tray = vec![
+        Row::toggle("tray", "Icons of running apps", set.tray.show)
+            .help("For apps that go on without a window. An open app may need a restart to follow."),
+    ];
+    if set.tray.show {
+        for program in &set.tray.order {
+            let place = if set.tray.hidden.contains(program) {
+                2
+            } else {
+                usize::from(set.tray.pinned.contains(program))
+            };
+            tray.push(Row::choice(
+                format!("tray:{program}"),
+                program.clone(),
+                &["Automatic", "On the bar", "Behind the arrow"],
+                place,
+            ));
+        }
+    }
     vec![
         group("Look", look),
         group("Wallpaper", wall),
         group("Task bar and Start", bar),
+        group("App icons", tray),
         group("Top bar and motion", top),
     ]
 }
@@ -360,6 +380,20 @@ pub fn act(s: &mut super::State, id: &str, value: Value, fx: &mut Fx) {
             if let Some((fit, _)) = FITS.get(pick) {
                 s.save(fx, |set| set.wallpaper.fit = *fit);
             }
+        }
+        "tray" => s.save(fx, |set| set.tray.show ^= true),
+        _ if id.starts_with("tray:") => {
+            let program = id["tray:".len()..].to_owned();
+            s.save(fx, |set| {
+                let t = &mut set.tray;
+                t.pinned.retain(|p| *p != program);
+                t.hidden.retain(|p| *p != program);
+                match pick {
+                    1 => t.pinned.push(program),
+                    2 => t.hidden.push(program),
+                    _ => {}
+                }
+            });
         }
         "taskbar-align" => s.save(fx, |set| {
             set.taskbar.align = if pick == 1 {

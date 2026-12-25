@@ -14,6 +14,16 @@ use iced::{
     },
     touch,
 };
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// Where the pointer or a finger last was along any window of this program,
+/// for menus that open there. Also right when the pointer came onto a window
+/// and was pressed without moving on it.
+static LAST_X: AtomicU32 = AtomicU32::new(0);
+
+pub fn pointer_x() -> f32 {
+    f32::from_bits(LAST_X.load(Ordering::Relaxed))
+}
 
 /// Put around the whole view of a window.
 pub fn steady<'a, Message: 'a>(view: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
@@ -109,6 +119,11 @@ impl<Message> Widget<Message, iced::Theme, iced::Renderer> for Steady<'_, Messag
         viewport: &Rectangle,
     ) {
         let cursor = tree.state.downcast_mut::<Last>().at(event, cursor);
+        if let Some(at) = cursor.position()
+            && matches!(event, Event::Mouse(_) | Event::Touch(_))
+        {
+            LAST_X.store(at.x.max(0.0).to_bits(), Ordering::Relaxed);
+        }
         if let Some(inner) = layout.children().next() {
             self.view.as_widget_mut().update(
                 &mut tree.children[0],

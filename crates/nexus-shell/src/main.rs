@@ -25,6 +25,7 @@ mod surfaces;
 mod sys;
 mod toolkit;
 mod topbar;
+mod tray;
 mod wayland;
 
 fn main() -> Result<(), iced_layershell::Error> {

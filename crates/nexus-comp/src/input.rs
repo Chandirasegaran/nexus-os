@@ -89,6 +89,8 @@ impl Nexus {
                     return;
                 };
                 self.win_tap.cancel();
+                self.ctrl_twice.cancel();
+                self.end_spotlight();
                 let source = event.source();
                 let mut frame = AxisFrame::new(event.time_msec()).source(source);
                 for axis in [Axis::Horizontal, Axis::Vertical] {
@@ -415,6 +417,12 @@ impl Nexus {
             },
         );
         if let Some(action) = action.flatten() {
+            // The shell is told when Win is let go again.
+            if matches!(&action, Action::Shell(name) if name == "project-screen")
+                && keyboard.modifier_state().logo
+            {
+                self.projecting = true;
+            }
             self.ipc.key_ran(&action);
             self.run_action(&action);
             if action.repeats_held() && pressed {
@@ -424,6 +432,10 @@ impl Nexus {
         // Letting go of Alt picks the highlighted window.
         if self.switcher.is_some() && !keyboard.modifier_state().alt {
             self.switcher_commit();
+        }
+        if self.projecting && !keyboard.modifier_state().logo {
+            self.projecting = false;
+            self.ipc.action("project-screen-release");
         }
     }
 
@@ -453,6 +465,19 @@ impl Nexus {
         let raw = code.raw();
         let is_super = matches!(sym, Keysym::Super_L | Keysym::Super_R);
         let others = self.held_keys.iter().any(|k| *k != raw);
+        if pressed {
+            self.end_spotlight();
+        }
+        let is_ctrl = matches!(sym, Keysym::Control_L | Keysym::Control_R);
+        let now = self.now();
+        if self.ctrl_twice.key(is_ctrl, pressed, others, now)
+            && self.config.pointer.find_pointer
+            && !inhibited
+            && !self.guarded()
+            && !self.greeter
+        {
+            self.find_pointer();
+        }
         // Any new key, or letting go of the held one, ends the repeating.
         if pressed || self.repeating.as_ref().is_some_and(|r| r.0 == raw) {
             self.stop_repeating();
@@ -586,6 +611,11 @@ impl Nexus {
                     self.set_fullscreen(id, on);
                 }
             }
+            Action::Join => self.join_toggle(self.current_screen()),
+            Action::GapLeft => self.join_gap(-0.02, 0.0),
+            Action::GapRight => self.join_gap(0.02, 0.0),
+            Action::GapUp => self.join_gap(0.0, -0.02),
+            Action::GapDown => self.join_gap(0.0, 0.02),
             Action::AlwaysOnTop => {
                 if let Some(id) = focused {
                     let above = !self.window(id).is_some_and(|w| w.above);
@@ -637,6 +667,12 @@ impl Nexus {
             Place::Floating => None,
             Place::Maximized => Some(Snap::Maximize),
             Place::Snapped(z) => Some(Snap::Zone(z)),
+            Place::Joined => match dir {
+                Direction::Up => return self.set_place(id, Place::Maximized),
+                Direction::Down => return self.set_minimized(id, true),
+                Direction::Left => return self.join_step(id, -1),
+                Direction::Right => return self.join_step(id, 1),
+            },
         };
         match layout::arrow(current, dir) {
             ArrowResult::Snap(zone) => self.snap(id, zone),

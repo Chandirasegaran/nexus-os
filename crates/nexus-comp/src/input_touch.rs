@@ -14,6 +14,7 @@ use smithay::{
 
 impl Nexus {
     pub fn touch_down(&mut self, slot: TouchSlot, pos: Point<f64, Logical>, time: u32) {
+        self.end_spotlight();
         let now = self.now();
         let ctx = self.touch_context(pos);
         let actions = self

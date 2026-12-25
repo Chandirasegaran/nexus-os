@@ -179,8 +179,8 @@ fn bluetooth_groups(s: &Shared) -> Vec<Group> {
                 } else {
                     "Not connected".to_owned()
                 };
-                if let Some(b) = d.battery {
-                    words.push_str(&format!(", battery {b} %"));
+                if let Some(b) = d.battery_words() {
+                    words.push_str(&format!(" · {b}"));
                 }
                 let first = if d.connected { "Disconnect" } else { "Connect" };
                 mine.push(
@@ -281,6 +281,19 @@ fn input_groups(s: &Shared) -> Vec<Group> {
                     "Left handed mouse",
                     s.get_bool("pointer", "left_handed", false),
                 ),
+            ],
+        ));
+    }
+    if mouse || touchpad {
+        out.push(group(
+            "Pointer",
+            vec![
+                Row::toggle(
+                    "find-pointer",
+                    "Show the pointer with Ctrl twice",
+                    s.get_bool("pointer", "find_pointer", true),
+                )
+                .help("The screen dims around it until you move."),
             ],
         ));
     }
@@ -451,6 +464,7 @@ pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {
         ("mouse-speed", Value::Number(v)) => s.edit(fx, "pointer", "speed", speed(v)),
         ("mouse-natural", _) => toggle(s, fx, "pointer", "natural_scroll", false),
         ("mouse-left", _) => toggle(s, fx, "pointer", "left_handed", false),
+        ("find-pointer", _) => toggle(s, fx, "pointer", "find_pointer", true),
         ("touchpad-speed", Value::Number(v)) => s.edit(fx, "touchpad", "speed", speed(v)),
         ("tap", _) => toggle(s, fx, "touchpad", "tap", true),
         ("touchpad-natural", _) => toggle(s, fx, "touchpad", "natural_scroll", true),

@@ -59,6 +59,7 @@ pub fn apply_monitors(state: &mut Nexus) -> Result<(), String> {
 
 /// Draw whatever changed.
 pub fn redraw(state: &mut Nexus) {
+    state.follow_seam();
     match &state.backend {
         Some(Backend::Winit(w)) => w.graphics.window().request_redraw(),
         Some(Backend::Drm(_)) => drm::redraw(state),

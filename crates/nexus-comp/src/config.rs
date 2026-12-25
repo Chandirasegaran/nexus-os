@@ -33,6 +33,8 @@ pub struct Windows {
     pub snap: bool,
     /// Space around snapped windows.
     pub gap: i32,
+    /// New workspaces start with their windows joined.
+    pub join: bool,
 }
 
 impl Default for Windows {
@@ -40,6 +42,7 @@ impl Default for Windows {
         Self {
             snap: true,
             gap: crate::layout::GAP,
+            join: false,
         }
     }
 }
@@ -94,7 +97,7 @@ impl OutputConfig {
 }
 
 /// Mice.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Pointer {
     /// -1 (slowest) to 1 (fastest).
@@ -105,6 +108,21 @@ pub struct Pointer {
     pub left_handed: bool,
     /// Height of the arrow in pixels.
     pub size: Option<u32>,
+    /// Ctrl pressed twice shows where the pointer is.
+    pub find_pointer: bool,
+}
+
+impl Default for Pointer {
+    fn default() -> Self {
+        Self {
+            speed: 0.0,
+            flat: false,
+            natural_scroll: false,
+            left_handed: false,
+            size: None,
+            find_pointer: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]

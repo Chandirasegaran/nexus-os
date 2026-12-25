@@ -22,6 +22,7 @@ fn uses(json: &str) -> Vec<Use> {
                 pid: s.pid,
                 since: s.since,
                 target: s.target,
+                muted: false,
                 actions,
             }
         })

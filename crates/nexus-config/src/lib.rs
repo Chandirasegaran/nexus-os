@@ -223,6 +223,30 @@ impl Default for TopBar {
     }
 }
 
+/// The icons of programs that run without a window. Programs by name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tray {
+    pub show: bool,
+    /// Every program seen, in the order wanted.
+    pub order: Vec<String>,
+    /// Always behind the arrow.
+    pub hidden: Vec<String>,
+    /// Always on the bar.
+    pub pinned: Vec<String>,
+}
+
+impl Default for Tray {
+    fn default() -> Self {
+        Self {
+            show: true,
+            order: Vec::new(),
+            hidden: Vec::new(),
+            pinned: Vec::new(),
+        }
+    }
+}
+
 /// How a picture file that is not the screen's shape is laid on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -493,6 +517,7 @@ pub struct Settings {
     pub start: Start,
     pub clock: Clock,
     pub top_bar: TopBar,
+    pub tray: Tray,
     pub wallpaper: Wallpaper,
     pub notifications: Notifications,
     pub weather: Weather,
@@ -595,6 +620,7 @@ pub fn parse(text: &str) -> Loaded {
         start: section(&table, "start", w),
         clock: section(&table, "clock", w),
         top_bar: section(&table, "top_bar", w),
+        tray: section(&table, "tray", w),
         wallpaper: section(&table, "wallpaper", w),
         notifications: section(&table, "notifications", w),
         weather: section(&table, "weather", w),
@@ -692,6 +718,7 @@ pub fn merge(old: &str, s: &Settings) -> io::Result<String> {
     put(&mut t, "start", &s.start)?;
     put(&mut t, "clock", &s.clock)?;
     put(&mut t, "top_bar", &s.top_bar)?;
+    put(&mut t, "tray", &s.tray)?;
     put(&mut t, "wallpaper", &s.wallpaper)?;
     put(&mut t, "notifications", &s.notifications)?;
     put(&mut t, "weather", &s.weather)?;

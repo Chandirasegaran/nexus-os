@@ -28,6 +28,8 @@ use std::{
 const READY_LIMIT: Duration = Duration::from_secs(60);
 /// Longest wait for programs to leave at sign-out.
 const STOP_LIMIT: Duration = Duration::from_secs(4);
+/// Longest wait of the person's programs for the tray.
+const TRAY_LIMIT: Duration = Duration::from_secs(2);
 /// A window manager that ran this long earns its restart again.
 const COMP_STABLE: Duration = Duration::from_secs(300);
 
@@ -35,6 +37,8 @@ const COMP_STABLE: Duration = Duration::from_secs(300);
 enum Role {
     Comp,
     Shell,
+    /// The list of the programs with a tray icon.
+    Tray,
     Other,
 }
 
@@ -57,6 +61,7 @@ struct Session {
     ready: bool,
     ready_timer: Option<RegistrationToken>,
     shell_timer: Option<RegistrationToken>,
+    tray: ManagedDaemon,
     autostarted: bool,
     ending: Option<u8>,
 }
@@ -94,6 +99,7 @@ impl Session {
             // It chooses its own display; a stale one would confuse it.
             cmd.env_remove("WAYLAND_DISPLAY").env_remove("DISPLAY");
         }
+        nexus_session::hears_signals(&mut cmd);
         match cmd.spawn() {
             Ok(mut child) => {
                 let id = child.id();
@@ -187,6 +193,22 @@ impl Session {
         self.publish_environment();
         self.start_shell();
         if !self.autostarted {
+            // Many programs look for a tray once, at their start.
+            self.start_tray();
+            self.timer(TRAY_LIMIT, Session::autostart);
+        }
+    }
+
+    fn start_tray(&mut self) {
+        let command = [program("NEXUS_TRAY_WATCHER", "nexus-tray-watcher")];
+        if self.ending.is_none() && self.start(Role::Tray, &command, true).is_none() {
+            self.autostart();
+        }
+    }
+
+    /// The person's own programs, once in a session.
+    fn autostart(&mut self) {
+        if !self.autostarted && self.ending.is_none() {
             self.autostarted = true;
             let dirs = autostart::dirs(|k| std::env::var(k).ok());
             for command in autostart::commands(&dirs) {
@@ -243,6 +265,13 @@ impl Session {
         }
         match gone.role {
             Role::Other => {}
+            Role::Tray => {
+                log(format!("the tray list stopped ({how})"));
+                self.tray.on_stable_uptime(uptime.as_secs());
+                if let RestartDecision::RestartAfterMs(ms) = self.tray.on_crash() {
+                    self.timer(Duration::from_millis(ms), Session::start_tray);
+                }
+            }
             Role::Shell => {
                 log(format!("the shell stopped ({how})"));
                 self.shell.on_stable_uptime(uptime.as_secs());
@@ -289,7 +318,7 @@ impl Session {
             return;
         }
         self.ending = Some(code);
-        for role in [Role::Shell, Role::Other, Role::Comp] {
+        for role in [Role::Shell, Role::Other, Role::Tray, Role::Comp] {
             self.kill(role, rustix::process::Signal::TERM);
         }
         if self.running.is_empty() {
@@ -341,7 +370,11 @@ fn run() -> Result<u8, Box<dyn std::error::Error>> {
         |_, socket, session: &mut Session| {
             let mut buffer = [0; 4096];
             while let Ok(n) = socket.recv(&mut buffer) {
-                session.ready(&String::from_utf8_lossy(&buffer[..n]));
+                let message = String::from_utf8_lossy(&buffer[..n]);
+                if message.lines().any(|l| l == "TRAY=1") {
+                    session.autostart();
+                }
+                session.ready(&message);
             }
             Ok(PostAction::Continue)
         },
@@ -362,6 +395,7 @@ fn run() -> Result<u8, Box<dyn std::error::Error>> {
         ready: false,
         ready_timer: None,
         shell_timer: None,
+        tray: ManagedDaemon::new("nexus-tray-watcher"),
         autostarted: false,
         ending: None,
     };

@@ -16,7 +16,7 @@ use zbus::{
 
 use crate::{
     Handle, Hub, Secret,
-    battery_adv::{self, Parts},
+    battery_adv::{self, Level, Parts},
     dbus::{self, Objects, Props, get},
     network::forward_into,
 };
@@ -83,6 +83,46 @@ pub struct Device {
     /// Left, right and case, when the device broadcasts them.
     pub parts: Option<Parts>,
     pub rssi: Option<i16>,
+}
+
+impl Device {
+    /// The one level to show: of two earbuds the lower one. `None` when the
+    /// device does not say.
+    pub fn level(&self) -> Option<Level> {
+        self.parts
+            .and_then(|p| p.left.into_iter().chain(p.right).min_by_key(|l| l.percent))
+            .or_else(|| {
+                self.battery.map(|percent| Level {
+                    percent,
+                    charging: false,
+                })
+            })
+    }
+
+    /// Left, right and case when the device tells; else one level; never a guess.
+    pub fn battery_words(&self) -> Option<String> {
+        if let Some(parts) = self.parts.filter(|p| !p.is_empty()) {
+            let words: Vec<String> = [("L", parts.left), ("R", parts.right), ("Case", parts.case)]
+                .into_iter()
+                .filter_map(|(name, level)| {
+                    let l = level?;
+                    let bolt = if l.charging { " charging" } else { "" };
+                    Some(format!("{name} {}%{bolt}", l.percent))
+                })
+                .collect();
+            return Some(words.join(" · "));
+        }
+        self.battery.map(|b| format!("Battery {b}%"))
+    }
+}
+
+impl Kind {
+    pub fn plays_sound(self) -> bool {
+        matches!(
+            self,
+            Kind::Headphones | Kind::Headset | Kind::Earbuds | Kind::Speaker
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Default)]

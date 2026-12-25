@@ -106,6 +106,10 @@ def main():
         network()
     elif what == "bluetooth":
         bluetooth()
+    elif what == "newcomer":
+        # A stronger network comes up while the list is open.
+        obj(NM, "/org/freedesktop/NetworkManager").AddAccessPoint(
+            wifi_path(), "a3", "Attic", "00:11:22:33:44:03", 2, 2412, 54000, 99, 0x100)
     elif what == "wrong-password":
         device(wifi_path()).EmitSignal(
             NM + ".Device", "StateChanged", "uuu", [dbus.UInt32(60), dbus.UInt32(50), dbus.UInt32(8)])
@@ -150,6 +154,43 @@ def main():
         obj(UP, "/org/freedesktop/UPower").SetDeviceProperties(
             "/org/freedesktop/UPower/devices/DisplayDevice",
             {"Percentage": dbus.Double(float(sys.argv[2]))})
+    elif what == "buds":
+        # buds LEVEL|unknown|gone [ICON]
+        buds = obj("org.bluez", BUDS)
+        level = sys.argv[2]
+        changed = {"Connected": dbus.Boolean(level != "gone")}
+        if len(sys.argv) > 3:
+            changed["Icon"] = sys.argv[3]
+        if level.isdigit():
+            buds.UpdateProperties("org.bluez.Battery1", {"Percentage": dbus.Byte(int(level))})
+        elif level == "unknown":
+            # The same headphones again, without a word about their battery.
+            obj("org.bluez", "/org/bluez/hci0", "org.bluez.Adapter1").RemoveDevice(
+                dbus.ObjectPath(BUDS))
+            bluez = dbus.Interface(bus().get_object("org.bluez", "/"), "org.bluez.Mock")
+            bluez.AddDevice("hci0", "AA:BB:CC:00:11:22", "Buds")
+            bluez.PairDevice("hci0", "AA:BB:CC:00:11:22")
+            buds = obj("org.bluez", BUDS)
+            changed.update({"Name": "Buds", "Paired": True})
+            changed.setdefault("Icon", "audio-headset")
+        buds.UpdateProperties("org.bluez.Device1", changed)
+    elif what == "bluetooth-level":
+        # Headphones that begin to tell their level.
+        obj("org.bluez", BUDS).AddProperty(
+            "org.bluez.Battery1", "Percentage", dbus.Byte(int(sys.argv[2])))
+        obj("org.bluez", BUDS).UpdateProperties(
+            "org.bluez.Battery1", {"Percentage": dbus.Byte(int(sys.argv[2]))})
+    elif what == "usb-headset":
+        # A headset with its own receiver: only UPower knows it, and says it charges.
+        obj(UP, "/org/freedesktop/UPower").AddObject(
+            "/org/freedesktop/UPower/devices/headset_dev_1", UP + ".Device",
+            {"Type": dbus.UInt32(17), "PowerSupply": False, "IsPresent": True,
+             "NativePath": "hidpp_battery_1", "Model": "USB headset", "Serial": "1",
+             "State": dbus.UInt32(1), "BatteryLevel": dbus.UInt32(1),
+             "Percentage": dbus.Double(float(sys.argv[2]))}, [])
+        obj(UP, "/org/freedesktop/UPower").EmitSignal(
+            UP, "DeviceAdded", "o",
+            [dbus.ObjectPath("/org/freedesktop/UPower/devices/headset_dev_1")])
     elif what == "pair-question":
         b = bus()
         for name in b.list_names():

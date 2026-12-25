@@ -30,6 +30,14 @@ pub fn shift_held() -> bool {
     )
 }
 
+/// A pass that lets another program's window come to the front once.
+pub fn pass() -> Option<String> {
+    match Client::connect().and_then(|mut c| c.request(&Request::Pass)) {
+        Ok(Reply::Pass { token }) => Some(token),
+        _ => None,
+    }
+}
+
 /// What is on the screens now.
 pub fn outputs() -> Vec<nexus_ipc::OutputInfo> {
     match Client::connect().and_then(|mut c| c.request(&Request::Outputs)) {

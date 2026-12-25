@@ -8,7 +8,7 @@ use crate::{
     gestures::Recognizer,
     ipc::Ipc,
     layout::{Rect, Split},
-    shortcuts::WinTap,
+    shortcuts::{CtrlTwice, WinTap},
     window::{Closing, Window},
     workspaces::{Driven, Workspaces},
 };
@@ -122,6 +122,9 @@ pub struct Screen {
     pub workspaces: Workspaces,
     /// Seam positions, per workspace id.
     pub splits: HashMap<u64, Split>,
+    /// The joined workspaces, and which have been looked at.
+    pub joins: HashMap<u64, crate::join::Joined>,
+    pub seen: HashSet<u64>,
     pub lock_surface: Option<LockSurface>,
     /// False once its monitor is unplugged and no other is left to take over.
     pub connected: bool,
@@ -225,6 +228,16 @@ pub struct Nexus {
     /// The right button went down on the empty desktop.
     pub desktop_press: bool,
     pub snap_hint: Option<crate::window::RectAnim>,
+    /// Joined workspaces remembered between sessions.
+    pub join_store: crate::join::Store,
+    /// A dragged gap has moved and the windows have not yet followed.
+    pub seam_moved: bool,
+    /// When a gap was last pressed, for telling a double click.
+    pub seam_pressed: Option<Duration>,
+    /// The gap the pointer is on: screen, workspace and which.
+    pub seam_hover: Option<(usize, u64, crate::layout::Seam)>,
+    /// The workspace maps, while a window is in hand.
+    pub strip: Option<crate::strip::Strip>,
     pub icon_rects: HashMap<String, Rect>,
     pub cursor: Cursor,
     pub gestures: Recognizer,
@@ -232,6 +245,14 @@ pub struct Nexus {
     pub gesture_screen: Option<usize>,
     pub touch: crate::touch::TouchRouter,
     pub win_tap: WinTap,
+    /// Win+P was pressed and Win is still down.
+    pub projecting: bool,
+    pub ctrl_twice: CtrlTwice,
+    /// Since when the screen is dimmed around the pointer to show where it is.
+    pub spotlight: Option<Duration>,
+    pub spotlight_hole: Option<smithay::backend::renderer::element::memory::MemoryRenderBuffer>,
+    /// Windows to draw small over the shell's preview surface.
+    pub previews: Vec<nexus_ipc::Preview>,
     pub suppressed_keys: HashSet<u32>,
     pub held_keys: HashSet<u32>,
     pub corner_timer: Option<smithay::reexports::calloop::RegistrationToken>,
@@ -257,6 +278,8 @@ pub struct Nexus {
     pub hdr: crate::hdr::State,
     /// Output and work areas at the last layout, to re-fit placed windows.
     pub last_areas: Vec<(Rect, Rect)>,
+    /// What the surfaces were last told.
+    pub told_scales: crate::scale::Seen,
     pub xwm: Option<smithay::xwayland::X11Wm>,
     pub x_display: Option<u32>,
     /// Override-redirect X11 windows: menus and tooltips.
@@ -431,11 +454,21 @@ impl Nexus {
             pointer_over: Default::default(),
             desktop_press: false,
             snap_hint: None,
+            join_store: crate::join::Store::load(),
+            seam_moved: false,
+            seam_pressed: None,
+            seam_hover: None,
+            strip: None,
             icon_rects: HashMap::new(),
             gestures: Recognizer::default(),
             gesture_screen: None,
             touch: Default::default(),
             win_tap: WinTap::default(),
+            projecting: false,
+            ctrl_twice: CtrlTwice::default(),
+            spotlight: None,
+            spotlight_hole: None,
+            previews: Vec::new(),
             suppressed_keys: HashSet::new(),
             held_keys: HashSet::new(),
             corner_timer: None,
@@ -454,6 +487,7 @@ impl Nexus {
             gfx: Default::default(),
             hdr: Default::default(),
             last_areas: Vec::new(),
+            told_scales: Default::default(),
             xwm: None,
             x_display: None,
             x_popups: Vec::new(),
@@ -496,6 +530,7 @@ impl Nexus {
             Some(n) => cmd.env("DISPLAY", format!(":{n}")),
             None => cmd.env_remove("DISPLAY"),
         };
+        hears_signals(&mut cmd);
         match cmd.spawn() {
             // Wait on a thread so the child never stays a zombie.
             Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
@@ -553,6 +588,10 @@ impl Nexus {
         for id in dead {
             self.remove_window(id);
         }
+        // A dragged gap is followed once per frame instead.
+        if !matches!(self.grab, Some(crate::pointer::Grab::Seam { .. })) {
+            self.rejoin();
+        }
         let before = self.x_popups.len();
         self.x_popups.retain(|x| x.alive());
         if before != self.x_popups.len() {
@@ -563,6 +602,7 @@ impl Nexus {
             layer_map_for_output(&screen.output).cleanup();
         }
         self.sync_work_area();
+        self.sync_scales();
         self.refresh_pointer();
         crate::capture::refresh(self);
         self.publish();
@@ -577,6 +617,8 @@ impl Nexus {
             output,
             workspaces: Workspaces::default(),
             splits: HashMap::new(),
+            joins: HashMap::new(),
+            seen: HashSet::new(),
             lock_surface: None,
             connected: true,
             global: None,
@@ -714,6 +756,8 @@ impl Nexus {
     pub fn release_input(&mut self) {
         self.stop_repeating();
         self.win_tap.cancel();
+        self.ctrl_twice.cancel();
+        self.spotlight = None;
         self.held_keys.clear();
         self.suppressed_keys.clear();
         self.switcher = None;
@@ -825,7 +869,7 @@ impl Nexus {
         self.screens.get(si).is_some_and(|s| {
             layer_map_for_output(&s.output)
                 .layers()
-                .any(|l| l.namespace() == "nexus-keyboard")
+                .any(|l| crate::shell::layer::role(l.namespace()) == "nexus-keyboard")
         })
     }
 
@@ -966,6 +1010,7 @@ impl Nexus {
         self.config.touch = config.touch;
         self.config.scale = config.scale;
         crate::backend::drm::reload(self);
+        crate::backend::winit::reload(self);
         tracing::info!("configuration reloaded");
     }
 
@@ -977,5 +1022,23 @@ impl Nexus {
             let xkb = ctx.xkb().lock().unwrap_or_else(|e| e.into_inner());
             xkb.layout_name(xkb.active_layout()).to_owned()
         })
+    }
+}
+
+/// Programs we start hear every signal again: this process holds back the ones
+/// it reads itself, and a child would keep that and never hear "please stop".
+pub(crate) fn hears_signals(cmd: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: only async-signal-safe calls between fork and exec.
+    #[allow(unsafe_code)]
+    unsafe {
+        cmd.pre_exec(|| {
+            let mut none = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
+            libc::sigemptyset(none.as_mut_ptr());
+            if libc::sigprocmask(libc::SIG_SETMASK, none.as_ptr(), std::ptr::null_mut()) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
     }
 }

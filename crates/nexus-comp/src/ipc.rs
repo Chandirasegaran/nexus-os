@@ -1,6 +1,5 @@
 //! The server side of `nexus-ipc`.
 
-use crate::pointer::Grab;
 use crate::{state::Nexus, window::Place};
 use nexus_ipc::{Event, MAX_LINE, OutputInfo, Rect, Reply, Request, Stats, TestInput, WindowInfo};
 use smithay::reexports::calloop::{Interest, LoopHandle, Mode, PostAction, generic::Generic};
@@ -33,8 +32,6 @@ pub struct Ipc {
     peers: HashMap<u64, Peer>,
     next: u64,
     published: (Vec<WindowInfo>, Vec<OutputInfo>),
-    /// What subscribers were last told about a drag.
-    dragging: bool,
     /// What subscribers were last told about the screen being locked or guarded.
     guarded: bool,
     /// Caps Lock and Num Lock as last seen.
@@ -73,7 +70,6 @@ impl Ipc {
             peers: HashMap::new(),
             next: 0,
             published: Default::default(),
-            dragging: false,
             guarded: false,
             locks: (false, false),
             snap_key: None,
@@ -96,7 +92,7 @@ impl Ipc {
         }
     }
 
-    fn broadcast(&mut self, event: &Event) {
+    pub(crate) fn broadcast(&mut self, event: &Event) {
         let Ok(mut line) = serde_json::to_vec(event) else {
             return;
         };
@@ -342,6 +338,17 @@ impl Nexus {
                 };
                 Reply::Stats { stats }
             }
+            Request::ToggleJoin { output } => {
+                match self.screens.iter().position(|s| s.name() == output) {
+                    Some(si) => {
+                        self.join_toggle(si);
+                        Reply::Ok
+                    }
+                    None => Reply::Error {
+                        message: "no such screen".into(),
+                    },
+                }
+            }
             Request::Subscribe => Reply::Ok,
             Request::Screens { on } => {
                 crate::backend::drm::set_screens(self, on);
@@ -384,6 +391,11 @@ impl Nexus {
             Request::SwitchWorkspace { index } => {
                 let si = self.current_screen();
                 self.switch_workspace(si, index);
+                Reply::Ok
+            }
+            Request::Previews { items } => {
+                self.previews = items.into_iter().take(12).collect();
+                self.schedule_redraw();
                 Reply::Ok
             }
             Request::SetIconRect { app_id, rect } => {
@@ -529,6 +541,7 @@ impl Nexus {
                     state: match w.place {
                         _ if w.fullscreen => "fullscreen".into(),
                         Place::Floating => "floating".into(),
+                        Place::Joined => "joined".into(),
                         Place::Maximized => "maximized".into(),
                         Place::Snapped(z) => format!("snapped-{}", z.name()),
                     },
@@ -565,6 +578,7 @@ impl Nexus {
                     scale: s.output.current_scale().fractional_scale(),
                     workspaces: s.workspaces.len(),
                     active_workspace: s.workspaces.active(),
+                    joined: s.joins.contains_key(&s.workspaces.active_id()),
                     enabled: true,
                     make: info.make,
                     model: info.model,
@@ -631,11 +645,6 @@ impl Nexus {
     pub fn publish(&mut self) {
         if !self.ipc.peers.values().any(|p| p.subscribed) {
             return;
-        }
-        let dragging = matches!(self.grab, Some(Grab::Move { moved: true, .. }));
-        if dragging != self.ipc.dragging {
-            self.ipc.dragging = dragging;
-            self.ipc.broadcast(&Event::Drag { on: dragging });
         }
         let guarded = self.guarded();
         if guarded != self.ipc.guarded {

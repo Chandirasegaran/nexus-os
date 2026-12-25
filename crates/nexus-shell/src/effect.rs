@@ -16,6 +16,7 @@ pub enum Effect {
     Action(String),
     Open(Kind),
     Cast(crate::cast::Act),
+    Tray(crate::tray::Act),
     Close,
     Pin {
         id: String,

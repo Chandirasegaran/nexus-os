@@ -87,6 +87,16 @@ row 300 $((ay + 6)) 0
 asked "nexus-settings --page personalize --row top-bar"
 pass "right click on the top bar"
 
+for x in 260 960; do
+    move 640 400
+    rclick "$x" 770
+    see $((x + 224)) $((ay + ah - 24)) $PANEL "task bar menu at $x"
+    shot "menu-task-bar-$x"
+    key Escape
+    gone $((x + 224)) $((ay + ah - 24)) $PANEL "task bar menu closed"
+done
+pass "right click on the task bar opens its menu there"
+
 env WAYLAND_DISPLAY="$sock" foot >/dev/null 2>&1 &
 sleep 1.5
 before=$(grep -c 'desktop-menu' "$log" || true)

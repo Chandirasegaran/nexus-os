@@ -45,7 +45,7 @@ pub mod tabs;
 pub mod tokens;
 pub mod wall;
 mod widgets;
-pub use steady::steady;
+pub use steady::{pointer_x, steady};
 
 use iced::{Color, Font, font};
 use nexus_config::Appearance;
@@ -119,6 +119,11 @@ impl Ui {
     /// A ground colour `0xRRGGBB` turned to the hue of this theme's surfaces.
     pub fn in_hue(&self, rgb: u32) -> Color {
         self.color(theme::Color::rgb(rgb).with_hue_of(self.tokens.surface))
+    }
+
+    /// The same, in the hue of the bars.
+    pub fn in_rail_hue(&self, rgb: u32) -> Color {
+        self.color(theme::Color::rgb(rgb).with_hue_of(self.tokens.rail))
     }
 
     pub fn color(&self, c: theme::Color) -> Color {

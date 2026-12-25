@@ -222,6 +222,21 @@ pub fn init(
     Ok(())
 }
 
+/// Take over a changed size of the interface.
+pub fn reload(state: &mut Nexus) {
+    let Some(Backend::Winit(w)) = &state.backend else {
+        return;
+    };
+    let size = w.graphics.window_size();
+    layout_outputs(state, size);
+    let damage = damage_tracker(state, size);
+    if let Some(Backend::Winit(w)) = &mut state.backend {
+        w.damage = damage;
+    }
+    state.arrange_screens();
+    state.schedule_redraw();
+}
+
 /// Share the window between the outputs, side by side.
 fn layout_outputs(state: &mut Nexus, size: Size<i32, Physical>) {
     let n = state.screens.len().max(1) as i32;
@@ -252,7 +267,11 @@ fn redraw(state: &mut Nexus) {
     };
     let now = state.now();
     state.frame_done(now);
+    let started = std::time::Instant::now();
     let drawn = draw(state, &mut winit, now);
+    if state.config.debug_frames {
+        tracing::debug!(us = started.elapsed().as_micros(), "frame drawn");
+    }
     state.backend = Some(Backend::Winit(winit));
 
     let changed = match drawn {

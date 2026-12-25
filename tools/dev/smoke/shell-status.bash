@@ -4,10 +4,13 @@ frames() { stat_of frames; }
 away_from_minute() { local s=$((10#$(date +%S))); ((s < 60 - $1 - 1)) || sleep $((61 - s)); }
 idle_frames() {
     away_from_minute "$1"
-    local a
+    local a b
     a=$(frames)
     sleep "$1"
-    echo $(($(frames) - a))
+    b=$(frames)
+    # No number is no proof of nothing drawn.
+    [[ $a =~ ^[0-9]+$ && $b =~ ^[0-9]+$ ]] || { echo 9999; return; }
+    echo $((b - a))
 }
 notices() { grep -c 'nexus-shell: notice:' "$out/shell.log" || true; }
 last_notice() { grep 'nexus-shell: notice:' "$out/shell.log" | tail -1 | sed 's/.*notice: //'; }

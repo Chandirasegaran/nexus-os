@@ -1,6 +1,7 @@
 //! The state of the shell and what happens to it.
 
 use crate::toolkit;
+use crate::tray::Then;
 use crate::{
     apps::{self, Catalogue, Click, Task},
     bar::{self, Pointer},
@@ -19,7 +20,7 @@ use crate::{
     topbar, wayland,
 };
 use iced::{
-    Alignment, Element, Event, Length, Padding, Subscription, Task as Do,
+    Alignment, Element, Event, Length, Subscription, Task as Do,
     keyboard::{self, Key, Modifiers, key::Named},
     mouse,
     widget::{Space, column, container, mouse_area, row, text},
@@ -40,7 +41,6 @@ use nexus_ui::{Ui, glyph, icons::Icons, motion::Appear, status::Cell};
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::atomic::{AtomicU32, Ordering},
     time::{Duration, Instant},
 };
 
@@ -63,6 +63,7 @@ pub struct Data {
     pub night_kelvin: u32,
     pub marks: marks::Marks,
     pub cast: crate::cast::View,
+    pub tray: crate::tray::Tray,
     pub now: chrono::DateTime<chrono::Local>,
     pub home: PathBuf,
     /// The output whose search box has its panel open.
@@ -162,6 +163,8 @@ struct Open {
     appear: Appear,
     /// Frames left in which to give the text field the keyboard.
     focusing: u8,
+    /// What was typed while the field did not show it yet.
+    early: Option<Early>,
     /// When it was asked for, until its first picture is timed.
     asked: Option<Instant>,
 }
@@ -179,6 +182,11 @@ struct Toast {
 struct Preview {
     id: window::Id,
     task: String,
+    output: String,
+    /// The windows it has a card for.
+    windows: Vec<u64>,
+    /// How wide each card is.
+    card: f32,
 }
 
 /// What a key handled by the firmware changes.
@@ -257,9 +265,10 @@ pub enum Message {
     CloseFlyout,
     /// Right click on an empty place of this output's top bar.
     TopBarMenu(String),
+    TaskBarMenu(String),
     Pointer(String, Pointer),
     PreviewKeep,
-    Key(window::Id, Key, Modifiers),
+    Key(window::Id, Key, Modifiers, iced::event::Status),
     CursorIn(window::Id),
     CursorOut(window::Id),
     Released,
@@ -271,6 +280,7 @@ pub enum Message {
     Map(Option<(String, usize)>),
     Sys(sys::Msg),
     Marks(marks::Msg),
+    Tray(crate::tray::Msg),
     Osk(osk::Msg),
     /// A click that must go no further.
     Ignore,
@@ -280,18 +290,10 @@ pub enum Message {
     Position,
 }
 
-/// Where the pointer last was across any of our surfaces, for menus that open
-/// at it. Kept without a message, so that moving draws nothing.
-static POINTER_X: AtomicU32 = AtomicU32::new(0);
-
-fn listen(event: Event, _: iced::event::Status, id: window::Id) -> Option<Message> {
+fn listen(event: Event, status: iced::event::Status, id: window::Id) -> Option<Message> {
     match event {
-        Event::Mouse(mouse::Event::CursorMoved { position }) => {
-            POINTER_X.store(position.x.max(0.0) as u32, Ordering::Relaxed);
-            None
-        }
         Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) => {
-            Some(Message::Key(id, key, modifiers))
+            Some(Message::Key(id, key, modifiers, status))
         }
         Event::Mouse(mouse::Event::CursorEntered) => Some(Message::CursorIn(id)),
         Event::Mouse(mouse::Event::CursorLeft) => Some(Message::CursorOut(id)),
@@ -299,6 +301,91 @@ fn listen(event: Event, _: iced::event::Status, id: window::Id) -> Option<Messag
         | Event::Touch(iced::touch::Event::FingerPressed { .. }) => Some(Message::Pressed),
         Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
         | Event::Touch(iced::touch::Event::FingerLifted { .. }) => Some(Message::Released),
+        _ => None,
+    }
+}
+
+/// How long after an early letter the field may still show less than we hold.
+const STALE: Duration = Duration::from_millis(150);
+
+/// A field that has just got the keyboard may still show less than was typed,
+/// with its cursor anywhere in it, and answers with that plus the new letter.
+struct Early {
+    /// What has really been typed.
+    held: String,
+    /// What the field last answered.
+    field: String,
+    at: Instant,
+}
+
+impl Default for Early {
+    fn default() -> Self {
+        Early {
+            held: String::new(),
+            field: String::new(),
+            at: Instant::now(),
+        }
+    }
+}
+
+impl Early {
+    /// The one letter `typed` adds to what the field showed: an old part of
+    /// what we hold, or its own last answer. `None` when it is something else,
+    /// such as a letter taken away.
+    fn news(&mut self, typed: &str) -> Option<char> {
+        let found = typed.char_indices().find_map(|(at, c)| {
+            let rest = format!("{}{}", &typed[..at], &typed[at + c.len_utf8()..]);
+            (self.held.starts_with(&rest) || rest == self.field).then_some(c)
+        });
+        self.field = typed.to_owned();
+        found
+    }
+}
+
+const CARD_PAD: f32 = 8.0;
+const CARD_GAP: f32 = 8.0;
+const CARD_TITLE: f32 = 30.0;
+const CARD_PICTURE: f32 = 120.0;
+const CARD_WIDTH: f32 = 200.0;
+
+/// The preview surface for `windows` cards on a screen `room` wide, and how
+/// wide each card is. Without a window it only says the app's name.
+fn preview_size(windows: usize, room: f32) -> (u32, u32, f32) {
+    if windows == 0 {
+        return (260, 52, 0.0);
+    }
+    let n = windows as f32;
+    let fit = (room - 16.0 - 2.0 * CARD_PAD - (n - 1.0) * CARD_GAP) / n;
+    let card = fit.min(CARD_WIDTH).floor();
+    let width = 2.0 * CARD_PAD + n * card + (n - 1.0) * CARD_GAP;
+    let height = 2.0 * CARD_PAD + CARD_TITLE + CARD_GAP / 2.0 + CARD_PICTURE;
+    (width as u32, height as u32, card)
+}
+
+/// Where the picture of card `n` lies inside the surface.
+fn picture_place(n: usize, card: f32) -> Rect {
+    Rect {
+        x: (CARD_PAD + n as f32 * (card + CARD_GAP)) as i32,
+        y: (CARD_PAD + CARD_TITLE + CARD_GAP / 2.0) as i32,
+        w: card as i32,
+        h: CARD_PICTURE as i32,
+    }
+}
+
+/// The character of a key that no text field took, while one is still on its
+/// way to the keyboard. A taken one is in the field already: adding it again
+/// is how "test" became "teest".
+fn early(key: &Key, modifiers: Modifiers, status: iced::event::Status) -> Option<String> {
+    if status == iced::event::Status::Captured
+        || modifiers.control()
+        || modifiers.alt()
+        || modifiers.logo()
+    {
+        return None;
+    }
+    match key {
+        Key::Character(c) => Some(c.to_string()),
+        Key::Named(Named::Space) => Some(" ".into()),
         _ => None,
     }
 }
@@ -405,6 +492,7 @@ impl Shell {
             night_kelvin: 0,
             marks: marks::Marks::default(),
             cast: Default::default(),
+            tray: Default::default(),
             now: chrono::Local::now(),
             forecast: nexus_forecast::glance(),
             index: index::start(home.clone(), || ext::send(Ext::IndexChanged)),
@@ -424,6 +512,7 @@ impl Shell {
         .map_err(|e| eprintln!("nexus-shell: no wallpaper or clipboard: {e}"))
         .ok();
         link::start();
+        data.tray.start(&data.settings);
         std::thread::spawn(|| match notes::serve(|r| ext::send(Ext::Notice(r))) {
             Ok(server) => ext::send(Ext::NotifyReady(server)),
             Err(err) => eprintln!("nexus-shell: no notifications: {err}"),
@@ -647,6 +736,12 @@ impl Shell {
         self.update_status();
         let mut tasks = Vec::new();
         tasks.extend(self.changed_elsewhere(before));
+        // Told later, when the screen is no longer shared.
+        if !self.data.marks.screen_is_seen() {
+            for (name, percent) in self.data.sys.newly_low() {
+                tasks.push(self.say(&format!("{name}: battery low"), &format!("{percent}% left.")));
+            }
+        }
         match event {
             // A device asks to pair: show the question.
             Some(sys::Msg::Bluetooth(_))
@@ -1105,6 +1200,9 @@ impl Shell {
         match self.flyout.take() {
             Some(mut open) => {
                 self.data.searching = None;
+                if matches!(open.kind, Kind::TrayMenu(_)) {
+                    self.data.tray.close_menu();
+                }
                 // Nobody is looking for devices any more.
                 if matches!(open.kind, Kind::Quick) && self.data.sys.bluetooth.discovering {
                     sys::send(Cmd::Bluetooth(nexus_system::bluetooth::Command::Discover {
@@ -1133,6 +1231,38 @@ impl Shell {
                 ])
             }
             None => Do::none(),
+        }
+    }
+
+    fn tray_then(&mut self, then: Then) -> Do<Message> {
+        match then {
+            Then::Nothing => Do::none(),
+            Then::Refresh => {
+                // The last app behind the arrow has gone.
+                if self
+                    .flyout
+                    .as_ref()
+                    .is_some_and(|f| matches!(f.kind, Kind::Tray))
+                    && self.data.tray.parts(&self.data.settings).1.is_empty()
+                {
+                    return self.close_flyout();
+                }
+                self.refresh_flyout();
+                Do::none()
+            }
+            Then::Close => self.close_flyout(),
+            Then::Open(output, kind) => self.open(output, kind),
+            Then::Menu(output, x, menu) => {
+                let closed = self.close_flyout();
+                let opened = self.open(output, Kind::TrayMenu(x));
+                self.data.tray.menu = Some(*menu);
+                Do::batch([closed, opened])
+            }
+            Then::Keep(settings) => {
+                let changed = self.change(*settings);
+                let refreshed = self.tray_then(Then::Refresh);
+                Do::batch([changed, refreshed])
+            }
         }
     }
 
@@ -1184,9 +1314,27 @@ impl Shell {
             output,
             panel,
             focusing: 4,
+            early: None,
             asked: std::env::var_os("NEXUS_DEBUG_SEARCH").map(|_| asked),
         });
         Do::batch([closed, gone, leave, preview, opened])
+    }
+
+    /// A letter for a field that could not take it itself yet.
+    fn typed_early(&mut self, letter: String) -> Do<Message> {
+        let mut cursor = Do::none();
+        if let Some(open) = &mut self.flyout {
+            let early = open.early.get_or_insert_with(Early::default);
+            early.held.push_str(&letter);
+            early.at = Instant::now();
+            if let Some(field) = open.panel.field() {
+                cursor = iced::widget::operation::move_cursor_to_end(field);
+            }
+        }
+        Do::batch([
+            self.with_panel(|p, d| p.input(Input::Early(letter), d)),
+            cursor,
+        ])
     }
 
     fn refresh_flyout(&mut self) {
@@ -1263,6 +1411,16 @@ impl Shell {
                 self.open(output, kind)
             }
             Effect::Close => self.close_flyout(),
+            Effect::Tray(act) => {
+                let output = self
+                    .flyout
+                    .as_ref()
+                    .map_or_else(|| self.here(), |f| f.output.clone());
+                let x = nexus_ui::pointer_x();
+                let data = &mut self.data;
+                let then = data.tray.act(act, &data.settings, output, x);
+                self.tray_then(then)
+            }
             Effect::Cast(act) => {
                 // The portal's picker comes up for the screen: make room.
                 let leaves = matches!(act, crate::cast::Act::Screen(_));
@@ -1553,6 +1711,10 @@ impl Shell {
         let new = &self.data.settings;
         self.data.ui = Ui::new(&new.appearance);
         self.data.icons.set_dark(new.appearance.dark);
+        if old.appearance != new.appearance {
+            self.data.tray.repaint(self.data.ui);
+        }
+        self.data.tray.start(new);
         if old.wallpaper != new.wallpaper || old.appearance != new.appearance {
             // For the login screen; a picture may be large, so not here.
             std::thread::spawn(|| {
@@ -1716,7 +1878,7 @@ impl Shell {
     /// Call before something makes the workspace maps appear, so they move in.
     fn show_maps(&mut self) {
         let maps = &mut self.data.maps;
-        if !maps.dragging && maps.flash.is_none() && maps.hover.is_none() {
+        if maps.flash.is_none() && maps.hover.is_none() {
             let policy = nexus_ui::motion::policy(self.data.settings.appearance.reduce_motion);
             maps.appear = Some(Appear::new(nexus_motion::motion::MENU, policy));
         }
@@ -1735,6 +1897,7 @@ impl Shell {
             Notice::Charger(_) => on.charger,
             Notice::Media => on.media,
             Notice::Layout(_) => on.keyboard_layout,
+            Notice::Said(_) => true,
         };
         if !allowed {
             return Do::none();
@@ -1765,9 +1928,10 @@ impl Shell {
     }
 
     fn close_preview(&mut self) -> Do<Message> {
-        self.preview
-            .take()
-            .map_or_else(Do::none, |p| close_surface(p.id))
+        self.preview.take().map_or_else(Do::none, |p| {
+            link::send(&Request::Previews { items: Vec::new() });
+            close_surface(p.id)
+        })
     }
 
     fn show_preview(&mut self) -> Do<Message> {
@@ -1777,6 +1941,10 @@ impl Shell {
         if self.flyout.is_some() || self.pressed.is_some() {
             return Do::none();
         }
+        self.preview_of(output, id)
+    }
+
+    fn preview_of(&mut self, output: String, id: String) -> Do<Message> {
         let tasks = self.data.tasks();
         let Some(i) = tasks.iter().position(|t| t.id == id) else {
             return self.close_preview();
@@ -1786,21 +1954,33 @@ impl Shell {
             return Do::none();
         };
         let l = bar::layout(&self.data, o.rect.w as f32, tasks.len());
-        let width = 260;
-        let height = 16 + 36 * task.windows.len().max(1) as u32;
+        let windows: Vec<u64> = task.windows.iter().map(|w| w.id).take(8).collect();
+        let (width, height, card) = preview_size(windows.len(), o.rect.w as f32);
         let left = (l.tasks[i].0 + l.tasks[i].1 / 2.0 - width as f32 / 2.0)
-            .clamp(8.0, o.rect.w as f32 - width as f32 - 8.0);
+            .clamp(8.0, (o.rect.w as f32 - width as f32 - 8.0).max(8.0));
         let closed = self.close_preview();
         let (surface, opened) =
             open_surface(surfaces::preview(&output, left as i32, width, height));
+        link::send(&Request::Previews {
+            items: windows
+                .iter()
+                .enumerate()
+                .map(|(n, id)| nexus_ipc::Preview {
+                    id: *id,
+                    rect: picture_place(n, card),
+                })
+                .collect(),
+        });
         self.preview = Some(Preview {
             id: surface,
             task: id,
+            output,
+            windows,
+            card,
         });
         Do::batch([closed, opened])
     }
 
-    /// Give the bars the keyboard (Win+T, Win+B), or take it back.
     fn focus_bar(&mut self, role: Role) -> Do<Message> {
         let here = self.here();
         let surface = self
@@ -1845,10 +2025,11 @@ impl Shell {
             return Do::none();
         };
         let tasks = self.data.tasks();
+        let tray = self.data.tray.stops(&self.data.settings);
         let len = if role == Role::TaskBar {
             tasks.len() + 1
         } else {
-            3
+            tray + 3
         };
         let step = |by: usize| (at + by) % len;
         let move_to = match key {
@@ -1867,6 +2048,9 @@ impl Shell {
             return Do::none();
         }
         let left = self.leave_bar();
+        if !(chosen || menu) {
+            return left;
+        }
         let task = match (role, chosen, menu) {
             (Role::TaskBar, true, _) if at == 0 => self.open(output, Kind::Start),
             (Role::TaskBar, true, _) => self.click_task(&tasks[at - 1]),
@@ -1877,7 +2061,8 @@ impl Shell {
                 let kind = bar::task_menu(&self.data, &tasks[at - 1], x);
                 self.open(output, kind)
             }
-            (Role::TopBar, true, _) => match at {
+            (Role::TopBar, _, _) if at < tray => self.tray_key(output, at, chosen),
+            (Role::TopBar, true, _) => match at - tray {
                 0 => self.effect(Effect::Action("overview".into())),
                 1 => self.open(output, Kind::Quick),
                 _ => self.open(output, Kind::Calendar),
@@ -1885,6 +2070,31 @@ impl Shell {
             _ => Do::none(),
         };
         Do::batch([left, task])
+    }
+
+    /// Enter or the menu key on a tray icon, or on the arrow.
+    fn tray_key(&mut self, output: String, at: usize, chosen: bool) -> Do<Message> {
+        let key = self
+            .data
+            .tray
+            .parts(&self.data.settings)
+            .0
+            .get(at)
+            .map(|i| i.key.clone());
+        let Some(key) = key else {
+            return self.open(output, Kind::Tray);
+        };
+        // The pointer is anywhere: menus go to the right side.
+        let x = self
+            .data
+            .output(&output)
+            .map_or(0.0, |o| o.rect.w as f32 - 260.0);
+        if chosen {
+            self.data.tray.activate(&key, output, x);
+        } else {
+            self.data.tray.ask_menu(&key, output, x);
+        }
+        Do::none()
     }
 
     fn click_task(&mut self, task: &Task) -> Do<Message> {
@@ -1934,7 +2144,7 @@ impl Shell {
                     return self.show_preview();
                 }
                 if self.preview.is_none() {
-                    ext::after(450, Ext::Hover(self.hover_serial));
+                    ext::after(300, Ext::Hover(self.hover_serial));
                 }
                 Do::none()
             }
@@ -1981,10 +2191,7 @@ impl Shell {
                 let Some(i) = tasks.iter().position(|t| t.id == id) else {
                     return Do::none();
                 };
-                let Some(o) = self.data.output(&output) else {
-                    return Do::none();
-                };
-                let x = bar::layout(&self.data, o.rect.w as f32, tasks.len()).tasks[i].0;
+                let x = nexus_ui::pointer_x();
                 let kind = bar::task_menu(&self.data, &tasks[i], x);
                 self.open(output, kind)
             }
@@ -1995,6 +2202,17 @@ impl Shell {
     fn action(&mut self, name: &str, under: Option<&str>) -> Do<Message> {
         if let Some(place) = name.strip_prefix("desktop-menu ") {
             return self.desktop_menu(place, under);
+        }
+        let choosing = matches!(self.flyout.as_ref().map(|f| &f.kind), Some(Kind::Project));
+        match name {
+            "project-screen" if choosing => {
+                return self.with_panel(|p, d| p.input(Input::Cycle, d));
+            }
+            "project-screen-release" if choosing => {
+                return self.with_panel(|p, d| p.input(Input::Release, d));
+            }
+            "project-screen-release" => return Do::none(),
+            _ => {}
         }
         let here = under
             .filter(|o| self.data.output(o).is_some())
@@ -2128,15 +2346,25 @@ impl Shell {
                 }
                 self.announce_icons();
                 self.refresh_flyout();
-                let gone = self.preview.as_ref().is_some_and(|p| {
-                    !self
+                // A window closed or opened changes the cards.
+                if let Some(p) = &self.preview {
+                    let now: Vec<u64> = self
                         .data
                         .tasks()
                         .iter()
-                        .any(|t| t.id == p.task && !t.windows.is_empty())
-                });
-                if gone {
-                    return Do::batch([marks, self.close_preview()]);
+                        .find(|t| t.id == p.task)
+                        .map(|t| t.windows.iter().map(|w| w.id).take(8).collect())
+                        .unwrap_or_default();
+                    if now != p.windows {
+                        let (output, task, had) =
+                            (p.output.clone(), p.task.clone(), !p.windows.is_empty());
+                        let preview = if had && now.is_empty() {
+                            self.close_preview()
+                        } else {
+                            self.preview_of(output, task)
+                        };
+                        return Do::batch([marks, preview]);
+                    }
                 }
                 marks
             }
@@ -2170,12 +2398,17 @@ impl Shell {
                 let ask = self.ask_to_keep();
                 Do::batch([surfaces, osk, ask])
             }
-            Compositor::Drag { on } => {
-                if on {
-                    self.show_maps();
+            Compositor::Notice { title, body, brief } => {
+                if brief {
+                    return self.show_notice(Notice::Said(body));
                 }
-                self.data.maps.dragging = on;
-                Do::none()
+                self.next_toast += 1;
+                let id = u32::MAX - self.next_toast;
+                let mut note = Note::new(id, "NexusOS", &title, &body);
+                note.silent = true;
+                note.transient = true;
+                note.timeout_ms = Some(9000);
+                self.notify(note)
             }
             Compositor::Action { name, output } => self.action(&name, output.as_deref()),
             Compositor::Lock { caps, num } => {
@@ -2212,6 +2445,11 @@ impl Shell {
                     f.panel.refresh(&self.data);
                 }
                 Do::none()
+            }
+            Ext::Tray(event) => {
+                let data = &mut self.data;
+                let then = data.tray.event(event, data.ui, &data.settings);
+                self.tray_then(then)
             }
             Ext::CastOffer(file) => {
                 let output = self.here();
@@ -2443,6 +2681,16 @@ impl Shell {
             }
             Message::Do(effect) => self.effect(effect),
             Message::Input(input) => {
+                if let Input::Text(typed) = &input
+                    && let Some(early) = self.flyout.as_mut().and_then(|f| f.early.as_mut())
+                    && early.at.elapsed() < STALE
+                    && let Some(new) = early.news(typed)
+                {
+                    return self.typed_early(new.to_string());
+                }
+                if let Some(open) = &mut self.flyout {
+                    open.early = None;
+                }
                 let field = self.flyout.as_ref().and_then(|f| f.panel.field());
                 let task = self.with_panel(|p, d| p.input(input, d));
                 if let Some(open) = &mut self.flyout
@@ -2453,8 +2701,19 @@ impl Shell {
                 task
             }
             Message::Open(output, kind) => self.open(output, kind),
+            Message::Tray(message) => {
+                let x = nexus_ui::pointer_x();
+                let data = &mut self.data;
+                let then = data.tray.message(message, &data.settings, x);
+                self.tray_then(then)
+            }
+            Message::TaskBarMenu(output) => {
+                let x = nexus_ui::pointer_x();
+                let kind = bar::bar_menu(&self.data, x);
+                self.open(output, kind)
+            }
             Message::TopBarMenu(output) => {
-                let x = POINTER_X.load(Ordering::Relaxed) as f32;
+                let x = nexus_ui::pointer_x();
                 self.open(output, desktop::top_bar_menu(x))
             }
             Message::CloseFlyout => {
@@ -2476,7 +2735,7 @@ impl Shell {
                 self.hover_serial += 1;
                 Do::none()
             }
-            Message::Key(id, key, modifiers) => {
+            Message::Key(id, key, modifiers, status) => {
                 if self.bar_focus.is_some_and(|f| f.1 == id) {
                     return self.bar_key(&key, modifiers.shift());
                 }
@@ -2491,18 +2750,11 @@ impl Shell {
                 }
                 // Typed before the field has been given the keyboard: kept.
                 if let Some(open) = &self.flyout
-                    && open.focusing == 4
-                    && matches!(open.kind, Kind::Search | Kind::Find)
-                    && !(modifiers.control() || modifiers.alt() || modifiers.logo())
+                    && open.focusing > 0
+                    && matches!(open.kind, Kind::Start | Kind::Search | Kind::Find)
+                    && let Some(early) = early(&key, modifiers, status)
                 {
-                    let early = match &key {
-                        Key::Character(c) => Some(c.to_string()),
-                        Key::Named(Named::Space) => Some(" ".into()),
-                        _ => None,
-                    };
-                    if let Some(early) = early {
-                        return self.with_panel(|p, d| p.input(Input::Early(early), d));
-                    }
+                    return self.typed_early(early);
                 }
                 if key == Key::Named(Named::Escape) {
                     if matches!(self.flyout.as_ref().map(|f| &f.kind), Some(Kind::Keep)) {
@@ -2566,6 +2818,7 @@ impl Shell {
             }
             Message::Pressed => self.panel_touch(quick::Do::Pressed),
             Message::Released => {
+                self.data.tray.released();
                 // A drag let go away from any button.
                 if self.hovered.is_none() {
                     self.pressed = None;
@@ -2708,24 +2961,27 @@ impl Shell {
         let data = &self.data;
         let ui = data.ui;
         let task = data.tasks().into_iter().find(|t| t.id == preview.task);
-        let mut list = column![];
+        let mut cards = row![].spacing(CARD_GAP);
         match task {
             Some(task) if !task.windows.is_empty() => {
-                for w in &task.windows {
+                for w in task.windows.iter().filter(|w| preview.windows.contains(&w.id)) {
                     let title = if w.title.is_empty() {
                         task.name.clone()
                     } else {
                         w.title.clone()
                     };
                     let id = w.id;
-                    let show = ui
+                    let show = || Some(Message::Do(Effect::Ipc(Request::Focus { id })));
+                    let name = ui
                         .row_button(
-                            container(text(title).wrapping(text::Wrapping::None)).clip(true),
-                            Some(Message::Do(Effect::Ipc(Request::Focus { id }))),
+                            container(text(title).size(13).wrapping(text::Wrapping::None))
+                                .clip(true),
+                            show(),
                             false,
                             false,
                         )
-                        .height(36);
+                        .width(Length::Fill)
+                        .height(CARD_TITLE);
                     let close = ui
                         .icon_button(
                             ui.symbol(glyph::CLOSE, 14.0),
@@ -2733,13 +2989,26 @@ impl Shell {
                             false,
                             false,
                         )
-                        .width(30)
-                        .height(30);
-                    list = list.push(row![show, close].align_y(Alignment::Center));
+                        .width(CARD_TITLE)
+                        .height(CARD_TITLE);
+                    // The window manager draws the picture over this.
+                    let picture = ui
+                        .row_button(
+                            Space::new().width(Length::Fill).height(Length::Fill),
+                            show(),
+                            false,
+                            false,
+                        )
+                        .height(CARD_PICTURE);
+                    cards = cards.push(
+                        column![row![name, close].align_y(Alignment::Center), picture]
+                            .spacing(CARD_GAP / 2.0)
+                            .width(preview.card),
+                    );
                 }
             }
             Some(task) => {
-                list = list.push(
+                cards = cards.push(
                     container(ui.text(task.name))
                         .height(36)
                         .align_y(Alignment::Center)
@@ -2749,8 +3018,8 @@ impl Shell {
             None => {}
         }
         let panel = ui
-            .panel(list, 12.0)
-            .padding(Padding::from([8, 6]))
+            .panel(cards, 12.0)
+            .padding(CARD_PAD)
             .width(Length::Fill)
             .height(Length::Fill);
         mouse_area(panel).on_enter(Message::PreviewKeep).into()
@@ -2803,7 +3072,7 @@ impl Shell {
             || self.leaving.as_ref().is_some_and(|f| f.0.panel.animating())
             || self.data.maps.appear.is_some_and(|a| !a.done())
             || self.osd.as_ref().is_some_and(Pill::animating)
-            || self.data.marks.appear.is_some_and(|a| !a.done())
+            || self.data.marks.animating()
             || self.osk.as_ref().is_some_and(|o| !o.appear.done())
         {
             all.push(iced::event::listen_raw(drawn));
@@ -2867,5 +3136,51 @@ mod tests {
         let mut late = watched(50, false, true);
         late.airplane = Some((true, false, true));
         assert_eq!(outside(&before, &late), None);
+    }
+}
+
+#[cfg(test)]
+mod early_tests {
+    use super::*;
+    use iced::event::Status;
+
+    #[test]
+    fn a_letter_the_field_took_is_not_added_again() {
+        let e = Key::Character("e".into());
+        let none = Modifiers::default();
+        assert_eq!(early(&e, none, Status::Ignored), Some("e".into()));
+        assert_eq!(early(&e, none, Status::Captured), None);
+        assert_eq!(early(&e, Modifiers::CTRL, Status::Ignored), None);
+    }
+
+    #[test]
+    fn preview_cards_fit_the_screen() {
+        for (n, room) in [(1, 1280.0), (3, 1280.0), (8, 1024.0)] {
+            let (width, height, card) = preview_size(n, room);
+            assert!(width as f32 <= room - 16.0);
+            let last = picture_place(n - 1, card);
+            assert!(last.x + last.w <= width as i32);
+            assert!(last.y + last.h <= height as i32);
+        }
+        assert_eq!(preview_size(0, 1280.0).0, 260);
+    }
+
+    #[test]
+    fn a_field_that_is_behind_adds_only_its_new_letter() {
+        let held = |held: &str| Early {
+            held: held.into(),
+            ..Early::default()
+        };
+        // "tes" typed early, the field still empty, then "t".
+        assert_eq!(held("tes").news("t"), Some('t'));
+        // It showed "te" with the cursor in the middle.
+        assert_eq!(held("te").news("tse"), Some('s'));
+        // Two letters before it was redrawn.
+        let mut two = held("t");
+        assert_eq!(two.news("e"), Some('e'));
+        two.held.push('e');
+        assert_eq!(two.news("es"), Some('s'));
+        // A letter taken away is not one added.
+        assert_eq!(held("tes").news(""), None);
     }
 }

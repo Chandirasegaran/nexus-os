@@ -141,6 +141,7 @@ Windows shortcuts work the same way here. The window manager owns them, so they 
 | Alt+Tab, Alt+Shift+Tab | Switch windows | 1 |
 | Alt+F4 | Close window | 1 |
 | Win+Tab | Overview | 1 |
+| Ctrl, Ctrl | Show where the pointer is; can be switched off | 2 |
 | Win+Ctrl+D, Win+Ctrl+F4, Win+Ctrl+left or right | New, close, switch workspace | 1 |
 | Win+1 to Win+9 | Open or switch to a task bar app | 2 |
 | Win+T, Win+B | Focus the task bar, focus the status icons | 2 |
@@ -150,7 +151,8 @@ Windows shortcuts work the same way here. The window manager owns them, so they 
 | Win+. | Emoji and symbols | 2 |
 | Win+R | Run a command | 2 |
 | Win+X | Power menu | 2 |
-| Win+P | Screens: this one only, duplicate, extend, second only | 2 |
+| Win+J, Win+Alt+arrow | Join or separate the windows of this workspace; move the gap ([joined windows](joined-windows.md)) | 2 |
+| Win+P, P again steps, letting go applies | Screens: this one only, duplicate, extend, second only | 2 |
 | Win+K | Cast to a TV or speaker, or connect a Bluetooth device | 4 |
 | Win+L | Lock | 3 |
 | Ctrl+Alt+Delete | Lock, sign out, task manager | 3 |
@@ -243,6 +245,7 @@ HDR needs three parts that Smithay 0.7.1 does not have: the Wayland colour manag
 ### Desktops
 
 - Several monitors, each with its own wallpaper, scale, workspaces and task bar choice.
+- A workspace without a window goes away once it is left; one always stays.
 - Full power by default, with no sleep while something plays or downloads.
 - Monitor brightness from Quick settings, over the cable (DDC/CI), when the monitor supports it.
 - Mouse speed and acceleration, extra mouse buttons, game controllers, and wake from keyboard or network.

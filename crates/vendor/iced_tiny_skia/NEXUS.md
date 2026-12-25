@@ -7,3 +7,5 @@ partial redraw of a transparent surface paints the shadow over the panel again.
   whole pixels is copied row by row (`Pipeline::blit`), without the blend
   pipeline or a clip mask. The terminal's text rows depend on it for 60 frames a
   second.
+- `src/lib.rs`: the region being redrawn is widened to whole pixels, or a
+  fractional scale leaves lines of what was there before.
