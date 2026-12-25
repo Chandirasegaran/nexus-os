@@ -1010,6 +1010,8 @@ impl Nexus {
             if state == ButtonState::Released && grab.button() == button {
                 self.grab = None;
                 self.finish_grab(grab, pos);
+                // It may have been carried away from an empty workspace.
+                self.prune_workspaces_later();
                 self.pointer_moved(pos, time);
             }
             return;

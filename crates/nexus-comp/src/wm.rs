@@ -9,9 +9,13 @@ use crate::{
 use nexus_motion::motion;
 use smithay::{
     desktop,
-    reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State as TopState,
+    reexports::{
+        calloop::timer::{TimeoutAction, Timer},
+        wayland_protocols::xdg::shell::server::xdg_toplevel::State as TopState,
+    },
     utils::{Logical, Rectangle, SERIAL_COUNTER, Size},
 };
+use std::time::Duration;
 
 /// The Alt+Tab list while Alt is held.
 #[derive(Debug, Clone)]
@@ -588,6 +592,64 @@ impl Nexus {
         self.desktop_hidden.clear();
         self.focus_top();
         self.schedule_redraw();
+        self.prune_workspaces_later();
+    }
+
+    /// Empty workspaces that were left behind go away, once the slide from
+    /// one to the other has ended.
+    pub fn prune_workspaces_later(&mut self) {
+        let length = self.config.motion(motion::WORKSPACE).duration;
+        let inserted = self.handle.insert_source(
+            Timer::from_duration(length + Duration::from_millis(50)),
+            |_, _, state: &mut Nexus| {
+                state.prune_workspaces();
+                TimeoutAction::Drop
+            },
+        );
+        if let Err(err) = inserted {
+            tracing::error!("cannot tidy the workspaces later: {err}");
+        }
+    }
+
+    /// Remove every workspace without a window that nobody is looking at.
+    /// Not while the overview is open or a window is held: the places it
+    /// could be dropped on must stay where they are.
+    fn prune_workspaces(&mut self) {
+        if self.overview.target() > 0.0 || self.overview.is_held() || self.grab.is_some() {
+            return;
+        }
+        let now = self.now();
+        let (mut again, mut changed) = (false, false);
+        for s in &mut self.screens {
+            if s.workspaces.position.is_held() || s.workspaces.position.moving(now) {
+                again = true;
+                continue;
+            }
+            let name = s.name();
+            let before = s.workspaces.len();
+            for index in (0..before).rev() {
+                let Some(id) = s.workspaces.id(index) else {
+                    continue;
+                };
+                let used = self
+                    .windows
+                    .iter()
+                    .any(|w| w.screen == name && w.workspace == id);
+                if index != s.workspaces.active() && !used && s.workspaces.remove(index).is_some() {
+                    s.splits.remove(&id);
+                }
+            }
+            if s.workspaces.len() != before {
+                tracing::info!(count = s.workspaces.len(), "empty workspace removed");
+                changed = true;
+            }
+        }
+        if changed {
+            self.schedule_redraw();
+        }
+        if again {
+            self.prune_workspaces_later();
+        }
     }
 
     pub fn workspace_relative(&mut self, step: i32) {
@@ -678,6 +740,9 @@ impl Nexus {
         }
         let length = self.config.motion(motion::WORKSPACE).duration;
         self.overview.go(target, now, length);
+        if !open {
+            self.prune_workspaces_later();
+        }
         tracing::info!(open, "overview");
         self.schedule_redraw();
     }

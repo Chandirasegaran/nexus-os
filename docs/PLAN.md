@@ -243,6 +243,7 @@ HDR needs three parts that Smithay 0.7.1 does not have: the Wayland colour manag
 ### Desktops
 
 - Several monitors, each with its own wallpaper, scale, workspaces and task bar choice.
+- A workspace without a window goes away once it is left; one always stays.
 - Full power by default, with no sleep while something plays or downloads.
 - Monitor brightness from Quick settings, over the cable (DDC/CI), when the monitor supports it.
 - Mouse speed and acceleration, extra mouse buttons, game controllers, and wake from keyboard or network.
