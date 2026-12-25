@@ -30,7 +30,11 @@ fi
 
 chroot "$root" locale-gen
 # Database for the "which package has this command" answer.
+# Without our own list: an image is made before the release that fills it.
+ours="$root/etc/apt/sources.list.d/nexusos.sources"
+[ ! -f "$ours" ] || mv "$ours" "$root/nexusos.sources"
 chroot "$root" apt-get update -q
+[ ! -f "$root/nexusos.sources" ] || mv "$root/nexusos.sources" "$ours"
 chroot "$root" update-command-not-found
 if chroot "$root" dpkg-query -W -f='${db:Status-Status}' cups-browsed 2>/dev/null | grep -qx installed; then
   echo "ERROR: cups-browsed is in the image"; exit 1
