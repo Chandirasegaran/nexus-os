@@ -619,7 +619,7 @@ fn built(
 
 impl Dispatch<WpImageDescriptionV1, Picture> for Nexus {
     fn request(
-        _: &mut Self,
+        state: &mut Self,
         _: &Client,
         resource: &WpImageDescriptionV1,
         request: wp_image_description_v1::Request,
@@ -630,7 +630,10 @@ impl Dispatch<WpImageDescriptionV1, Picture> for Nexus {
         if let wp_image_description_v1::Request::GetInformation { information } = request {
             let object = data_init.init(information, ());
             if picture.ask {
-                send_info(&object, &picture.info);
+                // Sent after this request returns: the last event destroys the object, which
+                // the Wayland library cannot take from inside the request that made it.
+                let info = picture.info;
+                state.handle.insert_idle(move |_| send_info(&object, &info));
             } else {
                 resource.post_error(
                     wp_image_description_v1::Error::NoInformation,
