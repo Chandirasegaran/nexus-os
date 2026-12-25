@@ -196,7 +196,10 @@ impl<M> FileView<'_, M> {
             ..ui.mute()
         };
         let (icon_size, _) = mode.cell(self.zoom);
-        let (words, icon) = types::of(&e.ending(), e.is_dir());
+        let (words, mut icon) = types::of(&e.ending(), e.is_dir());
+        if e.is_dir() {
+            icon = types::folder(&item.path);
+        }
         let name = item.shown();
         let pictured = |r: &mut Renderer, box_: Rectangle| {
             match self.thumbs.get(&item.path, e.mtime) {

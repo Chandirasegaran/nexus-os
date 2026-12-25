@@ -345,7 +345,18 @@ impl Widget<Msg, iced::Theme, Renderer> for SideBar<'_> {
                     Point::new(at.x + 8.0, at.y + (h - 18.0) / 2.0),
                     Size::new(18.0, 18.0),
                 );
-                draw::symbol(r, row.glyph, icon, ui.ink(), b);
+                // Home and the user's folders wear their own drawings.
+                match row
+                    .place
+                    .as_ref()
+                    .and_then(Place::folder)
+                    .map(crate::types::folder)
+                {
+                    Some(own) if own != shell_core::icons::IconId::Folder && row.disk.is_none() => {
+                        draw::icon(r, own, ui.dark, icon, 1.0, b);
+                    }
+                    _ => draw::symbol(r, row.glyph, icon, ui.ink(), b),
+                }
                 let right = if row.eject { 28.0 } else { 8.0 };
                 let mut label = Rectangle::new(
                     Point::new(at.x + 36.0, at.y),

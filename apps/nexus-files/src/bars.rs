@@ -440,7 +440,10 @@ fn details<'a>(f: &'a Files, cx: &'a Cx<Msg>) -> Element<'a, Msg> {
     };
     match chosen.as_slice() {
         [one] => {
-            let (words, icon) = types::of(&one.entry.ending(), one.entry.is_dir());
+            let (words, mut icon) = types::of(&one.entry.ending(), one.entry.is_dir());
+            if one.entry.is_dir() {
+                icon = types::folder(&one.path);
+            }
             let picture: Element<'a, Msg> = match f.thumbs.get(&one.path, one.entry.mtime) {
                 Some((h, _)) => iced::widget::image(h.clone())
                     .width(Length::Fill)
