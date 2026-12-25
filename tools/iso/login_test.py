@@ -1,7 +1,7 @@
 """Login, lock, sleep and the password window in QEMU.
 
     NEXUS_KEEP=1 tools/iso/test-install.sh uefi   # makes the installed disk
-    python3 -B tools/iso/login_test.py [live|installed|accounts|monitors|pin|sleep|soak]
+    python3 -B tools/iso/login_test.py [live|installed|accounts|monitors|pin|sleep|soak|extras]
 """
 import base64, json, os, sys, time
 
@@ -497,7 +497,84 @@ def soak():
     return s.finish()
 
 
+def launch(vm, command):
+    """Starts a program in the user's session, as the task bar would."""
+    as_user(vm, "cd; export WAYLAND_DISPLAY=$(basename $(ls $XDG_RUNTIME_DIR/nexus-wayland-*.sock | head -1) .sock"
+                f" | cut -c7-); setsid -f {command} >/dev/null 2>&1")
+
+
+def share_of(vm, colour, room=40):
+    """How much of the middle of the screen has this colour."""
+    w, h, rgb = vm.screen()
+    places = [(y * w + x) * 3 for y in range(h // 3, h * 2 // 3, 6) for x in range(w // 3, w * 2 // 3, 6)]
+    return sum(all(abs(rgb[p + i] - colour[i]) < room for i in range(3)) for p in places) / len(places)
+
+
+def extras():
+    """Phone photos, an AppImage, and a program that eats all memory.
+    NEXUS_EXTRAS is a folder with iphone.heic, web.avif and an AppImage."""
+    s = Scenario("login-extras")
+    with installed_vm(s, payload=os.environ["NEXUS_EXTRAS"]) as vm:
+        vm.ready()
+        sign_in(s, vm, [PASSWORD], "signs in")
+        time.sleep(8)
+        vm.sh("mkdir -p /run/p; modprobe 9pnet_virtio; mount -t 9p -o trans=virtio,ro nxp /run/p; "
+              f"install -o {USER} -g {USER} -m 755 /run/p/* /home/{USER}/", check=True)
+
+        def windows():
+            try:
+                return json.loads(nexus(vm, "windows"))["windows"]
+            except (ValueError, KeyError):
+                return []
+
+        for name in ("iphone.heic", "web.avif"):
+            launch(vm, f"nexus-photos ~/{name}")
+            seen = until(lambda: share_of(vm, (0xE0, 0x60, 0x20)) > 0.8, 20)
+            s.check(f"Photos shows {name}", seen, vm.shot(name))
+            vm.sh(f"pkill -u {USER} -x nexus-photos")
+            time.sleep(1)
+
+        launch(vm, "nexus-apps ~/Test-1.2-x86_64.AppImage")
+        s.check("the app manager opens the AppImage", until(windows, 20))
+        time.sleep(3)
+        vm.shot("appimage")
+        vm.key("ret")
+        entry = f"/home/{USER}/.local/share/applications/nexus-app-*.desktop"
+        s.check("Install puts it in Start", until(lambda: vm.sh(f"ls {entry}")[0] == 0, 40), vm.shot("appimage-installed"))
+        _, out = vm.sh(f"cat {entry}")
+        s.note(out.replace("\n", " | ")[:400])
+        vm.sh(f"pkill -u {USER} -x nexus-apps")
+        time.sleep(1)
+        vm.key("meta_l")
+        time.sleep(1.5)
+        vm.type("test image")
+        time.sleep(1.5)
+        vm.shot("appimage-start")
+        vm.key("ret")
+        s.check("it starts from Start", until(lambda: vm.sh("test -s /tmp/nx-appimage-ran")[0] == 0, 20))
+        vm.sh(f"pkill -u {USER} -x nexus-calc")
+
+        terminal(s, vm)
+        before = vm.sh("pgrep -x nexus-comp; pgrep -x nexus-shell; pgrep -o -x nexus-terminal")[1]
+        vm.type("tail /dev/zero; echo ended > /tmp/nx-hog\n")
+        start = time.monotonic()
+        slowest, ended = 0.0, False
+        while time.monotonic() - start < 150 and not ended:
+            asked = time.monotonic()
+            ended = vm.sh("test -e /tmp/nx-hog", 120)[0] == 0
+            slowest = max(slowest, time.monotonic() - asked)
+            time.sleep(0.5)
+        s.check("a program that eats all memory is stopped", ended, f"{time.monotonic() - start:.0f} s")
+        s.check("the computer answers all the while", slowest < 10, f"slowest answer {slowest:.1f} s")
+        after = vm.sh("pgrep -x nexus-comp; pgrep -x nexus-shell; pgrep -o -x nexus-terminal")[1]
+        s.check("the desktop and the terminal live on", before == after, f"{before.split()} {after.split()}")
+        vm.shot("after-hog")
+        s.note(vm.sh("journalctl -b --no-pager | grep -iE 'oom|out of memory' | tail -4; free -m")[1].replace("\n", " | "))
+        vm.sh("systemctl poweroff")
+    return s.finish()
+
+
 if __name__ == "__main__":
     which = sys.argv[1:] or ["live", "installed", "accounts", "monitors", "pin", "sleep"]
-    results = [{"live": live_boot, "installed": installed, "accounts": accounts, "monitors": monitors, "pin": pin, "sleep": sleep, "soak": soak}[name]() for name in which]
+    results = [{"live": live_boot, "installed": installed, "accounts": accounts, "monitors": monitors, "pin": pin, "sleep": sleep, "soak": soak, "extras": extras}[name]() for name in which]
     sys.exit(0 if all(results) else 1)

@@ -45,11 +45,11 @@ Last updated: 25 December 2026, on branch `claude-version`. The design is in [do
 - [ ] Remote desktop, both ways
 - [ ] Theme editor
 - [ ] Kit for building apps
-- [ ] `.deb` packages and our own signed update repository
+- [ ] Updates and upgrades, planned in `docs/upgrades.md`: `.deb` packages and our own signed repository first
 
 ## Not decided
 
-- [ ] HDR and 10-bit colour: before or after the first test release
+- [ ] Where the signed repository lives, and who keeps its key
 
 ## Known limits
 
