@@ -137,14 +137,17 @@ checked by a unit test of the shaders only, not on a real HDR screen.
 ### Cost, measured
 
 In the test container with software rendering, 26 December 2026, with every part
-on and 12 weeks of 30 apps kept. Not measured on a real computer.
+on (the grey picture too) and 12 weeks of 30 apps kept. Not measured on a real
+computer.
 
 | | Off | On | Limit (`docs/PLAN.md`) |
 |---|---|---|---|
-| Shell, PSS | 24.5 MB | 24.8 MB, 27.1 MB with the limit page up | 60 MB |
-| Settings on this page, PSS | 19.6 MB | 21.9 MB | 80 MB |
-| Settings, first picture | 84 ms | 19 ms (a second start) | 300 ms |
-| Window manager, PSS | 79.9 MB | 76.8 MB, 85.5 MB with the limit page up | none set |
+| Shell, PSS | 25.0 MB | 25.1 MB, 27.4 MB with the limit page up | 60 MB |
+| Settings on this page, PSS | 19.7 MB | 21.8 MB | 80 MB |
+| Settings, first picture | 39 ms | 19 ms (a second start) | 300 ms |
+| Window manager, PSS | 92.4 MB | 95.2 MB, 103.4 MB with the limit page up | none set |
 
-At rest, three waits of 10 s for counting, breaks, evening and focus one at a
-time drew 0 to 2 pictures each, the same as with all of it off.
+The window manager's figure swings between 80 and 110 MB from one batch of runs
+to the next, with and without wellbeing in the code, so read it only within one
+row. At rest, three waits of 10 s for counting, breaks, evening, grey and focus
+one at a time drew 0 to 2 pictures each, the same as with all of it off.
