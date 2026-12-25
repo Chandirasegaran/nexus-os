@@ -105,8 +105,9 @@ send_list() {
         cp -R "$work/list"/* "$hub/"
     else
         # shellcheck disable=SC2029 # filled in here on purpose
-        ssh "$server" "mkdir -p $folder/lists"
-        rsync -r --chmod=D755,F644 "$work/list/" "$server:$folder/lists/$stamp/"
+        # tar, because the server need not have rsync.
+        tar -C "$work/list" --mode=u=rwX,go=rX --owner=0 --group=0 -cf - . |
+            ssh "$server" "mkdir -p $folder/lists/$stamp && tar -C $folder/lists/$stamp --no-same-owner -xpf -"
         ssh "$server" bash -s -- "$folder" "$stamp" <<<"$switch"
     fi
     for suite in "${suites[@]}"; do
@@ -240,7 +241,7 @@ publish() {
 # A small version for people who test: only the package, only the channel "Test".
 # The list of all other computers is not touched. A later release takes its place.
 publish_test() {
-    local v="$1" dir deb notes was suite
+    local v="$1" dir deb notes was suite there=false
     [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "a test version is like 0.1.1.1"
     dir="$(realpath "${2:?the folder with the package}")"
     deb="$dir/nexusos-$v.deb" notes="$root/docs/releases/$v.md"
@@ -267,7 +268,8 @@ publish_test() {
         [[ -z $(git -C "$root" status --porcelain --untracked-files=no) ]] || die "there are changes that are not committed"
         git -C "$root" fetch -q origin
         [[ -n $(git -C "$root" branch -r --contains HEAD) ]] || die "this commit is not pushed"
-        ! gh release view "v$v" -R "$repo" >/dev/null 2>&1 || die "v$v is on GitHub already; take a higher number"
+        # It stopped after that step the last time: go on with the very same package.
+        ! gh release view "v$v" -R "$repo" >/dev/null 2>&1 || there=true
         ssh -o BatchMode=yes "$server" "test -w $folder" || die "$server cannot be reached, or $folder not written"
     fi
 
@@ -277,7 +279,9 @@ publish_test() {
     sign 100 --news "$work/news.md" "$work/debs"
 
     say "uploading v$v"
-    if [[ -n $try ]]; then
+    if $there; then
+        echo "on GitHub already; the package there is compared with ours"
+    elif [[ -n $try ]]; then
         mkdir -p "$hub/v$v"
         cp "$deb" "$hub/v$v/"
     else
