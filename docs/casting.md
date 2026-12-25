@@ -62,6 +62,16 @@ needs an encoder chip, and `avenc_aac`, the second choice), Avahi runs, a
 pretend Chromecast announced by Avahi is listed, and the firewall opens for the
 televisions' answers.
 
+## The video encoder
+
+`vah264enc`, `vah264lpenc` (some newer Intel chips offer only this one),
+`x264enc`, then `openh264enc`. Each gets the raw picture its own element says it
+takes (the video chips NV12, not I420), and each is tried with a few test
+pictures before it is used: one that cannot be linked or does not start is
+passed over, and the journal says why. The person is never shown a GStreamer
+text. That a real video chip encodes, and what bit rate `vah264lpenc` keeps,
+only a real computer can show.
+
 ## Packages
 
 | Package | Needed for |
@@ -79,7 +89,7 @@ installed.
 - The screen goes to a Chromecast as a live stream in pieces of one second: a
   delay of several seconds. Fine for films and slides, not for games. Google's
   low-delay mirroring is not built.
-- Without an encoder chip the picture is 720p.
+- Without a working encoder chip the picture is 720p.
 - A file is sent as it is. One the television cannot decode does not play;
   nothing is converted.
 - Not built: one app's sound, a new empty screen as a second monitor, being a
