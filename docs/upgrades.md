@@ -186,3 +186,12 @@ for apps and links here.
 The page runs as the person. Everything that needs root goes through the existing
 `nexus-appd` with its checks: it takes no package names, paths or addresses from
 the page, only "check", "download", "install the offered set", "undo".
+
+## A release is one command
+
+`tools/release.sh VERSION` checks, builds the packages and the ISO, tries the
+update from the previous version, signs, uploads to a draft release on GitHub,
+publishes, and last of all switches the index over. The packages live only in the
+GitHub release. The index stays on the server, because it must change in one step
+and the files of a GitHub release cannot; a copy of it on GitHub is the second
+mirror. `promote`, `stop` and `refresh` change only the index.
