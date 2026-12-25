@@ -1,7 +1,7 @@
 # Joined windows, and dragging to a workspace
 
 Both were in the approved prototype (`prototypes/desktop/project/Main.dc.html`:
-`toggleJoin`, `rect`, `geo`, `dragWin`, the round button `.nexus`, `overWs`) and
+`toggleJoin`, `rect`, `geo`, `dragWin`, `overWs`) and
 are missing on the real desktop. The prototype decides how they look and feel.
 
 ## Joined windows
@@ -12,9 +12,11 @@ The button again, "Separate windows", puts each back where it was.
 
 - **Places:** 1 fills; 2 side by side; 3 is one left, two right; 4 is a grid; from
   5 on two left and the rest stacked right, with the space shared evenly.
-- **The round nexus**, where the seams meet, resizes all of them together; the gaps
-  between them resize along one axis. Double click puts the middle back. Both
-  are found by keyboard and announced.
+- **No round button.** The user does not want the prototype's yellow ball: nothing
+  is drawn over the windows. The gaps between them resize along one axis, and the
+  place where gaps cross resizes both ways; only the pointer's shape and a thin
+  accent line in the gap show it, while the pointer is there. Double click puts
+  the middle back. By keyboard too (Win+Alt+arrow), and announced.
 - **A title bar dragged onto another window** swaps the two; elsewhere it goes back.
 - New windows join, closed and minimised ones leave, and the rest glide into place.
 - Each workspace on each screen is joined or not by itself, and that is remembered,
