@@ -13,6 +13,7 @@ mod cursor;
 mod focus;
 mod gestures;
 mod handlers;
+mod hdr;
 mod input;
 mod input_touch;
 mod ipc;
