@@ -50,6 +50,10 @@ pub enum Source {
 
 type Open = Arc<Mutex<BTreeMap<u64, TcpStream>>>;
 
+/// How often the device asked for what, and how it was answered. No names: the
+/// path is a secret.
+type Asked = Arc<Mutex<BTreeMap<(&'static str, &'static str), u32>>>;
+
 /// Serves until dropped.
 pub struct Server {
     address: SocketAddr,
@@ -58,6 +62,7 @@ pub struct Server {
     stop: Arc<AtomicBool>,
     /// The connections being answered, to end them with the server.
     open: Open,
+    asked: Asked,
 }
 
 impl Server {
@@ -68,12 +73,15 @@ impl Server {
         let token = net::token()?;
         let stop = Arc::new(AtomicBool::new(false));
         let open = Open::default();
+        let asked = Asked::default();
+        let counts = asked.clone();
         let server = Self {
             address,
             token: token.clone(),
             listener: listener.try_clone().map_err(text)?,
             stop: stop.clone(),
             open: open.clone(),
+            asked,
         };
         let source = Arc::new(source);
         std::thread::Builder::new()
@@ -99,8 +107,9 @@ impl Server {
                         all.insert(number, copy);
                     }
                     let (source, token, open) = (source.clone(), token.clone(), open.clone());
+                    let asked = counts.clone();
                     std::thread::spawn(move || {
-                        let _ = answer(stream, &token, &source);
+                        let _ = answer(stream, &token, &source, &asked);
                         // The copy would keep the connection open.
                         if let Some(copy) = lock(&open).remove(&number) {
                             let _ = copy.shutdown(Shutdown::Both);
@@ -129,11 +138,22 @@ impl Drop for Server {
         for stream in lock(&self.open).values() {
             let _ = stream.shutdown(Shutdown::Both);
         }
+        let all: Vec<String> = lock(&self.asked)
+            .iter()
+            .map(|((what, code), n)| format!("{what} {n}x {code}"))
+            .collect();
+        let all = if all.is_empty() {
+            "nothing".into()
+        } else {
+            all.join(", ")
+        };
+        eprintln!("nexus-castd: the device fetched: {all}");
     }
 }
 
-fn lock(open: &Open) -> std::sync::MutexGuard<'_, BTreeMap<u64, TcpStream>> {
-    open.lock()
+fn lock<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    shared
+        .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
@@ -209,7 +229,22 @@ fn live_name(name: &str) -> bool {
             .is_some_and(|n| n.len() == 5 && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn answer(mut stream: TcpStream, token: &str, source: &Source) -> Result<()> {
+fn tally(asked: &Asked, name: Option<&str>, code: &'static str) {
+    let what = match name {
+        Some("live.m3u8") => "playlist",
+        Some(name) if name.ends_with(".ts") => "piece",
+        Some(_) => "file",
+        None => "something else",
+    };
+    let mut all = lock(asked);
+    let n = all.entry((what, code)).or_default();
+    if *n == 0 {
+        eprintln!("nexus-castd: the device asked for the {what}: {code}");
+    }
+    *n += 1;
+}
+
+fn answer(mut stream: TcpStream, token: &str, source: &Source, asked: &Asked) -> Result<()> {
     stream.set_write_timeout(Some(STALL)).map_err(text)?;
     let mut reader = BufReader::new(Timed {
         stream: stream.try_clone().map_err(text)?,
@@ -242,8 +277,14 @@ fn answer(mut stream: TcpStream, token: &str, source: &Source) -> Result<()> {
         Source::File { path, name: only } => (name == only).then(|| (path.clone(), name)),
         Source::Live { folder } => live_name(name).then(|| (folder.join(name), name)),
     });
-    let cors = "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: *\r\n";
-    let refuse = |stream: &mut TcpStream, code: &str| {
+    // Cast's player is a web page: without these it may not read what it fetched.
+    let cors = "Access-Control-Allow-Origin: *\r\n\
+        Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n\
+        Access-Control-Allow-Headers: Content-Type, Accept-Encoding, Range\r\n\
+        Access-Control-Expose-Headers: Content-Length, Content-Range, Accept-Ranges\r\n";
+    let known = file.as_ref().map(|(_, name)| *name);
+    let refuse = |stream: &mut TcpStream, code: &'static str| {
+        tally(asked, known, code);
         write!(
             stream,
             "HTTP/1.1 {code}\r\n{cors}Content-Length: 0\r\nConnection: close\r\n\r\n"
@@ -285,6 +326,7 @@ fn answer(mut stream: TcpStream, token: &str, source: &Source) -> Result<()> {
         content_type(name)
     )
     .map_err(text)?;
+    tally(asked, known, status);
     if method == "GET" {
         file.seek(SeekFrom::Start(from)).map_err(text)?;
         std::io::copy(&mut file.take(count), &mut stream).map_err(text)?;

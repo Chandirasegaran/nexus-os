@@ -23,6 +23,8 @@ pub enum Sound {
     None,
     /// All that this computer plays.
     Monitor,
+    /// Where there is no sound output to listen to.
+    Silence,
     Test,
 }
 
@@ -42,8 +44,14 @@ const NO_PICTURE: &str = "The picture could not be started.";
 /// Newer Intel chips have only the low-power `vah264lpenc`, which on some
 /// drivers has no bit rate to set and then keeps its own quality.
 const ENCODERS: [(&str, u32); 4] = [
-    ("vah264enc key-int-max=30 b-frames=0 bitrate=8000", 1080),
-    ("vah264lpenc key-int-max=30 b-frames=0 bitrate=8000", 1080),
+    (
+        "vah264enc aud=true key-int-max=30 b-frames=0 bitrate=8000",
+        1080,
+    ),
+    (
+        "vah264lpenc aud=true key-int-max=30 b-frames=0 bitrate=8000",
+        1080,
+    ),
     (
         "x264enc tune=zerolatency speed-preset=veryfast key-int-max=30 bframes=0 bitrate=5000",
         720,
@@ -156,8 +164,8 @@ pub fn describe(
             let folder = folder.ok_or("an odd folder name")?;
             format!(
                 "hlssink2 name=out location=\"{folder}/seg%05d.ts\" \
-                 playlist-location=\"{folder}/live.m3u8\" target-duration=1 playlist-length=5 \
-                 max-files=8 send-keyframe-requests=true"
+                 playlist-location=\"{folder}/live.m3u8\" target-duration=2 playlist-length=6 \
+                 max-files=10 send-keyframe-requests=true"
             )
         }
         Out::Rtp { to, port } => format!(
@@ -192,22 +200,59 @@ pub fn describe(
             ),
         };
         all.push_str(&format!(
-            " {source} ! queue leaky=downstream max-size-buffers=3 ! {steady} ! {encoder} ! \
-             h264parse config-interval=-1 ! queue ! {video_pad}"
+            " {source} ! queue leaky=downstream max-size-buffers=3 ! {steady} ! \
+             queue leaky=downstream max-size-buffers=3 max-size-bytes=0 max-size-time=0 ! \
+             {encoder} ! h264parse config-interval=-1 ! queue ! {video_pad}"
         ));
     }
-    let source = match sound {
-        Sound::None => None,
-        Sound::Monitor => Some("pulsesrc device=@DEFAULT_MONITOR@"),
-        Sound::Test => Some("audiotestsrc is-live=true wave=sine"),
-    };
-    if let Some(source) = source {
-        all.push_str(&format!(
-            " {source} ! queue ! audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 ! \
-             {aac} ! aacparse ! queue ! {audio_pad}"
-        ));
+    let shape = "audio/x-raw,rate=48000,channels=2";
+    let end = format!("audioconvert ! {aac} ! aacparse ! queue ! {audio_pad}");
+    match sound {
+        Sound::None => {}
+        // What the computer plays, over a silence of our own: a television
+        // waits for sound that does not come, and so does the muxer. The sound
+        // card must not set the pace either, it stands still when nothing plays.
+        Sound::Monitor | Sound::Silence => {
+            all.push_str(&format!(
+                " audiomixer name=mix latency=200000000 ! {shape} ! {end} \
+                 audiotestsrc is-live=true wave=silence ! {shape} ! mix."
+            ));
+            if sound == Sound::Monitor {
+                all.push_str(&format!(
+                    " pulsesrc device=@DEFAULT_MONITOR@ provide-clock=false ! queue ! \
+                     audioconvert ! audioresample ! {shape} ! mix."
+                ));
+            }
+        }
+        Sound::Test => all.push_str(&format!(
+            " audiotestsrc is-live=true wave=sine ! queue ! {shape} ! {end}"
+        )),
     }
     Ok(all)
+}
+
+/// Whether what this computer plays can be listened to. One that only says
+/// nothing for now is fine; one that cannot be opened is not.
+fn monitor_opens() -> bool {
+    let line = "pulsesrc device=@DEFAULT_MONITOR@ num-buffers=2 provide-clock=false ! fakesink";
+    let Ok(pipeline) = gst::parse::launch(line) else {
+        return false;
+    };
+    let _ = pipeline.set_state(gst::State::Playing);
+    let error = pipeline.bus().and_then(|bus| {
+        bus.timed_pop_filtered(
+            gst::ClockTime::from_seconds(3),
+            &[gst::MessageType::Error, gst::MessageType::Eos],
+        )
+    });
+    let _ = pipeline.set_state(gst::State::Null);
+    match error.as_ref().map(|m| m.view()) {
+        Some(gst::MessageView::Error(e)) => {
+            eprintln!("nexus-castd: no sound to listen to: {}", e.error());
+            false
+        }
+        _ => true,
+    }
 }
 
 /// A running pipeline; dropping it ends it.
@@ -234,6 +279,15 @@ impl Running {
         } else {
             "avenc_aac bitrate=160000"
         };
+        let sound = match sound {
+            Sound::Monitor if !monitor_opens() => {
+                if matches!(picture, Picture::None) {
+                    return Err("NexusOS finds no sound output to send.".into());
+                }
+                Sound::Silence
+            }
+            other => other,
+        };
         let begin = |encoder: &str, height: u32| -> Option<Self> {
             let size = size_for(height);
             let rate = if size.1 == 480 { 60 } else { 30 };
@@ -250,6 +304,10 @@ impl Running {
                     })?;
                     Ok(running)
                 });
+            if launched.is_ok() && !encoder.is_empty() {
+                let name = encoder.split(' ').next().unwrap_or_default();
+                eprintln!("nexus-castd: encoder {name}, {}x{}", size.0, size.1);
+            }
             launched
                 .map_err(|why| eprintln!("nexus-castd: {encoder}: {why}"))
                 .ok()

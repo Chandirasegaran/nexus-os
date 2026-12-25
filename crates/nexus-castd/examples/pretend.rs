@@ -25,59 +25,234 @@ fn note(folder: &Path, line: &str) {
     writeln!(log, "{line}").unwrap();
 }
 
-/// The body of `http://…`, whole.
-fn get(url: &str) -> Result<Vec<u8>, String> {
+/// The headers, in small letters, and the body of `http://…`.
+fn ask(method: &str, url: &str, headers: &str) -> Result<(String, Vec<u8>), String> {
     let rest = url.strip_prefix("http://").ok_or("not http")?;
     let (host, path) = rest.split_once('/').ok_or("no path")?;
     let mut s = TcpStream::connect(host).map_err(|e| e.to_string())?;
     s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-    write!(s, "GET /{path} HTTP/1.1\r\nHost: {host}\r\n\r\n").map_err(|e| e.to_string())?;
+    write!(
+        s,
+        "{method} /{path} HTTP/1.1\r\nHost: {host}\r\n{headers}\r\n"
+    )
+    .map_err(|e| e.to_string())?;
     let mut all = Vec::new();
     s.read_to_end(&mut all).map_err(|e| e.to_string())?;
-    let body = all
+    let end = all
         .windows(4)
         .position(|w| w == b"\r\n\r\n")
         .ok_or("no headers")?;
-    if !all.starts_with(b"HTTP/1.1 200") {
-        return Err(String::from_utf8_lossy(&all[..body]).into_owned());
+    let head = String::from_utf8_lossy(&all[..end]).to_ascii_lowercase() + "\r\n";
+    if !head.starts_with("http/1.1 20") {
+        return Err(head);
     }
-    Ok(all.split_off(body + 4))
+    Ok((head, all.split_off(end + 4)))
 }
 
-/// A file as it is, or the first pieces of a live stream one after another.
+fn get(url: &str) -> Result<Vec<u8>, String> {
+    ask("GET", url, "").map(|(_, body)| body)
+}
+
+fn must(right: bool, why: &str) -> Result<(), String> {
+    right.then_some(()).ok_or_else(|| why.to_string())
+}
+
+/// What Cast's player, a web page, asks of each answer.
+fn web(url: &str, kind: &str) -> Result<Vec<u8>, String> {
+    let (head, _) = ask(
+        "OPTIONS",
+        url,
+        "Origin: https://cast\r\nAccess-Control-Request-Headers: range\r\n",
+    )?;
+    let allow = head.lines().any(|l| {
+        l.starts_with("access-control-allow-headers:")
+            && ["content-type", "accept-encoding", "range"]
+                .iter()
+                .all(|h| l.contains(h))
+    });
+    must(allow, "the preflight does not allow Range")?;
+    let (head, body) = ask("GET", url, "Origin: https://cast\r\n")?;
+    must(head.contains("access-control-allow-origin: *"), "no CORS")?;
+    must(
+        head.contains("access-control-expose-headers: content-length"),
+        "headers not exposed",
+    )?;
+    must(
+        head.contains(&format!("content-type: {kind}\r\n")),
+        "wrong content type",
+    )?;
+    Ok(body)
+}
+
+/// The payloads of each stream of an MPEG-TS piece, by the type the PMT gives.
+#[allow(clippy::type_complexity)]
+fn demux(piece: &[u8]) -> Result<Vec<(u8, Vec<Vec<u8>>)>, String> {
+    must(
+        !piece.is_empty() && piece.len().is_multiple_of(188),
+        "not whole TS packets",
+    )?;
+    let mut table = None;
+    let mut streams: Vec<(u16, u8, Vec<Vec<u8>>)> = Vec::new();
+    for packet in piece.chunks(188) {
+        must(packet[0] == 0x47, "no TS sync byte")?;
+        let pid = u16::from_be_bytes([packet[1], packet[2]]) & 0x1fff;
+        let start = packet[1] & 0x40 != 0;
+        let mut at = 4;
+        if packet[3] & 0x20 != 0 {
+            at += 1 + usize::from(packet[4]);
+        }
+        if packet[3] & 0x10 == 0 || at >= 188 {
+            continue;
+        }
+        let data = &packet[at..];
+        let section = |data: &[u8]| {
+            let s = &data[1 + usize::from(data[0])..];
+            let length = usize::from(u16::from_be_bytes([s[1], s[2]]) & 0x0fff);
+            s[..3 + length - 4].to_vec()
+        };
+        if pid == 0 && start {
+            let s = section(data);
+            must(s.len() == 12, "not one programme")?;
+            table = Some(u16::from_be_bytes([s[10], s[11]]) & 0x1fff);
+        } else if Some(pid) == table && start && streams.is_empty() {
+            let s = section(data);
+            let mut at = 12 + usize::from(u16::from_be_bytes([s[10], s[11]]) & 0x0fff);
+            while at + 5 <= s.len() {
+                let id = u16::from_be_bytes([s[at + 1], s[at + 2]]) & 0x1fff;
+                streams.push((id, s[at], Vec::new()));
+                at += 5 + usize::from(u16::from_be_bytes([s[at + 3], s[at + 4]]) & 0x0fff);
+            }
+        } else if let Some(stream) = streams.iter_mut().find(|s| s.0 == pid) {
+            if start {
+                must(data.starts_with(&[0, 0, 1]), "no PES header")?;
+                let skip = 9 + usize::from(data[8]);
+                stream.2.push(data[skip..].to_vec());
+            } else {
+                let last = stream.2.last_mut().ok_or("a piece begins mid-frame")?;
+                last.extend_from_slice(data);
+            }
+        }
+    }
+    Ok(streams.into_iter().map(|s| (s.1, s.2)).collect())
+}
+
+/// One piece as the player wants it: it can start here, a television can
+/// decode it, and it holds the sound and pictures of all its time.
+fn piece_is_good(piece: &[u8], seconds: f64) -> Result<bool, String> {
+    let streams = demux(piece)?;
+    let sound = streams.iter().find(|s| s.0 == 0x0f).ok_or("no AAC sound")?;
+    let mut frames = 0;
+    for pes in &sound.1 {
+        let mut at = 0;
+        while at + 7 <= pes.len() {
+            let h = &pes[at..];
+            must(h[0] == 0xff && h[1] & 0xf0 == 0xf0, "sound not ADTS")?;
+            must(h[2] >> 6 == 1, "sound not AAC-LC")?;
+            let length = (usize::from(h[3] & 3) << 11)
+                | (usize::from(h[4]) << 3)
+                | usize::from(h[5] >> 5);
+            must(length >= 7, "bad ADTS frame")?;
+            at += length;
+            frames += 1;
+        }
+    }
+    must(
+        f64::from(frames) * 1024.0 / 48000.0 > seconds * 0.8,
+        "the sound has gaps",
+    )?;
+    let Some(picture) = streams.iter().find(|s| s.0 == 0x1b) else {
+        return Ok(false);
+    };
+    let first = picture.1.first().ok_or("no picture in a piece")?;
+    let units: Vec<&[u8]> = (0..first.len().saturating_sub(3))
+        .filter(|&i| first[i..i + 3] == [0, 0, 1])
+        .map(|i| &first[i + 3..])
+        .collect();
+    let kind = |u: &&[u8]| u[0] & 0x1f;
+    must(
+        units.first().map(kind) == Some(9),
+        "no access unit delimiter",
+    )?;
+    let sps = units
+        .iter()
+        .find(|u| kind(u) == 7)
+        .ok_or("no SPS at the start")?;
+    must(units.iter().any(|u| kind(u) == 5), "no keyframe at the start")?;
+    must([66, 77, 100].contains(&sps[1]), "an H.264 profile TVs lack")?;
+    must(sps[3] <= 41, "an H.264 level above 4.1")?;
+    must(
+        picture.1.len() as f64 > seconds * 15.0,
+        "too few pictures a second",
+    )?;
+    Ok(true)
+}
+
+/// Whether Cast's own player would take this live stream.
+fn live_is_good(media: &serde_json::Value, folder: &Path) -> Result<(), String> {
+    let url = media["contentId"].as_str().ok_or("no address")?;
+    for (field, want) in [
+        ("contentType", "application/vnd.apple.mpegurl"),
+        ("streamType", "LIVE"),
+        ("hlsSegmentFormat", "ts"),
+        ("hlsVideoSegmentFormat", "mpeg2_ts"),
+    ] {
+        must(media[field] == want, &format!("LOAD lacks {field} {want}"))?;
+    }
+    let base = url.rsplit_once('/').ok_or("no folder")?.0;
+    let list = String::from_utf8_lossy(&web(url, "application/vnd.apple.mpegurl")?).into_owned();
+    must(list.starts_with("#EXTM3U"), "not a playlist")?;
+    must(
+        !list.contains("#EXT-X-ENDLIST") && !list.contains("#EXT-X-PLAYLIST-TYPE"),
+        "not a live playlist",
+    )?;
+    let number = |v: &str| v.trim_end_matches(',').parse::<f64>().ok();
+    let target = list
+        .lines()
+        .find_map(|l| l.strip_prefix("#EXT-X-TARGETDURATION:"))
+        .and_then(number)
+        .ok_or("no target duration")?;
+    let lengths: Vec<f64> = list
+        .lines()
+        .filter_map(|l| number(l.strip_prefix("#EXTINF:")?))
+        .collect();
+    must(lengths.len() >= 3, "fewer than three pieces")?;
+    must(
+        lengths.iter().all(|l| l.round() <= target),
+        "a piece longer than the target",
+    )?;
+    let names = list
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty());
+    let mut stream = Vec::new();
+    let mut shows = false;
+    for (name, seconds) in names.zip(lengths) {
+        let name = name.rsplit('/').next().unwrap_or(name);
+        let piece = web(&format!("{base}/{name}"), "video/mp2t")?;
+        shows = piece_is_good(&piece, seconds).map_err(|e| format!("{name}: {e}"))?;
+        stream.extend(piece);
+    }
+    note(folder, if shows { "picture and sound" } else { "sound" });
+    std::fs::write(folder.join("live.ts"), stream).map_err(|e| e.to_string())
+}
+
+/// A file as it is.
 fn play(url: &str, folder: &Path) {
-    let result = (|| -> Result<(), String> {
-        if !url.ends_with(".m3u8") {
-            let data = get(url)?;
-            std::fs::write(folder.join("file"), &data).map_err(|e| e.to_string())?;
-            return Ok(());
-        }
-        let base = url.rsplit_once('/').ok_or("no folder")?.0;
-        let mut done = Vec::<String>::new();
-        let mut stream = Vec::new();
-        for _ in 0..40 {
-            let list = String::from_utf8_lossy(&get(url)?).into_owned();
-            for line in list
-                .lines()
-                .filter(|l| !l.starts_with('#') && !l.is_empty())
-            {
-                let name = line.rsplit('/').next().unwrap_or(line).to_string();
-                if !done.contains(&name) {
-                    stream.extend(get(&format!("{base}/{name}"))?);
-                    done.push(name);
-                }
-            }
-            if done.len() >= 3 {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(400));
-        }
-        std::fs::write(folder.join("live.ts"), stream).map_err(|e| e.to_string())
-    })();
+    let result = get(url).and_then(|data| {
+        std::fs::write(folder.join("file"), data).map_err(|e| e.to_string())
+    });
     match result {
         Ok(()) => note(folder, "fetched"),
         Err(e) => note(folder, &format!("fetch failed: {e}")),
     }
+}
+
+/// What the player says of itself.
+fn status(state: &str, idle: Option<&str>) -> serde_json::Value {
+    let mut one = json!({"mediaSessionId": 1, "playerState": state});
+    if let Some(why) = idle {
+        one["idleReason"] = why.into();
+    }
+    json!({"type": "MEDIA_STATUS", "status": [one]})
 }
 
 fn chromecast(ip: &str, folder: PathBuf, cert: &str, key: &str) {
@@ -100,6 +275,8 @@ fn chromecast(ip: &str, folder: PathBuf, cert: &str, key: &str) {
         let mut frames = cast2::Frames::default();
         let mut buffer = [0; 4096];
         note(&folder, "connected");
+        let mut state = ("IDLE", None);
+        let mut later = None;
         loop {
             let n = match stream.read(&mut buffer) {
                 Ok(0) | Err(_) => break,
@@ -114,13 +291,40 @@ fn chromecast(ip: &str, folder: PathBuf, cert: &str, key: &str) {
                     "LAUNCH" => Some(json!({"type": "RECEIVER_STATUS", "status": {"applications":
                         [{"appId": cast2::PLAYER, "transportId": "t1", "sessionId": "s1"}]}})),
                     "LOAD" => {
-                        let url = body["media"]["contentId"].as_str().unwrap().to_string();
-                        note(&folder, &format!("load {}", body["media"]["contentType"]));
+                        let media = &body["media"];
+                        let url = media["contentId"].as_str().unwrap().to_string();
+                        note(&folder, &format!("load {}", media["contentType"]));
                         std::fs::write(folder.join("url"), &url).unwrap();
-                        let folder = folder.clone();
-                        std::thread::spawn(move || play(&url, &folder));
-                        Some(json!({"type": "MEDIA_STATUS",
-                            "status": [{"mediaSessionId": 1, "playerState": "PLAYING"}]}))
+                        // The test may ask for a television that fails.
+                        let mode = std::fs::read_to_string(folder.join("mode"));
+                        let mode = mode.unwrap_or_default();
+                        let live = url.ends_with(".m3u8");
+                        if !live {
+                            let folder = folder.clone();
+                            std::thread::spawn(move || play(&url, &folder));
+                        }
+                        let checked = if live {
+                            live_is_good(media, &folder)
+                        } else {
+                            Ok(())
+                        };
+                        if let Err(why) = &checked {
+                            note(&folder, &format!("refused: {why}"));
+                        } else if live {
+                            note(&folder, "fetched");
+                        }
+                        (state, later) = match mode.trim() {
+                            _ if checked.is_err() => (("IDLE", Some("ERROR")), None),
+                            "error" => (("IDLE", Some("ERROR")), None),
+                            "stuck" => (("BUFFERING", None), None),
+                            "slow" => (("BUFFERING", None), Some(("PLAYING", None))),
+                            _ => (("PLAYING", None), None),
+                        };
+                        Some(status(state.0, state.1))
+                    }
+                    "GET_STATUS" => {
+                        state = later.take().unwrap_or(state);
+                        Some(status(state.0, state.1))
                     }
                     "PAUSE" | "PLAY" | "STOP" => {
                         note(&folder, &kind);

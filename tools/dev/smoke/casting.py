@@ -99,6 +99,46 @@ stop()
 until("stop reached the television", lambda: "stop" in log("dlna"))
 print("ok dlna file")
 
+
+
+def mode(what):
+    with open(f"{out}/chromecast/mode", "w") as f:
+        f.write(what)
+
+
+def refused():
+    state, note = str(cast.Status()[0]), str(cast.Status()[3])
+    if state == "casting":
+        fail("said it was casting while the television showed nothing")
+    return note if state == "failed" else ""
+
+
+# "Casting" only once the television says it plays.
+os.rename(f"{out}/chromecast/log", f"{out}/chromecast/log.screen")
+mode("slow")
+cast.Screen(names["chromecast"])
+until("LOAD", lambda: "load" in log("chromecast"))
+time.sleep(2)
+if str(cast.Status()[0]) != "connecting":
+    fail("casting before the television played")
+until("casting once it plays", casting)
+stop()
+print("ok casting means playing")
+
+# A player that fails, and one that stays busy: an end and a plain sentence.
+for what, sentence, seconds in [
+    ("error", "The device could not play this.", 15),
+    ("stuck", "The device showed no picture.", 40),
+]:
+    mode(what)
+    cast.Screen(names["chromecast"])
+    until(f"{what}: the cast ends", refused, seconds)
+    if refused() != sentence:
+        fail(f"{what}: said {refused()!r}")
+    print(f"ok chromecast {what}")
+mode("")
+cast.Stop()
+
 # The screen to the Miracast sink.
 cast.Screen(names["miracast"])
 until("miracast screen", casting)
