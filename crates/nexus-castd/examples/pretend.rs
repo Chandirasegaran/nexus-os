@@ -217,7 +217,7 @@ fn live_is_good(media: &serde_json::Value, folder: &Path) -> Result<(), String> 
         .collect();
     must(lengths.len() >= 3, "fewer than three pieces")?;
     must(
-        lengths.iter().all(|l| l.round() <= target),
+        lengths.iter().all(|l| *l <= target),
         "a piece longer than the target",
     )?;
     let names = list

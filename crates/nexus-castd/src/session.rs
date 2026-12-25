@@ -239,6 +239,28 @@ fn pong(link: &mut cast2::Connection, message: &cast2::Message) -> Result<()> {
 
 /// How long a television may take to show the picture.
 const PATIENCE: Duration = Duration::from_secs(20);
+/// Whether the player's `state` shows what was sent. `since` keeps when the wait
+/// for that began, and is `None` while there is nothing to wait for.
+fn shows(
+    state: &str,
+    live: bool,
+    still: bool,
+    playing: bool,
+    since: &mut Option<Instant>,
+) -> bool {
+    let shows = state == "PLAYING"
+        || (state == "PAUSED" && !live)
+        || (still && state != "BUFFERING");
+    if shows {
+        *since = None;
+    } else if state == "BUFFERING" {
+        since.get_or_insert_with(Instant::now);
+    } else if state == "PAUSED" && playing {
+        // Paused with the television's remote: the picture was there.
+        *since = None;
+    }
+    shows
+}
 const ME: &str = "sender-0";
 const DEVICE: &str = "receiver-0";
 
@@ -436,17 +458,9 @@ fn chromecast(
                 media_session = now["mediaSessionId"].as_i64().or(media_session);
                 if let Some(state) = now["playerState"].as_str() {
                     paused = state == "PAUSED";
-                    let shows = state == "PLAYING"
-                        || (paused && !live)
-                        || (still && state != "BUFFERING");
-                    if shows {
-                        if !playing {
-                            playing = true;
-                            casting(note);
-                        }
-                        waiting_since = None;
-                    } else if state == "BUFFERING" {
-                        waiting_since.get_or_insert_with(Instant::now);
+                    if shows(state, live, still, playing, &mut waiting_since) && !playing {
+                        playing = true;
+                        casting(note);
                     }
                 }
             }
@@ -668,4 +682,24 @@ fn miracast(device: &Device, orders: &mut Orders, casting: &dyn Fn(&str)) -> Res
     let _ = screen.write_all(goodbye.encode().as_bytes());
     drop((running, share, link));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn casting_means_playing_and_a_pause_ends_no_cast() {
+        let mut since = Some(Instant::now());
+        for state in ["IDLE", "BUFFERING", "PAUSED"] {
+            assert!(!shows(state, true, false, false, &mut since), "{state}");
+            assert!(since.is_some(), "{state}");
+        }
+        assert!(shows("PLAYING", true, false, false, &mut since) && since.is_none());
+        // It buffers, then somebody pauses it with the television's remote.
+        shows("BUFFERING", true, false, true, &mut since);
+        assert!(since.is_some());
+        shows("PAUSED", true, false, true, &mut since);
+        assert!(since.is_none(), "a paused cast would end after 20 s");
+    }
 }

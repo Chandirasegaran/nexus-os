@@ -98,6 +98,10 @@ import sys, urllib.request
 url = sys.argv[1]
 def number():
     text = urllib.request.urlopen(url, timeout=5).read().decode()
+    target = float(text.split("#EXT-X-TARGETDURATION:")[1].split()[0])
+    lengths = [float(l.split(":")[1].rstrip(",")) for l in text.split() if l.startswith("#EXTINF:")]
+    print("target", target, "longest piece", max(lengths))
+    assert max(lengths) <= target, "a piece longer than the target"
     return int(text.split("#EXT-X-MEDIA-SEQUENCE:")[1].split()[0])
 import time
 a = number(); time.sleep(8); b = number()
