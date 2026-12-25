@@ -40,6 +40,17 @@ for n in 1 2 3 4 5 6; do old[n]=$(rect $n); done
 work=$(msg outputs | python3 -c 'import json,sys; r=json.load(sys.stdin)["outputs"][0]["work_area"]; print(r["w"], r["h"])')
 read -r W H <<<"$work"
 
+# The button at the end of the task bar, and Win+J.
+click 1886 1056
+expect "the button joins" true joined
+click 1886 1056
+expect "and separates" false joined
+key super+j
+expect "Win+J joins" true joined
+key super+j
+expect "Win+J separates" false joined
+pass "the task bar button and Win+J"
+sleep 1
 shot free
 join
 expect "joined" true joined
