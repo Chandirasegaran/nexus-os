@@ -192,6 +192,7 @@ impl Nexus {
                 rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::empty()).map_err(Into::into)
             });
         }
+        crate::state::hears_signals(&mut cmd);
         let mut child = cmd.spawn()?;
         let id = child.id();
         let (send, receive) = channel::channel::<Child>();

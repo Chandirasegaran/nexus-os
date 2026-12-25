@@ -4231,6 +4231,7 @@ version = "0.1.0"
 dependencies = [
  "calloop 0.14.5",
  "cosmic-text",
+ "libc",
  "nexus-config",
  "nexus-ipc",
  "nexus-launcher",
@@ -4543,6 +4544,7 @@ name = "nexus-session"
 version = "0.1.0"
 dependencies = [
  "calloop 0.14.5",
+ "libc",
  "nexus-auth",
  "rustix 1.1.7",
 ]

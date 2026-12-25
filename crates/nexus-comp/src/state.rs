@@ -512,6 +512,7 @@ impl Nexus {
             Some(n) => cmd.env("DISPLAY", format!(":{n}")),
             None => cmd.env_remove("DISPLAY"),
         };
+        hears_signals(&mut cmd);
         match cmd.spawn() {
             // Wait on a thread so the child never stays a zombie.
             Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
@@ -997,5 +998,23 @@ impl Nexus {
             let xkb = ctx.xkb().lock().unwrap_or_else(|e| e.into_inner());
             xkb.layout_name(xkb.active_layout()).to_owned()
         })
+    }
+}
+
+/// Programs we start hear every signal again: this process holds back the ones
+/// it reads itself, and a child would keep that and never hear "please stop".
+pub(crate) fn hears_signals(cmd: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: only async-signal-safe calls between fork and exec.
+    #[allow(unsafe_code)]
+    unsafe {
+        cmd.pre_exec(|| {
+            let mut none = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
+            libc::sigemptyset(none.as_mut_ptr());
+            if libc::sigprocmask(libc::SIG_SETMASK, none.as_ptr(), std::ptr::null_mut()) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
     }
 }

@@ -99,6 +99,7 @@ impl Session {
             // It chooses its own display; a stale one would confuse it.
             cmd.env_remove("WAYLAND_DISPLAY").env_remove("DISPLAY");
         }
+        nexus_session::hears_signals(&mut cmd);
         match cmd.spawn() {
             Ok(mut child) => {
                 let id = child.id();
