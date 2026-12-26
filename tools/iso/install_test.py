@@ -845,9 +845,9 @@ def powercut_linux():
     s = Scenario("powercut-linux")
     only = os.environ.get("NEXUS_CUTS")
     image, nvram, sums = three_base(s)
-    for label, step, delay, limit in LINUX_CUTS:
-        if only and label not in only.split(","):
-            continue
+    cuts = [c for c in LINUX_CUTS if not only or c[0] in only.split(",")]
+    while cuts:
+        label, step, delay, limit = cuts.pop(0)
         disk = qcow2(s.path(f"{label}.qcow2"), backing=image)
         vars_file = s.path(f"{label}.vars")
         shutil.copy(nvram, vars_file)
@@ -862,6 +862,11 @@ def powercut_linux():
                 vm.qmp.cmd("block_set_io_throttle", device="d0", bps=limit, bps_rd=0, bps_wr=0,
                            iops=0, iops_rd=0, iops_wr=0)
             reached, last = cut_during(vm, plan, step, delay)
+        if reached and '"event":"done"' in last and delay > 0.5:
+            # A fast computer had finished before the cut: the same again, earlier.
+            print(f"{s.name}  {label}: done before the cut, again after {delay / 2} s", flush=True)
+            cuts.insert(0, (label, step, delay / 2, limit))
+            continue
         s.check(f"{label}: power cut during or after '{step}'", reached and '"event":"done"' not in last,
                 last.replace("\n", " | ")[-200:])
         check = s.path(f"verify-{label}.vars")
