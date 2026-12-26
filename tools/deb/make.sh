@@ -44,7 +44,8 @@ Depends: libc6, libwayland-client0, libwayland-server0, libwayland-cursor0, libw
  greetd, polkitd, dbus-user-session, nftables, network-manager, avahi-daemon,
  pipewire, pipewire-pulse, wireplumber, gstreamer1.0-plugins-base,
  gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly,
- gstreamer1.0-pipewire, initramfs-tools, zsh, libglib2.0-bin, fontconfig
+ gstreamer1.0-pipewire, initramfs-tools, zsh, libglib2.0-bin, fontconfig,
+ openssl, net-tools
 Description: NexusOS desktop, apps and system parts
  The window manager, shell, sign-in, apps and root helpers of NexusOS.
  One package, so that parts of two releases never mix.
