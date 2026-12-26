@@ -27,6 +27,8 @@ pactl set-default-source mic
 printf '[appearance]\ndark = true\n' >"$XDG_CONFIG_HOME/nexus/settings.toml"
 start_comp kinds NEXUS_TEST_CAPTURE=0
 env WAYLAND_DISPLAY="$sock" "$bin/nexus-portal" >"$out/portal.log" 2>&1 &
+# Asked before ours answers, the portal service would note that it can do nothing.
+gdbus wait --session --timeout 10 org.freedesktop.impl.portal.desktop.nexus || fail "our portal did not start"
 env WAYLAND_DISPLAY="$sock" "$xdp" >"$out/xdp.log" 2>&1 &
 start_shell
 open_foot 1 -W 60x16
