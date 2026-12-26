@@ -153,6 +153,8 @@ mkdir -p "$work/srv2"
 cp -r "$srv/apt" "$work/srv2/"
 python3 -I -m http.server "$second" --bind 127.0.0.2 --directory "$work/srv2" >"$out/http2.log" 2>&1 &
 other=$!
+# On a busy computer it takes a moment to listen.
+for _ in $(seq 100); do (: </dev/tcp/127.0.0.2/"$second") 2>/dev/null && break; sleep 0.1; done
 printf 'http://127.0.0.1:%s/apt\tpriority:1\nhttp://127.0.0.2:%s/apt\tpriority:2\n' "$port" "$second" >/usr/share/nexusos/apt/mirrors.list
 mv "$srv/apt/v0.1.2" "$work/away"
 apt-get clean

@@ -15,7 +15,7 @@ ip=$(ip -4 -o addr show scope global | awk '{sub(/\/.*/, "", $4); print $4; exit
 [[ -n $ip ]] || { pass "skipped: no network in this container"; exit 0; }
 # One pretend Chromecast at a time on this address: casting.sh has one too.
 exec 8>/tmp/smoke-casting.lock
-flock -w 90 8 || fail "casting.sh did not end"
+flock -w 240 8 || fail "casting.sh did not end"
 
 data="$root/crates/nexus-portal/data"
 mkdir -p "$XDG_RUNTIME_DIR/portals" "$out/chromecast"

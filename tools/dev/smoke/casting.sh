@@ -16,7 +16,7 @@ ip=$(ip -4 -o addr show scope global | awk '{sub(/\/.*/, "", $4); print $4; exit
 
 # One pretend Chromecast at a time on this address: casting-screen.sh has one too.
 exec 8>/tmp/smoke-casting.lock
-flock -w 90 8 || fail "casting-screen.sh did not end"
+flock -w 240 8 || fail "casting-screen.sh did not end"
 export NEXUS_CAST_TEST=1 NEXUS_CAST_SINK=$ip
 # The system bus is a private one with a pretend Avahi on it.
 system=$(dbus-daemon --session --fork --print-address=1 --print-pid=1)
