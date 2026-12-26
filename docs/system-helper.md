@@ -2,7 +2,7 @@
 
 The only part of nexus-system that runs as root: `/usr/libexec/nexus-system-helper`,
 started by D-Bus as `nexus-system.service`. It leaves 30 s after its last request,
-unless a hotspot's firewall rules are loaded.
+unless a hotspot's firewall rules or Network boost's routing rules are loaded.
 
 The boot menu has a root service of its own, `org.nexusos.Boot1`, from the same
 program (`nexus-system-helper boot`) with another unit: see
@@ -23,6 +23,7 @@ opens it (use `sudo` there).
 | `FirewallDown()` | removes those rules | `hotspot` | yes |
 | `Block(mac)`, `Unblock(mac)` | cuts a joined device off | `hotspot` | yes |
 | `OpenPortFor(peer, protocol, port)`, `ClosePortFor(…)` | lets `peer` reach a port here | `open-port` | yes; only NexusOS's own programs |
+| `SetBoost(on)` | Network boost ([network-boost.md](network-boost.md)) | `boost` | yes |
 | `RemoteState()`, `RemoteOff()`, `RemoteNetwork(uuid, false)` | reads or takes back [remote access](remote-desktop.md) | `remote-off` | yes |
 | `RemoteSet(name, hash)`, `RemoteOn()`, `RemoteNetwork(uuid, true)` | switches remote access on, marks a network private | `remote-access` | your password |
 | `RemoteAccount()`, `RemoteOpen()` | gives the name and hash; opens port 3389 while the caller is there | `remote-off` | yes; only `nexus-remoted` |

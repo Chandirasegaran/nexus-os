@@ -22,6 +22,15 @@
       <allow_active>auth_admin_keep</allow_active>
     </defaults>
   </action>
+  <action id="org.nexusos.system.boost">
+    <description>Use several internet connections at the same time</description>
+    <message>Authentication is required to change Network boost</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+  </action>
   <action id="org.nexusos.system.charge-limit">
     <description>Set where the battery stops charging</description>
     <message>Authentication is required to change the charge limit</message>

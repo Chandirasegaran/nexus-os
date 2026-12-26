@@ -153,6 +153,19 @@ pub struct State {
     pub wired: Vec<Device>,
     pub tethers: Vec<Device>,
     pub vpns: Vec<Vpn>,
+    pub boost: Boost,
+}
+
+/// Network boost (docs/network-boost.md).
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+pub struct Boost {
+    /// Two or more connections could be used together right now.
+    pub available: bool,
+    pub on: bool,
+    /// The interfaces that would be, or are, shared between.
+    pub lines: Vec<String>,
+    /// Why it was last refused.
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -216,6 +229,10 @@ pub enum Command {
         uuid: String,
     },
     CheckInternet,
+    /// Network boost on or off.
+    Boost {
+        on: bool,
+    },
 }
 
 /// NetworkManager's device state and why it changed.
@@ -312,6 +329,7 @@ struct Service<'a, 'e> {
     /// Devices the user disconnected, so it is not "lost".
     asked: Vec<String>,
     scan: Option<u64>,
+    boost_note: Option<String>,
 }
 
 pub fn start() -> Handle<State, Command, Event> {
@@ -330,6 +348,13 @@ pub fn start() -> Handle<State, Command, Event> {
             &dirty,
         )
         .await;
+        // The helper says when Boost has switched itself off.
+        let boost = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .interface(crate::helper::BUS_NAME)
+            .and_then(|b| b.member("BoostChanged"))
+            .map(|b| b.build());
+        dbus::mark_on(&conn, executor, vec![boost], &dirty).await;
         if let Ok(rule) = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .interface(DEVICE)
@@ -370,6 +395,7 @@ pub fn start() -> Handle<State, Command, Event> {
             links: HashMap::new(),
             asked: Vec::new(),
             scan: None,
+            boost_note: None,
         };
         service.refresh().await;
         while let Ok(input) = inputs.recv().await {
@@ -759,6 +785,14 @@ impl Service<'_, '_> {
         }
         state.vpns.sort_by(|a, b| a.name.cmp(&b.name));
 
+        let lines = crate::boost::read(&self.objects);
+        state.boost = Boost {
+            available: lines.available(),
+            on: std::path::Path::new(crate::boost::MARK).exists(),
+            lines: lines.spread().iter().map(|l| l.name.clone()).collect(),
+            note: self.boost_note.clone(),
+        };
+
         let portal =
             state.internet == Internet::Portal && self.hub.state().internet != Internet::Portal;
         let uri = state.check_uri.clone();
@@ -852,6 +886,10 @@ impl Service<'_, '_> {
     async fn command(&mut self, command: Command) {
         match command {
             Command::Scan => self.scan().await,
+            Command::Boost { on } => {
+                let asked = crate::helper::ask(&crate::helper::Action::Boost { on }).await;
+                self.boost_note = asked.err();
+            }
             Command::Connect {
                 ssid,
                 password,
