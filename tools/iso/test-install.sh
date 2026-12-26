@@ -13,9 +13,10 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 jobs=1
 [[ ${1:-} == -j ]] && { jobs=$2; shift 2; }
-(( jobs <= 2 )) || { echo "at most 2 at a time (2 GB each)" >&2; exit 2; }
+most="${NEXUS_VM_MOST:-2}"
+(( jobs <= most )) || { echo "at most $most at a time (2 GB each; more with NEXUS_VM_MOST)" >&2; exit 2; }
 [[ $# -gt 0 ]] || { sed -n "2,12p" "$0"; exit 2; }
-[[ $1 == all ]] && set -- uefi bios encrypted secureboot alongside freespace manual refusals three small-esp-4k two-disks powercut powercut-linux window hand
+[[ $1 == all ]] && set -- powercut-linux powercut three two-disks small-esp-4k alongside encrypted uefi bios secureboot freespace manual refusals window hand
 args=()
 for a in "$@"; do
   case $a in
