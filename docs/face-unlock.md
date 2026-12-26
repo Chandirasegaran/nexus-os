@@ -181,14 +181,14 @@ has not been measured.
 | | Measured |
 |---|---|
 | Checking both files (first question after a change) | about 40 ms |
-| Loading both models | 150 to 180 ms |
+| Loading both models | 130 to 180 ms |
 | Finding a face in one picture | 21 ms |
 | The numbers of a face, finding it again first | 49 ms |
 | A look that says yes, from the request | about 490 ms |
 | A look with nobody there | 5.3 s, the limit of an attempt |
-| Memory at the peak of a look (with the test's own) | about 160 MB |
-| Memory after a look (with the test's own) | about 19 MB |
-| The shipped service at rest | 4.3 MB; it ends after three idle minutes |
+| Memory at the peak of a look (with the test's own) | 155 to 166 MB |
+| Memory after a look (with the test's own) | 19 to 30 MB |
+| The shipped service at rest | 4.0 to 4.3 MB; it ends after three idle minutes |
 | `nexus-faced` program | 24.9 MB (was 2.4), and 37 MB of models |
 
 `PLAN.md` asks for about one second per attempt, and under 600 MB for the whole
