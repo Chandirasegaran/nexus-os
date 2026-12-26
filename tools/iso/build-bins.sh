@@ -10,6 +10,8 @@ programs=(
 )
 rm -rf "$out.new"
 mkdir -p "$out.new"
+# First, so that a wrong file stops the build before the hour of compiling.
+"$root/tools/models/face.sh" "$out.new/face"
 docker run --rm --init --cpus "${NEXUS_CPUS:-8}" --memory 6g \
   -v "$root:/src:ro" -v nexusos-registry:/opt/cargo/registry \
   -v "${NEXUS_TARGET_VOLUME:-nexusos-target}:/target" -v "$out.new:/out" \

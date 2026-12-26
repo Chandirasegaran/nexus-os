@@ -24,6 +24,11 @@ for f in "$bins"/nexus-*; do
 done
 put "$bins/libpam_nexus_pin.so" usr/lib/x86_64-linux-gnu/security/pam_nexus_pin.so
 put "$bins/libpam_nexus_face.so" usr/lib/x86_64-linux-gnu/security/pam_nexus_face.so
+# Face unlock's models and their licences, when the build has them
+# (tools/models/face.sh). Without them there is no folder and no face unlock.
+if [ -d "$bins/face" ]; then
+  for f in "$bins"/face/*; do put "$f" "usr/share/nexus/face/${f##*/}"; done
+fi
 
 # Menu entries and icons.
 for data in "$src"/apps/*/data; do
