@@ -135,7 +135,8 @@ fi
 # Each service is switched on once, when it is new: one the person switched off
 # stays off.
 # Face unlock's own user, before its socket is switched on.
-systemd-sysusers nexus-faced.conf
+# Never worth a failed update: without the user only face unlock stays off.
+systemd-sysusers nexus-faced.conf || echo 'nexusos: no user for face unlock' >&2
 
 had="$lib/enabled-units"
 # Written once: a second run must keep what the first one added.
