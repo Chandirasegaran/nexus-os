@@ -150,7 +150,7 @@ impl Model for StandIn {
     }
 
     fn embed(&self, picture: &Frame, face: &Found) -> Option<Vec<f32>> {
-        let mut cells = vec![0.0; 16];
+        let mut cells = [0.0f32; 16];
         let half = face.width / 2.0;
         let mut counts = [0.0f32; 16];
         for y in 0..picture.height {

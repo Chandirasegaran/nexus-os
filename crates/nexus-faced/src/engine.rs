@@ -50,7 +50,7 @@ fn likeness(a: &[f32], b: &[f32]) -> f32 {
     let dot: f32 = a.iter().zip(b).map(|(a, b)| a * b).sum();
     let norm = |v: &[f32]| v.iter().map(|x| x * x).sum::<f32>().sqrt();
     let by = norm(a) * norm(b);
-    if a.len() != b.len() || !(by > 1e-6) || !dot.is_finite() {
+    if a.len() != b.len() || by.is_nan() || by <= 1e-6 || !dot.is_finite() {
         return -1.0;
     }
     dot / by
