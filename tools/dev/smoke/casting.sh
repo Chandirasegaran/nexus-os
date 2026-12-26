@@ -58,7 +58,10 @@ pass "a file arrives whole"
 # A picture out of a stream, and its colour in the middle.
 red() { # stream png
     local raw="$XDG_RUNTIME_DIR/frames.rgb"
-    timeout 30 gst-launch-1.0 -q filesrc location="$1" ! tsdemux ! h264parse ! avdec_h264 ! \
+    # The sound is taken too: when it comes before the first picture and nobody
+    # takes it, tsdemux gives up.
+    timeout 30 gst-launch-1.0 -q filesrc location="$1" ! tsdemux name=d \
+        d. ! queue ! aacparse ! fakesink async=false sync=false d. ! queue ! h264parse ! avdec_h264 ! \
         videoconvert ! tee name=t ! queue ! pngenc snapshot=true ! filesink location="$2" \
         t. ! queue ! videoscale ! videoconvert ! video/x-raw,format=RGB,width=320,height=240 ! \
         filesink location="$raw" || return 1
