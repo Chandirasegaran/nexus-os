@@ -420,6 +420,33 @@ pub fn update_waits() -> bool {
         .is_some_and(|d| std::path::Path::new(&d).join("nexus-update").exists())
 }
 
+/// The notice that offers face unlock. Below the ids of [`Shell::say`].
+const FACE_NOTE: u32 = u32::MAX / 2;
+
+/// Where it is noted that face unlock was offered to this account.
+fn face_offered() -> Option<PathBuf> {
+    Some(nexus_config::data_dir()?.join("face-offered"))
+}
+
+/// At the first sign-in of an account on a computer that can do face unlock,
+/// offer to set it up. Without a model the service says there is no camera.
+fn offer_face() {
+    if face_offered().is_none_or(|marker| marker.exists()) {
+        return;
+    }
+    std::thread::spawn(move || {
+        use nexus_auth::{face, user};
+        let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+        let Some(me) = user::current(&passwd) else {
+            return;
+        };
+        let status = face::status(std::path::Path::new(face::SOCKET), &me.name);
+        if status.camera == face::Camera::Infrared && !status.enrolled {
+            ext::send(Ext::OfferFace);
+        }
+    });
+}
+
 /// Note who sends messages, so that Settings can offer to quiet each.
 /// How many messages are kept aside during focus.
 const HELD: usize = 50;
@@ -590,6 +617,7 @@ impl Shell {
         shell.outputs_changed(link::outputs());
         shell.data.sys.hotspot_settings();
         shell.start_sounds();
+        offer_face();
         toolkit::follow();
         session::start_colours();
         shell.night();
@@ -1703,6 +1731,14 @@ impl Shell {
                 self.sync_toasts()
             }
             Effect::Invoke(id, key) => {
+                if id == FACE_NOTE {
+                    self.dismiss(id, 2);
+                    let closed = self.close_flyout();
+                    let open = self.effect(Effect::Exec(
+                        ["nexus-settings", "--page", "signin"].map(String::from).to_vec(),
+                    ));
+                    return Do::batch([closed, open, self.sync_toasts()]);
+                }
                 if let Some(server) = &self.server {
                     server.invoked(id, &key);
                 }
@@ -2727,6 +2763,25 @@ impl Shell {
                     server.closed(id, 1);
                 }
                 self.sync_toasts()
+            }
+            Ext::OfferFace => {
+                let mut note = Note::new(
+                    FACE_NOTE,
+                    "NexusOS",
+                    "Set up face unlock",
+                    "Sign in by looking at this computer.",
+                );
+                // A click on the words does the same as the button.
+                note.actions = vec![("default".into(), "Set up".into()), ("setup".into(), "Set up".into())];
+                note.timeout_ms = None;
+                // Once for an account, whatever the person does with it.
+                if let Some(marker) = face_offered() {
+                    if let Some(parent) = marker.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    let _ = std::fs::write(marker, "");
+                }
+                self.notify(note)
             }
             Ext::Say { title, body } => {
                 self.next_toast += 1;

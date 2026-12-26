@@ -23,6 +23,8 @@ pub enum Ext {
     /// A toast's time is up.
     Expire(u32),
     /// Something of ours went wrong, or needs saying.
+    /// This computer can do face unlock and it is not set up.
+    OfferFace,
     Say {
         title: String,
         body: String,

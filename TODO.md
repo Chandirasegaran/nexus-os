@@ -44,7 +44,8 @@ Last updated: 25 December 2026, on branch `main`. The design is in [docs/PLAN.md
 
 - [ ] Casting: Miracast, Chromecast, DLNA and AirPlay speakers
 - [ ] Network boost over several connections
-- [ ] Face unlock with an infrared camera
+- [ ] Face unlock with an infrared camera: built and hidden; needs a model, a
+      library that runs it and a real computer ([docs/face-unlock.md](docs/face-unlock.md))
 - [ ] Remote desktop, both ways
   - [x] Others connect to this computer (`docs/remote-desktop.md`); tried in containers only
   - [ ] Try on real computers and networks, with Windows and phone clients

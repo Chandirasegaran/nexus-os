@@ -56,6 +56,8 @@ pub enum Msg {
     /// What the fingerprint reader asks now.
     Finger(String),
     FingerDone,
+    /// What the face service says while it learns.
+    Face(accounts::FaceNews),
     Switches(Update<switches::State, switches::Event>),
     /// What upower has of the battery's last day.
     History(Vec<Option<power::Point>>),
@@ -183,6 +185,8 @@ pub struct State {
     pub accounts: Option<accounts::Accounts>,
     /// Gives up saving a finger.
     pub finger: Option<async_channel::Sender<()>>,
+    /// A face being learned.
+    pub face: Option<accounts::FaceSetup>,
     pub switches: Option<Switches>,
     pub history: Vec<Option<power::Point>>,
     pub developer: developer::State,
@@ -217,6 +221,7 @@ impl State {
             me: accounts::me(),
             accounts: None,
             finger: None,
+            face: None,
             switches: None,
             history: Vec::new(),
             developer: developer::State::default(),
@@ -297,6 +302,7 @@ impl State {
             "touch-edge-swipes" => self.has_touch,
             "battery" | "charge-limit" | "battery-percent" => has_battery(),
             "pin" | "finger" => std::path::Path::new(nexus_auth::pin::SOCKET).exists(),
+            "face" | "face-admin" => has_face(),
             "boot-time" | "boot-scan" | "boot-restore" => boot::offered(),
             "camera-allowed" | "microphone-allowed" | "location-allowed" => {
                 std::path::Path::new(nexus_system::helper::HELPER).exists()
@@ -644,6 +650,7 @@ pub fn message(state: &mut State, msg: Msg, fx: &mut Fx) {
             state.finger = None;
             fx.close_sheet = true;
         }
+        Msg::Face(news) => accounts::face_news(state, news, fx),
         Msg::Switches(update) => privacy::switched(update, fx),
         Msg::History(history) => state.history = history,
         Msg::Developer(found) => developer::found(state, found),
@@ -694,6 +701,17 @@ pub fn cancel(state: &mut State, then: &Then) {
     if let Then::BluetoothAnswer(id) = then {
         devices::answer(state, *id, false, None);
     }
+}
+
+/// An infrared or ordinary camera that face unlock has something to say about.
+/// Asked once, and only of a service that is there.
+fn has_face() -> bool {
+    static FOUND: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FOUND.get_or_init(|| {
+        let me = accounts::me().login;
+        let status = nexus_auth::face::status(std::path::Path::new(nexus_auth::face::SOCKET), &me);
+        status.camera != nexus_auth::face::Camera::None
+    })
 }
 
 /// Half hours of a day, for the time lists.

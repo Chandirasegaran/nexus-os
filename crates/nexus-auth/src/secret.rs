@@ -44,6 +44,14 @@ impl Secret {
         self
     }
 
+    /// What tells `pam_nexus_face` to look: its mark alone ([`crate::face::MARK`]).
+    pub fn face() -> Self {
+        let mut s = Self::default();
+        s.bytes[0] = crate::face::MARK;
+        s.len = 1;
+        s
+    }
+
     /// Remove the last character.
     pub fn pop(&mut self) {
         let Some(mut at) = self.len.checked_sub(1) else {

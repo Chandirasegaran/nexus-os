@@ -92,6 +92,12 @@ a auth    optional    pam_nexus_pin.so reset
   fi
 fi
 
+# Face unlock at the login screen, before the PIN.
+if [ -f "$pam" ] && ! grep -q pam_nexus_face "$pam" &&
+  [ "$(grep -c '^auth    \[success=done default=ignore\]    pam_nexus_pin.so$' "$pam")" = 1 ]; then
+  sed -i '/^auth    \[success=done default=ignore\]    pam_nexus_pin.so$/i auth    [success=done default=ignore]    pam_nexus_face.so mark' "$pam"
+fi
+
 if [ -f /etc/zsh/zshrc ] && ! grep -q '/usr/share/nexus/zsh' /etc/zsh/zshrc; then
   cat >>/etc/zsh/zshrc <<'ZSH'
 
@@ -128,6 +134,10 @@ fi
 
 # Each service is switched on once, when it is new: one the person switched off
 # stays off.
+# Face unlock's own user, before its socket is switched on.
+# Never worth a failed update: without the user only face unlock stays off.
+systemd-sysusers nexus-faced.conf || echo 'nexusos: no user for face unlock' >&2
+
 had="$lib/enabled-units"
 # Written once: a second run must keep what the first one added.
 if [ -n "$takeover" ] && [ ! -e "$had" ]; then
@@ -136,7 +146,7 @@ if [ -n "$takeover" ] && [ ! -e "$had" ]; then
 fi
 touch "$had"
 for unit in nftables.service apparmor.service greetd.service nexus-privacy.service \
-  nexus-charge.service nexus-authd.socket nexus-appd-repair.service nexus-boot-good.service \
+  nexus-charge.service nexus-authd.socket nexus-faced.socket nexus-appd-repair.service nexus-boot-good.service \
   nexus-splash-local-fs.service nexus-splash-sysinit.service nexus-splash-basic.service \
   nexus-splash-user-sessions.service nexus-splash-quit.service nexus-splash-fail.service \
   nexus-splash-shutdown.service nexus-splash-end.service nexus-update-tonight.timer; do

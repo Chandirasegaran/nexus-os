@@ -780,6 +780,8 @@ pub const ENTRIES: &[Entry] = &[
     e("account", "account-password", "Password", "change sign in account"),
     e("signin", "pin", "PIN", "sign in unlock code number password windows hello and fingerprint"),
     e("signin", "finger", "Fingerprint", "sign in unlock reader biometric windows hello"),
+    e("signin", "face", "Face unlock", "sign in camera infrared biometric windows hello"),
+    e("signin", "face-admin", "Face unlock for administrator actions", "password window camera"),
     // Camera, microphone, location
     e("camera", "camera-allowed", "Camera on or off", "webcam privacy switch"),
     e("camera", "microphone-allowed", "Microphone on or off", "mic mute privacy switch"),

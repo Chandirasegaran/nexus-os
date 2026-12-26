@@ -20,6 +20,7 @@ use iced_layershell::{
     to_layer_message,
 };
 use nexus_auth::{
+    face,
     look::Look,
     pin,
     secret::Secret,
@@ -42,6 +43,9 @@ const LESS: &str = "Less";
 const BLOCK: &str = "Block for now";
 const CANCEL: &str = "Cancel";
 const ALLOW: &str = "Allow";
+const FACE: &str = "Use face unlock";
+/// Setting up and allowing face unlock take the password and nothing else.
+const PASSWORD_ONLY: &str = "org.nexusos.face.";
 
 type Receiver = iced::futures::channel::mpsc::UnboundedReceiver<News>;
 static NEWS: OnceLock<Mutex<Option<Receiver>>> = OnceLock::new();
@@ -54,6 +58,8 @@ enum Message {
     Keyboard(Keyboard),
     Pasted(Option<String>),
     Checked(Option<(String, Outcome)>),
+    /// The camera, for the request with this cookie.
+    Faced(Option<(String, Outcome)>),
     /// The fingerprint reader, for the request with this cookie.
     Finger(String, Finger),
     Leave,
@@ -258,12 +264,24 @@ impl Asker {
             screen.buttons.insert(1, BLOCK);
         }
         screen.prompt = format!("Password of {}", self.account);
-        // The service answers only about the person who asks.
-        screen.offer(pin::offer(&self.account));
+        let password_only = ask.action.starts_with(PASSWORD_ONLY);
+        if !password_only {
+            // The service answers only about the person who asks.
+            screen.offer(pin::offer(&self.account));
+            // A button and no more: nothing is allowed by merely sitting here.
+            let status = face::status(std::path::Path::new(face::SOCKET), &self.account);
+            if status.enrolled && status.admin {
+                screen.buttons.insert(1, FACE);
+            }
+        }
         self.screen = Some(screen);
         let cookie = ask.cookie.clone();
         self.waiting = Waiting::default();
-        let reader = self.reader(cookie);
+        let reader = if password_only {
+            Task::none()
+        } else {
+            self.reader(cookie)
+        };
         if self.window.is_some() {
             return reader;
         }
@@ -341,6 +359,23 @@ impl Asker {
         )
     }
 
+    /// The camera, asked by the button: a conversation of its own, as the
+    /// fingerprint reader has.
+    fn look(&mut self) -> Task<Message> {
+        let (Some(screen), Some((ask, _))) = (&mut self.screen, self.queue.front()) else {
+            return Task::none();
+        };
+        screen.note = Some("Looking for you\u{2026}".into());
+        let (account, cookie) = (self.account.clone(), ask.cookie.clone());
+        Task::perform(
+            ui::blocking(move || {
+                let outcome = helper::run(&account, &cookie, &Secret::face());
+                (cookie, outcome)
+            }),
+            Message::Faced,
+        )
+    }
+
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Agent(News::Begin(ask, reply)) => return self.begin(ask, reply),
@@ -384,6 +419,7 @@ impl Asker {
                     Some(Act::Submit) => return self.check(),
                     Some(Act::Button(_)) if pressed == Some(CANCEL) => return self.cancel(false),
                     Some(Act::Button(_)) if pressed == Some(BLOCK) => return self.cancel(true),
+                    Some(Act::Button(_)) if pressed == Some(FACE) => return self.look(),
                     Some(Act::Button(i)) if matches!(pressed, Some(DETAILS | LESS)) => {
                         self.details = !self.details;
                         screen.buttons[i] = if self.details { LESS } else { DETAILS };
@@ -430,6 +466,17 @@ impl Asker {
                             }
                         }
                     }
+                }
+            }
+            Message::Faced(Some((cookie, outcome)))
+                if self.queue.front().is_some_and(|q| q.0.cookie == cookie) =>
+            {
+                if outcome == Outcome::Yes {
+                    self.refused.remove(&self.program);
+                    return self.finish(true);
+                }
+                if let Some(screen) = &mut self.screen {
+                    screen.note = Some("Face not recognised".into());
                 }
             }
             // Of a request that has gone: dropped.

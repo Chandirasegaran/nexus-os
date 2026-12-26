@@ -1718,6 +1718,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "af9673d8203fcb076b19dfd17e38b3d4ae9f44959416ea532ce72415a6020365"
 
 [[package]]
+name = "face-standin"
+version = "0.1.1"
+dependencies = [
+ "libc",
+ "nexus-auth",
+ "nexus-faced",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4604,6 +4613,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-faced"
+version = "0.1.1"
+dependencies = [
+ "libc",
+ "nexus-auth",
+ "zbus",
+]
+
+[[package]]
 name = "nexus-files"
 version = "0.1.1"
 dependencies = [
@@ -4740,6 +4758,13 @@ name = "nexus-notifications"
 version = "0.1.1"
 dependencies = [
  "zbus",
+]
+
+[[package]]
+name = "nexus-pam-face"
+version = "0.1.1"
+dependencies = [
+ "nexus-auth",
 ]
 
 [[package]]

@@ -3,6 +3,7 @@
 
 mod media;
 mod notices;
+mod wake;
 mod weather;
 
 use iced::{Element, Subscription, Task, window};
@@ -10,7 +11,7 @@ use iced_sessionlock::{application, to_session_message};
 use nexus_auth::{
     look::Look,
     pam::{self, Answer},
-    pin,
+    face, pin,
     secret::Secret,
     ui::{self, Act, Keyboard, Music, Person, Screen, Step, sign},
     user,
@@ -26,6 +27,8 @@ use std::{
 const SERVICE: &str = "nexus-lock";
 /// The fingerprint reader, a conversation of its own beside the password's.
 const TOUCH: &str = "nexus-lock-touch";
+/// Face unlock, a conversation of its own too.
+const FACE: &str = "nexus-lock-face";
 /// PAM may wait a few seconds after a wrong password; longer is a fault.
 const PAM_LIMIT: Duration = Duration::from_secs(30);
 
@@ -46,6 +49,14 @@ enum Message {
     /// The reader has been waiting a moment: it is there.
     Hint,
     Music(Option<media::Now>),
+    /// Whether the face service wants to look now.
+    FaceOffered(Option<bool>),
+    /// The camera answered.
+    Faced(Option<Answer>),
+    /// Why the look failed.
+    FaceWhy(Option<face::Verdict>),
+    /// The computer woke from sleep.
+    Woke,
     /// The shell has had time to write the picture.
     Art,
     /// Time for the welcome to be seen.
@@ -60,6 +71,8 @@ struct Lock {
     screen: Screen,
     user: String,
     reader: Reader,
+    /// A look for the face is under way.
+    looking: bool,
     /// What the user allows on the cover.
     shows: LockScreen,
     /// Names of the programs whose icons are shown.
@@ -119,6 +132,7 @@ impl Lock {
             screen,
             user: name,
             reader: Reader::Done,
+            looking: false,
             shows,
             from: Vec::new(),
             icons: Icons::default(),
@@ -133,6 +147,19 @@ impl Lock {
     fn offered(&self) -> Task<Message> {
         let user = self.user.clone();
         Task::perform(ui::blocking(move || pin::offer(&user)), Message::Offered)
+    }
+
+    /// Ask whether to look for the face. `woke`: the computer just woke.
+    fn look(&mut self) -> Task<Message> {
+        if self.looking {
+            return Task::none();
+        }
+        self.looking = true;
+        let user = self.user.clone();
+        Task::perform(
+            ui::blocking(move || face::offer(Path::new(face::SOCKET), &user)),
+            Message::FaceOffered,
+        )
     }
 
     /// Wait for a finger, where there is a reader with one enrolled.
@@ -161,8 +188,15 @@ impl Lock {
                 let again = matches!(&m, ui::Message::Key { .. } | ui::Message::Pressed)
                     && matches!(self.reader, Reader::Gone(at) if at.elapsed() > Duration::from_secs(5));
                 let reader = if again { self.touch() } else { Task::none() };
+                let covered = self.screen.step == Step::Cover;
                 let act = self.screen.update(m);
-                return Task::batch([reader, self.act(act)]);
+                // The person is here: look for them.
+                let face = if covered && self.screen.step == Step::Password {
+                    self.look()
+                } else {
+                    Task::none()
+                };
+                return Task::batch([reader, face, self.act(act)]);
             }
             Message::Touched(Some(Answer::Yes | Answer::Expired)) => {
                 nexus_auth::keep("0");
@@ -177,6 +211,60 @@ impl Lock {
                 });
             }
             Message::Welcomed => return Task::done(Message::UnLock),
+            Message::Woke => return self.look(),
+            Message::FaceOffered(Some(true)) => {
+                self.screen.advance();
+                self.screen.show_sign(sign::Sensor::Face, sign::State::Looking);
+                let user = self.user.clone();
+                return Task::perform(
+                    ui::blocking(move || {
+                        pam::touch(Path::new("/proc/self/exe"), FACE, &user, || ())
+                    }),
+                    Message::Faced,
+                );
+            }
+            Message::FaceOffered(_) => {
+                // Not now, such as after three failures: no sign stays.
+                self.looking = false;
+                if self.screen.sign.is_some_and(|s| s.sensor == sign::Sensor::Face) {
+                    self.screen.sign = None;
+                }
+            }
+            Message::Faced(answer) => {
+                self.looking = false;
+                // Gone back to the cover meanwhile: the person did not want it.
+                if self.screen.step != Step::Password {
+                    self.screen.sign = None;
+                } else if matches!(answer, Some(Answer::Yes | Answer::Expired)) {
+                    nexus_auth::keep("0");
+                    if self.screen.access.less_motion {
+                        return Task::done(Message::UnLock);
+                    }
+                    self.screen.show_sign(sign::Sensor::Face, sign::State::Yes);
+                    return Task::perform(ui::blocking(|| std::thread::sleep(sign::WELCOME)), |_| {
+                        Message::Welcomed
+                    });
+                } else {
+                    self.screen.show_sign(sign::Sensor::Face, sign::State::No);
+                    let user = self.user.clone();
+                    return Task::perform(
+                        ui::blocking(move || face::last(Path::new(face::SOCKET), &user)),
+                        |why| Message::FaceWhy(why.flatten()),
+                    );
+                }
+            }
+            Message::FaceWhy(why) => {
+                let why = match why {
+                    Some(face::Verdict::Dark) => "Too dark",
+                    Some(face::Verdict::Far) => "Come closer",
+                    _ => return Task::none(),
+                };
+                // Only where "Not recognised" still stands.
+                let stands = |s: sign::Sign| s.sensor == sign::Sensor::Face && s.state == sign::State::No;
+                if !self.looking && self.screen.sign.is_some_and(stands) {
+                    self.screen.show_sign(sign::Sensor::Face, sign::State::Blind(why));
+                }
+            }
             Message::Touched(answer) => {
                 // Three misses fold the sign into the field.
                 self.screen.sign = None;
@@ -246,6 +334,7 @@ impl Lock {
     fn act(&mut self, act: Option<Act>) -> Task<Message> {
         match act {
             Some(Act::Submit) => self.check(),
+            Some(Act::LookAgain) => self.look(),
             Some(Act::Media(what)) => match &self.now {
                 Some(now) => Task::perform(media::send(now.owner.clone(), what), |()| Message::Sent),
                 None => Task::none(),
@@ -312,6 +401,7 @@ impl Lock {
             }),
             ui::keyboard().map(Message::Keyboard),
             notices::arrivals().map(Message::Notice),
+            wake::woke().map(|()| Message::Woke),
             ui::ticks(!self.screen.open()).map(|()| Message::Tick),
         ];
         if self.shows.music {

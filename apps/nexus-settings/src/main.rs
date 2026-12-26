@@ -1027,6 +1027,8 @@ impl App for Settings {
         let mut fx = Fx::default();
         if let Some(page) = page {
             self.sheet = None;
+            // No sheet, no camera.
+            self.state.face = None;
             self.jump(page, row.as_deref(), &mut fx);
             self.state.update.open_news = page == "update" && row.as_deref() == Some("news");
         }
@@ -1386,6 +1388,7 @@ mod searched {
             ("bluetooth", "bluetooth"),
             ("pin", "pin"),
             ("fingerprint", "finger"),
+            ("face unlock", "face"),
             ("night light", "night-light"),
             ("mouse speed", "mouse-speed"),
             ("hdr", "hdr"),

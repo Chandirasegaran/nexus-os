@@ -13,6 +13,8 @@ sign in as small icons under it. Motion as in "Boot, as one shot" of `PLAN.md`.
 | `nexus-ask` | the user | Password window: polkit agent for the session |
 | `nexus-authd` | root, socket-activated, sandboxed by systemd | Keeps and checks PINs |
 | `pam_nexus_pin.so` | in the caller | Asks `nexus-authd`; no logic of its own |
+| `nexus-faced` | its own user, socket-activated, sandboxed by systemd | Face unlock: [face-unlock.md](face-unlock.md) |
+| `pam_nexus_face.so` | in the caller | Asks `nexus-faced` for yes or no |
 | `nexus-auth` (library) | | The shared state machine, field and views. No GPU, no D-Bus: all of it unit-tested |
 
 The old `crates/nexus-greeter` keeps its greetd message format; its simulated
@@ -76,7 +78,8 @@ fingerprint and face states go.
   is not kept, and keeping it would tell something about the PIN.
 - **Fingerprint:** `fprintd`. Three misses: password or PIN only. Enrolment needs
   the password.
-- **Face:** separate service, later step in this phase; see `PLAN.md`.
+- **Face:** `nexus-faced`, hidden until there is a model; see
+  [face-unlock.md](face-unlock.md).
 - First sign-in after start-up asks for the password, because it opens the
   keyring. A setting allows PIN or finger there; the keyring then asks once when
   first needed.
@@ -184,8 +187,9 @@ name; it tells the state in shape, movement and words, never by colour alone:
   "Hello, Asha"; then the screen opens. 350 ms in all, and the unlocking itself
   never waits for it: the desktop is ready behind the last frames.
 - *No:* a short shake, "Not recognised, try again"; after three, the sign folds
-  into the password field.
-- *Cannot see:* "Too dark", "Come closer", "The camera is off".
+  into the password field. For a face: "Not recognised" and a click tries again.
+- *Cannot see:* "Too dark", "Come closer", "The camera is off" (not built: the
+  face sign says "Not recognised").
 
 It appears only when a reader or camera is set up and working. Searching stops
 after 10 s and starts again with a key, a touch or a wake, so that neither the

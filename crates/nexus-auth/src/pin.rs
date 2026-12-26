@@ -38,6 +38,9 @@ pub enum Reply {
     Wait(u64),
     /// Not for this caller.
     Denied,
+    /// The password was used since the computer started; the number changes at
+    /// each use. Only `since` says this.
+    Used(u64),
     /// A PIN of the wrong length.
     BadPin,
     /// A PIN exists; `at_start` allows it before the password was used.
@@ -58,6 +61,7 @@ impl Reply {
             Self::Wait(s) => format!("wait {s}"),
             Self::Denied => "denied".into(),
             Self::BadPin => "bad-pin".into(),
+            Self::Used(stamp) => format!("used {stamp}"),
             Self::Set { at_start } => format!("set {}", u8::from(*at_start)),
             Self::Off { at_start } => format!("off {}", u8::from(*at_start)),
         }
@@ -79,7 +83,10 @@ impl Reply {
             "off 1" => Self::Off { at_start: true },
             _ => match line.strip_prefix("ready ") {
                 Some(length) => Self::Ready(length.parse().ok()?),
-                None => Self::Wait(line.strip_prefix("wait ")?.parse().ok()?),
+                None => match line.strip_prefix("used ") {
+                    Some(stamp) => Self::Used(stamp.parse().ok()?),
+                    None => Self::Wait(line.strip_prefix("wait ")?.parse().ok()?),
+                },
             },
         })
     }
@@ -123,7 +130,7 @@ mod tests {
     #[test]
     fn every_reply_reads_back_and_nothing_else_does() {
         use Reply::*;
-        for r in [Ok, No, Blocked, None, PasswordFirst, Wait(30), Denied, BadPin, Ready(4),
+        for r in [Ok, No, Blocked, None, PasswordFirst, Wait(30), Denied, BadPin, Ready(4), Used(7),
             Set { at_start: true }, Off { at_start: false }]
         {
             assert_eq!(Reply::parse(&format!("{}\n", r.line())), Some(r));
