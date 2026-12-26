@@ -4,7 +4,8 @@ Uses two or more internet connections at the same time. Off by default. One
 switch, the **Net boost** tile in quick settings, shown only while two usable
 connections exist.
 
-**What gets faster:** several downloads **from different websites** at once.
+**What can get faster:** several downloads **from different websites** at once,
+by chance: see the measured numbers below.
 **What does not:** one download, or many from the same website, a call, a game.
 The page of the tile says this.
 
@@ -71,13 +72,60 @@ browser add-on and `nexus-get`), no choice by free speed or lowest delay (lines
 get equal shares, so a slow line can hold some downloads back), no nftables
 marks, no live speed per line, no switch to allow phone data or a VPN.
 
+## Choices made
+
+- **Routing rules only.** The plan had nftables marks and "the network with the
+  most free speed". Rules need no address translation, firewall change or
+  connection tracking, and are easy to take out. The price is in the numbers
+  below: lines get equal chances whatever their speed.
+- **10 minutes of grace** after switching off, so that a download on the second
+  line is not cut. So "off" does not undo everything at once. VPN, sleep and a
+  dead helper do, and can break what runs on that line.
+- **IPv6 is left alone.** It works as before and is not shared.
+
+## Measured
+
+`tools/dev/boost-vm.py` runs `tools/dev/boost-netns.sh` in a throwaway virtual
+machine (live 0.1.1 ISO, no network card; kernel 7.3.8+deb13, iproute2 6.15):
+the real helper and real kernel, a fake NetworkManager and polkit, simulated
+lines of 50 and 30 Mbit/s, 20 downloads of 8 MB at once from 20 addresses.
+26 December 2026, five runs, each a new machine:
+
+| Run | Without | With Boost | Line 1 / line 2 carried | Addresses on 1 / 2 |
+|---|---|---|---|---|
+| 1 | 48 | **44** | 58 / 108 MB | 7 / 13 |
+| 2 | 48 | **52** | 75 / 92 MB | 9 / 11 |
+| 3 | 48 | **68** | 117 / 50 MB | 14 / 6 |
+| 4 | 48 | **64** | 92 / 75 MB | 11 / 9 |
+| 5 | 48 | **48** | 66 / 100 MB | 8 / 12 |
+
+Mbit/s of all downloads together, until the last one ends. Mean with Boost 55.
+The plan asks for 64 (80 % of both lines): **reached in 2 runs of 5.** When the
+slow line gets many addresses, it finishes last and Boost gains nothing or
+loses. Weighting the lines by speed is not built.
+
+In the runs the script printed them (4 and 5): downloads running at switch-off
+finished; new downloads worked after line 2 dropped; a line without internet or
+metered was refused; after a killed helper and `clean`, rules and routes were as
+before. Runs 1 to 3 ran the same steps without a failure message.
+
 ## Tested, and not
 
 - Unit tests of the choice and the plan.
 - `tools/dev/smoke/boost.sh`: tile, page and the real helper against a fake
   NetworkManager, polkit and `ip`; pictures in dark and light.
-- **Not tested: what the Linux kernel does with these rules.** No throughput was
-  measured. `tools/dev/boost-netns.sh` does that and has **never run**; it needs
-  rights the build containers do not have.
+- The kernel, as above. Not measured: downloads cut in the middle by a dropped
+  line, a silently dead line, IPv6, a VPN, the firewall, hotspot, DNS.
 - Not tested on a real computer: two real lines, Wi-Fi with a phone, sleep,
   a real VPN, IPv6 networks.
+- **Not reviewed.** The root code still needs a second person's line-by-line
+  review before the feature counts as done.
+
+## A note on where it was built
+
+The project's build script sends a copy of the working tree, uncommitted changes
+included (not `.git`), to another computer of the maintainer's over SSH and
+builds and tests there. During this work that happened without the author of the
+change having expected it: a build and its test then ran on different machines
+and the test found no program. Check where a run happens (`(on the laptop)` in
+its output) before relying on files it leaves behind.

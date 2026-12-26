@@ -1982,7 +1982,8 @@ impl Quick {
             ),
             self.note(
                 ui,
-                "A single download, or several from one website, does not get faster."
+                "A single download does not get faster. If the lines differ much in \
+                 speed, it may be no faster at all, or slower."
             ),
         ]
         .spacing(10);

@@ -2,10 +2,12 @@
 # Network boost on a real kernel, in network namespaces: two lines of 50 and
 # 30 Mbit/s to a server with 20 addresses.
 #
-#   NEVER RUN YET. It needs root with CAP_SYS_ADMIN and CAP_NET_ADMIN, which the
+#   It needs root with CAP_SYS_ADMIN and CAP_NET_ADMIN, which the
 #   build containers do not have. Run it in a throwaway virtual machine (or a
 #   container started for it) with python3-dbusmock, iproute2 and dbus, after
 #   `cargo build --release -p nexus-system`:
+# (tools/dev/boost-vm.py does this in a virtual machine of the live ISO; the
+# results are in docs/network-boost.md.)
 #
 #     NEXUS_BOOST_THROWAWAY=1 tools/dev/boost-netns.sh
 #
@@ -94,12 +96,28 @@ speed() {
     awk -v a="$start" -v b="$(date +%s.%N)" 'BEGIN { printf "%.0f", 160 * 8 / (b - a) }'
 }
 
+# Bytes each router has sent towards the client since it was made.
+sent() { in_ "$1" tc -s qdisc show dev c | awk '/Sent/ { print $2; exit }'; }
+shares() { # command...: what each line carried while it ran
+    local a b
+    a=$(sent r1) b=$(sent r2)
+    "$@" >"$work/out"
+    echo "$(cat "$work/out") Mbit/s, $((($(sent r1) - a) / 1000000)) MB on line 1, $((($(sent r2) - b) / 1000000)) MB on line 2"
+}
 snapshot >"$work/before"
-before=$(speed)
+told=$(shares speed)
+echo "without Boost: $told"
+before=${told%% *}
 ask true
-after=$(speed)
+told=$(shares speed)
+echo "with Boost: $told"
+after=${told%% *}
+echo "addresses by line, as the kernel routes them:"
+for i in $(seq 20); do in_ client ip -4 route get "203.0.113.$i" | grep -o 'dev [a-z0-9]*' | head -1; done | sort | uniq -c
 echo "20 downloads: $before Mbit/s before, $after Mbit/s with Boost (lines: 50 + 30)"
-((after >= 64)) || fail "under 80% of the two lines" # the plan's figure
+# A missed figure is told and fails the run, but the rest is still tried.
+missed=0
+((after >= 64)) || { echo "FAIL: under 80% of the two lines (the plan's figure)"; missed=1; }
 
 # Switched off in the middle: everything running must finish.
 (speed >/dev/null) &
@@ -107,6 +125,7 @@ running=$!
 sleep 3
 ask false
 wait $running || fail "switching off broke a download"
+echo "PASS: 20 running downloads finished after Boost was switched off"
 pass_off=$(speed)
 echo "after switching off: $pass_off Mbit/s"
 
@@ -116,6 +135,7 @@ in_ r2 ip link set c down
 boost set wifi State 30
 sleep 4
 speed >/dev/null || fail "new downloads failed after a line dropped"
+echo "PASS: new downloads work after line 2 dropped"
 in_ r2 ip link set c up
 in_ client ip route replace default via 192.168.2.1 dev wl0 metric 600
 boost set wifi State 100
@@ -127,6 +147,7 @@ boost set wifi Ip4Connectivity 4
 boost set wifi Metered 1
 ask true 2>/dev/null && fail "used a metered line"
 boost set wifi Metered 2
+echo "PASS: refused with a line without internet, and with a metered line"
 
 # The helper killed while on: clean puts everything back.
 ask true
@@ -134,4 +155,6 @@ kill -9 $helper
 in_ client "$bin/nexus-system-helper" clean || true
 snapshot >"$work/after"
 diff "$work/before" "$work/after" || fail "not as it was before"
+echo "PASS: after a killed helper and clean, rules and routes are as before"
+((missed == 0)) || exit 1
 echo "ALL: network boost on a real kernel"
