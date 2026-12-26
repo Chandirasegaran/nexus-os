@@ -68,6 +68,8 @@ pub struct Accounts {
     pub rename: bool,
     /// `None`: no PIN service here.
     pub pin: Option<Reply>,
+    /// The PIN opens with its last character, without Enter.
+    pub pin_auto: bool,
     /// The fingers saved; `None` without a reader.
     pub fingers: Option<Vec<String>>,
 }
@@ -150,6 +152,8 @@ fn read() -> Accounts {
     };
     a.pin = pin_status(&a.me.login)
         .filter(|r| matches!(r, Reply::None | Reply::Set { .. } | Reply::Off { .. }));
+    let auto = [b"auto".as_slice(), a.me.login.as_bytes()];
+    a.pin_auto = !matches!(pin::ask(Path::new(pin::SOCKET), &auto), Ok(Reply::No));
     let Ok(c) = system::bus() else {
         return a;
     };
@@ -230,6 +234,10 @@ pub fn groups(s: &Shared, page: &str) -> Vec<Group> {
                 Row::toggle("pin-at-start", "PIN right after start-up", *at_start)
                     .help("Otherwise the first sign-in takes the password."),
             );
+            rows.push(
+                Row::toggle("pin-auto", "PIN opens without Enter", a.pin_auto)
+                    .help("As soon as its last character is typed."),
+            );
         }
         _ => {}
     }
@@ -298,6 +306,17 @@ pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {
                 "",
                 "Change",
                 Then::PinAtStart(!at_start),
+            ));
+            nexus_auth::private_memory();
+        }
+        if id == "pin-auto"
+            && let Some(a) = &s.accounts
+        {
+            fx.sheet = Some(ask_password(
+                "PIN opens without Enter",
+                "",
+                "Change",
+                Then::PinAuto(!a.pin_auto),
             ));
             nexus_auth::private_memory();
         }
@@ -442,6 +461,18 @@ pub fn submit(s: &mut Shared, then: &Then, values: &[String], fx: &mut Fx) -> Re
                     if on { b"1" } else { b"0" },
                 ];
                 done(authd(&words), Then::PinAtStart(on), "Changed")
+            }));
+        }
+        Then::PinAuto(on) => {
+            let (on, password) = (*on, secret(value(0))?);
+            fx.task(system::later(move || {
+                let words: [&[u8]; 4] = [
+                    b"auto",
+                    login.as_bytes(),
+                    password.as_bytes(),
+                    if on { b"1" } else { b"0" },
+                ];
+                done(authd(&words), Then::PinAuto(on), "Changed")
             }));
         }
         Then::FingerRemove => {

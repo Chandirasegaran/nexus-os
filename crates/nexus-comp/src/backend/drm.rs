@@ -1315,6 +1315,24 @@ pub fn change_vt(state: &mut Nexus, vt: i32) {
     });
 }
 
+/// Whether a keyboard is plugged in or paired, beside the built-in one.
+pub fn external_keyboard(state: &mut Nexus) -> bool {
+    /// The letter A, which buttons and lids that call themselves keyboards lack.
+    const KEY_A: u32 = 30;
+    with(state, |_, drm| {
+        drm.devices.iter().any(|d| {
+            d.has_capability(DeviceCapability::Keyboard)
+                && d.keyboard_has_key(KEY_A).unwrap_or(false)
+                && std::fs::read_to_string(format!(
+                    "/sys/class/input/{}/device/id/bustype",
+                    d.sysname()
+                ))
+                // USB and Bluetooth.
+                .is_ok_and(|bus| matches!(bus.trim(), "0003" | "0005"))
+        })
+    })
+}
+
 pub fn set_leds(state: &mut Nexus, leds: LedState) {
     with(state, |_, drm| {
         for device in &mut drm.devices {

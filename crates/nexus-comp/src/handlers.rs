@@ -14,6 +14,11 @@ use smithay::{
     delegate_relative_pointer, delegate_seat, delegate_security_context, delegate_session_lock,
     delegate_shm, delegate_single_pixel_buffer, delegate_text_input_manager, delegate_viewporter,
     delegate_xdg_activation, delegate_xdg_foreign,
+    reexports::wayland_protocols::wp::alpha_modifier::v1::server::{
+        wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1,
+        wp_alpha_modifier_v1::WpAlphaModifierV1,
+    },
+    wayland::alpha_modifier::{AlphaModifierState, AlphaModifierSurfaceUserData},
     desktop::PopupKind,
     input::{
         Seat, SeatHandler, SeatState,
@@ -22,8 +27,9 @@ use smithay::{
     },
     output::Output,
     reexports::wayland_server::{
-        Client, Resource,
+        Client, DataInit, DisplayHandle, GlobalDispatch, New, Resource,
         backend::ClientId,
+        delegate_dispatch,
         protocol::{
             wl_buffer::WlBuffer, wl_data_source::WlDataSource, wl_output::WlOutput,
             wl_surface::WlSurface,
@@ -160,6 +166,10 @@ impl SeatHandler for Nexus {
     }
 
     fn led_state_changed(&mut self, _: &Seat<Self>, leds: LedState) {
+        // A new keymap starts with both off; they are put back right after.
+        if self.keeping_locks {
+            return;
+        }
         crate::backend::drm::set_leds(self, leds);
         self.ipc
             .locks(leds.caps == Some(true), leds.num == Some(true));
@@ -485,6 +495,27 @@ delegate_data_control!(Nexus);
 delegate_ext_data_control!(Nexus);
 delegate_output!(Nexus);
 delegate_viewporter!(Nexus);
+
+// wp_alpha_modifier, for the lock and login screens alone: smithay's own
+// delegate would offer it to everyone.
+impl GlobalDispatch<WpAlphaModifierV1, ()> for Nexus {
+    fn bind(
+        _: &mut Self,
+        _: &DisplayHandle,
+        _: &Client,
+        resource: New<WpAlphaModifierV1>,
+        _: &(),
+        data_init: &mut DataInit<'_, Self>,
+    ) {
+        data_init.init(resource, ());
+    }
+
+    fn can_view(client: Client, _: &()) -> bool {
+        crate::state::is_cover(&client)
+    }
+}
+delegate_dispatch!(Nexus: [WpAlphaModifierV1: ()] => AlphaModifierState);
+delegate_dispatch!(Nexus: [WpAlphaModifierSurfaceV1: AlphaModifierSurfaceUserData] => AlphaModifierState);
 delegate_fractional_scale!(Nexus);
 delegate_xdg_activation!(Nexus);
 delegate_idle_notify!(Nexus);

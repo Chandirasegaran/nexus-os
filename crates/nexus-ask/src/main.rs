@@ -133,8 +133,6 @@ struct Asker {
     /// The installed application this program is, by name.
     app: Option<String>,
     details: bool,
-    /// The person has a PIN that works now.
-    pin: bool,
     /// What the reader last said, and the helper that asks it.
     finger: Option<Finger>,
     waiting: Waiting,
@@ -165,18 +163,6 @@ fn program(ask: &Ask) -> (String, bool) {
         String::from_utf8_lossy(first).chars().take(200).collect(),
         true,
     )
-}
-
-/// Whether `nexus-authd` would take a PIN of this account here. It answers
-/// only about the person who asks.
-fn has_pin(account: &str) -> bool {
-    let ask = |verb: &[u8]| {
-        pin::ask(
-            std::path::Path::new(pin::SOCKET),
-            &[verb, account.as_bytes()],
-        )
-    };
-    matches!(ask(b"status"), Ok(pin::Reply::Set { .. }))
 }
 
 /// Text from outside, on one line and not too long.
@@ -271,13 +257,9 @@ impl Asker {
         {
             screen.buttons.insert(1, BLOCK);
         }
-        self.pin = has_pin(&self.account);
-        let what = if self.pin {
-            "Password or PIN"
-        } else {
-            "Password"
-        };
-        screen.prompt = format!("{what} of {}", self.account);
+        screen.prompt = format!("Password of {}", self.account);
+        // The service answers only about the person who asks.
+        screen.offer(pin::offer(&self.account));
         self.screen = Some(screen);
         let cookie = ask.cookie.clone();
         self.waiting = Waiting::default();
@@ -348,7 +330,7 @@ impl Asker {
         let (Some(screen), Some((ask, _))) = (&mut self.screen, self.queue.front()) else {
             return Task::none();
         };
-        let password: Secret = std::mem::take(&mut screen.secret);
+        let password: Secret = screen.take_secret();
         let (account, cookie) = (self.account.clone(), ask.cookie.clone());
         Task::perform(
             ui::blocking(move || {
@@ -425,6 +407,12 @@ impl Asker {
             Message::Checked(Some((cookie, outcome))) => {
                 // An answer for a request that has gone is dropped.
                 if self.queue.front().is_some_and(|q| q.0.cookie == cookie) {
+                    if outcome == Outcome::Yes
+                        && self.screen.as_ref().is_some_and(ui::Screen::still_typing)
+                    {
+                        let again = Message::Checked(Some((cookie, outcome)));
+                        return Task::perform(ui::moment(), move |_| again.clone());
+                    }
                     match outcome {
                         Outcome::Yes => {
                             self.refused.remove(&self.program);
@@ -432,11 +420,10 @@ impl Asker {
                         }
                         Outcome::No(why) => {
                             if let Some(screen) = &mut self.screen {
-                                screen.wrong(if self.pin && why == helper::WRONG {
-                                    "Wrong password or PIN"
-                                } else {
-                                    &why
-                                });
+                                let said = if why == helper::WRONG { screen.refused() } else { &why };
+                                screen.wrong(said);
+                                // The PIN may be switched off now.
+                                screen.offer(pin::offer(&self.account));
                                 if screen.send_ahead() {
                                     return self.check();
                                 }
@@ -563,7 +550,11 @@ impl Asker {
             }
             buttons = buttons.push(screen.button(i).map(Message::Screen));
         }
-        let card = container(card.push(entry).push(buttons))
+        let mut card = card.push(entry);
+        if let Some(switch) = screen.switch_button() {
+            card = card.push(container(switch.map(Message::Screen)).center_x(Length::Fill));
+        }
+        let card = container(card.push(buttons))
             .padding(24)
             .width(Length::Fill)
             .style(move |_| {

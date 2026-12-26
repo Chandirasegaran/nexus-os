@@ -1,7 +1,8 @@
 //! `pam_nexus_pin.so`: asks `nexus-authd`, and decides nothing itself.
 //!
 //! In a `auth` line:
-//! - no argument: the typed text is the PIN;
+//! - no argument: what is marked as a PIN (`pin::MARK`) is checked, anything
+//!   else is left to the password check, so a password never costs a PIN try;
 //! - `reset`: after the password was accepted, tell the service so;
 //! - `finger`: succeed only for an empty answer, and only if the password was
 //!   used since the computer started: the caller wants the fingerprint reader;
@@ -81,7 +82,10 @@ fn run(handle: *mut c_void, args: &[String]) -> c_int {
             AUTH_ERR
         };
     }
-    // Longer or shorter than any PIN: a password, and no try is used up.
+    let Some(typed) = typed.strip_prefix(&[pin::MARK]) else {
+        return AUTH_ERR;
+    };
+    // Longer or shorter than any PIN: no try is used up.
     let length = std::str::from_utf8(typed).map_or(0, |t| t.chars().count());
     if !PIN_LENGTH.contains(&length) {
         return AUTH_ERR;

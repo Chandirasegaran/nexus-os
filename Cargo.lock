@@ -2745,6 +2745,7 @@ dependencies = [
  "iced_graphics",
  "kurbo 0.10.4",
  "log",
+ "raw-window-handle",
  "resvg",
  "rustc-hash 2.1.5",
  "softbuffer",
@@ -4144,6 +4145,7 @@ version = "0.1.1"
 dependencies = [
  "chrono",
  "iced",
+ "iced_tiny_skia",
  "image",
  "libc",
  "nexus-config",
@@ -4153,6 +4155,9 @@ dependencies = [
  "serde_json",
  "tiny-skia",
  "toml 0.9.12+spec-1.1.0",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
  "xkbcommon",
  "zbus",
 ]

@@ -29,6 +29,8 @@ notice_of brightness 1.6 "Brightness 55%" press XF86MonBrightnessUp
 notice_of mic 1.6 "Microphone off" press XF86AudioMicMute
 notice_of caps 1.6 "Caps Lock on" press Caps_Lock
 notice_of caps-off 1.6 "Caps Lock off" press Caps_Lock
+# It is on at start.
+notice_of num-off 1.6 "Num Lock off" press Num_Lock
 notice_of num 1.6 "Num Lock on" press Num_Lock
 press Num_Lock
 notice_of charger 2.6 "Charging, 55%. 48 min to full" mock plug

@@ -22,6 +22,7 @@ pub use iced_graphics as graphics;
 pub use iced_graphics::core;
 
 pub use layer::Layer;
+pub use window::compositor::{UNDER, Under};
 pub use primitive::Primitive;
 pub use settings::Settings;
 

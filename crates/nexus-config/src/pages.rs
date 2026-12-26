@@ -284,6 +284,12 @@ pub const ENTRIES: &[Entry] = &[
         "Delay before a key repeats",
         "keyboard held key",
     ),
+    e(
+        "keyboard",
+        "num-lock",
+        "Num Lock on at start",
+        "numlock number pad keypad keyboard",
+    ),
     // Display
     e(
         "display",
@@ -788,6 +794,12 @@ pub const ENTRIES: &[Entry] = &[
         "pin-at-start",
         "PIN right after start-up",
         "sign in boot restart",
+    ),
+    e(
+        "signin",
+        "pin-auto",
+        "PIN opens without Enter",
+        "automatic unlock auto submit",
     ),
     e(
         "hotspot",

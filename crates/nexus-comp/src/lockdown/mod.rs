@@ -41,6 +41,8 @@ pub enum Role {
     Locker,
     /// The only one whose window becomes the secure prompt.
     Prompt,
+    /// The login screen.
+    Greeter,
 }
 
 /// How much of the lock is on a screen.
@@ -163,7 +165,7 @@ impl Nexus {
         let kept = match role {
             Role::Locker => self.guard.kept_lock.clone(),
             Role::Prompt => self.guard.kept_prompt.clone(),
-            Role::Normal => String::new(),
+            Role::Normal | Role::Greeter => String::new(),
         };
         self.display.insert_client(
             ours,
@@ -203,7 +205,7 @@ impl Nexus {
                 channel::Event::Msg(Child::Keep(kept)) => match role {
                     Role::Locker => state.guard.kept_lock = kept,
                     Role::Prompt => state.guard.kept_prompt = kept,
-                    Role::Normal => {}
+                    Role::Normal | Role::Greeter => {}
                 },
                 channel::Event::Msg(Child::Ended(success)) => {
                     if let Some(done) = done.take() {

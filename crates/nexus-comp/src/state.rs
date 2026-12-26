@@ -58,6 +58,7 @@ use smithay::{
         socket::ListeningSocketSource,
         text_input::TextInputManagerState,
         viewporter::ViewporterState,
+        alpha_modifier::AlphaModifierState,
         virtual_keyboard::VirtualKeyboardManagerState,
         xdg_activation::XdgActivationState,
         xdg_foreign::XdgForeignState,
@@ -103,6 +104,15 @@ impl ClientData for ClientState {
 }
 
 /// Filter for privileged globals.
+/// Whether `client` is the lock or the login screen, which may have their
+/// wallpaper faded by the graphics card.
+pub fn is_cover(client: &Client) -> bool {
+    use crate::lockdown::Role;
+    client
+        .get_data::<ClientState>()
+        .is_some_and(|c| matches!(c.role, Role::Locker | Role::Greeter))
+}
+
 /// Whether `client` is the lock program the compositor started.
 pub fn is_locker(client: &Client) -> bool {
     client
@@ -261,6 +271,8 @@ pub struct Nexus {
     pub dnd_icon: Option<smithay::reexports::wayland_server::protocol::wl_surface::WlSurface>,
 
     pub locked: bool,
+    /// The keymap is being changed: what it does to the lights does not count.
+    pub keeping_locks: bool,
     /// Settings is waiting for a new shortcut.
     pub recording: Option<crate::recorder::Recording>,
     /// Idle for a while: a shade lies over the desktop until the next input.
@@ -317,6 +329,7 @@ pub struct Nexus {
 pub struct Globals {
     _output: OutputManagerState,
     _viewporter: ViewporterState,
+    _alpha: AlphaModifierState,
     _fractional: FractionalScaleManagerState,
     _relative: RelativePointerManagerState,
     _constraints: PointerConstraintsState,
@@ -392,6 +405,7 @@ impl Nexus {
         let globals = Globals {
             _output: OutputManagerState::new_with_xdg_output::<Self>(&dh),
             _viewporter: ViewporterState::new::<Self>(&dh),
+            _alpha: AlphaModifierState::new::<Self>(&dh),
             _fractional: FractionalScaleManagerState::new::<Self>(&dh),
             _relative: RelativePointerManagerState::new::<Self>(&dh),
             _constraints: PointerConstraintsState::new::<Self>(&dh),
@@ -478,6 +492,7 @@ impl Nexus {
             last_click: None,
             dnd_icon: None,
             locked: false,
+            keeping_locks: false,
             recording: None,
             dimmed: false,
             locker: None,
@@ -1029,9 +1044,14 @@ impl Nexus {
                 options: config.keyboard.options.clone(),
                 ..Default::default()
             };
+            // Caps Lock and Num Lock stay as the person left them.
+            let kept = keyboard.modifier_state();
+            self.keeping_locks = true;
             if let Err(err) = keyboard.set_xkb_config(self, xkb) {
                 tracing::warn!("bad keyboard settings, keeping the old ones: {err}");
             }
+            self.keeping_locks = false;
+            self.set_locks(kept.caps_lock, kept.num_lock);
             let (delay, rate) = config.keyboard.repeat();
             keyboard.change_repeat_info(rate, delay);
         }

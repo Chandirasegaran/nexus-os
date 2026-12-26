@@ -31,7 +31,7 @@ pub fn reached(what: u8) {
 
 pub fn start(state: &mut Nexus) -> std::io::Result<()> {
     let program = super::own_program(state.nested, "NEXUS_GREETER", "nexus-greeter");
-    state.spawn_private(&program, Role::Normal, |state, _, success| {
+    state.spawn_private(&program, Role::Greeter, |state, _, success| {
         if !success {
             tracing::error!("the login screen failed");
             state.greeter_failed = true;
