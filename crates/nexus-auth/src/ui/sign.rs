@@ -17,7 +17,6 @@ use std::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sensor {
     Finger,
-    /// Not built yet; the sign is ready for it.
     Face,
 }
 
@@ -83,6 +82,7 @@ impl Sign {
             (State::Looking, Sensor::Finger) => "Touch the reader".into(),
             (State::Checking, _) => "Checking".into(),
             (State::Yes, _) => format!("Hello, {name}"),
+            (State::No, Sensor::Face) => "Not recognised".into(),
             (State::No, _) => "Not recognised, try again".into(),
             (State::Blind(why), _) => why.into(),
         }

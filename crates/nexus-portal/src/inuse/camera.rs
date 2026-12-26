@@ -47,8 +47,25 @@ fn holders(devices: &[PathBuf]) -> Vec<u32> {
         .collect()
 }
 
-fn publish(hub: &Hub, devices: &[PathBuf]) {
-    let uses = holders(devices)
+/// Face unlock takes its pictures as a user of its own, whose files are not
+/// ours to look through: it says here for whom it does.
+fn face_unlock(marker: &Path) -> Option<Use> {
+    let uid: u32 = std::fs::read_to_string(marker).ok()?.trim().parse().ok()?;
+    (uid == rustix::process::getuid().as_raw()).then(|| Use {
+        kind: Kind::Camera,
+        key: "face-unlock".into(),
+        app_id: String::new(),
+        name: "Face unlock".into(),
+        pid: 0,
+        since: now(),
+        target: String::new(),
+        muted: false,
+        actions: Vec::new(),
+    })
+}
+
+fn publish(hub: &Hub, devices: &[PathBuf], marker: &Path) {
+    let mut uses = holders(devices)
         .into_iter()
         .filter(|&pid| program(pid).is_none_or(|p| !BROKERS.contains(&p.as_str())))
         .map(|pid| {
@@ -65,12 +82,17 @@ fn publish(hub: &Hub, devices: &[PathBuf]) {
                 actions: vec![Action::Close { pid }],
             }
         })
-        .collect();
+        .collect::<Vec<_>>();
+    uses.extend(face_unlock(marker));
     hub.set_direct(uses);
 }
 
 pub fn run(hub: Arc<Hub>) -> Result<()> {
-    let dir = std::env::var_os("NEXUS_VIDEO_DIR").map_or_else(|| "/dev".into(), PathBuf::from);
+    let test = std::env::var_os("NEXUS_VIDEO_DIR").map(PathBuf::from);
+    let marker = test
+        .as_ref()
+        .map_or_else(|| "/run/nexus-faced/camera".into(), |d| d.join("camera"));
+    let dir = test.unwrap_or_else(|| "/dev".into());
     let fd = nexus_config::notifier()?;
     // Only arrivals and departures on the folder: everything opens /dev/null.
     inotify::add_watch(&fd, &dir, WatchFlags::CREATE | WatchFlags::DELETE)?;
@@ -87,7 +109,7 @@ pub fn run(hub: Arc<Hub>) -> Result<()> {
         found
     };
     let mut found = watch();
-    publish(&hub, &found);
+    publish(&hub, &found, &marker);
     let mut buffer = [MaybeUninit::uninit(); 4096];
     let mut reader = inotify::Reader::new(&fd, &mut buffer);
     loop {
@@ -108,6 +130,6 @@ pub fn run(hub: Arc<Hub>) -> Result<()> {
             reader.next()?;
         }
         found = watch();
-        publish(&hub, &found);
+        publish(&hub, &found, &marker);
     }
 }

@@ -23,7 +23,7 @@ use iced::{
         Key, Modifiers,
         key::{Code, Named, Physical},
     },
-    widget::{button, column, container, image, responsive, row, space, stack, text},
+    widget::{button, column, container, image, mouse_area, responsive, row, space, stack, text},
 };
 use nexus_ui::{Ui, glyph, weight};
 use std::time::{Duration, Instant};
@@ -84,6 +84,8 @@ pub enum Act {
     Power(Power),
     /// An accessibility choice changed, to be kept.
     Access,
+    /// Look for the face once more.
+    LookAgain,
 }
 
 #[derive(Debug, Clone)]
@@ -100,6 +102,8 @@ pub enum Message {
     Released,
     /// Open or close a corner menu.
     Toggle(Kind),
+    /// The face sign was clicked: look again.
+    LookAgain,
     /// An entry of the open menu.
     Pick(usize),
     Dismiss,
@@ -391,6 +395,10 @@ impl Screen {
                     self.advance();
                 }
             }
+            Message::LookAgain => {
+                self.stirred();
+                return Some(Act::LookAgain);
+            }
             Message::Toggle(kind) => {
                 self.stirred();
                 self.toggle(kind);
@@ -416,11 +424,12 @@ impl Screen {
         self.touched = now;
         if let Some(sign) = self.sign
             && sign.resting
-            && (sign.state == State::No || sign.sensor == Sensor::Face && sign.state == State::Looking)
+            && sign.state == State::No
+            && sign.sensor == Sensor::Finger
         {
             let mut again = Sign::new(sign.sensor, State::Looking, now);
             // A finger's lines are not drawn a second time.
-            again.resting = sign.sensor == Sensor::Finger || self.access.less_motion;
+            again.resting = true;
             self.sign = Some(again);
         }
     }
@@ -518,6 +527,7 @@ impl Screen {
                 Some(Act::ChooseUser(i))
             }
             Act::ChooseUser(_) => None,
+            Act::LookAgain => Some(Act::LookAgain),
             Act::Switch => {
                 self.stirred();
                 if !self.checking && self.has_pin() {
@@ -1157,9 +1167,21 @@ impl Screen {
         if picture > 0.0 {
             let first = name.split_whitespace().next().unwrap_or_default();
             if let Some(sign) = self.sign {
-                middle = middle
-                    .push(sign.view(Instant::now(), self.access.less_motion, ink, accent))
-                    .push(text(sign.words(first)).size(14).color(ink));
+                let mut shown = column![
+                    sign.view(Instant::now(), self.access.less_motion, ink, accent),
+                    text(sign.words(first)).size(14).color(ink)
+                ]
+                .align_x(Alignment::Center)
+                .spacing(if tight { 4 } else { 10 });
+                // A click on the face sign looks again.
+                middle = if sign.sensor == Sensor::Face {
+                    if sign.state == State::No {
+                        shown = shown.push(text("Click to try again").size(12).color(soft));
+                    }
+                    middle.push(mouse_area(shown).on_press(Message::LookAgain))
+                } else {
+                    middle.push(shown)
+                };
             } else if let Some(handle) = &self.face {
                 middle = middle.push(image(handle.clone()).width(picture).height(picture));
             } else {
@@ -1173,7 +1195,12 @@ impl Screen {
                 );
             }
         } else if let Some(sign) = self.sign {
-            middle = middle.push(text(sign.words(&name)).size(14).color(ink));
+            let words = text(sign.words(&name)).size(14).color(ink);
+            middle = if sign.sensor == Sensor::Face {
+                middle.push(mouse_area(words).on_press(Message::LookAgain))
+            } else {
+                middle.push(words)
+            };
         }
         if room >= 110.0 {
             middle = middle.push(text(name).size(if tight { 18 } else { 22 }).color(ink).font(weight(Weight::Semibold)));

@@ -13,7 +13,8 @@ use iced_layershell::{
 use nexus_auth::{
     look::{Look, SHARED},
     pin,
-    ui::{self, Act, Keyboard, Person, Screen, corner},
+    secret::Secret,
+    ui::{self, Act, Keyboard, Person, Screen, corner, sign},
     user::{self, User},
 };
 use std::{os::unix::net::UnixStream, path::Path};
@@ -29,6 +30,10 @@ enum Message {
     Answered(Option<(Step, bool)>),
     /// What the PIN service offers the person named.
     Offered(Option<(String, Option<pin::Reply>)>),
+    /// Whether the face service wants to look for the person named.
+    FaceOffered(Option<(String, bool)>),
+    /// How the sign-in by face of the person named went.
+    Faced(Option<(String, Step)>),
     Tick,
     Powered(Option<Result<(), String>>),
 }
@@ -38,6 +43,8 @@ struct Greeter {
     users: Vec<User>,
     /// greetd is waiting at a prompt of the current user.
     asked: bool,
+    /// A look for a face is under way.
+    looking: bool,
 }
 
 /// The shared copy of a user's look, or the default.
@@ -83,8 +90,10 @@ impl Greeter {
             screen,
             users,
             asked: false,
+            looking: false,
         };
-        let task = greeter.offered();
+        let mut greeter = greeter;
+        let task = Task::batch([greeter.offered(), greeter.look()]);
         (greeter, task)
     }
 
@@ -98,6 +107,29 @@ impl Greeter {
             }),
             Message::Offered,
         )
+    }
+
+    /// Ask whether to look for the chosen person's face. The service says no
+    /// until their password was used since the computer started.
+    fn look(&mut self) -> Task<Message> {
+        if self.looking {
+            return Task::none();
+        }
+        self.looking = true;
+        let user = self.users[self.screen.chosen].name.clone();
+        Task::perform(
+            ui::blocking(move || {
+                let socket = Path::new(nexus_auth::face::SOCKET);
+                let offered = nexus_auth::face::offer(socket, &user);
+                (user, offered)
+            }),
+            Message::FaceOffered,
+        )
+    }
+
+    fn started(&self, name: &str) -> Task<Message> {
+        let _ = std::fs::write(Path::new(SHARED).join("last"), name);
+        iced::exit()
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -114,8 +146,10 @@ impl Greeter {
                     self.screen.set_look(&look(uid));
                     face(&mut self.screen, uid);
                     self.screen.another_person();
-                    return self.offered();
+                    self.screen.sign = None;
+                    return Task::batch([self.offered(), self.look()]);
                 }
+                Some(Act::LookAgain) => return self.look(),
                 Some(Act::Power(power)) => {
                     return Task::perform(ui::blocking(move || power.perform()), Message::Powered);
                 }
@@ -128,6 +162,50 @@ impl Greeter {
                 // Someone else may have been chosen meanwhile.
                 if self.users[self.screen.chosen].name == user {
                     self.screen.offer(offered);
+                }
+            }
+            Message::FaceOffered(answer) => {
+                self.looking = false;
+                let Some((user, offered)) = answer else {
+                    return Task::none();
+                };
+                // Someone else may have been chosen meanwhile; a question of
+                // greetd that is open is left alone.
+                if self.users[self.screen.chosen].name != user {
+                    return self.look();
+                }
+                if !offered || self.asked {
+                    self.screen.sign = None;
+                    return Task::none();
+                }
+                self.looking = true;
+                self.screen.show_sign(sign::Sensor::Face, sign::State::Looking);
+                return Task::perform(
+                    ui::blocking(move || {
+                        let step = match socket() {
+                            Some(mut s) => greetd::converse(
+                                &mut *s,
+                                &user,
+                                Some(Secret::face()),
+                                false,
+                                SESSION,
+                            ),
+                            None => Step::Broken,
+                        };
+                        (user, step)
+                    }),
+                    Message::Faced,
+                );
+            }
+            Message::Faced(answer) => {
+                self.looking = false;
+                match answer {
+                    Some((user, Step::Started)) => return self.started(&user),
+                    // Not a wrong password: no wait, no words about one.
+                    Some((user, _)) if self.users[self.screen.chosen].name == user => {
+                        self.screen.show_sign(sign::Sensor::Face, sign::State::No);
+                    }
+                    _ => return self.look(),
                 }
             }
             Message::Powered(Some(Err(why))) => self.screen.note = Some(why),
@@ -147,9 +225,7 @@ impl Greeter {
                 self.asked = waiting;
                 match step {
                     Step::Started => {
-                        let name = &self.users[self.screen.chosen].name;
-                        let _ = std::fs::write(Path::new(SHARED).join("last"), name);
-                        return iced::exit();
+                        return self.started(&self.users[self.screen.chosen].name);
                     }
                     Step::Ask { text, visible } => {
                         // A further question is never for the PIN.
