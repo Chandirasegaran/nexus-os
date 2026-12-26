@@ -431,17 +431,19 @@ awk '/^MemTotal/{t=$2} /^MemAvailable/{a=$2} END{print "used", 1, t-a, 0}' /proc
 def remote():
     """Remote desktop on an installed system with the real firewall and
     NetworkManager: one question for the password, then another computer (this
-    one, with FreeRDP: NEXUS_RDP says how to start it) sees the desktop."""
+    one, with FreeRDP) sees the desktop. NEXUS_RDP says how to start it, on a
+    screen of its own and ending by itself, such as
+    `xvfb-run -a timeout 15 xfreerdp3`."""
     s = Scenario("login-remote")
     client = os.environ.get("NEXUS_RDP", "xfreerdp3").split()
     port, word = 13389, "remote-pass-12"
 
     def connect(password):
-        return subprocess.run([*client, f"/v:127.0.0.1:{port}", "/u:asha", f"/p:{password}", "/cert:ignore",
-                               "+auth-only"], capture_output=True, text=True, timeout=60)
+        return subprocess.run([*client, f"/v:127.0.0.1:{port}", "/u:asha", f"/p:{password}", "/cert:ignore"],
+                              capture_output=True, text=True, timeout=60)
 
     def came():
-        return vm.sh("journalctl -b -t nexus-comp --no-pager | grep -c 'remote connection from'")[1].strip()
+        return vm.sh("journalctl -b -t nexus-comp --no-pager | grep -c 'remote connection .*from'")[1].strip()
 
     with installed_vm(s, forward=(port, 3389)) as vm:
         vm.ready()
@@ -462,6 +464,7 @@ echo "busctl call org.nexusos.System1 /org/nexusos/System1 org.nexusos.System1 R
         time.sleep(1)
         connect("not-the-password")
         s.check("a wrong password does not come in", came() == "0", came())
+        time.sleep(4)  # after a wrong one nobody is let in for two seconds
         said = connect(word)
         s.check("the right one does", until(lambda: came() != "0", 10), (said.stdout + said.stderr)[-300:])
         vm.shot("connected")
