@@ -11,7 +11,6 @@ use nexus_appd::DebInfo;
 use nexus_apps::{
     jobs::{self, Item, State},
     model,
-    user::Staged,
 };
 use nexus_ui::{Kind, Ui, bold};
 
@@ -61,20 +60,7 @@ pub fn sheet_modal<'a>(app: &'a Apps, cx: &'a Cx<Msg>, sheet: &'a Sheet) -> Elem
                 }
             }
         }
-        Sheet::User(staged, chosen) => {
-            content = user_body(app, ui, content, staged, *chosen);
-            let verb = if staged.replaces.is_some() {
-                "Replace"
-            } else {
-                "Install"
-            };
-            actions = actions.push(cancel("Cancel")).push(app.control_button(
-                ui,
-                verb,
-                Kind::Solid,
-                Msg::Confirm,
-            ));
-        }
+        Sheet::User(form) => return crate::view::form::sheet(app, cx, form),
         Sheet::Text(heading_text, words, find) => {
             content = content
                 .push(title(ui, heading_text))
@@ -191,49 +177,4 @@ fn deb_body<'a>(
         ui,
         "A package gets full control of the computer while it installs.",
     ))
-}
-
-fn user_body<'a>(
-    app: &'a Apps,
-    ui: Ui,
-    mut col: iced::widget::Column<'a, Msg>,
-    staged: &'a Staged,
-    chosen: usize,
-) -> iced::widget::Column<'a, Msg> {
-    let r = &staged.record;
-    col = col.push(title(ui, &r.name));
-    let mut facts = Vec::new();
-    if !r.version.is_empty() {
-        facts.push(format!("Version {}", r.version));
-    }
-    if r.kb > 0 {
-        facts.push(format!("Size {}", model::size(r.kb)));
-    }
-    facts.push(
-        if r.appimage {
-            "AppImage, for you only, no password needed"
-        } else {
-            "Archive, for you only, no password needed"
-        }
-        .to_owned(),
-    );
-    if let Some(old) = &staged.replaces {
-        facts.push(format!("Replaces version {old}. Settings stay."));
-    }
-    for f in facts {
-        col = col.push(muted_line(ui, f));
-    }
-    if staged.unsure {
-        col = col.push(body_text(ui, "Which program starts it?"));
-        for (i, p) in staged.programs.iter().enumerate() {
-            let kind = if i == chosen {
-                Kind::Solid
-            } else {
-                Kind::Plain
-            };
-            let at = app.ring == Some(i);
-            col = col.push(ui.button(p.display().to_string(), kind, Some(Msg::Choose(i)), at));
-        }
-    }
-    col
 }

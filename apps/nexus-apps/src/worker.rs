@@ -118,7 +118,7 @@ fn handle_req(dirs: &[PathBuf], seq: u64, req: IconReq) -> IconDone {
             let pic = IconId::for_app(&id)
                 .or_else(|| IconId::for_app(&icon))
                 .map(|i| Picture::themed(i, dark))
-                .or_else(|| resolve_path(dirs, &icon, &id).and_then(|p| decode_file(&p)));
+                .or_else(|| resolve_path(dirs, &icon, &id).and_then(|p| decode_file(&p, 64)));
             IconDone {
                 seq,
                 key: IconKey::App(id),
@@ -128,7 +128,7 @@ fn handle_req(dirs: &[PathBuf], seq: u64, req: IconReq) -> IconDone {
         IconReq::Store { package, path } => IconDone {
             seq,
             key: IconKey::Store(package),
-            picture: decode_file(&path),
+            picture: decode_file(&path, 64),
         },
     }
 }
@@ -146,7 +146,7 @@ fn resolve_path(dirs: &[PathBuf], icon: &str, id: &str) -> Option<PathBuf> {
     find_icon(dirs, id)
 }
 
-fn decode_file(path: &Path) -> Option<Picture> {
+pub(crate) fn decode_file(path: &Path, side: u32) -> Option<Picture> {
     let meta = fs::metadata(path).ok()?;
     if !meta.is_file() || meta.len() == 0 || meta.len() > MOST_ICON_BYTES {
         return None;
@@ -166,7 +166,7 @@ fn decode_file(path: &Path) -> Option<Picture> {
         "png" => {
             let img = ::image::load_from_memory_with_format(&bytes, ::image::ImageFormat::Png)
                 .ok()?
-                .thumbnail(64, 64)
+                .thumbnail(side, side)
                 .into_rgba8();
             let (w, h) = img.dimensions();
             Some(Picture::Raster(image::Handle::from_rgba(

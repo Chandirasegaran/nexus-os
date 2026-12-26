@@ -3,6 +3,8 @@
 
 mod actions;
 mod app;
+mod chooser;
+mod form;
 mod view;
 mod worker;
 
