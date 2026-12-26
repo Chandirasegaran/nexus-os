@@ -368,6 +368,10 @@ fn it_learns_knows_and_forgets() {
     assert_eq!(t.enrol("asha", true).1, Event::Done);
     assert!(face::set_admin(&t.socket, &t.me, true));
     assert!(t.status().admin);
+    // Switching it off only takes a way in away: no password asked.
+    t.types_password.store(false, Ordering::SeqCst);
+    assert!(face::set_admin(&t.socket, &t.me, false));
+    assert!(!t.status().admin);
     assert!(face::remove(&t.socket, &t.me));
     assert_eq!(t.kept(), 0);
     t.scene("asha");

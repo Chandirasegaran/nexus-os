@@ -80,10 +80,19 @@ for look in dark light; do
     chmod o+w "$XDG_RUNTIME_DIR/$sock"
     setpriv --reuid=4242 --regid=4242 --clear-groups env HOME="$theirs" XDG_CONFIG_HOME="$theirs/config" \
         XDG_DATA_HOME="$theirs/data" XDG_STATE_HOME="$theirs/state" \
-        WAYLAND_DISPLAY="$XDG_RUNTIME_DIR/$sock" XDG_RUNTIME_DIR="$theirs" "$theirs/nexus-settings" --page signin \
+        WAYLAND_DISPLAY="$XDG_RUNTIME_DIR/$sock" XDG_RUNTIME_DIR="$theirs" "$theirs/nexus-settings" \
         >"$out/settings-$look.log" 2>&1 &
     app=$!
+    expect "the window" home st 'a["page"]'
+    sleep 0.5
+    click 225 423 # Accounts, in the side bar
+    expect "Accounts" accounts st 'a["page"]'
+    sleep 0.4
+    shot "$look-a-accounts"
+    at page:signin
     expect "offers face unlock" "Set up" st "r['face']['value']"
+    sleep 0.4
+    shot "$look-b-before"
     # Without the password nothing starts.
     rm "$allow"
     scene asha
@@ -95,13 +104,18 @@ for look in dark light; do
     key Escape
     : >"$allow"
     expect "closed" true st 'a["sheet"] is None'
+    : >"$bus/hold"
     at face
+    expect "waits for the password" "Give your password in the password window." st '(a["sheet"] or {}).get("words")'
+    sleep 0.4
+    shot "$look-c-password"
+    rm "$bus/hold"
     expect "welcome" "Set up face unlock" st '(a["sheet"] or {}).get("title")'
     [[ ! -e $face/camera ]] || fail "the camera opened before Get started"
     sleep 0.4
     shot "$look-1-welcome"
     scene asha far
-    key Return
+    click 775 448 # Get started
     expect "a hint" "Come closer" face_hint
     expect "a live picture" true st '(a["sheet"] or {}).get("picture")'
     sleep 0.3
@@ -113,17 +127,17 @@ for look in dark light; do
     shot "$look-4-left"
     scene asha left
     expect "turn right" "Turn your head a little to the right" face_hint
+    shot "$look-d-right"
     scene asha right
     expect "all set" "All set" st '(a["sheet"] or {}).get("title")'
     scene asha
     sleep 0.4
     shot "$look-5-all-set"
-    # "Try it now" is the main button.
-    key Return
+    click 780 432 # Try it now
     expect "tried" "Recognised. That is you." st '(a["sheet"] or {}).get("tried")'
     sleep 0.3
     shot "$look-6-tried"
-    key Escape
+    click 689 432 # Done
     expect "set up" true st '"face-admin" in r'
     value "off for administrator actions at first" off face-admin
     sleep 0.5
@@ -140,6 +154,8 @@ for look in dark light; do
     scene ""
     click_in "$x" "$y"
     expect "improving" "Learning your face" st '(a["sheet"] or {}).get("title")'
+    sleep 0.4
+    shot "$look-e-improve"
     key Escape
     scene asha
     sleep 0.5
@@ -147,40 +163,45 @@ for look in dark light; do
     [[ $(md5sum <"$face/state/4242") == "$before" ]] || fail "a cancelled set-up changed the data"
     at face-admin
     value "allowed with the password" on face-admin
+    sleep 0.4
+    shot "$look-f-admin-on"
+    # "Remove" is the right of the two, and asks nothing.
+    at face
+    expect "removed at once" "Set up" st "r['face']['value']"
+    [[ ! -e $face/state/4242 ]] || fail "the face data is still there"
+    is "no administrator switch without a face" false '"face-admin" in r'
+    sleep 0.4
+    shot "$look-g-removed"
+    scene asha webcam
+    click 225 423
+    expect "Accounts" accounts st 'a["page"]'
+    at page:signin
+    expect "one sentence for an ordinary camera" "Not available" st "r['face']['value']"
+    sleep 0.4
+    shot "$look-8-ordinary"
+    scene asha
     kill "$app" 2>/dev/null || true
     pkill -f "$theirs/nexus-settings" || true
     wait "$app" 2>/dev/null || true
     stop_comp
-    pass "$look: set up by mouse with hints, tried, improve cancelled, allowed for administrator actions"
+    pass "$look: from Accounts by mouse: set up, tried, improve cancelled, administrator switch, removed, ordinary camera"
 done
 
-# Remove, and nothing to show without an infrared camera.
-for scene_words in "asha webcam" "asha no-camera" "asha"; do
-    scene "$scene_words"
-    start_comp "kind-${scene_words##* }"
-    chmod o+rx "$XDG_RUNTIME_DIR" "$XDG_RUNTIME_DIR/$sock"
-    chmod o+w "$XDG_RUNTIME_DIR/$sock"
-    rm -f "$theirs/debug.sock"
-    setpriv --reuid=4242 --regid=4242 --clear-groups env HOME="$theirs" XDG_CONFIG_HOME="$theirs/config" \
-        XDG_DATA_HOME="$theirs/data" XDG_STATE_HOME="$theirs/state" \
-        WAYLAND_DISPLAY="$XDG_RUNTIME_DIR/$sock" XDG_RUNTIME_DIR="$theirs" "$theirs/nexus-settings" --page signin \
-        >>"$out/settings-kinds.log" 2>&1 &
-    app=$!
-    expect "the page" true st '"pin" in r'
-    case $scene_words in
-        *webcam) is "one sentence for an ordinary camera" "Not available" "r['face']['value']"
-            shot light-8-ordinary ;;
-        *no-camera) is "nothing without a camera" false '"face" in r' ;;
-        *)  # Remove is the second button.
-            is "set up" true '"Remove" in r["face"]["value"]'
-            sleep 0.5
-            at face
-            expect "removed at once" "Set up" st "r['face']['value']"
-            [[ ! -e $face/state/4242 ]] || fail "the face data is still there" ;;
-    esac
-    pkill -f "$theirs/nexus-settings" || true
-    wait "$app" 2>/dev/null || true
-    stop_comp
-done
+# Nothing to show without any camera.
+scene asha no-camera
+start_comp kind-no-camera
+chmod o+rx "$XDG_RUNTIME_DIR" "$XDG_RUNTIME_DIR/$sock"
+chmod o+w "$XDG_RUNTIME_DIR/$sock"
+rm -f "$theirs/debug.sock"
+setpriv --reuid=4242 --regid=4242 --clear-groups env HOME="$theirs" XDG_CONFIG_HOME="$theirs/config" \
+    XDG_DATA_HOME="$theirs/data" XDG_STATE_HOME="$theirs/state" \
+    WAYLAND_DISPLAY="$XDG_RUNTIME_DIR/$sock" XDG_RUNTIME_DIR="$theirs" "$theirs/nexus-settings" --page signin \
+    >>"$out/settings-kinds.log" 2>&1 &
+app=$!
+expect "the page" true st '"pin" in r'
+is "nothing without a camera" false '"face" in r'
+pkill -f "$theirs/nexus-settings" || true
+wait "$app" 2>/dev/null || true
+stop_comp
 ! grep -q panicked "$out"/settings*.log "$out/faced.log" || fail "a panic was logged"
-pass "one sentence for an ordinary camera, nothing without one, Remove deletes at once"
+pass "nothing is shown without a camera"

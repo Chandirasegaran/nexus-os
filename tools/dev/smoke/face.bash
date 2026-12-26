@@ -33,7 +33,8 @@ mkdir -p /etc/polkit-1/rules.d
 cat >/etc/polkit-1/rules.d/00-nx-face-test.rules <<NX_RULES
 polkit.addRule(function(action, subject) {
     if (action.id.indexOf("org.nexusos.face.") == 0) {
-        try { polkit.spawn(["/usr/bin/test", "-e", "$allow"]); return polkit.Result.YES; }
+        // Held while the file "hold" is there, as a password window that is open.
+        try { polkit.spawn(["/bin/sh", "-c", "while [ -e $bus/hold ]; do sleep 0.2; done; test -e $allow"]); return polkit.Result.YES; }
         catch (e) { return polkit.Result.NO; }
     }
 });
