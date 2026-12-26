@@ -146,3 +146,11 @@ seconds each:
 | One single file, all three on | 9.6 Mbit/s |
 
 Few downloads gain less: each goes over one line, and which one is chance.
+
+## Unequal lines
+
+Every line gets the same number of new connections on average, however fast it
+is. Over 50 and 30 Mbit/s, 20 downloads as one batch reached 41 to 64 Mbit/s in
+the runs of 26 December 2026, against 48 without Boost: the batch ends when the
+slower line is done, and chance may give that one too many. Open: give a faster
+line more connections, once its real speed can be told from what runs over it.
