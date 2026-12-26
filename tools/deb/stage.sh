@@ -17,12 +17,13 @@ rm -f "${root:?}/etc/greetd/config.toml"
 for f in "$bins"/nexus-*; do
   case ${f##*/} in
     nexus-installer | nexus-setup) ;;
-    nexus-system-helper | nexus-castd | nexus-appd) put "$f" "usr/libexec/${f##*/}" 755 ;;
+    nexus-system-helper | nexus-castd | nexus-appd | nexus-faced) put "$f" "usr/libexec/${f##*/}" 755 ;;
     nexus-admin-helper) put "$f" usr/libexec/nexusos/nexus-admin-helper 755 ;;
     *) put "$f" "usr/bin/${f##*/}" 755 ;;
   esac
 done
 put "$bins/libpam_nexus_pin.so" usr/lib/x86_64-linux-gnu/security/pam_nexus_pin.so
+put "$bins/libpam_nexus_face.so" usr/lib/x86_64-linux-gnu/security/pam_nexus_face.so
 
 # Menu entries and icons.
 for data in "$src"/apps/*/data; do
@@ -45,6 +46,7 @@ for name in weather:nexus-forecast remind:nexus-agenda; do
   done
 done
 put "$src/crates/nexus-admin/data/org.nexusos.admin.policy" usr/share/polkit-1/actions/org.nexusos.admin.policy
+put "$src/crates/nexus-faced/data/org.nexusos.face.policy" usr/share/polkit-1/actions/org.nexusos.face.policy
 data="$src/crates/nexus-portal/data"
 put "$data/nexus.portal" usr/share/xdg-desktop-portal/portals/nexus.portal
 put "$data/nexusos-portals.conf" usr/share/xdg-desktop-portal/nexusos-portals.conf

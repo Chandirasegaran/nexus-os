@@ -50,7 +50,7 @@ die() { echo "  $*" >&2; [ ! -f /tmp/dpkg.log ] || tail -15 /tmp/dpkg.log >&2; e
 src=/tmp/src
 mkdir -p "$src" /tmp/bins /tmp/stubs
 cp -r /src/tools /src/distro /src/assets /src/config /src/apps /src/crates "$src/"
-for p in nexus-comp nexus-shell nexus-system-helper libpam_nexus_pin.so; do echo "$p" >/tmp/bins/$p; done
+for p in nexus-comp nexus-shell nexus-system-helper libpam_nexus_pin.so libpam_nexus_face.so; do echo "$p" >/tmp/bins/$p; done
 
 # A pretend 0.1.0: every setting as shipped, unowned, with its sums.
 bash "$src/tools/deb/stage.sh" "$src" /tmp/bins /tmp/new

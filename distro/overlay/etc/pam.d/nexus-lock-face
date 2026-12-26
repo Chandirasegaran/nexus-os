@@ -1,0 +1,4 @@
+# Face unlock, beside the password field and never instead of it. The service
+# refuses before the password was used since start-up and after three failures.
+auth    required     pam_nexus_face.so
+@include common-account

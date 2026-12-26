@@ -1,6 +1,9 @@
 # The password window of administrator actions (polkit). Replaces Debian's file
 # of this name in /usr/lib/pam.d; everything from common-auth on is as there.
 #
+# The face mark, which nobody can type, is sent by the "Use face unlock"
+# button. It works only where the person allowed it for administrator actions.
+auth    [success=done default=ignore]    pam_nexus_face.so mark admin
 # An empty answer means: this conversation is for the fingerprint reader. It
 # counts only once the password was used since start-up. Never both in one.
 auth    [success=ignore default=1]    pam_nexus_pin.so finger
