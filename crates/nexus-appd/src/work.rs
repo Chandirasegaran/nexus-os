@@ -5,8 +5,8 @@
 //! names are checked before they become arguments.
 
 use crate::{
-    Error, Plan, Result, Status,
-    apt::{Package, apt, field, free, installed, needs_restart, read, said},
+    Error, Plan, Result, Status, Stop,
+    apt::{Package, apt, apt_until, field, free, installed, needs_restart, read, said},
     base_name, package_name, parse_simulation, protect, undo, write_atomic,
 };
 use serde::{Deserialize, Serialize};
@@ -209,7 +209,19 @@ impl Work {
 
     /// Do a job. `without_undo`: the person was told there is no room.
     pub fn run(&self, job: &Job, without_undo: bool, progress: Progress) -> Result<()> {
+        self.run_until(job, without_undo, &Stop::default(), progress)
+    }
+
+    /// `run`, which `stop` can cancel while it waits or downloads.
+    pub fn run_until(
+        &self,
+        job: &Job,
+        without_undo: bool,
+        stop: &Stop,
+        progress: Progress,
+    ) -> Result<()> {
         let _lock = self.lock()?;
+        wait_for_apt(stop, progress)?;
         let plan = self.plan(job)?;
         if let Some(why) = &plan.refused {
             return Err(Error::Protected(why.clone()));
@@ -218,22 +230,34 @@ impl Work {
         if keep && !plan.undo_room {
             return Err(Error::NoRoomForUndo);
         }
-        if keep {
-            progress(0, "Keeping the old versions for an undo");
-            self.keep(&plan)
-                .map_err(|e| Error::UndoSaveFailed(e.to_string()))?;
-        }
         if let Job::Update(_) = job {
             room_to_download()?;
         }
-        let auto = auto_marked(job);
-        self.mark_busy(true)?;
         let mut words = self.words(job)?;
         // What showed no removal must not turn into one.
         if plan.remove.is_empty() && !matches!(job, Job::Remove { .. } | Job::CleanUp) {
             words.insert(0, "--no-remove".into());
         }
-        let done = apt(&words, None, progress);
+        let removes = matches!(job, Job::Remove { .. } | Job::CleanUp);
+        if !removes {
+            fetch(&words, stop, progress)?;
+        }
+        // From here on it is not cancelled.
+        stop.close()?;
+        if keep {
+            progress(0, "keep");
+            self.keep(&plan)
+                .map_err(|e| Error::UndoSaveFailed(e.to_string()))?;
+        }
+        let auto = auto_marked(job);
+        self.mark_busy(true)?;
+        let done = apt(&words, None, &mut |percent, stage| {
+            // All is here by now; apt still calls reading a file from the disk
+            // a download.
+            if stage != "download" {
+                progress(percent, if removes { "remove" } else { stage });
+            }
+        });
         restore_auto_marks(&auto);
         self.finish_run(job, &plan, &done);
         done
@@ -324,6 +348,7 @@ impl Work {
     /// Fetch the package lists.
     pub fn refresh(&self, progress: Progress) -> Result<()> {
         let _lock = self.lock()?;
+        wait_for_apt(&Stop::default(), progress)?;
         apt(&["update".into()], None, progress)
     }
 
@@ -384,6 +409,73 @@ fn inhibit() -> Option<zbus::zvariant::OwnedFd> {
         )
         .ok()?;
     reply.body().deserialize().ok()
+}
+
+/// Where apt and dpkg keep others out.
+const APT_LOCKS: [&str; 4] = [
+    "/var/lib/dpkg/lock-frontend",
+    "/var/lib/dpkg/lock",
+    "/var/lib/apt/lists/lock",
+    "/var/cache/apt/archives/lock",
+];
+
+/// Wait while another program, such as the background updates, has apt. It is
+/// only looked at: apt takes the locks itself.
+fn wait_for_apt(stop: &Stop, progress: Progress) -> Result<()> {
+    let taken = |path: &str| {
+        fs::OpenOptions::new().write(true).open(path).is_ok_and(|f| {
+            // Let go again when the file is closed, at the end of this line.
+            rustix::fs::fcntl_lock(&f, rustix::fs::FlockOperation::NonBlockingLockExclusive)
+                .is_err()
+        })
+    };
+    for _ in 0..3600 {
+        if !APT_LOCKS.iter().any(|p| taken(p)) {
+            return Ok(());
+        }
+        if stop.asked() {
+            return Err(Error::Stopped);
+        }
+        progress(0, "wait");
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    Err(Error::Message(
+        "Another program is still installing. Try again later.".into(),
+    ))
+}
+
+/// Download first, which changes nothing and so may be stopped. The stage says
+/// how many bytes there are to fetch.
+fn fetch(words: &[String], stop: &Stop, progress: Progress) -> Result<()> {
+    let mut args = vec!["--print-uris", "-y", "-qq", "-o", "Debug::NoLocking=1"];
+    args.extend(words.iter().map(String::as_str));
+    let need = bytes_to_fetch(&read("/usr/bin/apt-get", &args)?);
+    if need == 0 {
+        return Ok(());
+    }
+    let stage = format!("download {need}");
+    progress(0, &stage);
+    let mut args = vec!["-d".to_owned()];
+    args.extend_from_slice(words);
+    apt_until(&args, None, Some(stop), &mut |percent, what| {
+        if what == "download" {
+            progress(percent, &stage);
+        }
+    })
+}
+
+/// What `--print-uris` lists to get, without what is on this disk already: the
+/// `.deb` being installed, or a repository in a folder.
+fn bytes_to_fetch(uris: &str) -> u64 {
+    let remote: String = uris
+        .lines()
+        .filter(|l| !l.starts_with("'file:"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    crate::update::offer::sizes(&remote)
+        .iter()
+        .map(|s| s.1)
+        .sum()
 }
 
 /// Room for what has to be downloaded and unpacked, or nothing starts.
@@ -536,6 +628,13 @@ fn now() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_on_the_disk_already_is_no_download() {
+        let uris = "'file:/tmp/a.deb' a_1_all.deb 644 \n\
+                    'http://deb.debian.org/pool/b.deb' b_1_all.deb 1000 SHA256:x\n";
+        assert_eq!(bytes_to_fetch(uris), 1000);
+    }
 
     #[test]
     fn jobs_become_fixed_words() {

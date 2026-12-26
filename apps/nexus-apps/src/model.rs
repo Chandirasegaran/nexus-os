@@ -3,7 +3,7 @@
 use crate::{system, user::Home};
 use chrono::TimeZone;
 use nexus_appd::{
-    DebInfo, Plan,
+    DebInfo, Plan, apt, package_name, parse_simulation, sanitize,
     work::{Job, Work},
 };
 use std::{fmt, path::PathBuf, process::Command};
@@ -95,6 +95,50 @@ pub fn updates() -> Result<Updates, String> {
             .plan(&Job::Update(Vec::new()))
             .map_err(|e| e.to_string())?,
         unused: work.plan(&Job::CleanUp).map_err(|e| e.to_string())?,
+    })
+}
+
+/// What a package file holds, read as the signed-in user: for while the
+/// service is busy with something else. It cannot say whether a change is
+/// allowed; the service does when its turn comes.
+pub fn peek_deb(path: &std::path::Path) -> Result<DebInfo, String> {
+    let path = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
+    let file = path.to_str().ok_or("That is not a package file.")?;
+    let out = Command::new("/usr/bin/dpkg-deb")
+        .args(["-f", file, "Package", "Version", "Installed-Size", "Maintainer", "Description"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err("This package file is broken.".into());
+    }
+    let control = String::from_utf8_lossy(&out.stdout).into_owned();
+    let get = |key, most| {
+        sanitize(apt::field(&control, key).unwrap_or_default(), most)
+    };
+    let package = get("Package", 128);
+    if !package_name(&package) {
+        return Err("This package file is broken.".into());
+    }
+    let simulated = Command::new("/usr/bin/apt-get")
+        .args(["-s", "-q", "-o", "Debug::NoLocking=1", "install", "--allow-downgrades", "--", file])
+        .env("LC_ALL", "C.UTF-8")
+        .output()
+        .map_or_else(
+            |_| String::new(),
+            |o| String::from_utf8_lossy(&o.stdout).into_owned(),
+        );
+    Ok(DebInfo {
+        installed: apt::installed()
+            .ok()
+            .and_then(|have| have.get(&package).map(|p| p.version.clone())),
+        version: get("Version", 128),
+        kb: get("Installed-Size", 32).parse().unwrap_or(0),
+        summary: get("Description", 240),
+        maintainer: get("Maintainer", 160),
+        package,
+        known_source: true,
+        plan: parse_simulation(&simulated),
+        token: String::new(),
     })
 }
 

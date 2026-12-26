@@ -2,7 +2,7 @@
 
 mod installed;
 
-pub use installed::{app_of, data_dirs, find_icon};
+pub use installed::{app_of, data_dirs, find_icon, installed_by_apps};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DesktopEntry {

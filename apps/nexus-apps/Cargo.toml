@@ -12,6 +12,7 @@ nexus-ui = { path = "../../crates/nexus-ui" }
 nexus-fs = { path = "../../crates/nexus-fs" }
 nexus-launcher = { path = "../../crates/nexus-launcher" }
 nexus-appd = { path = "../../crates/nexus-appd" }
+zbus = "5"
 iced = { version = "0.14", default-features = false, features = [
     "tiny-skia",
     "smol",

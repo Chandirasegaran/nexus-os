@@ -5,6 +5,7 @@ pub mod config;
 pub mod icons;
 pub mod security;
 pub mod theme;
+pub mod tile;
 
 pub const OS_NAME: &str = "NexusOS";
 pub const GREETER_NAME: &str = "nexus-greeter";

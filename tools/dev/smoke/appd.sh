@@ -17,7 +17,7 @@ work=$(mktemp -d)
 chmod 755 "$work"
 fail() { echo "FAIL [$name]: $*"; tail -n 15 "$work/log" 2>/dev/null || true; exit 1; }
 pass() { echo "PASS [$name]: $*"; }
-trap 'rm -f /etc/apt/sources.list.d/nexus-test.list; dpkg --purge nx-app nx-lib nx-extra nx-bad nexus-nxtest nx-needs >/dev/null 2>&1 || true' EXIT
+trap 'rm -f /etc/apt/sources.list.d/nexus-test.list; dpkg --purge nx-app nx-lib nx-extra nx-bad nx-solo nexus-nxtest nx-needs >/dev/null 2>&1 || true' EXIT
 
 mkdir -p "$work/repo"
 deb() { # name version [depends] [postinst]
@@ -50,6 +50,9 @@ a refresh || fail "refresh"
 
 a run '{"Install":["nx-app"]}' || fail "install"
 [[ $(version nx-app) == "installed 1.0" && $(version nx-lib) == "installed 1.0" ]] || fail "not installed"
+# What leaves the service is a percent and a fixed stage, never apt's words.
+grep -q '% install$' "$work/log" || fail "no progress"
+! grep -Eq 'Unpacking|Setting up [a-z-]+ \(amd64\)|Retrieving' <(grep -E '^ *[0-9]+% ' "$work/log") || fail "apt's words came through"
 pass "install brings what it needs"
 
 deb nx-lib 2.0
@@ -101,3 +104,10 @@ touch "$work/ok"
 a repair || fail "repair"
 [[ $(version nx-bad) == "installed 1.0" && -z $(dpkg --audit) ]] || fail "not repaired: $(version nx-bad)"
 pass "an unfinished install is finished"
+
+deb nx-solo 1.0
+a inspect "$work/repo/nx-solo_1.0_all.deb" || fail "inspect nx-solo"
+token=$(grep -o '"token":"[^"]*' "$work/log" | cut -d'"' -f4)
+a run "{\"InstallDeb\":\"$token\"}" || fail "install nx-solo"
+! grep -q '% download' "$work/log" || fail "a file with nothing to fetch said it downloads"
+pass "nothing to fetch, nothing said to be downloading"

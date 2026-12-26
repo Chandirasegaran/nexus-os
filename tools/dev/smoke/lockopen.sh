@@ -22,6 +22,7 @@ hidden() { # what: nothing of any program on the screen
     done
 }
 
+tap_only
 start_comp "" NEXUS_LOCKER="$bin/nexus-lock" NEXUS_XWAYLAND=0
 open_foot 1 -o colors.background=ff00ff --fullscreen
 move 300 400

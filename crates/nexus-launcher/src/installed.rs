@@ -49,6 +49,56 @@ pub fn app_of(dirs: &[PathBuf], app_id: &str) -> Option<(String, DesktopEntry)> 
         })
 }
 
+/// The id of the menu entry of the program that Apps installed for this user
+/// and that runs as process `pid`, whatever its windows call themselves.
+/// `proc` is `/proc`.
+pub fn installed_by_apps(data_home: &Path, proc: &Path, pid: i32) -> Option<String> {
+    if pid <= 0 {
+        return None;
+    }
+    let apps = std::fs::canonicalize(data_home.join("nexus-apps")).ok()?;
+    let own = |path: &Path| {
+        let mut parts = path.strip_prefix(&apps).ok()?.components();
+        let id = parts.next()?.as_os_str().to_str()?;
+        // A file inside it, and no half-unpacked folder.
+        (parts.next().is_some() && !id.starts_with('.')).then(|| id.to_owned())
+    };
+    let proc = proc.join(pid.to_string());
+    let exe = std::fs::read_link(proc.join("exe")).ok()?;
+    let id = own(&exe).or_else(|| {
+        let exe_text = exe.to_string_lossy();
+        // An AppImage runs from where it unpacks or mounts itself, and says
+        // which file it is. The folder is asked for too: what it starts
+        // inherits the word, and is another program.
+        if exe_text.contains("/.mount_") || exe_text.contains("/appimage_extracted_") {
+            let environ = std::fs::read(proc.join("environ")).ok()?;
+            let file = environ
+                .split(|b| *b == 0)
+                .find_map(|v| v.strip_prefix(b"APPIMAGE="))?;
+            return own(Path::new(std::str::from_utf8(file).ok()?));
+        }
+        // A script: the file it was started with.
+        let interpreter = exe.file_name()?.to_str()?;
+        if !["sh", "bash", "dash", "perl"].contains(&interpreter)
+            && !interpreter.starts_with("python")
+        {
+            return None;
+        }
+        let line = std::fs::read(proc.join("cmdline")).ok()?;
+        let script = line
+            .split(|b| *b == 0)
+            .skip(1)
+            .find(|a| !a.starts_with(b"-"))?;
+        own(Path::new(std::str::from_utf8(script).ok()?))
+    })?;
+    let entry = format!("nexus-app-{id}");
+    data_home
+        .join("applications")
+        .join(format!("{entry}.desktop"))
+        .is_file()
+        .then_some(entry)
+}
+
 /// Look the icon `name` up in the themes under `dirs`.
 pub fn find_icon(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
     if name.is_empty() {
@@ -94,6 +144,50 @@ pub fn find_icon(dirs: &[PathBuf], name: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_of_an_installed_program_is_that_program() {
+        use std::os::unix::fs::symlink;
+        let dir = std::env::temp_dir().join(format!("nexus-by-apps-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let data = dir.join("data");
+        let files = data.join("nexus-apps/localsend/files");
+        std::fs::create_dir_all(&files).unwrap();
+        std::fs::create_dir_all(data.join("applications")).unwrap();
+        std::fs::write(data.join("applications/nexus-app-localsend.desktop"), "x").unwrap();
+        let files = std::fs::canonicalize(&files).unwrap();
+        let proc = dir.join("proc");
+        let process = |pid: i32, exe: &Path, cmdline: &str, environ: &str| {
+            let at = proc.join(pid.to_string());
+            std::fs::create_dir_all(&at).unwrap();
+            symlink(exe, at.join("exe")).unwrap();
+            std::fs::write(at.join("cmdline"), cmdline).unwrap();
+            std::fs::write(at.join("environ"), environ).unwrap();
+            installed_by_apps(&data, &proc, pid)
+        };
+        let ours = Some("nexus-app-localsend".to_owned());
+        let program = files.join("localsend_app");
+        let script = files.join("run.sh");
+        assert_eq!(process(1, &program, "", ""), ours);
+        assert_eq!(
+            process(
+                2,
+                Path::new("/usr/bin/bash"),
+                &format!("bash\0-e\0{}\0", script.display()),
+                ""
+            ),
+            ours
+        );
+        let image = format!("A=1\0APPIMAGE={}\0", program.display());
+        assert_eq!(process(3, Path::new("/tmp/.mount_abc/app"), "", &image), ours);
+        // Started by it, but not it.
+        assert_eq!(process(4, Path::new("/usr/bin/foot"), "", &image), None);
+        // Opening a file in its folder is not being it.
+        let opened = format!("nexus-edit\0{}\0", script.display());
+        assert_eq!(process(5, Path::new("/usr/bin/nexus-edit"), &opened, ""), None);
+        assert_eq!(installed_by_apps(&data, &proc, 0), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn icons_and_entries_are_found_and_paths_stay_inside() {

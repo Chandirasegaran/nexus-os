@@ -1,12 +1,14 @@
 //! Running `apt-get`, `dpkg-query` and `dpkg-deb` with clean environments
 //! and bounded output, never through a shell.
 
-use crate::{Error, Result};
+use crate::{Error, Result, Stop};
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read},
     path::Path,
     process::{Command, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
 };
 
 /// Upper bound on captured stdout/stderr from package tools.
@@ -102,8 +104,19 @@ pub fn said(err: &str) -> String {
     crate::sanitize(&text, 400)
 }
 
-/// Run apt-get, passing on how far it is.
+/// Run apt-get, passing on how far it is: a percent and a stage, never its
+/// own words.
 pub fn apt(args: &[String], cwd: Option<&Path>, progress: &mut dyn FnMut(u32, &str)) -> Result<()> {
+    apt_until(args, cwd, None, progress)
+}
+
+/// `stop` kills it. Only for a run that changes nothing, such as `-d`.
+pub fn apt_until(
+    args: &[String],
+    cwd: Option<&Path>,
+    stop: Option<&Stop>,
+    progress: &mut dyn FnMut(u32, &str),
+) -> Result<()> {
     let mut c = command("/usr/bin/apt-get");
     c.args(APT)
         .args(args)
@@ -121,17 +134,40 @@ pub fn apt(args: &[String], cwd: Option<&Path>, progress: &mut dyn FnMut(u32, &s
         .take()
         .ok_or_else(|| Error::Message("no pipe".into()))?;
     let errors = std::thread::spawn(move || read_bounded(err));
-    if let Some(out) = child.stdout.take() {
-        for line in BufReader::new(out)
-            .split(b'\n')
-            .map_while(std::result::Result::ok)
-        {
-            if let Some((percent, words)) = status_line(&String::from_utf8_lossy(&line)) {
-                progress(percent, &words);
+    let over = AtomicBool::new(false);
+    // Not yet waited for, so the number stays this child's.
+    let pid = rustix::process::Pid::from_child(&child);
+    let out = child.stdout.take();
+    std::thread::scope(|scope| {
+        if let Some(stop) = stop {
+            let over = &over;
+            scope.spawn(move || {
+                while !over.load(Ordering::SeqCst) {
+                    if stop.asked() {
+                        // Gone already: nothing to stop.
+                        let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            });
+        }
+        if let Some(out) = out {
+            for line in BufReader::new(out)
+                .split(b'\n')
+                .map_while(std::result::Result::ok)
+            {
+                if let Some((stage, percent)) = status_line(&String::from_utf8_lossy(&line)) {
+                    progress(percent, stage);
+                }
             }
         }
-    }
+        over.store(true, Ordering::SeqCst);
+    });
     let status = child.wait()?;
+    if stop.is_some_and(Stop::asked) {
+        return Err(Error::Stopped);
+    }
     let errors = errors.join().unwrap_or_default();
     if status.success() {
         Ok(())
@@ -143,19 +179,18 @@ pub fn apt(args: &[String], cwd: Option<&Path>, progress: &mut dyn FnMut(u32, &s
     }
 }
 
-/// `pmstatus:name:percent:words` and `dlstatus:n:percent:words`.
-pub fn status_line(line: &str) -> Option<(u32, String)> {
+/// `pmstatus:name:percent:words` and `dlstatus:n:percent:words`, as one of two
+/// fixed stages and a number. The words may hold anything a package chose.
+pub fn status_line(line: &str) -> Option<(&'static str, u32)> {
     let mut parts = line.splitn(4, ':');
-    let kind = parts.next()?;
-    if kind != "pmstatus" && kind != "dlstatus" {
-        return None;
-    }
-    let (_, percent, words) = (parts.next()?, parts.next()?, parts.next()?);
+    let stage = match parts.next()? {
+        "pmstatus" => "install",
+        "dlstatus" => "download",
+        _ => return None,
+    };
+    let (_, percent, _) = (parts.next()?, parts.next()?, parts.next()?);
     let percent: f32 = percent.trim().parse().ok()?;
-    Some((
-        percent.clamp(0.0, 100.0) as u32,
-        crate::sanitize(words, 200),
-    ))
+    Some((stage, percent.clamp(0.0, 100.0) as u32))
 }
 
 /// What is installed, by name.
@@ -231,7 +266,11 @@ mod tests {
     fn apt_status() {
         assert_eq!(
             status_line("pmstatus:vlc:42.8571:Unpacking vlc (amd64)"),
-            Some((42, "Unpacking vlc (amd64)".into()))
+            Some(("install", 42))
+        );
+        assert_eq!(
+            status_line("dlstatus:1:250:Retrieving file 1 of 2"),
+            Some(("download", 100))
         );
         assert_eq!(status_line("Get:1 http://x"), None);
     }

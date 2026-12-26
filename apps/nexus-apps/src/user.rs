@@ -5,7 +5,7 @@
 
 use crate::unpack::{
     FileKind, bwrap, clean, file_kind, free_folder, icon_in, is_source, name_and_version, programs,
-    quoted, run_job, size_kb, slug, title, unpack_here, unpack_sandboxed, walk, word,
+    quoted, menu_of, run_job, size_kb, slug, title, unpack_here, unpack_sandboxed, walk, word,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -19,7 +19,13 @@ use std::{
 };
 
 const MOST_RECORD: u64 = 256 << 10;
+const MOST_ICON: u64 = 2 << 20;
+/// Raised when the looking for names and icons gets better: programs installed
+/// before are then looked at again.
+const LOOKED: u32 = 1;
 const MOST_DESKTOP: u64 = 1 << 20;
+/// How deep a program may hide its icon.
+const ICON_DEPTH: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Record {
@@ -33,6 +39,11 @@ pub struct Record {
     pub kb: u64,
     /// Seconds since 1970.
     pub installed: u64,
+    /// The app id its windows use, when its own menu entry says so.
+    #[serde(default)]
+    pub wm_class: String,
+    #[serde(default)]
+    pub looked: u32,
 }
 
 /// Unpacked and looked at, not installed yet.
@@ -180,16 +191,20 @@ impl Home {
             return Ok(Looked::Source(to));
         }
         let programs: Vec<PathBuf> = programs.into_iter().map(|p| prefix.join(p)).collect();
-        let icon = icon_in(&seen, &name).map(|p| prefix.join(p));
+        let found = look_over(&root, &programs[0], &name);
         let record = Record {
             id: slug(&name),
-            name: title(&name),
+            name: found.name.unwrap_or_else(|| readable(&name)),
             version,
             appimage: false,
             program: programs[0].clone(),
-            icon,
+            icon: found
+                .icon
+                .and_then(|(p, _)| Some(p.strip_prefix(&files).ok()?.to_owned())),
             kb: size_kb(&files),
             installed: 0,
+            wm_class: found.wm_class,
+            looked: LOOKED,
         };
         Ok(self.staged(stage, record, programs, unsure))
     }
@@ -207,18 +222,26 @@ impl Home {
         if sandbox {
             extract_appimage_meta(&to, &meta);
         }
-        let (name, app_ver, icon) = read_appimage_meta(&meta.join("squashfs-root"), &files, &stem);
+        let found = read_appimage_meta(&meta.join("squashfs-root"), &stem);
+        let icon = found.icon.and_then(|(from, kind)| {
+            let to = PathBuf::from(format!("icon.{kind}"));
+            fs::copy(from, files.join(&to)).ok()?;
+            Some(to)
+        });
         // Best-effort cleanup of temporary AppImage metadata directory.
         let _ = fs::remove_dir_all(&meta);
+        let name = found.name.unwrap_or_else(|| readable(&stem));
         let record = Record {
             id: slug(&name),
             name,
-            version: app_ver.unwrap_or(version),
+            version: found.version.unwrap_or(version),
             appimage: true,
             program: program.clone(),
             icon,
             kb: size_kb(&files),
             installed: 0,
+            wm_class: found.wm_class,
+            looked: LOOKED,
         };
         Ok(self.staged(stage, record, vec![program], false))
     }
@@ -255,6 +278,7 @@ impl Home {
         if run.chars().any(char::is_control) {
             return Err("The program's name holds odd characters.".into());
         }
+        settle_icon(&staged.folder.join("files"), &mut record)?;
         let json = serde_json::to_vec(&record).map_err(word)?;
         nexus_appd::write_atomic(&staged.folder.join("app.json"), &json).map_err(word)?;
         // The older version goes to the Trash; settings are elsewhere and stay.
@@ -265,19 +289,93 @@ impl Home {
         let program = to.join("files").join(&record.program);
         let mode = fs::metadata(&program).map_err(word)?.permissions().mode();
         fs::set_permissions(&program, fs::Permissions::from_mode(mode | 0o700)).map_err(word)?;
-        let desktop = self.desktop_file(&record.id);
+        self.write_entry(&record)?;
+        Ok(record)
+    }
+
+    /// The menu entry of an installed program.
+    fn write_entry(&self, record: &Record) -> Result<(), String> {
+        let run = self.folder(&record.id).join("files").join(&record.program);
+        let run = run.to_str().ok_or("The program's name is not text.")?;
+        if run.chars().any(char::is_control) {
+            return Err("The program's name holds odd characters.".into());
+        }
         fs::create_dir_all(self.data.join("applications")).map_err(word)?;
         let mut entry = format!(
             "[Desktop Entry]\nType=Application\nName={}\nExec={}\nTerminal=false\nCategories=Utility;\nX-Nexus-App={}\n",
-            record.name,
+            clean(&record.name),
             quoted(run),
             record.id
         );
-        if let Some(icon) = self.icon(&record) {
+        if let Some(icon) = self.icon(record) {
             entry += &format!("Icon={}\n", icon.display());
         }
-        nexus_appd::write_atomic(&desktop, entry.as_bytes()).map_err(word)?;
-        Ok(record)
+        if !record.wm_class.is_empty() {
+            entry += &format!("StartupWMClass={}\n", clean(&record.wm_class));
+        }
+        nexus_appd::write_atomic(&self.desktop_file(&record.id), entry.as_bytes()).map_err(word)
+    }
+
+    /// Look again at what an earlier version installed, for its name, its icon
+    /// and the id of its windows. True if anything was written.
+    pub fn repair(&self, sandbox: bool) -> bool {
+        let mut wrote = false;
+        for mut record in self.list() {
+            if record.looked >= LOOKED {
+                continue;
+            }
+            let folder = self.folder(&record.id);
+            let files = folder.join("files");
+            let found = if record.appimage {
+                let meta = folder.join("meta");
+                // Best-effort: what a stopped repair left behind.
+                let _ = fs::remove_dir_all(&meta);
+                if fs::create_dir(&meta).is_err() {
+                    continue;
+                }
+                if sandbox {
+                    extract_appimage_meta(&files.join(&record.program), &meta);
+                }
+                let found = read_appimage_meta(&meta.join("squashfs-root"), &record.name);
+                let icon = found.icon.and_then(|(from, kind)| {
+                    let to = files.join(format!("icon.{kind}"));
+                    fs::copy(from, &to).ok()?;
+                    Some((to, kind))
+                });
+                // Best-effort cleanup of temporary AppImage metadata directory.
+                let _ = fs::remove_dir_all(&meta);
+                Found { icon, ..found }
+            } else {
+                // The one folder most archives hold, or the files themselves.
+                let root = match record.program.components().next() {
+                    Some(first) if record.program.components().count() > 1 => files.join(first),
+                    _ => files.clone(),
+                };
+                look_over(&root, &record.program, &record.name)
+            };
+            if let Some(name) = found.name {
+                record.name = name;
+            }
+            if let Some((path, _)) = found.icon
+                && let Ok(rel) = path.strip_prefix(&files)
+            {
+                record.icon = Some(rel.to_owned());
+            }
+            record.wm_class = found.wm_class;
+            record.looked = LOOKED;
+            if settle_icon(&files, &mut record).is_err() {
+                continue;
+            }
+            let Ok(json) = serde_json::to_vec(&record) else {
+                continue;
+            };
+            if nexus_appd::write_atomic(&folder.join("app.json"), &json).is_ok()
+                && self.write_entry(&record).is_ok()
+            {
+                wrote = true;
+            }
+        }
+        wrote
     }
 
     pub fn discard(&self, staged: &Staged) {
@@ -339,7 +437,7 @@ fn read_capped(path: &Path, limit: u64) -> Option<Vec<u8>> {
 }
 
 fn extract_appimage_meta(appimage: &Path, meta: &Path) {
-    for pattern in ["*.desktop", ".DirIcon", "*.png", "*.svg"] {
+    for pattern in ["*.desktop", ".DirIcon", "*.png", "*.svg", "usr/share/icons/*"] {
         // Best-effort metadata extraction inside sandbox; missing patterns are fine.
         let _ = bwrap(&[(appimage, "/run/app")], meta, "15")
             .args([
@@ -355,50 +453,102 @@ fn extract_appimage_meta(appimage: &Path, meta: &Path) {
     }
 }
 
-fn read_appimage_meta(
-    root: &Path,
-    files: &Path,
-    stem: &str,
-) -> (String, Option<String>, Option<PathBuf>) {
+/// What an unpacked program says about itself.
+struct Found {
+    name: Option<String>,
+    version: Option<String>,
+    /// The picture's full path and its kind.
+    icon: Option<(PathBuf, &'static str)>,
+    wm_class: String,
+}
+
+/// Its menu entry, if it brings one, and the picture that is most its own.
+fn look_over(root: &Path, program: &Path, name: &str) -> Found {
+    let seen = walk(root, ICON_DEPTH);
+    let menu = menu_of(&seen, program);
+    let mut names = vec![name.to_owned()];
+    names.extend(
+        program
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned()),
+    );
+    let menu_name = menu
+        .as_ref()
+        .map(|m| clean(&m.name))
+        .filter(|n| !n.is_empty());
+    names.extend(menu_name.clone());
+    let menu_icon = menu.as_ref().map_or("", |m| m.icon.as_str());
+    Found {
+        icon: icon_in(root, &seen, &names, menu_icon),
+        wm_class: menu.map_or_else(String::new, |m| clean(&m.wm_class)),
+        name: menu_name,
+        version: None,
+    }
+}
+
+fn read_appimage_meta(root: &Path, stem: &str) -> Found {
     // The AppImage made this folder itself: a link in its place could point
     // anywhere.
-    let own = fs::symlink_metadata(root).is_ok_and(|m| m.is_dir());
+    if !fs::symlink_metadata(root).is_ok_and(|m| m.is_dir()) {
+        return Found {
+            name: None,
+            version: None,
+            icon: None,
+            wm_class: String::new(),
+        };
+    }
     let inside = |p: &Path| {
         let real = fs::canonicalize(p).ok()?;
-        (own && real.starts_with(fs::canonicalize(root).ok()?) && real.is_file()).then_some(real)
+        (real.starts_with(fs::canonicalize(root).ok()?) && real.is_file()).then_some(real)
     };
-    let entry = fs::read_dir(root)
+    let version = fs::read_dir(root)
         .into_iter()
         .flatten()
         .flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x == "desktop"))
         .filter_map(|e| inside(&e.path()))
-        .find_map(|p| read_capped(&p, MOST_DESKTOP).and_then(|b| String::from_utf8(b).ok()));
-    let get = |key: &str| {
-        entry
-            .as_deref()?
-            .lines()
-            .find_map(|l| l.strip_prefix(key)?.strip_prefix('='))
-            .map(|v| clean(v.trim()))
-            .filter(|v| !v.is_empty())
-    };
-    let name = get("Name").unwrap_or_else(|| title(stem));
-    let mut icons = Vec::new();
-    if let Some(icon) = get("Icon").filter(|i| !i.contains('/')) {
-        icons.extend([format!("{icon}.svg"), format!("{icon}.png")]);
+        .find_map(|p| read_capped(&p, MOST_DESKTOP).and_then(|b| String::from_utf8(b).ok()))
+        .and_then(|entry| {
+            entry
+                .lines()
+                .find_map(|l| l.strip_prefix("X-AppImage-Version="))
+                .map(|v| clean(v.trim()))
+                .filter(|v| !v.is_empty())
+        });
+    Found {
+        version,
+        ..look_over(root, Path::new("AppRun"), stem)
     }
-    icons.push(".DirIcon".into());
-    let icon = icons.iter().find_map(|n| {
-        let real = inside(&root.join(n))?;
-        let ext = match real.extension().and_then(|e| e.to_str()) {
-            Some("svg") => "svg",
-            _ => "png",
-        };
-        let to = PathBuf::from(format!("icon.{ext}"));
-        fs::copy(real, files.join(&to)).ok()?;
-        Some(to)
-    });
-    (name, get("X-AppImage-Version"), icon)
+}
+
+/// Give the program a picture of its own: a copy of the one found, or else a
+/// tile with its letter. Its place survives whatever the program does with its
+/// own files.
+fn settle_icon(files: &Path, record: &mut Record) -> Result<(), String> {
+    let found = record
+        .icon
+        .as_ref()
+        .map(|p| files.join(p))
+        .filter(|p| p.is_file());
+    // By what is in it: `.DirIcon` and the like have no ending.
+    let kind = match &found {
+        Some(p) if !read_capped(p, 8).is_some_and(|h| h.starts_with(b"\x89PNG")) => "svg",
+        Some(_) => "png",
+        None => "svg",
+    };
+    let to = PathBuf::from(format!(".nexus-icon.{kind}"));
+    let bytes = match &found {
+        Some(p) => read_capped(p, MOST_ICON).ok_or("The icon cannot be read.")?,
+        None => shell_core::tile::svg(&record.name).into_bytes(),
+    };
+    nexus_appd::write_atomic(&files.join(&to), &bytes).map_err(word)?;
+    record.icon = Some(to);
+    Ok(())
+}
+
+/// "Foo-Bar" is "Foo Bar".
+fn readable(name: &str) -> String {
+    title(&name.replace('-', " "))
 }
 
 #[cfg(test)]
@@ -535,6 +685,114 @@ mod tests {
         assert!(home.list().is_empty() && !home.desktop_file("demo").exists());
         assert!(home.home.join(".config/demo").exists());
         assert!(home.data.join("Trash/files").read_dir().unwrap().count() >= 2);
+    }
+
+    /// The start of a PNG: enough to tell its size.
+    fn png(side: u32) -> Vec<u8> {
+        let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        b.extend(side.to_be_bytes());
+        b.extend(side.to_be_bytes());
+        b.extend([8, 6, 0, 0, 0]);
+        b
+    }
+
+    /// A Flutter program as LocalSend ships it: no menu entry, the logo deep
+    /// inside its assets.
+    #[test]
+    fn the_logo_of_a_flutter_archive_is_its_icon() {
+        let s = Scratch::new("flutter");
+        let home = s.home();
+        let file = s.0.join("LocalSend-1.17.0-linux-x86-64.tar");
+        let (small, white, big, huge, plugin) = (png(32), png(32), png(512), png(1024), png(512));
+        let img = "data/flutter_assets/assets/img";
+        archive(
+            &file,
+            &[
+                Item::File("localsend_app", b"\x7fELF....", 0o755),
+                Item::File("lib/libapp.so", b"\x7fELF....", 0o755),
+                Item::File(&format!("{img}/logo-32.png"), &small, 0o644),
+                Item::File(&format!("{img}/logo-32-white.png"), &white, 0o644),
+                Item::File(&format!("{img}/logo-512.png"), &big, 0o644),
+                Item::File(&format!("{img}/splash.png"), &huge, 0o644),
+                Item::File("data/flutter_assets/packages/x/assets/icon.png", &plugin, 0o644),
+            ],
+        );
+        let Looked::App(staged) = home.look(&file, false).unwrap() else {
+            panic!("not an app");
+        };
+        let r = home.install(&staged, 0).unwrap();
+        assert_eq!(r.name, "LocalSend");
+        let icon = home.icon(&r).expect("no icon");
+        assert_eq!(icon.extension().unwrap(), "png");
+        assert_eq!(fs::read(&icon).unwrap(), big);
+        let entry = fs::read_to_string(home.desktop_file(&r.id)).unwrap();
+        assert!(entry.contains(&format!("Icon={}\n", icon.display())), "{entry}");
+    }
+
+    #[test]
+    fn a_menu_entry_gives_the_name_the_icon_and_the_window_id() {
+        let s = Scratch::new("menu");
+        let home = s.home();
+        let file = s.0.join("thing-2.0.tar");
+        let (theme, other) = (png(256), png(512));
+        archive(
+            &file,
+            &[
+                Item::File("thing/thing", b"\x7fELF....", 0o755),
+                Item::File(
+                    "thing/thing.desktop",
+                    b"[Desktop Entry]\nType=Application\nName=The Thing\nExec=thing %U\nIcon=org.example.Thing\nStartupWMClass=org.example.thing_app\n",
+                    0o644,
+                ),
+                Item::File(
+                    "thing/usr/share/icons/hicolor/256x256/apps/org.example.Thing.png",
+                    &theme,
+                    0o644,
+                ),
+                Item::File("thing/logo.png", &other, 0o644),
+            ],
+        );
+        let Looked::App(staged) = home.look(&file, false).unwrap() else {
+            panic!("not an app");
+        };
+        let r = home.install(&staged, 0).unwrap();
+        assert_eq!((r.id.as_str(), r.name.as_str()), ("thing", "The Thing"));
+        assert_eq!(fs::read(home.icon(&r).unwrap()).unwrap(), theme);
+        let entry = fs::read_to_string(home.desktop_file("thing")).unwrap();
+        assert!(entry.contains("StartupWMClass=org.example.thing_app\n"), "{entry}");
+    }
+
+    #[test]
+    fn an_app_installed_before_is_repaired_and_one_without_a_picture_gets_its_letter() {
+        let s = Scratch::new("repair");
+        let home = s.home();
+        let files = home.folder("localsend").join("files");
+        fs::create_dir_all(files.join("data/flutter_assets/assets/img")).unwrap();
+        fs::write(files.join("localsend_app"), b"\x7fELF....").unwrap();
+        let big = png(512);
+        fs::write(files.join("data/flutter_assets/assets/img/logo-512.png"), &big).unwrap();
+        let bare = home.folder("bare").join("files");
+        fs::create_dir_all(&bare).unwrap();
+        fs::write(bare.join("bare"), b"\x7fELF....").unwrap();
+        // As 0.1.1 wrote it.
+        for (id, name, program) in [("localsend", "LocalSend", "localsend_app"), ("bare", "Bare", "bare")] {
+            let record = format!(
+                r#"{{"id":"{id}","name":"{name}","version":"1","appimage":false,"program":"{program}","icon":null,"kb":1,"installed":1}}"#
+            );
+            fs::write(home.folder(id).join("app.json"), record).unwrap();
+        }
+        assert!(home.repair(false));
+        let list = home.list();
+        let icon = |id: &str| home.icon(list.iter().find(|r| r.id == id).unwrap()).unwrap();
+        assert_eq!(fs::read(icon("localsend")).unwrap(), big);
+        assert!(fs::read_to_string(icon("bare")).unwrap().starts_with("<svg"));
+        assert!(
+            fs::read_to_string(home.desktop_file("localsend"))
+                .unwrap()
+                .contains(&format!("Icon={}", icon("localsend").display()))
+        );
+        // Once is enough.
+        assert!(!home.repair(false));
     }
 
     #[test]

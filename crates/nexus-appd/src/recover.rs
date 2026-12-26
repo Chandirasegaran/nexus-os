@@ -109,7 +109,7 @@ impl Work {
         if !self.unfinished() {
             return Ok(String::new());
         }
-        progress(0, "Finishing an install that was interrupted");
+        progress(0, "finish");
         self.unpack_again();
         let out = crate::apt::command("/usr/bin/dpkg")
             .args(["--configure", "-a", "--force-confdef", "--force-confold"])
