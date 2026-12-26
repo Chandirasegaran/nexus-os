@@ -318,7 +318,7 @@ fn somebody_else_cannot_be_added_and_others_are_out_of_reach() {
         }
     };
     assert!(said);
-    drop(events);
+    stream.shutdown(std::net::Shutdown::Both).unwrap();
     std::thread::sleep(Duration::from_millis(100));
     t.scene("bala");
     assert_eq!(t.verify(), Verdict::No);
@@ -376,7 +376,7 @@ fn the_hints_say_what_is_wrong() {
                 _ => {}
             }
         }
-        drop(events);
+        stream.shutdown(std::net::Shutdown::Both).unwrap();
         std::thread::sleep(Duration::from_millis(100));
     }
     assert_eq!(t.kept(), 0);
