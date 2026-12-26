@@ -348,6 +348,8 @@ It is part of the system's networking, not an app. `nexus-netd` works beside Net
 - Two networks behind the same router give no gain. We detect this by comparing public addresses and say so.
 - Quick settings shows the live speed of each network and one switch.
 
+**In 0.1.2** only Share is built, as routing rules in the system helper instead of `nexus-netd` and nftables marks: [network-boost.md](network-boost.md) says what differs.
+
 **Checks:** in a virtual test network with two limited links (50 and 30 Mbit/s), a split download reaches at least 85% of the sum. With Share on, 20 parallel downloads reach at least 80%. Pulling one link never stops new connections. Turning Boost off restores the exact earlier routes.
 
 Quick settings, icons and battery levels belong to phase 2. Network boost belongs to phase 4.

@@ -42,7 +42,7 @@ Last updated: 25 December 2026, on branch `main`. The design is in [docs/PLAN.md
 ## After the first test release
 
 - [ ] Casting: Miracast, Chromecast, DLNA and AirPlay speakers
-- [ ] Network boost over several connections
+- [ ] Network boost over several connections: sharing by website is built (docs/network-boost.md); open: run tools/dev/boost-netns.sh, try two real lines, split downloads
 - [ ] Face unlock with an infrared camera
 - [ ] Remote desktop, both ways
 - [ ] Theme editor
