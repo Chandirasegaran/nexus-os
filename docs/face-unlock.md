@@ -76,6 +76,21 @@ once, a notice offers "Set up face unlock"; its button opens Sign-in options.
 Login screen: only after a password sign-in since start-up, so never
 right after switching on. "Not recognised" stays until a click on the sign.
 
+## Decisions waiting for the owner
+
+Taken while building; each stands until the owner says otherwise.
+
+1. "Remove" deletes the face data at once, without a password or a question.
+2. After start-up only the password allows face unlock, not a PIN. For this
+   `nexus-authd` (root) tells the face service when the password was last used.
+3. The password window shows a button and never looks by itself. Switching
+   administrator use off asks no password.
+4. The lock screen looks when the cover is left or the computer wakes, not
+   right after Win+L.
+5. A camera need not be on USB; it must be hardware and give grey pictures only.
+6. A face too far away costs none of the three tries.
+7. At the first sign-in the offer is one notice, not a page of a wizard.
+
 ## Weak points to review
 
 - A program running as the user can ask `verify` for that user: it learns yes or
@@ -102,11 +117,14 @@ right after switching on. "Not recognised" stays until a click on the sign.
 
 ## The models
 
-A model is two files and a small loader that implements `Model` in
-`crates/nexus-faced/src/lib.rs`. **The download alone does not switch anything
-on:** the loader and a program library to run ONNX files (`tract-onnx`, pure
-Rust, is the candidate) are still to be written, and nobody has checked that it
-runs these files.
+The loader is `crates/nexus-faced/src/model.rs`: it looks for the two files in
+`/usr/share/nexus/face`, prepares the pictures and reads the answers as OpenCV's
+`face_detect.cpp` and `face_recognize.cpp` do. It is tested with a made-up
+network only. **A download alone does not switch anything on:** a library that
+runs ONNX files must still be added behind its `Runtime` trait (`tract-onnx`,
+pure Rust, is the candidate; nobody has checked that it runs these files). The
+score, overlap and likeness thresholds and the guess of the head's turn must be
+measured with the real models on a real infrared camera.
 
 Figures are the publishers' own. None says anything about infrared pictures.
 
