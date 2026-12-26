@@ -243,8 +243,8 @@ pub fn symbol(r: &mut Renderer, path: &'static str, at: Rectangle, color: Color,
 
 /// A small sign of the type on a preview that could be taken for a picture.
 pub fn mark(r: &mut Renderer, id: IconId, dark: bool, box_: Rectangle, alpha: f32, clip: Rectangle) {
-    use IconId::{Ebook, Music, Pdf, Video};
-    if box_.width < 32.0 || !matches!(id, Video | Pdf | Music | Ebook) {
+    use IconId::{Ebook, Pdf, Song, Video};
+    if box_.width < 32.0 || !matches!(id, Video | Pdf | Song | Ebook) {
         return;
     }
     let s = (box_.width / 3.0).clamp(14.0, 28.0);

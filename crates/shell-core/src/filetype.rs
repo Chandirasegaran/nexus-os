@@ -23,7 +23,7 @@ const TABLE: &[Row] = {
     use IconId as I;
     &[
     (I::Package, "Software package", "deb udeb", "application/vnd.debian.binary-package application/x-deb"),
-    (I::Package, "RPM software package", "rpm", "application/x-rpm"),
+    (I::Package, "RPM package", "rpm", "application/x-rpm"),
     (I::Archive, "Zip archive", "zip", "application/zip"),
     (I::Archive, "Java archive", "jar", "application/java-archive application/x-java-archive"),
     (I::Tarball, "Tar archive", "tar", "application/x-tar"),
@@ -62,7 +62,7 @@ const TABLE: &[Row] = {
     (I::Drawing, "SVG drawing", "svg svgz", "image/svg+xml image/svg+xml-compressed"),
     (I::Drawing, "Drawing", "odg ai eps ps vsd", "application/vnd.oasis.opendocument.graphics application/postscript image/x-eps"),
     (I::Raw, "Camera raw picture", "cr2 cr3 crw nef nrw arw srf sr2 dng raf orf rw2 pef srw x3f 3fr erf kdc mrw iiq", "image/x-dcraw image/x-canon-cr2 image/x-canon-cr3 image/x-nikon-nef image/x-sony-arw image/x-adobe-dng image/x-fuji-raf"),
-    (I::Music, "Sound", "mp3 ogg oga flac wav m4a opus aac wma aiff aif mka mid midi amr ape wv m4b", "audio/mpeg audio/ogg audio/flac audio/x-wav audio/mp4 audio/aac audio/midi"),
+    (I::Song, "Sound", "mp3 ogg oga flac wav m4a opus aac wma aiff aif mka mid midi amr ape wv m4b", "audio/mpeg audio/ogg audio/flac audio/x-wav audio/mp4 audio/aac audio/midi"),
     (I::Playlist, "Playlist", "m3u m3u8 pls xspf wpl", "audio/x-mpegurl application/vnd.apple.mpegurl audio/x-scpls application/xspf+xml"),
     (I::Video, "Video", "mp4 mkv webm avi mov m4v mpg mpeg wmv flv 3gp ogv mts m2ts vob", "video/mp4 video/x-matroska video/webm video/quicktime video/mpeg video/x-msvideo"),
     (I::Subtitles, "Subtitles", "srt ass ssa vtt sub", "application/x-subrip text/x-ssa text/vtt"),
@@ -183,7 +183,7 @@ fn of_mime(mime: &str) -> Option<FileType> {
     let (class, _) = mime.split_once('/')?;
     Some(match class {
         "image" => typed(IconId::Image, "Picture"),
-        "audio" => typed(IconId::Music, "Sound"),
+        "audio" => typed(IconId::Song, "Sound"),
         "video" => typed(IconId::Video, "Video"),
         "font" => typed(IconId::Font, "Font"),
         "model" => typed(IconId::Model, "3D model"),
@@ -290,7 +290,7 @@ pub fn of_file(name: &str, size: u64, head: &[u8]) -> FileType {
                     IconId::Doc
                         | IconId::Image
                         | IconId::Pdf
-                        | IconId::Music
+                        | IconId::Song
                         | IconId::Video
                         | IconId::Archive
                 ) && !of_mime(m).is_some_and(|f| f.icon == t.icon) =>
@@ -311,7 +311,7 @@ mod tests {
         use IconId as I;
         #[rustfmt::skip]
         let cases: &[(&str, I, &str)] = &[
-            ("a.deb", I::Package, "Software package"), ("a.rpm", I::Package, "RPM software package"),
+            ("a.deb", I::Package, "Software package"), ("a.rpm", I::Package, "RPM package"),
             ("a.ZIP", I::Archive, "Zip archive"), ("a.tar", I::Tarball, "Tar archive"),
             ("my.photos.tar.gz", I::Tarball, "Compressed tar archive"), ("a.tar.zst", I::Tarball, "Compressed tar archive"),
             ("a.gz", I::Tarball, "Compressed file"), ("a.7z", I::Packed, "7z archive"), ("a.rar", I::Packed, "RAR archive"),
@@ -324,7 +324,7 @@ mod tests {
             ("a.xlsx", I::Spreadsheet, "Excel spreadsheet"), ("a.ods", I::Spreadsheet, "Spreadsheet"), ("a.csv", I::Spreadsheet, "CSV table"),
             ("a.odp", I::Slides, "Presentation"), ("a.epub", I::Ebook, "E-book"), ("a.jpeg", I::Image, "JPEG picture"),
             ("a.heic", I::Image, "HEIC picture"), ("a.avif", I::Image, "AVIF picture"), ("a.svg", I::Drawing, "SVG drawing"),
-            ("a.CR2", I::Raw, "Camera raw picture"), ("a.nef", I::Raw, "Camera raw picture"), ("a.flac", I::Music, "Sound"),
+            ("a.CR2", I::Raw, "Camera raw picture"), ("a.nef", I::Raw, "Camera raw picture"), ("a.flac", I::Song, "Sound"),
             ("a.m3u", I::Playlist, "Playlist"), ("a.mkv", I::Video, "Video"), ("a.srt", I::Subtitles, "Subtitles"),
             ("a.ttf", I::Font, "Font"), ("a.sh", I::Script, "Script"), ("a.py", I::Script, "Script"),
             ("a.rs", I::Code, "Source code"), ("a.html", I::Web, "Web page"), ("a.json", I::Data, "Data file"),

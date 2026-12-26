@@ -1033,6 +1033,11 @@ impl Files {
                 ])
             })
             .collect();
+        let pictured: Vec<String> = (0..t.len())
+            .filter_map(|i| t.item(i))
+            .filter(|i| self.thumbs.get(&i.path, i.entry.mtime).is_some())
+            .map(crate::tab::Item::shown)
+            .collect();
         let side: Vec<Value> = crate::sidebar::points(&self.rows, self.side_at);
         json!({
             "place": self.crumbs_debug(),
@@ -1050,6 +1055,7 @@ impl Files {
             "search": self.search_text,
             "details": self.prefs.details,
             "points": points,
+            "pictured": pictured,
             "side": side,
             "view": [self.view_at.x, self.view_at.y, self.view_at.width, self.view_at.height],
             "sheet": self.sheets.first().map(Sheet::debug),

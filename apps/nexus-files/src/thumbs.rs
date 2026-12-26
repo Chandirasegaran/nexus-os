@@ -31,7 +31,7 @@ pub fn can(name: &str) -> bool {
     use IconId as I;
     let t = filetype::of_name(name);
     match t.icon {
-        I::Image | I::Raw | I::Pdf | I::Video | I::Music | I::Font | I::Unknown => true,
+        I::Image | I::Raw | I::Pdf | I::Video | I::Song | I::Font | I::Unknown => true,
         // Text whose first lines can be shown.
         I::Doc | I::Markdown | I::Script | I::Code | I::Web | I::Data | I::Config => true,
         I::Log | I::Subtitles => true,
@@ -364,6 +364,24 @@ fn write_png(out: &Path, source: &Path, rgba: &image::RgbaImage) -> io::Result<(
     w.finish().map_err(fail)
 }
 
+/// Kinds whose first lines say what is in them.
+pub fn reads_as_text(icon: IconId) -> bool {
+    use IconId as I;
+    matches!(
+        icon,
+        I::Doc
+            | I::Markdown
+            | I::Script
+            | I::Code
+            | I::Web
+            | I::Data
+            | I::Config
+            | I::Log
+            | I::Subtitles
+            | I::Spreadsheet
+    )
+}
+
 /// How a preview is made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Preview {
@@ -395,23 +413,10 @@ impl Preview {
             I::Raw => Self::Raw,
             I::Pdf => Self::Pdf,
             I::Video => Self::Video,
-            I::Music => Self::Music,
+            I::Song => Self::Music,
             I::Ebook if name_can => Self::Epub,
             I::Font => Self::Font,
-            I::Doc
-            | I::Markdown
-            | I::Script
-            | I::Code
-            | I::Web
-            | I::Data
-            | I::Config
-            | I::Log
-            | I::Subtitles
-            | I::Spreadsheet
-                if filetype::is_text(&head(path)) =>
-            {
-                Self::Text
-            }
+            i if reads_as_text(i) && filetype::is_text(&head(path)) => Self::Text,
             _ => return None,
         })
     }
@@ -654,7 +659,7 @@ fn page(start: &[u8]) -> Option<String> {
     for (n, line) in lines.iter().enumerate() {
         let y = 26 + n * 17;
         svg.push_str(&format!(
-            "<text x='12' y='{y}' font-family='monospace' font-size='13' fill='#1f2937' \
+            "<text x='12' y='{y}' font-family=\"'Noto Sans Mono', 'Spline Sans Mono', 'DejaVu Sans Mono'\" font-size='13' fill='#1f2937' \
              xml:space='preserve'>{}</text>",
             escape(line)
         ));
@@ -668,9 +673,7 @@ fn text(path: &Path, size: u32) -> io::Result<image::RgbaImage> {
     File::open(path)?.take(8 << 10).read_to_end(&mut start)?;
     let svg = page(&start).ok_or_else(|| io::Error::other("empty"))?;
     let mut options = resvg::usvg::Options::default();
-    let fonts = options.fontdb_mut();
-    fonts.load_system_fonts();
-    fonts.set_monospace_family("Noto Sans Mono");
+    options.fontdb_mut().load_system_fonts();
     draw_svg(svg.as_bytes(), &options, size)
 }
 

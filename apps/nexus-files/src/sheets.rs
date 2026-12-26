@@ -73,8 +73,7 @@ fn look(path: &Path) -> Content {
     };
     if e.kind == nexus_fs::Kind::File {
         // Text is shown as text, to be read; a picture of its start is for the grid.
-        let text = shell_core::filetype::is_text(&thumbs::head(path))
-            && thumbs::kind(path).icon != shell_core::icons::IconId::Drawing;
+        let text = thumbs::reads_as_text(thumbs::kind(path).icon);
         if !text
             && thumbs::can(&e.name.to_string_lossy())
             && let Some((handle, _)) = thumbs::make(path, e.mtime, thumbs::LARGE)
