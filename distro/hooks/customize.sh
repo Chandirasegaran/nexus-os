@@ -19,6 +19,8 @@ if [ -n "${NEXUS_DEB:-}" ]; then
   for f in nexus-installer nexus-setup; do
     install -m 755 "/bins/$f" "$root/usr/bin/$f"
   done
+  # Keeps the writes of ntfsresize in order. Without it Windows is not made smaller.
+  install -D -m 644 /bins/libnexus_write_order.so "$root/usr/lib/nexusos/libnexus_write_order.so"
   data="$src/apps/nexus-setup/data"
   install -D -m 644 "$data/org.nexusos.Setup.desktop" "$root/usr/share/applications/org.nexusos.Setup.desktop"
   install -D -m 644 "$data/org.nexusos.Setup.svg" "$root/usr/share/icons/hicolor/scalable/apps/org.nexusos.Setup.svg"

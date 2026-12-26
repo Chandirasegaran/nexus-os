@@ -18,7 +18,7 @@ docker run --rm --init --cpus "${NEXUS_CPUS:-8}" --memory 6g \
   -e CARGO_TARGET_DIR=/target -w /src "${NEXUS_BUILD_IMAGE:-nexusos-unlock-test}" \
   bash -ec 'cargo build -q --locked --release --workspace --bins --lib
     for p; do install -s -m 755 "/target/release/nexus-$p" /out/; done
-    install -s -m 644 /target/release/libpam_nexus_pin.so /target/release/libpam_nexus_face.so /out/
+    install -s -m 644 /target/release/libpam_nexus_pin.so /target/release/libpam_nexus_face.so /target/release/libnexus_write_order.so /out/
     # The made-up camera and model of the tests never ship.
     ! grep -rqa NEXUS-FACE-STANDIN /out' _ "${programs[@]}"
 rm -rf "$out"

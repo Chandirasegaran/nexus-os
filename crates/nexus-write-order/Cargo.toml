@@ -1,0 +1,13 @@
+[package]
+name = "nexus-write-order"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "libnexus_write_order.so: puts the writes of ntfsresize on the disk in their order"
+
+[lib]
+name = "nexus_write_order"
+crate-type = ["cdylib"]
+
+[dependencies]
+libc = "0.2"
