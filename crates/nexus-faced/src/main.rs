@@ -18,7 +18,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         marker: "/run/nexus-faced/camera".into(),
         passwd: "/etc/passwd".into(),
         cameras: Box::new(v4l2::System::default()),
-        model: nexus_faced::installed_model(),
+        models: nexus_faced::installed_models(),
         authority: Box::new(Polkit),
         passwords: Box::new(Authd),
         limits: Limits::default(),

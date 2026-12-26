@@ -57,6 +57,27 @@ Tango is in the public domain. No code of a GPL terminal was used.
 https://github.com/rust-num), unmodified from crates.io, under MIT or
 Apache-2.0. `shell-core` uses them for exact sums.
 
+## Face unlock
+
+The two models, used unchanged, from OpenCV Zoo
+(https://github.com/opencv/opencv_zoo). They are not in git; a build takes them
+with `tools/models/face.sh`, and the package holds them in
+`/usr/share/nexus/face` with their licence texts, which are in `tools/models/`:
+
+- YuNet `face_detection_yunet_2023mar.onnx`, MIT, Copyright (c) 2020 Shiqi Yu
+- SFace `face_recognition_sface_2021dec.onnx`, Apache-2.0
+
+They are run by `tract` (`tract-onnx` 0.23.12, MIT or Apache-2.0,
+https://github.com/sonos/tract) in `nexus-faced` alone. What came into
+`Cargo.lock` with it, unmodified from crates.io: Apache-2.0 (`borsh-derive`,
+`minijinja`, `prost`, `prost-derive`), MIT (`derive-new`, `metrics`,
+`nom-language`), MIT or Unlicense (`same-file`, `walkdir`), and MIT or
+Apache-2.0 (`anymap3`, also BlueOak-1.0.0; `bit-set`, `bit-vec`, `downcast-rs`,
+`dyn-clone`, `dyn-hash`, `erased-serde`, `inventory`, `itertools`, `maplit`,
+`matrixmultiply`, `ndarray`, `num-complex`, `primal-check`, `rand_distr`,
+`rapidhash`, `rawpointer`, `rustfft`, `strength_reduce`, `string-interner`,
+`tract-*`, `transpose`, `typeid`, `xattr`).
+
 ## Time zones
 
 The Calendar, Clock and reminders use the `chrono-tz` crate (MIT or

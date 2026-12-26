@@ -8,4 +8,7 @@ description = "Face unlock: looks through the infrared camera and says yes or no
 [dependencies]
 nexus-auth = { path = "../nexus-auth", default-features = false }
 libc = "0.2"
+sha2 = "0.10"
+# Runs the two ONNX models, on the processor. Only here: nothing else needs it.
+tract-onnx = { version = "0.23.12", default-features = false }
 zbus = "5"

@@ -30,6 +30,8 @@ pub enum Camera {
     /// Only an ordinary camera, which a photo could fool.
     Ordinary,
     Infrared,
+    /// The recognition files are not the published ones: off, and said so.
+    Damaged,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -192,6 +194,7 @@ fn parse_status(said: &str) -> Option<Status> {
         "none" => Camera::None,
         "ordinary" => Camera::Ordinary,
         "infrared" => Camera::Infrared,
+        "damaged" => Camera::Damaged,
         _ => return None,
     };
     let enrolled = w.next()? == "1";

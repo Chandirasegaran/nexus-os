@@ -1,9 +1,10 @@
 //! The face service with the made-up camera and model: what must be refused,
 //! first of all, and then what must work. Over the real socket.
 
-use face_standin::{Scenes, StandIn};
+use face_standin::{Given, Scenes};
 use nexus_auth::face::{self, Camera, Event, Events, Hint, Verdict};
 use nexus_faced::{
+    Installed,
     engine::Limits,
     server::{self, Authority, Passwords, Service},
     store::Store,
@@ -73,6 +74,14 @@ impl Test {
     }
 
     fn start(&self, model: bool) {
+        let mut given = Given::new();
+        if !model {
+            given.installed = Installed::No;
+        }
+        self.serve(given);
+    }
+
+    fn serve(&self, given: Given) {
         let _ = std::fs::remove_file(&self.socket);
         let listener = UnixListener::bind(&self.socket).unwrap();
         let mut cameras = Scenes::new(self.dir.join("scene"));
@@ -82,7 +91,7 @@ impl Test {
             marker: self.dir.join("camera"),
             passwd: "/etc/passwd".into(),
             cameras: Box::new(cameras),
-            model: model.then(|| Box::new(StandIn) as Box<dyn nexus_faced::Model>),
+            models: Box::new(given),
             authority: Box::new(Person(self.types_password.clone())),
             passwords: Box::new(Used(self.used.clone())),
             limits: Limits {
@@ -230,6 +239,34 @@ fn before_the_password_was_used_nothing_is_looked_at() {
     t.used.store(0, Ordering::SeqCst);
     assert_eq!(t.verify(), Verdict::PasswordFirst);
     assert!(!face::offer(&t.socket, &t.me));
+}
+
+#[test]
+fn damaged_files_are_said_and_a_model_that_fails_opens_nothing() {
+    let t = Test::new("files");
+    assert_eq!(t.enrol("asha", false).1, Event::Done);
+    t.scene("asha");
+    // Damaged: off for everything, and Settings can say why.
+    let mut given = Given::new();
+    given.installed = Installed::Damaged;
+    t.serve(given);
+    assert_eq!(t.status().camera, Camera::Damaged);
+    assert_eq!((t.status().enrolled, t.status().admin), (false, false));
+    assert!(!face::offer(&t.socket, &t.me));
+    assert_eq!(t.verify(), Verdict::Off);
+    t.scene("no-camera");
+    assert_eq!(t.status().camera, Camera::None);
+    // Fine when asked about, but it will not load: never a yes, and no try lost.
+    t.scene("asha");
+    let mut given = Given::new();
+    given.loads = false;
+    t.serve(given);
+    for _ in 0..5 {
+        assert_eq!(t.verify(), Verdict::Off);
+    }
+    assert_eq!(t.enrol("asha", true).1, Event::Failed("model".into()));
+    t.start(true);
+    assert_eq!(t.verify(), Verdict::Yes);
 }
 
 #[test]
