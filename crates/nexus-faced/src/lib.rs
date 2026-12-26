@@ -37,6 +37,24 @@ pub trait Model: Send + Sync {
     fn threshold(&self) -> f32;
 }
 
+/// What a computer has of the recognition model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Installed {
+    /// None, as in a build without the files: face unlock is not shown.
+    No,
+    /// Files that may not be used: face unlock is off and says so.
+    Damaged,
+    /// Ready, with the name kept in the face data.
+    Yes(String),
+}
+
+/// Where the model comes from. It is loaded for a look and dropped after it.
+pub trait Models: Send + Sync {
+    fn installed(&self) -> Installed;
+    /// The error is plain words for the journal.
+    fn load(&self) -> Result<Box<dyn Model>, String>;
+}
+
 /// The camera of this computer.
 pub trait Cameras: Send + Sync {
     fn kind(&self) -> face::Camera;
@@ -50,9 +68,12 @@ pub trait Stream {
     fn next_frame(&mut self) -> io::Result<Frame>;
 }
 
-/// The recognition model of this computer. There is none yet: the system ships
-/// no model file and nothing that runs one, so face unlock stays hidden. See
-/// `docs/face-unlock.md`.
-pub fn installed_model() -> Option<Box<dyn Model>> {
-    model::load(std::path::Path::new("/usr/share/nexus/face"), None)
+/// The model of this computer: the files of the package, root's alone.
+pub fn installed_models() -> Box<dyn Models> {
+    Box::new(model::Folder::new(
+        model::FOLDER.into(),
+        0,
+        [model::DETECTOR, model::RECOGNISER],
+        Box::new(model::Tract),
+    ))
 }

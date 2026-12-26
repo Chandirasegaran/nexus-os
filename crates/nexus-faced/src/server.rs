@@ -3,7 +3,7 @@
 //! whether to look.
 
 use crate::{
-    Cameras, Model,
+    Cameras, Installed, Model, Models,
     engine::{self, Limits},
     face::{Camera, Event, REQUEST_LIMIT, Verdict},
     store::{LOOKS, Record, Store},
@@ -45,13 +45,31 @@ pub trait Passwords: Send + Sync {
     fn used(&self, name: &str) -> Option<u64>;
 }
 
+/// A model that is in memory while this lives. Freed memory goes back to the
+/// system at once: at rest the service holds next to nothing.
+struct Loaded(Option<Box<dyn Model>>);
+
+impl Loaded {
+    fn get(&self) -> &dyn Model {
+        self.0.as_deref().expect("held until dropped")
+    }
+}
+
+impl Drop for Loaded {
+    fn drop(&mut self) {
+        self.0 = None;
+        // SAFETY: only hands free memory of this process back to the system.
+        unsafe { libc::malloc_trim(0) };
+    }
+}
+
 pub struct Service {
     pub store: Store,
     /// Where it is noted whose pictures are being taken, for the camera mark.
     pub marker: PathBuf,
     pub passwd: PathBuf,
     pub cameras: Box<dyn Cameras>,
-    pub model: Option<Box<dyn Model>>,
+    pub models: Box<dyn Models>,
     pub authority: Box<dyn Authority>,
     pub passwords: Box<dyn Passwords>,
     pub limits: Limits,
@@ -134,18 +152,35 @@ fn tell(mut stream: &UnixStream, event: &Event) -> bool {
 
 impl Service {
     fn camera_kind(&self) -> Camera {
-        if self.model.is_none() {
-            Camera::None
-        } else {
-            self.cameras.kind()
+        match self.models.installed() {
+            Installed::No => Camera::None,
+            Installed::Yes(_) => self.cameras.kind(),
+            // Said only where there is a camera to use.
+            Installed::Damaged => match self.cameras.kind() {
+                Camera::None => Camera::None,
+                _ => Camera::Damaged,
+            },
+        }
+    }
+
+    /// The model, for one look. Dropped with what is returned.
+    fn model(&self) -> Option<Loaded> {
+        match self.models.load() {
+            Ok(model) => Some(Loaded(Some(model))),
+            Err(why) => {
+                eprintln!("nexus-faced: face unlock is off: {why}");
+                None
+            }
         }
     }
 
     /// The record of this account, if it still fits the computer.
     fn record(&self, uid: u32, name: &str) -> Option<Record> {
-        let model = self.model.as_ref()?;
+        let Installed::Yes(model) = self.models.installed() else {
+            return None;
+        };
         self.store.read(uid).filter(|r| {
-            r.name == name && r.model == model.id() && r.camera == self.cameras.id()
+            r.name == name && r.model == model && r.camera == self.cameras.id()
         })
     }
 
@@ -176,7 +211,17 @@ impl Service {
             Err(TryLockError::Poisoned(p)) => p.into_inner(),
             Err(TryLockError::WouldBlock) => return Verdict::Busy,
         };
-        let Some(model) = &self.model else {
+        // Asked first, so that nothing is loaded for a look that may not be.
+        {
+            let Ok(_records) = self.records.lock() else {
+                return Verdict::Off;
+            };
+            if let Err(why) = self.allowed(uid, name, purpose) {
+                return why;
+            }
+        }
+        // Before the try is counted: a model that cannot be read costs none.
+        let Some(model) = self.model() else {
             return Verdict::Off;
         };
         // Counted before the camera opens: ending this service gives no free try.
@@ -196,7 +241,7 @@ impl Service {
         };
         let outcome = {
             let _mark = Mark::new(self.marker.clone(), uid);
-            engine::attempt(self.cameras.as_ref(), model.as_ref(), &looks, self.limits, &|| {
+            engine::attempt(self.cameras.as_ref(), model.get(), &looks, self.limits, &|| {
                 hung_up(stream)
             })
         };
@@ -231,13 +276,15 @@ impl Service {
             .trying
             .lock()
             .is_ok_and(|t| t.get(&uid).is_some_and(|at| at.elapsed() < TRYING));
-        let (Ok(_camera), Some(model), Some(record), true) =
-            (self.camera.try_lock(), &self.model, self.record(uid, name), fresh)
+        let (Ok(_camera), Some(record), true) = (self.camera.try_lock(), self.record(uid, name), fresh)
         else {
             return Verdict::Off;
         };
+        let Some(model) = self.model() else {
+            return Verdict::Off;
+        };
         let _mark = Mark::new(self.marker.clone(), uid);
-        engine::attempt(self.cameras.as_ref(), model.as_ref(), &record.looks, self.limits, &|| {
+        engine::attempt(self.cameras.as_ref(), model.get(), &record.looks, self.limits, &|| {
             hung_up(stream)
         })
         .verdict
@@ -247,9 +294,6 @@ impl Service {
         if self.camera_kind() != Camera::Infrared {
             return Err("camera");
         }
-        let Some(model) = &self.model else {
-            return Err("camera");
-        };
         // The password first, so that nobody at an open computer adds a face.
         if !self.authority.allows(stream, uid, ENROL, &|| hung_up(stream)) {
             return Err("password");
@@ -260,6 +304,8 @@ impl Service {
             return Err("cancelled");
         }
         let _camera = self.camera.try_lock().map_err(|_| "busy")?;
+        // Loaded only now: not while the password window waits.
+        let model = self.model().ok_or("model")?;
         let old = self.record(uid, name);
         if add && old.is_none() {
             return Err("nothing");
@@ -267,7 +313,7 @@ impl Service {
         let before = old.as_ref().filter(|_| add).map_or(&[][..], |r| &r.looks[..]);
         let new = {
             let _mark = Mark::new(self.marker.clone(), uid);
-            engine::enrol(self.cameras.as_ref(), model.as_ref(), before, self.limits, &mut |e| {
+            engine::enrol(self.cameras.as_ref(), model.get(), before, self.limits, &mut |e| {
                 !hung_up(stream) && tell(stream, &e)
             })?
         };
@@ -285,7 +331,7 @@ impl Service {
         let record = Record {
             name: name.to_owned(),
             camera: self.cameras.id(),
-            model: model.id(),
+            model: model.get().id(),
             // Off at first, and off again after a new set-up.
             admin: old.as_ref().is_some_and(|r| add && r.admin),
             fails: 0,
@@ -337,6 +383,7 @@ impl Service {
                     Camera::None => "none",
                     Camera::Ordinary => "ordinary",
                     Camera::Infrared => "infrared",
+                    Camera::Damaged => "damaged",
                 };
                 let bit = |on| u8::from(camera == Camera::Infrared && on);
                 say(
@@ -483,7 +530,10 @@ pub fn run(service: Service, listener: UnixListener, idle: Option<Duration>) -> 
                 }
                 let (service, busy) = (service.clone(), busy.clone());
                 std::thread::spawn(move || {
-                    service.serve(stream);
+                    // A fault while looking ends that request, not its place.
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        service.serve(stream)
+                    }));
                     busy.fetch_sub(1, Ordering::SeqCst);
                 });
             }

@@ -197,6 +197,7 @@ fn face_failed(why: &str) -> &'static str {
         "busy" => "The camera is in use. Try again in a moment.",
         "time" => "That took too long. Try again with more light on the screen.",
         "password" => "The password was not given.",
+        "model" => "The face recognition files are damaged. Reinstall NexusOS to repair them.",
         _ => "Face unlock did not answer.",
     }
 }
@@ -456,6 +457,10 @@ pub fn groups(s: &Shared, page: &str) -> Vec<Group> {
         face::Camera::Ordinary => rows.push(
             Row::info("face", "Face unlock", "Not available")
                 .help("Needs an infrared camera: a photo could fool an ordinary one."),
+        ),
+        face::Camera::Damaged => rows.push(
+            Row::info("face", "Face unlock", "Not available")
+                .help("The face recognition files are damaged. Reinstall NexusOS to repair them."),
         ),
         face::Camera::Infrared if !a.face.enrolled => rows.push(
             Row::button("face", "Face unlock", "Set up")

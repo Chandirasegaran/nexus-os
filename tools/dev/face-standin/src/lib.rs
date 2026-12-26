@@ -5,7 +5,7 @@
 //!
 //! The scene is words in a file, such as `asha`, `asha photo`, `bala far`.
 
-use nexus_faced::{Cameras, Found, Frame, Model, Stream, face::Camera};
+use nexus_faced::{Cameras, Found, Frame, Installed, Model, Models, Stream, face::Camera};
 use std::{
     fs::File,
     io,
@@ -177,6 +177,39 @@ impl Model for StandIn {
 
     fn threshold(&self) -> f32 {
         0.8
+    }
+}
+
+/// The stand-in model, as the service finds it: there, damaged, absent, or
+/// there but failing to load.
+pub struct Given {
+    pub installed: Installed,
+    pub loads: bool,
+}
+
+impl Given {
+    pub fn new() -> Self {
+        Self { installed: Installed::Yes(MARKER.to_owned()), loads: true }
+    }
+}
+
+impl Default for Given {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Models for Given {
+    fn installed(&self) -> Installed {
+        self.installed.clone()
+    }
+
+    fn load(&self) -> Result<Box<dyn Model>, String> {
+        if self.loads && matches!(self.installed, Installed::Yes(_)) {
+            Ok(Box::new(StandIn))
+        } else {
+            Err("the stand-in was told not to load".to_owned())
+        }
     }
 }
 

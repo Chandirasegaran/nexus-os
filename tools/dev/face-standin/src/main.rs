@@ -1,8 +1,10 @@
 //! TESTS ONLY: `nexus-faced`'s server with the stand-in camera and model. See
 //! `lib.rs`. polkit and `nexus-authd` are asked by the shipped code.
 
-use face_standin::{MARKER, Scenes, StandIn};
+use face_standin::{Given, MARKER, Scenes};
 use nexus_faced::{
+    Models,
+    model,
     engine::Limits,
     server::{self, Service},
     store::Store,
@@ -28,13 +30,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o666))?;
     let mut cameras = Scenes::new(dir.join("scene"));
     cameras.device = Some(dir.join("video0"));
+    // To measure the real models against the made-up camera.
+    let models: Box<dyn Models> = match std::env::var_os("NEXUS_FACE_REAL") {
+        Some(folder) => Box::new(model::Folder::new(
+            folder.into(),
+            0,
+            [model::DETECTOR, model::RECOGNISER],
+            Box::new(model::Tract),
+        )),
+        None => Box::new(Given::new()),
+    };
     server::run(
         Service {
             store: Store(dir.join("state")),
             marker: dir.join("camera"),
             passwd: "/etc/passwd".into(),
             cameras: Box::new(cameras),
-            model: Some(Box::new(StandIn)),
+            models,
             authority: Box::new(Polkit),
             passwords: Box::new(Authd),
             limits: Limits::default(),
