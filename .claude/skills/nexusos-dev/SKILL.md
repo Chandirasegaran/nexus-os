@@ -39,14 +39,28 @@ Then **look at the pictures** in `.scratch/smoke/<scenario>/*.png`. A test can p
 
 - `SMOKE_CRATES="nexus-calc" tools/dev/smoke.sh calc` builds only the desktop and that app.
 - `SMOKE_JOBS=6` limits how many scenarios run at once. With too many, pictures come late and tests fail for no real reason.
+- A failure on a busy PC proves nothing: run that scenario again alone before you call it a fault, or before you call it harmless. Never run the same scenario twice at once from one worktree, since both use one folder.
+- A line `NOTE` says that a stand-in took the place of a real program, such as bubblewrap.
 - A line `SKIP` means the image lacks a program, so that part was **not** tested. Casting needs more GStreamer elements, and `remote-client` needs `xrdp`; the head of each script says what.
 - Do not edit files while a check reads the same worktree.
 
 Pushing a branch `ci/<name>` runs the check on GitHub's machines. Pushing any other branch runs nothing.
 
+### Checks outside the desktop tests
+
+Each needs root in a container that is thrown away; the head of the script says how to start it.
+
+| Script | Run it after a change to |
+|---|---|
+| `tools/dev/boost-netns.sh`, `boost-three.sh` | network boost: two unequal lines, or three of 10 Mbit/s, on a real kernel |
+| `tools/dev/ntfs-order.sh` | `nexus-write-order` or making Windows smaller: a power cut at every write |
+| `tools/dev/rdp-remoted.sh` | remote desktop, with its root helper |
+| `tools/models/test.sh` | the models of face unlock |
+| `tools/deb/release-test.sh` | `tools/release.sh`: sends nothing anywhere |
+
 ## Write a scenario
 
-Start with `source "$(dirname "$0")/lib.sh"`. It gives a private display, bus, home folder and window manager, and the helpers `wait_for`, `pass` and `fail`. Wait for a line or a state, never for a fixed time. Put `# accounts` on a line of its own when the scenario changes users or passwords, so that it runs alone. Copy the style of a small one, such as `snap.sh`.
+Start with `source "$(dirname "$0")/lib.sh"`. It gives a private display, bus, home folder and window manager, and the helpers `wait_for`, `pass` and `fail`. Wait for a line or a state, never for a fixed time. A scenario that replaces a system program, such as `ip`, must pass on what it does not fake, because others run beside it in the same container. Put `# accounts` on a line of its own when the scenario changes users or passwords, so that it runs alone. Copy the style of a small one, such as `snap.sh`.
 
 ## Add an app
 
@@ -64,23 +78,28 @@ The same goes for a background service: point 4 is the one that gets forgotten. 
 ## Build the ISO
 
 ```bash
+export NEXUS_FACE_MODELS=../build/face-models   # or: fetch
 tools/iso/build-bins.sh ../build/bins
+tools/deb/build.sh --bins ../build/bins --out ../build/out
 tools/iso/build-desktop.sh --bins ../build/bins --deb ../build/out/nexusos-VERSION.deb --out ../build/iso
 ```
+
+- The version comes from `Cargo.toml`. `docs/releases/VERSION.md` is packed too, so finish the notes before the package.
+- Without `NEXUS_FACE_MODELS` the build works, but face unlock is not shown. `tools/models/face.sh` checks size and checksum of both models.
 
 It takes no root and no `--privileged`. The file must stay under 2 GB, the limit of a GitHub release. `NEXUS_CPUS` limits the processors, and `NEXUS_ISO_VOLUME` keeps two builds apart.
 
 ## Test the ISO
 
 ```bash
-tools/iso/test-desktop.sh 2d ../build/iso/nexusos-0.1.0-amd64.iso ../build/vm/desktop
-NEXUS_KEEP=1 NEXUS_ISO=../build/iso/nexusos-0.1.0-amd64.iso tools/iso/test-install.sh uefi
+tools/iso/test-desktop.sh 2d ../build/iso/nexusos-VERSION-amd64.iso ../build/vm/desktop
+NEXUS_KEEP=1 NEXUS_ISO=../build/iso/nexusos-VERSION-amd64.iso tools/iso/test-install.sh uefi
 python3 -B tools/iso/login_test.py installed
 ```
 
 - `test-install.sh all` has every way to install: beside Windows, encrypted, by hand, power cut in the middle. Run it after any change to `apps/nexus-installer`.
 - `login_test.py` uses the disk that `NEXUS_KEEP=1` kept, with the same `NEXUS_VM_DIR` and `NEXUS_ISO`. Modes: `live installed accounts monitors pin sleep soak extras`. `soak` is long use, and watches memory and crashes.
-- Give one virtual machine 2 to 3 GB, and run at most two. Test disks take 5 GB each; delete them afterwards.
+- Give one virtual machine 2 to 3 GB, and run at most two; `NEXUS_VM_MOST=4` with `test-install.sh -j 4 all` allows more on a PC with 30 GB of memory. Test disks take 5 GB each; delete them afterwards.
 
 ## Find a fault
 
@@ -96,6 +115,9 @@ python3 -B tools/iso/login_test.py installed
 2. ISO built from that commit. Three starts, an install, sign-in and `extras` pass on **that** file. A rebuilt ISO is a new file and needs its tests again.
 3. Security: `cargo audit`, and a read of every change that runs as root, handles passwords, writes disks or listens on the network.
 4. `sha256sum` file, and notes that say what is new **and** what was never tried, such as real hardware.
-5. Join into `main`, tag, and upload with `gh release create --prerelease --draft`. Publish the draft only when the tests of step 2 are done.
+5. Join into `main`, then `tools/release.sh VERSION DIR`. It signs, and publishes the package and the ISO; 10 % of the computers get it first. The owner types the password of the key; never ask for it or store it.
+6. `tools/release.sh promote 50`, then `100`, when nobody reports a fault. `stop` holds it back.
+
+To try a package on a real PC before that: `tools/release.sh test VERSION DIR`, with a version like 0.1.1.1. Only computers on the channel Test get it. `docs/upgrades.md` tells how updates work.
 
 Publishing, tagging and deleting a branch need the owner's yes.

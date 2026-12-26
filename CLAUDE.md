@@ -34,9 +34,14 @@ For building, testing, adding an app, making the ISO or releasing, use the skill
 | `crates/nexus-config` | Settings file shared by all |
 | `crates/nexus-system` | Live data and actions: network, sound, screens, battery; the root helper `org.nexusos.System1` |
 | `crates/nexus-greeter`, `-lock`, `-ask`, `-auth`, `-authd`, `-pam-pin` | Login, lock, password window, PIN |
+| `crates/nexus-faced`, `-pam-face` | Face unlock: the service that sees the camera, and the PAM module that only hears yes or no |
+| `crates/nexus-remoted` | Remote desktop into this PC (RDP), started by the window manager only while it is on |
+| `crates/nexus-castd` | Casting to screens and speakers, started on demand |
 | `crates/nexus-portal` | File chooser, screen sharing, screenshots, permission questions for other programs |
 | `crates/nexus-splash`, `nexus-session` | Boot and shutdown screen; starts and watches the desktop |
 | `crates/nexus-appd`, `nexus-admin` | Installs packages as root; writes one file as root |
+| `crates/nexus-update`, `-drivers`, `-tray` | Update notices, drivers for this PC, programs that run without a window |
+| `crates/nexus-write-order` | Loaded into `ntfsresize` only: moved Windows data is stored before the records that point to it |
 | `crates/nexus-fs`, `-print`, `-agenda`, `-forecast`, `-exchange` | File work, printing, calendar data, weather data, clipboard |
 | `apps/` | One folder for each app. `nexus-installer` is the disk engine (JSON, root); `nexus-setup` is its window |
 | `distro/` | Package list, files and hook that turn Debian into NexusOS |
@@ -49,9 +54,10 @@ For building, testing, adding an app, making the ISO or releasing, use the skill
 
 Read `docs/login-lock.md` or `docs/installer.md` first, keep changes small, and test the refusals as well as the good path:
 
-- anything that writes to a disk (`apps/nexus-installer`)
-- anything that runs as root (`nexus-appd`, `nexus-admin`, `nexus-authd`, the system helper)
-- anything that handles a password, PIN or fingerprint: never log it, and clear it from memory
+- anything that writes to a disk (`apps/nexus-installer`, `crates/nexus-write-order`)
+- anything that runs as root (`nexus-appd`, `nexus-admin`, `nexus-authd`, the system helper with network boost)
+- anything that listens on the network (`nexus-remoted`): read `docs/remote-desktop.md`
+- anything that handles a password, PIN, fingerprint or face: never log it, and clear it from memory
 - the lock screen: when it crashes, the screen must stay locked
 
 Do not reformat whole files in `nexus-auth`, `nexus-greeter` or `nexus-lock`.
