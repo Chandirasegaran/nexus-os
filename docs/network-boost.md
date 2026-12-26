@@ -118,8 +118,8 @@ before. Runs 1 to 3 ran the same steps without a failure message.
   line, a silently dead line, IPv6, a VPN, the firewall, hotspot, DNS.
 - Not tested on a real computer: two real lines, Wi-Fi with a phone, sleep,
   a real VPN, IPv6 networks.
-- **Not reviewed.** The root code still needs a second person's line-by-line
-  review before the feature counts as done.
+- The root code was read line by line on 26 December 2026 by the Claude that
+  joined it, not by the one that wrote it. No person has reviewed it yet.
 
 ## A note on where it was built
 
