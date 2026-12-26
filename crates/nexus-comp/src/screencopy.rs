@@ -279,6 +279,7 @@ fn copy(
                 transform,
                 sdr: sdr as f32,
                 clear: WALLPAPER.to_f32().into(),
+                grey: None,
             };
             let shot = hdr::for_screenshot(state, renderer, &mut None, look, build)?;
             (vec![shot], smithay::utils::Transform::Normal)

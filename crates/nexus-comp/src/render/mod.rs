@@ -34,7 +34,7 @@ use smithay::{
             texture::TextureRenderElement,
             utils::{Relocate, RelocateRenderElement, RescaleRenderElement},
         },
-        gles::{GlesRenderer, GlesTexture, Uniform, element::PixelShaderElement},
+        gles::{GlesRenderer, GlesTexProgram, GlesTexture, Uniform, element::PixelShaderElement},
     },
     desktop::{PopupManager, layer_map_for_output},
     input::pointer::CursorImageStatus,
@@ -109,6 +109,9 @@ pub struct Graphics {
             [f32; 3],
         ),
     >,
+    grey_program: Option<Option<GlesTexProgram>>,
+    /// The grey picture of each screen that needs no linear light.
+    pub grey: HashMap<String, Option<crate::hdr::render::Plain>>,
 }
 
 impl Graphics {
@@ -714,9 +717,51 @@ pub fn frame_callbacks(state: &mut Nexus, id: u64) {
     }
 }
 
+/// The white the grey picture is tinted to, while the screens are grey.
+pub fn grey_white(state: &Nexus) -> Option<[f32; 3]> {
+    state.grey.then(|| match state.night {
+        0 => [1.0; 3],
+        kelvin => crate::monitors::white_point(kelvin),
+    })
+}
+
+/// Screen `name`'s elements as one grey picture.
+pub fn grey_frame<E: smithay::backend::renderer::element::RenderElement<GlesRenderer>>(
+    state: &mut Nexus,
+    renderer: &mut GlesRenderer,
+    name: &str,
+    size: smithay::utils::Size<i32, Physical>,
+    scale: f64,
+    elements: &[E],
+) -> Result<Element, Box<dyn std::error::Error>> {
+    let program = state.gfx.grey_program.get_or_insert_with(|| {
+        crate::hdr::shaders::grey(renderer)
+            .inspect_err(|err| tracing::error!("grey picture unavailable: {err}"))
+            .ok()
+    });
+    let Some(program) = program.clone() else {
+        // Better colour than nothing: the next frame is an ordinary one.
+        state.grey = false;
+        state.schedule_redraw();
+        return Err("no grey shader".into());
+    };
+    let look = crate::hdr::render::Look {
+        size,
+        scale,
+        transform: smithay::utils::Transform::Normal,
+        sdr: crate::hdr::color::SDR_NITS.2 as f32,
+        clear: shell_core::theme::WALLPAPER.to_f32().into(),
+        grey: grey_white(state),
+    };
+    let slot = state.gfx.grey.entry(name.to_owned()).or_default();
+    let output = crate::hdr::render::Plain::compose(slot, renderer, program, &look, elements)?;
+    Ok(Element::Hdr(output))
+}
+
 /// Put the night light, if on, in front of a screen's elements.
 pub fn warm(state: &mut Nexus, out: &mut Vec<Element>, size: smithay::utils::Size<i32, Physical>) {
-    if state.night == 0 {
+    // A grey picture is tinted by its own pass, or the warmth would be lost.
+    if state.night == 0 || state.grey {
         return;
     }
     let white = state.gfx.colour(crate::monitors::white_point(state.night));

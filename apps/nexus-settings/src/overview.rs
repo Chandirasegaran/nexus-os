@@ -23,7 +23,7 @@ pub fn icon(id: &str) -> Icon {
         "network" | "wifi" | "proxy" => Icon::Network,
         "personalize" | "background" => Icon::Look,
         "accounts" | "account" => Icon::Accounts,
-        "time" | "date" | "recent" => Icon::Time,
+        "time" | "date" | "recent" | "wellbeing" => Icon::Time,
         "accessibility" => Icon::Access,
         "privacy" | "firewall" | "vpn" => Icon::Privacy,
         "display" | "seeing" => Icon::Display,

@@ -247,6 +247,7 @@ impl Nexus {
                 if let Some(peer) = self.ipc.peers.get_mut(&id) {
                     peer.subscribed = true;
                 }
+                self.wellbeing_tell_again();
                 Reply::Ok
             }
             Ok(Request::Present { title }) => {
@@ -384,13 +385,17 @@ impl Nexus {
                 Ok(()) => Reply::Ok,
                 Err(message) => Reply::Error { message },
             },
-            Request::NightLight { kelvin } => {
+            Request::NightLight { kelvin, grey } => {
                 let kelvin = match kelvin {
                     0 | 6500.. => 0,
                     k => k.max(1000),
                 };
-                if self.night != kelvin {
+                if self.night != kelvin || self.grey != grey {
                     self.night = kelvin;
+                    self.grey = grey;
+                    if !grey {
+                        self.gfx.grey.clear();
+                    }
                     self.schedule_redraw();
                 }
                 Reply::Ok
@@ -401,6 +406,18 @@ impl Nexus {
                     message: "no key was pressed for a picture".into(),
                 },
             },
+            Request::LimitMore { app } => {
+                self.wellbeing_more(&app);
+                Reply::Ok
+            }
+            Request::LimitOff { app } => {
+                self.wellbeing_off_today(&app);
+                Reply::Ok
+            }
+            Request::LimitClose { id } => {
+                self.wellbeing_close(id);
+                Reply::Ok
+            }
             Request::ReloadConfig => {
                 self.reload_config();
                 Reply::Ok

@@ -16,9 +16,9 @@ shot one
 key Next
 sleep 1.5
 shot two
-# Between the second page's one row of tiles and the dots there is only the
-# panel. The first page had three more rows there.
-colours=$(convert "$out/two.png" -crop 424x195+825+160 +repage -unique-colors txt:- | tail -n +2 | wc -l)
+# Between the second page's two rows of tiles and the dots there is only the
+# panel. The first page had two more rows there.
+colours=$(convert "$out/two.png" -crop 424x125+825+230 +repage -unique-colors txt:- | tail -n +2 | wc -l)
 ((colours == 1)) || fail "$colours colours where the panel should be bare"
 pass "a turned page of tiles leaves nothing behind at 125 %"
 stop_comp

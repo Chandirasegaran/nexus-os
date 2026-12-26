@@ -240,6 +240,9 @@ key XF86AudioPlay
 expect "play key" Playing playing
 key XF86AudioPlay
 expect "play key again" Paused playing
+# Has failed now and then. Likely reason, not reproduced: the key turns on or
+# off by what the shell last heard, and the second press can come before it
+# has heard of the first; this waits only for the made-up NetworkManager.
 key XF86RFKill
 expect "airplane key" false prop org.freedesktop.NetworkManager /org/freedesktop/NetworkManager \
     org.freedesktop.NetworkManager WirelessEnabled

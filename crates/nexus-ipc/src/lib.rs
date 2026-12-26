@@ -307,6 +307,9 @@ pub enum Request {
     /// Warm the screens' colours to this temperature; 0 turns it off.
     NightLight {
         kelvin: u32,
+        /// Show the screens in grey.
+        #[serde(default)]
+        grey: bool,
     },
     /// Turn the screens off, or on again. Any input also turns them on.
     Screens {
@@ -323,6 +326,19 @@ pub enum Request {
     RemoteDisconnect,
     Test {
         input: TestInput,
+    },
+    /// Five more minutes for an app that has reached its limit for today.
+    LimitMore {
+        app: String,
+    },
+    /// No limit for this app until tomorrow.
+    LimitOff {
+        app: String,
+    },
+    /// Ask a window to close, as its own close button does, and keep the
+    /// limit page away long enough to answer a question about saving.
+    LimitClose {
+        id: u64,
     },
 }
 
@@ -377,6 +393,15 @@ pub enum Event {
     /// Somebody connected from another computer, or left.
     Remote {
         from: Option<String>,
+    },
+    /// The window whose app has reached its limit and has the focus, or none.
+    Limit {
+        window: Option<u64>,
+        app: String,
+    },
+    /// Time to look away, or to stand up.
+    Break {
+        stand: bool,
     },
 }
 

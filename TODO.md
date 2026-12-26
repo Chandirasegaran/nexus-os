@@ -49,6 +49,8 @@ Last updated: 25 December 2026, on branch `main`. The design is in [docs/PLAN.md
   - [x] Others connect to this computer (`docs/remote-desktop.md`); tried in containers only
   - [ ] Try on real computers and networks, with Windows and phone clients
   - [ ] Sound, other screens, resize, sign in when nobody is signed in
+- [x] Digital wellbeing: time by app, app limits, Focus, breaks, evening (`docs/wellbeing.md`)
+- [x] Digital wellbeing: the grey picture in the evening
 - [ ] Theme editor
 - [ ] Kit for building apps
 - [ ] Updates and upgrades, planned in `docs/upgrades.md`: `.deb` packages and our own signed repository first

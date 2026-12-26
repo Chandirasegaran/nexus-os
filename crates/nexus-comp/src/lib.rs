@@ -33,6 +33,7 @@ mod shortcuts;
 mod state;
 mod strip;
 mod touch;
+mod wellbeing;
 mod window;
 mod wm;
 mod workspaces;
@@ -103,6 +104,8 @@ pub fn run(command: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    state.wellbeing_reload();
+
     let stop = state.loop_signal.clone();
     event_loop.handle().insert_source(
         calloop::signals::Signals::new(&[signals::Signal::SIGINT, signals::Signal::SIGTERM])?,
@@ -135,6 +138,7 @@ pub fn run(command: Vec<String>) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     event_loop.run(None, &mut state, |state| state.after_dispatch())?;
+    state.wellbeing_flush();
     backend::shutdown(&mut state);
     tracing::info!("exiting");
     if state.greeter_failed {

@@ -63,6 +63,8 @@ pub struct Data {
     pub screens: screens::Screens,
     /// The night light's colour temperature now; 0 is off.
     pub night_kelvin: u32,
+    /// The window manager was told to show the screens grey.
+    pub night_grey: bool,
     pub marks: marks::Marks,
     pub cast: crate::cast::View,
     pub tray: crate::tray::Tray,
@@ -220,12 +222,16 @@ fn outside(before: &Watched, now: &Watched) -> Option<Notice> {
 
 pub struct Shell {
     data: Data,
+    /// The page over an app past its limit.
+    limit: crate::limit::Limit,
     surfaces: Vec<Surface>,
     flyout: Option<Open>,
     /// A panel on its way out, and its number.
     leaving: Option<(Open, u64)>,
     left: u64,
     toasts: Vec<Toast>,
+    /// Messages of the apps chosen for focus, until it ends.
+    held: Vec<Note>,
     toast_surface: Option<(window::Id, u32)>,
     next_toast: u32,
     osd: Option<Pill>,
@@ -286,6 +292,7 @@ pub enum Message {
     Marks(marks::Msg),
     Tray(crate::tray::Msg),
     Osk(osk::Msg),
+    Limit(crate::limit::Msg),
     /// A click that must go no further.
     Ignore,
     /// The next picture of a moving status icon.
@@ -398,12 +405,12 @@ fn drawn(event: Event, _: iced::event::Status, id: window::Id) -> Option<Message
     matches!(event, Event::Window(window::Event::RedrawRequested(_))).then_some(Message::Frame(id))
 }
 
-fn open_surface(settings: NewLayerShellSettings) -> (window::Id, Do<Message>) {
+pub(crate) fn open_surface(settings: NewLayerShellSettings) -> (window::Id, Do<Message>) {
     let id = window::Id::unique();
     (id, Do::done(Message::NewLayerShell { settings, id }))
 }
 
-fn close_surface(id: window::Id) -> Do<Message> {
+pub(crate) fn close_surface(id: window::Id) -> Do<Message> {
     Do::done(Message::RemoveWindow(id))
 }
 
@@ -414,6 +421,17 @@ pub fn update_waits() -> bool {
 }
 
 /// Note who sends messages, so that Settings can offer to quiet each.
+/// How many messages are kept aside during focus.
+const HELD: usize = 50;
+
+/// The programs that have sent a message.
+pub(crate) fn senders() -> Vec<String> {
+    nexus_config::data_dir()
+        .and_then(|d| std::fs::read_to_string(d.join("notification-apps.json")).ok())
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
 fn remember_sender(app: &str) {
     const MOST: usize = 60;
     if app.is_empty() || app == "NexusOS" || app.len() > 100 {
@@ -501,6 +519,7 @@ impl Shell {
             status: status::Status::default(),
             screens: screens::Screens::default(),
             night_kelvin: 0,
+            night_grey: false,
             marks: marks::Marks::default(),
             cast: Default::default(),
             tray: Default::default(),
@@ -543,12 +562,14 @@ impl Shell {
             leaving: None,
             left: 0,
             toasts: Vec::new(),
+            held: Vec::new(),
             toast_surface: None,
             next_toast: 0,
             osd: None,
             preview: None,
             tone: None,
             osk: None,
+            limit: Default::default(),
             server: None,
             wayland,
             seen_windows: None,
@@ -579,7 +600,8 @@ impl Shell {
         shell.fetch_weather();
         marks::Marks::watch();
         crate::cast::watch();
-        let task = Do::batch([theme, shell.sync_surfaces()]);
+        let focus = shell.focus();
+        let task = Do::batch([theme, focus, shell.sync_surfaces()]);
         (shell, task)
     }
 
@@ -608,7 +630,17 @@ impl Shell {
     fn sound_context(&mut self) {
         let hour = chrono::Timelike::hour(&chrono::Local::now());
         let context = sounds::Context {
-            do_not_disturb: self.data.settings.notifications.do_not_disturb,
+            do_not_disturb: self.data.settings.notifications.do_not_disturb
+                || self.data.settings.wellbeing.evening_at(
+                    chrono::Timelike::hour(&chrono::Local::now()) * 60
+                        + chrono::Timelike::minute(&chrono::Local::now()),
+                )
+                || self
+                    .data
+                    .settings
+                    .wellbeing
+                    .focus_left(chrono::Local::now().timestamp())
+                    .is_some(),
             fullscreen_game: self
                 .data
                 .windows
@@ -658,7 +690,8 @@ impl Shell {
         let n = &self.data.settings.night_light;
         let time = chrono::Local::now();
         let minutes = chrono::Timelike::hour(&time) * 60 + chrono::Timelike::minute(&time);
-        let scheduled = n.in_schedule(minutes);
+        let scheduled =
+            n.in_schedule(minutes) || self.data.settings.wellbeing.evening_at(minutes);
         // Turned off by hand: only until the schedule's time is over.
         self.night_skip &= scheduled;
         let kelvin = if n.on || (scheduled && !self.night_skip) {
@@ -666,9 +699,11 @@ impl Shell {
         } else {
             0
         };
-        if kelvin != self.data.night_kelvin {
+        let grey = self.data.settings.wellbeing.grey_at(minutes);
+        if kelvin != self.data.night_kelvin || grey != self.data.night_grey {
             self.data.night_kelvin = kelvin;
-            link::send(&Request::NightLight { kelvin });
+            self.data.night_grey = grey;
+            link::send(&Request::NightLight { kelvin, grey });
         }
     }
 
@@ -1004,7 +1039,19 @@ impl Shell {
                 (o.name.clone(), full || !data.settings.top_bar.show)
             })
             .collect();
-        data.marks.sync(&outputs)
+        let marks = data.marks.sync(&outputs);
+        Do::batch([marks, self.sync_limit()])
+    }
+
+    fn sync_limit(&mut self) -> Do<Message> {
+        let want = crate::limit::place(
+            self.limit.due.as_ref().map(|d| d.0),
+            &self.data.windows,
+            &self.data.outputs,
+            self.data.guarded,
+            self.data.marks.in_call(),
+        );
+        self.limit.sync(want)
     }
 
     fn marks(&mut self, message: marks::Msg) -> Do<Message> {
@@ -1505,6 +1552,22 @@ impl Shell {
                 s.notifications.do_not_disturb = on;
                 self.change(s)
             }
+            Effect::Focus(until) => {
+                let mut s = self.data.settings.clone();
+                s.wellbeing.focus_until = until;
+                self.change(s)
+            }
+            Effect::FocusHide(app) => {
+                let mut s = self.data.settings.clone();
+                let hide = &mut s.wellbeing.focus_hide;
+                match hide.iter().position(|a| *a == app) {
+                    Some(i) => {
+                        hide.remove(i);
+                    }
+                    None => hide.push(app),
+                }
+                self.change(s)
+            }
             Effect::Tiles(tiles) => {
                 let mut s = self.data.settings.clone();
                 s.quick_settings.tiles = tiles;
@@ -1661,7 +1724,8 @@ impl Shell {
                 let off = self.data.night_kelvin == 0;
                 let time = chrono::Local::now();
                 let minutes = chrono::Timelike::hour(&time) * 60 + chrono::Timelike::minute(&time);
-                let scheduled = s.night_light.in_schedule(minutes);
+                let scheduled =
+                    s.night_light.in_schedule(minutes) || s.wellbeing.evening_at(minutes);
                 self.night_skip = !off && scheduled;
                 s.night_light.on = off && !scheduled;
                 let task = self.change(s);
@@ -1792,6 +1856,7 @@ impl Shell {
         if old.privacy != new.privacy {
             toolkit::follow();
         }
+        let focus = old.wellbeing.focus_until != self.data.settings.wellbeing.focus_until;
         if old.weather != new.weather {
             self.weather_tried = None;
             self.fetch_weather();
@@ -1805,7 +1870,8 @@ impl Shell {
         self.announce_icons();
         self.refresh_flyout();
         let osk = self.sync_osk();
-        Do::batch([theme, surfaces, osk])
+        let focus = if focus { self.focus() } else { Do::none() };
+        Do::batch([theme, surfaces, osk, focus])
     }
 
     /// Dark mode by time changes the theme only as its own time comes, so a
@@ -1835,14 +1901,52 @@ impl Shell {
         self.toasts.retain(|t| t.note != id);
     }
 
+    fn dismiss_toast(&mut self, note: u32) {
+        self.toasts.retain(|t| t.note != note);
+    }
+
+    /// Arm the end of focus, or end it now and give out what was held back.
+    fn focus(&mut self) -> Do<Message> {
+        let now = chrono::Local::now().timestamp();
+        let until = self.data.settings.wellbeing.focus_until;
+        if let Some(left) = self.data.settings.wellbeing.focus_left(now) {
+            ext::after(u64::from(left) * 1000, Ext::FocusEnd(until));
+            return Do::none();
+        }
+        for note in self.held.drain(..) {
+            self.data.notes.push(note);
+        }
+        if until == 0 {
+            return Do::none();
+        }
+        let mut s = self.data.settings.clone();
+        s.wellbeing.focus_until = 0;
+        self.change(s)
+    }
+
     fn notify(&mut self, note: Note) -> Do<Message> {
         let id = note.id;
         let rules = &self.data.settings.notifications;
         let now = chrono::Local::now();
         let minutes = chrono::Timelike::hour(&now) * 60 + chrono::Timelike::minute(&now);
         let muted = rules.muted.contains(&note.app);
+        let wellbeing = &self.data.settings.wellbeing;
+        let focusing = wellbeing.focus_left(now.timestamp()).is_some();
+        // Kept aside until focus ends; what is urgent still comes.
+        self.held.retain(|n| n.id != note.id);
+        if focusing && note.urgency != Urgency::Critical && wellbeing.focus_hide.contains(&note.app)
+        {
+            remember_sender(&note.app);
+            self.dismiss_toast(id);
+            self.data.notes.remove(id);
+            self.held.push(note);
+            while self.held.len() > HELD {
+                self.held.remove(0);
+            }
+            return self.sync_toasts();
+        }
         let show = note.urgency == Urgency::Critical
-            || (!rules.quiet_at(minutes) && rules.toasts && !muted);
+            || (!focusing && !self.data.settings.quiet_at(minutes) && rules.toasts && !muted);
         let seconds = rules.seconds.clamp(1, 600);
         remember_sender(&note.app);
         if show && !note.silent {
@@ -2471,10 +2575,32 @@ impl Shell {
             }
             Compositor::Guarded { on } => {
                 self.data.guarded = on;
+                let limit = self.sync_limit();
                 if on {
-                    return self.set_osk(false);
+                    return Do::batch([limit, self.set_osk(false)]);
                 }
-                Do::none()
+                limit
+            }
+            Compositor::Break { stand } => {
+                // Never into a call or in front of people watching the screen.
+                if self.data.marks.in_call() || self.data.marks.screen_is_seen() {
+                    return Do::none();
+                }
+                let (title, body) = if stand {
+                    ("Stand up", "You have been at the screen for an hour.")
+                } else {
+                    ("Look away for 20 seconds", "Look at something far off.")
+                };
+                self.next_toast += 1;
+                let mut note = Note::new(u32::MAX - self.next_toast, "NexusOS", title, body);
+                note.silent = true;
+                note.transient = true;
+                note.timeout_ms = Some(20_000);
+                self.notify(note)
+            }
+            Compositor::Limit { window, app } => {
+                self.limit.due = window.map(|w| (w, app));
+                self.sync_limit()
             }
         }
     }
@@ -2554,6 +2680,7 @@ impl Shell {
             Ext::Compositor(event) => self.compositor(event),
             Ext::Notice(notes::Request::Notify(note)) => self.notify(*note),
             Ext::Notice(notes::Request::Close(id)) => {
+                self.held.retain(|n| n.id != id);
                 self.dismiss(id, 3);
                 self.sync_toasts()
             }
@@ -2677,6 +2804,12 @@ impl Shell {
                 }
                 _ => Do::none(),
             },
+            Ext::FocusEnd(until) => {
+                if self.data.settings.wellbeing.focus_until == until {
+                    return self.focus();
+                }
+                Do::none()
+            }
             Ext::MapsTimeout(serial) => {
                 if self.data.maps.flash.as_ref().is_some_and(|f| f.1 == serial) {
                     self.data.maps.flash = None;
@@ -2730,6 +2863,10 @@ impl Shell {
             Message::Ext(event) => self.ext(event),
             Message::Marks(message) => self.marks(message),
             Message::Osk(message) => self.osk_msg(message),
+            Message::Limit(message) => {
+                self.limit.choose(message);
+                Do::none()
+            }
             Message::Ignore => Do::none(),
             Message::Minute => {
                 self.data.now = chrono::Local::now();
@@ -2737,7 +2874,12 @@ impl Shell {
                 self.fetch_weather();
                 self.night();
                 self.sound_context();
-                self.theme_by_time()
+                // A timer does not count the time asleep.
+                let wellbeing = &self.data.settings.wellbeing;
+                let over = wellbeing.focus_until != 0
+                    && wellbeing.focus_left(self.data.now.timestamp()).is_none();
+                let focus = if over { self.focus() } else { Do::none() };
+                Do::batch([focus, self.theme_by_time()])
             }
             Message::Do(effect) => self.effect(effect),
             Message::Input(input) => {
@@ -2796,6 +2938,10 @@ impl Shell {
                 Do::none()
             }
             Message::Key(id, key, modifiers, status) => {
+                if self.limit.owns(id) {
+                    self.limit.key(&key, modifiers.shift());
+                    return Do::none();
+                }
                 if self.bar_focus.is_some_and(|f| f.1 == id) {
                     return self.bar_key(&key, modifiers.shift());
                 }
@@ -2954,6 +3100,9 @@ impl Shell {
         }
         if data.marks.owns(window) {
             return data.marks.view(data, window);
+        }
+        if self.limit.owns(window) {
+            return self.limit.view(data);
         }
         if let Some(s) = self.surfaces.iter().find(|s| s.id == window) {
             let Some(output) = data.output(&s.output) else {

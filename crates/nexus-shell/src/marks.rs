@@ -248,7 +248,13 @@ impl Marks {
         0.65 + 0.35 * (at * std::f32::consts::TAU).cos()
     }
 
-    /// When the screen recording began.
+    /// A camera or microphone is in use, as in a call.
+    pub fn in_call(&self) -> bool {
+        self.uses
+            .iter()
+            .any(|u| matches!(u.kind, Kind::Camera | Kind::Microphone))
+    }
+
     /// Somebody else sees the screen, or it is being recorded.
     pub fn screen_is_seen(&self) -> bool {
         self.uses.iter().any(|u| u.kind == Kind::Screen)

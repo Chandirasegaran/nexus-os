@@ -1064,8 +1064,9 @@ fn draw(state: &mut Nexus, drm: &mut Drm, i: usize, now: Duration) {
     let si = state.screen_index(head.mirror_of.as_deref().unwrap_or(&head.name));
     let held = state.lock_frame(si);
     let sdr = state.hdr.sdr(&head.name);
-    // Direct scanout would slip past the night light, and past HDR's last pass.
-    let flags = if state.night > 0 || sdr.is_some() {
+    // Direct scanout would slip past the night light, the grey picture, and
+    // HDR's last pass.
+    let flags = if state.night > 0 || state.grey || sdr.is_some() {
         FrameFlags::empty()
     } else {
         FrameFlags::DEFAULT
@@ -1078,6 +1079,12 @@ fn draw(state: &mut Nexus, drm: &mut Drm, i: usize, now: Duration) {
         None if bring_down => sdr_frame(state, &mut drm.renderer, now, si, &output).and_then(|e| {
             render_head(&mut head.surface, &mut drm.renderer, &[e], FrameFlags::empty())
         }),
+        None if state.grey => {
+            state.hdr.drop_canvas(&head.name);
+            grey_frame(state, &mut drm.renderer, now, si, mirror, &output).and_then(|e| {
+                render_head(&mut head.surface, &mut drm.renderer, &[e], flags)
+            })
+        }
         None => {
             state.hdr.drop_canvas(&head.name);
             let elements = render::frame(state, &mut drm.renderer, now, si);
@@ -1187,6 +1194,29 @@ fn hdr_frame(
     drawn.map_err(|err| err.to_string())
 }
 
+/// Screen `si` for a monitor in the evening's grey.
+fn grey_frame(
+    state: &mut Nexus,
+    renderer: &mut GlesRenderer,
+    now: Duration,
+    si: usize,
+    mirror: bool,
+    head: &Output,
+) -> Result<Element, String> {
+    let mode = head.current_mode().ok_or("no mode")?;
+    let size = head.current_transform().transform_size(mode.size);
+    let scale = head.current_scale().fractional_scale();
+    let name = head.name();
+    let elements = render::frame(state, renderer, now, si);
+    let drawn = if mirror {
+        let elements = fit(state, si, head, elements);
+        render::grey_frame(state, renderer, &name, size, scale, &elements)
+    } else {
+        render::grey_frame(state, renderer, &name, size, scale, &elements)
+    };
+    drawn.map_err(|err| err.to_string())
+}
+
 /// An SDR monitor showing HDR content: screen `si`, brought down to sRGB.
 fn sdr_frame(
     state: &mut Nexus,
@@ -1202,6 +1232,7 @@ fn sdr_frame(
         transform: Transform::Normal,
         sdr: hdr::color::SDR_NITS.2 as f32,
         clear: WALLPAPER.to_f32().into(),
+        grey: render::grey_white(state),
     };
     hdr::for_screenshot(state, renderer, &mut None, look, |s, r| {
         render::frame(s, r, now, si)

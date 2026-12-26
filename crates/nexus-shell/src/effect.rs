@@ -25,6 +25,10 @@ pub enum Effect {
     },
     Dark(bool),
     Dnd(bool),
+    /// Focus until this time, seconds since 1970; 0 ends it.
+    Focus(i64),
+    /// Hold back an app's messages during focus, or no longer.
+    FocusHide(String),
     /// Another wallpaper picture on this screen.
     NextWallpaper(String),
     /// Take something off the list of recently used.

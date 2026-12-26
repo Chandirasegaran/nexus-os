@@ -14,6 +14,7 @@ use std::{
 pub mod pages;
 pub mod shortcuts;
 pub mod used;
+pub mod wellbeing;
 pub use toml;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -535,6 +536,15 @@ pub struct Settings {
     pub quick_settings: QuickSettings,
     pub privacy: Privacy,
     pub touch: Touch,
+    pub wellbeing: wellbeing::Wellbeing,
+}
+
+impl Settings {
+    /// Whether messages are held back at `now`, minutes after midnight: do
+    /// not disturb, its schedule, or the evening.
+    pub fn quiet_at(&self, now: u32) -> bool {
+        self.notifications.quiet_at(now) || self.wellbeing.evening_at(now)
+    }
 }
 
 /// `[lock]`: what the lock screen shows, and what was chosen on it.
@@ -638,6 +648,7 @@ pub fn parse(text: &str) -> Loaded {
         quick_settings: section(&table, "quick_settings", w),
         privacy: section(&table, "privacy", w),
         touch: section(&table, "touch", w),
+        wellbeing: section(&table, "wellbeing", w),
     };
     Loaded {
         settings,
@@ -734,7 +745,9 @@ pub fn merge(old: &str, s: &Settings) -> io::Result<String> {
     put(&mut t, "battery", &s.battery)?;
     put(&mut t, "notices", &s.notices)?;
     put(&mut t, "quick_settings", &s.quick_settings)?;
+    put(&mut t, "privacy", &s.privacy)?;
     put(&mut t, "touch", &s.touch)?;
+    put(&mut t, "wellbeing", &s.wellbeing)?;
     toml::to_string_pretty(&t).map_err(io::Error::other)
 }
 
@@ -853,6 +866,14 @@ mod tests {
         assert!(loaded.settings.quick_settings.tiles.is_empty());
         assert!(loaded.settings.quick_settings.all_screens_together);
         assert_eq!(loaded.settings.battery.percent, super::Percent::Inside);
+    }
+
+    #[test]
+    fn keeping_no_recent_files_survives_a_save() {
+        let mut s = super::Settings::default();
+        s.privacy.keep_recent = false;
+        let text = super::merge("", &s).unwrap();
+        assert!(!super::parse(&text).settings.privacy.keep_recent);
     }
 
     #[test]
