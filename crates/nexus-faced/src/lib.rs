@@ -3,6 +3,7 @@
 
 pub mod engine;
 pub mod frame;
+pub mod model;
 pub mod server;
 pub mod store;
 pub mod system;
@@ -49,8 +50,9 @@ pub trait Stream {
     fn next_frame(&mut self) -> io::Result<Frame>;
 }
 
-/// The recognition model of this computer. There is none yet: until one is
-/// there, face unlock stays hidden. See `docs/face-unlock.md`.
+/// The recognition model of this computer. There is none yet: the system ships
+/// no model file and nothing that runs one, so face unlock stays hidden. See
+/// `docs/face-unlock.md`.
 pub fn installed_model() -> Option<Box<dyn Model>> {
-    None
+    model::load(std::path::Path::new("/usr/share/nexus/face"), None)
 }
