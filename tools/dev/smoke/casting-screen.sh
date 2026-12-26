@@ -22,7 +22,7 @@ mkdir -p "$XDG_RUNTIME_DIR/portals" "$out/chromecast"
 cp "$data/nexus.portal" "$data/nexusos-portals.conf" "$XDG_RUNTIME_DIR/portals/"
 export XDG_CURRENT_DESKTOP=NexusOS XDG_DESKTOP_PORTAL_DIR="$XDG_RUNTIME_DIR/portals"
 export NEXUS_CAST_TEST=portal NEXUS_CAST_SINK=$ip
-system=$(dbus-daemon --session --fork --print-address=1 --print-pid=1)
+system=$(dbus-daemon --session --fork --print-address=1 --print-pid=1 8>&-)
 export DBUS_SYSTEM_BUS_ADDRESS=$(head -n 1 <<<"$system")
 system_pid=$(sed -n 2p <<<"$system")
 
@@ -120,6 +120,11 @@ NX_PY_END
 
 share no-sound-output
 grep -q 'no sound to listen to' "$out/castd.log" || fail "expected no sound output here"
+# Without real-time rights: on a computer that gives them to every sound
+# program (Pop!_OS), the kernel kills it at the limit the portal's rights bring.
+mkdir -p "$XDG_CONFIG_HOME/pipewire"
+sed 's/libpipewire-module-rt/libpipewire-module-none/' /usr/share/pipewire/pipewire-pulse.conf \
+    >"$XDG_CONFIG_HOME/pipewire/pipewire-pulse.conf"
 pipewire-pulse >"$out/pulse.log" 2>&1 &
 sleep 1.5
 pactl load-module module-null-sink >/dev/null
