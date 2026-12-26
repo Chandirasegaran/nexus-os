@@ -1,11 +1,14 @@
 # Face unlock
 
-Built for 0.1.2 and **hidden**: no recognition model is in the system, so no row,
-sign or button shows, and `nexus-faced.socket` does not even start (it needs the
-folder `/usr/share/nexus/face`, which nothing creates yet). Everything below was
-tried with a made-up camera and model only. **No real infrared camera has been
-tried.** It is not certified and gets its own security review (phase 6 of
-`PLAN.md`).
+Built for 0.1.2. It is there only in a build that was given the two models (see
+"The models"); any other build shows no row, sign or button and does not start
+`nexus-faced`. It is off until a user sets it up.
+
+**What has been tried:** the whole flow with a made-up camera and model, and the
+two real models on empty pictures, noise and a face drawn by arithmetic. **No
+infrared camera and no face of a person has been tried**, so nothing is known
+about how well it knows people or how well it refuses a photo. It is not
+certified and gets its own security review (phase 6 of `PLAN.md`).
 
 ## Parts
 
@@ -48,13 +51,23 @@ service takes no arguments and ends after three idle minutes.
   looks by itself. Never for `sudo`, SSH or the text console.
 - **Set-up takes the password**, in the password window, which offers neither
   PIN nor finger for it. The permission belongs to that one connection.
+- **The model files** are used only when they have the published size and
+  SHA-256, are ordinary files, and only root could have written them or their
+  folder. They are read and summed again before every load, and what is run is
+  the bytes that were summed. Otherwise face unlock is off, Settings says "The
+  face recognition files are damaged. Reinstall NexusOS to repair them." and the
+  journal names the file.
+- **Loaded for one look**, or one set-up, and freed after it. A failure to load
+  costs no try.
 - **A missing or broken service** is a no. On the lock screen face unlock is a
   conversation of its own beside the password; at login and in the password
   window it is a line that is ignored unless it succeeds.
 
 ## What is kept
 
-One file per account in `/var/lib/nexus-faced` (0700, files 0600): numbers from
+One file per account in `/var/lib/nexus-faced` (0700, files 0600), owned by the
+service's own account `_nexus-face`, so that it and root can read it and no user
+can. It holds numbers from
 the model, the camera's USB identity, the model's name, the count and the
 switch. **No picture is ever written.** The numbers are not encrypted. Another
 camera, another model or another account name under the same user number makes
@@ -100,6 +113,8 @@ Taken while building; each stands until the owner says otherwise.
   root without a click. The fingerprint reader needs a touch; a camera does not.
   This is why the switch starts off.
 - The same program could use an allowed face to authorise a new set-up.
+- With a build that has the models, the thresholds above are in use unmeasured.
+  Face unlock may refuse its owner, or accept somebody else or a picture.
 - A made-up USB camera that claims the same identity and replays a recorded pair
   of pictures would pass.
 - Another account on the computer can keep the eight connections busy. That
@@ -117,45 +132,67 @@ Taken while building; each stands until the owner says otherwise.
 
 ## The models
 
-The loader is `crates/nexus-faced/src/model.rs`: it looks for the two files in
-`/usr/share/nexus/face`, prepares the pictures and reads the answers as OpenCV's
-`face_detect.cpp` and `face_recognize.cpp` do. It is tested with a made-up
-network only. **A download alone does not switch anything on:** a library that
-runs ONNX files must still be added behind its `Runtime` trait (`tract-onnx`,
-pure Rust, is the candidate; nobody has checked that it runs these files). The
-score, overlap and likeness thresholds and the guess of the head's turn must be
-measured with the real models on a real infrared camera.
+Two files from OpenCV Zoo, used unchanged. They are not in git.
 
-Figures are the publishers' own. None says anything about infrared pictures.
+| File | Job | Bytes | Licence | SHA-256 |
+|---|---|---|---|---|
+| `face_detection_yunet_2023mar.onnx` | finds faces | 232589 | MIT | `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4` |
+| `face_recognition_sface_2021dec.onnx` | tells people apart | 38696353 | Apache-2.0 | `0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79` |
 
-| Model | Job | Size | Licence of the weights | May we ship it | Accuracy | CPU time |
-|---|---|---|---|---|---|---|
-| YuNet `face_detection_yunet_2023mar.onnx` | finds faces | 227 KB | MIT | yes; training data not stated | WIDER Face 0.83 / 0.82 / 0.71 (its table says 0.88 / 0.87 / 0.75) | 0.7 ms at 160x120, i7-12700K |
-| SFace `face_recognition_sface_2021dec.onnx` | tells people apart | 36.9 MB | Apache-2.0 | yes; training data not stated | 0.9940 (data set not named) | 5.1 ms, i7-12700K; 69 ms, Raspberry Pi 4 |
-| dlib ResNet v1 + 5-point landmarks | tells people apart | 20.4 + 5.4 MB | public domain (CC0) | yes; trained partly on pictures taken from the internet | LFW 99.38 % | not found |
-| AuraFace v1 `glintr100.onnx` | tells people apart | 261 MB | Apache-2.0 | yes, but too large | LFW 99.65 % | not found |
-| InsightFace `buffalo` packs | both | 16 to 407 MB | non-commercial research only | **no** | LFW up to 99.83 % | not found |
-| EdgeFace (Idiap) | tells people apart | not checked | not checked | not checked | not checked | not checked |
-
-Sources:
-
-- https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet
-- https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface
-- https://github.com/opencv/opencv_zoo/tree/main/benchmark
-- https://github.com/davisking/dlib-models
-- https://huggingface.co/fal/AuraFace-v1
-- https://github.com/deepinsight/insightface/tree/master/model_zoo
-
-**Recommended: YuNet and SFace.** Small, fast, ONNX, and licences that allow
-redistribution. One permission covers both files, from:
+Addresses:
 
 - https://github.com/opencv/opencv_zoo/raw/refs/heads/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx
 - https://github.com/opencv/opencv_zoo/raw/refs/heads/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx
 
-Neither was downloaded. Write down their SHA-256 when they are. SFace has no
-published infrared accuracy and its training data is not named: before release it
-must be measured with infrared pictures of several people, and the threshold set
-from that.
+The publisher does not say what either was trained on, and gives no accuracy for
+infrared pictures. The licence texts are in `tools/models/`.
+
+**Building with them:**
+
+```sh
+NEXUS_FACE_MODELS=/folder/with/both tools/iso/build-bins.sh OUT   # from a folder
+NEXUS_FACE_MODELS=fetch tools/iso/build-bins.sh OUT               # downloads them
+```
+
+then `tools/deb/build.sh --bins OUT --out DIR`. A release must set this, or it
+has no face unlock; `build-bins.sh` says which it did. The package puts the files
+in `/usr/share/nexus/face`, and the ISO installs that package.
+`tools/models/test.sh FOLDER` tries what the script refuses.
+
+**Running them:** `tract-onnx` 0.23.12, plain Rust, on one processor core,
+without its transformer operators. It is in `nexus-faced` only. Both files load
+with no operator missing. The detector takes 1x3x640x640 and gives twelve
+outputs (`cls`, `obj`, `bbox`, `kps` at strides 8, 16 and 32); the recogniser
+takes 1x3x112x112 and gives 128 numbers. The numbers have not been compared
+with another program's for the same input.
+
+**Thresholds are unchecked.** A face counts from score 0.9, boxes overlapping by
+more than 0.3 are one, and two faces are one person from a cosine of 0.363. The
+numbers are from memory of OpenCV's examples, made for colour pictures. The
+limits of the light test and the guess of the head's turn are guesses too.
+
+## What it costs
+
+Measured on 26 December 2026 on a desktop (Intel i5-14400), release build, with
+a drawn face and a made-up camera at 30 pictures a second
+(`cargo run --release -p face-standin --example measure -- FOLDER`). The laptop
+has not been measured.
+
+| | Measured |
+|---|---|
+| Checking both files (first question after a change) | about 40 ms |
+| Loading both models | 150 to 180 ms |
+| Finding a face in one picture | 21 ms |
+| The numbers of a face, finding it again first | 49 ms |
+| A look that says yes, from the request | about 490 ms |
+| A look with nobody there | 5.3 s, the limit of an attempt |
+| Memory at the peak of a look (with the test's own) | about 160 MB |
+| Memory after a look (with the test's own) | about 19 MB |
+| The shipped service at rest | 4.3 MB; it ends after three idle minutes |
+| `nexus-faced` program | 24.9 MB (was 2.4), and 37 MB of models |
+
+`PLAN.md` asks for about one second per attempt, and under 600 MB for the whole
+idle system. The unit allows 600 MB (`MemoryMax`).
 
 ## The infrared light
 
@@ -207,13 +244,50 @@ The Arch wiki page on Howdy could not be read.
 ## Tests
 
 `cargo test -p face-standin` (refusals first, over the real socket),
-`tools/dev/smoke.sh face face-screens` (real PAM, polkit, `nexus-authd`, lock and
-login screen, Settings; pictures light and dark). A rule stands in for the
-password window there, because a container has no login session; the real window
-asking for this has not been seen. The stand-in is a program of its own that no
-packaging script lists, and `build-bins.sh` fails if its marker is in a program.
+`cargo test -p nexus-faced` (file checks and decoding, with a made-up network),
+`tools/dev/smoke.sh face face-screens face-offer` (real PAM, polkit,
+`nexus-authd`, lock and login screen, Settings; pictures light and dark). With
+the two files at hand:
 
-On a real computer, before release: which cameras are found; the lamp; the
-thresholds with photos, screens, prints and several people; speed; the unit's
-fence (`systemd-analyze security nexus-faced`); the password window for set-up;
-login through greetd by face.
+```sh
+NEXUS_FACE_MODELS=/folder cargo test --release -p nexus-faced --test real_models -- --ignored
+```
+
+A rule stands in for the password window in the scenarios, because a container
+has no login session; the real window asking for this has not been seen. The
+stand-in is a program of its own that no packaging script lists, and
+`build-bins.sh` fails if its marker is in a program.
+
+## To test on the laptop
+
+Keep your password at hand: it always works. Stop at the first step that fails
+and keep what it printed.
+
+1. Build the package with the models (above) and install it with
+   `sudo apt install ./nexusos-VERSION.deb`, then restart.
+2. `systemctl status nexus-faced.socket` shows it listening.
+3. `sudo apt install v4l-utils`, then `v4l2-ctl --list-devices`, and for each
+   `/dev/videoN`: `v4l2-ctl -d /dev/videoN --list-formats-ext`. Note whether one
+   offers `GREY` and nothing else.
+4. Settings, Accounts, Sign-in options. "Face unlock" must offer "Set up". "Not
+   available" or no row means step 3 found no camera we can use.
+5. Set up. Watch whether the infrared lamp blinks and the picture moves, and how
+   long it takes. "Too dark" in good light means the lamp needs a command.
+6. `journalctl -u nexus-faced -b` shows no error.
+7. Lock with Win+L, then press a key. Note the time to unlock. Try ten times,
+   also with glasses, in the dark and against a window.
+8. **Photos:** hold up a printed photo of you, then a photo on a phone and a
+   tablet, at several distances. None may unlock. Then other people, several,
+   and a relative if one is willing.
+9. Fail three times: only the password may work, until you have used it.
+10. Restart: the login screen must not look for a face. Sign in with the PIN and
+    lock: it must still ask for the password. After a password, sign out and
+    look at the login screen.
+11. Turn on "Face unlock for administrator actions". The password window must
+    show a button, never look by itself, and `sudo` must not look at all.
+12. "Remove", then check that `sudo ls /var/lib/nexus-faced` shows no file for
+    your account.
+13. `systemd-analyze security nexus-faced.service`, and `ps -o rss= -C nexus-faced`
+    during and after a look.
+
+To switch the whole feature off: `sudo systemctl mask --now nexus-faced.socket`.
