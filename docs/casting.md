@@ -62,6 +62,38 @@ needs an encoder chip, and `avenc_aac`, the second choice), Avahi runs, a
 pretend Chromecast announced by Avahi is listed, and the firewall opens for the
 televisions' answers.
 
+## The video encoder
+
+`vah264enc`, `vah264lpenc` (some newer Intel chips offer only this one),
+`x264enc`, then `openh264enc`. Each gets the raw picture its own element says it
+takes (the video chips NV12, not I420), and each is tried with a few test
+pictures before it is used: one that cannot be linked or does not start is
+passed over, and the journal says why. The person is never shown a GStreamer
+text. That a real video chip encodes, and what bit rate `vah264lpenc` keeps,
+only a real computer can show.
+
+## The live stream to a Chromecast
+
+- HLS with MPEG-TS pieces of 2 s, H.264 and AAC-LC. LOAD says
+  `hlsSegmentFormat: ts` and `hlsVideoSegmentFormat: mpeg2_ts`, and is sent once
+  the playlist holds three pieces: a player starts three behind the newest
+  (RFC 8216, 6.3.3). That is about 8 s from the click to the picture.
+- There is always a picture and sound at a steady rate: a still screen is
+  repeated, and what the computer plays is mixed over a silence. The sound card
+  does not set the pace (it stands still when nothing plays). Without a sound
+  output the screen is sent silently; a speaker cast says so instead.
+- A processor that cannot keep up sends fewer pictures a second.
+- The panel says "Casting" only when the television says it plays. An error, or
+  no picture for 20 s (also later, while buffering), ends the cast with a plain
+  sentence.
+- The journal of `nexus-castd` names the encoder, each state of the television's
+  player, and how often it fetched the playlist and the pieces, with the HTTP
+  status. Never the address: its path is the secret.
+
+Google documents no number of pieces, no start position and no list of profiles
+for this player, so these follow RFC 8216 and keep to H.264 up to level 4.1.
+Whether a real television accepts it, only that television shows.
+
 ## Packages
 
 | Package | Needed for |
@@ -76,10 +108,9 @@ installed.
 
 ## Limits
 
-- The screen goes to a Chromecast as a live stream in pieces of one second: a
-  delay of several seconds. Fine for films and slides, not for games. Google's
+- The screen goes to a Chromecast as a live stream: a delay of about 8 s. Fine for films and slides, not for games. Google's
   low-delay mirroring is not built.
-- Without an encoder chip the picture is 720p.
+- Without a working encoder chip the picture is 720p.
 - A file is sent as it is. One the television cannot decode does not play;
   nothing is converted.
 - Not built: one app's sound, a new empty screen as a second monitor, being a
@@ -87,10 +118,7 @@ installed.
   public networks, choosing a smooth or fast mode, adapting to Wi-Fi speed.
 - Chromecast, Cast speakers and DLNA have been tried against pretend receivers
   only; only real devices can show that they accept this.
-- `casting.sh` sends a test picture and tone. The real screen (portal and
-  PipeWire) and real sound capture have been run once by hand against the
-  pretend receivers, with a compositor in the test container. The panel's clicks
-  and "Cast…" in Files are not tested.
+- The panel's clicks and "Cast…" in Files are not tested.
 
 ## Tests
 
@@ -101,3 +129,10 @@ and the RTP stream decode to the right colour, and that nothing of ours listens
 afterwards. It needs the GStreamer of the image `nexusos-feature-test`
 (`NEXUS_IMAGE=nexusos-feature-test build/run.sh test ...`); in another image it
 is skipped.
+
+The pretend Chromecast takes a live stream only as the documents describe it:
+the fields of LOAD, CORS, the playlist, each piece starting with a keyframe, the
+profile and level, AAC-LC and no gaps in picture or sound. It can also fail or
+stay buffering. `casting-screen.sh` casts the real screen (compositor, portal,
+PipeWire) to it, with no sound output and with one that plays nothing, on two
+processors.

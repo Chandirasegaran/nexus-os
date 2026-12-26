@@ -277,8 +277,35 @@ pub fn load(request: u32, url: &str, mime: &str, live: bool, title: &str) -> Val
     });
     if live && mime == "application/vnd.apple.mpegurl" {
         media["hlsSegmentFormat"] = "ts".into();
+        media["hlsVideoSegmentFormat"] = "mpeg2_ts".into();
     }
     json!({ "type": "LOAD", "requestId": request, "autoplay": true, "media": media })
+}
+
+/// What a message of the player says, for the journal. Only words it chose
+/// from a fixed set and numbers: never the address it was given.
+pub fn said(message: &Value) -> Option<String> {
+    let kind = message["type"].as_str()?;
+    let status = &message["status"][0];
+    let word = |v: &Value| {
+        let w = v.as_str()?;
+        let plain = w.len() <= 40 && w.bytes().all(|b| b.is_ascii_uppercase() || b == b'_');
+        plain.then(|| w.to_string())
+    };
+    let mut out = match kind {
+        "MEDIA_STATUS" => word(&status["playerState"])?,
+        "LOAD_FAILED" | "LOAD_CANCELLED" | "INVALID_REQUEST" | "ERROR" => kind.to_string(),
+        _ => return None,
+    };
+    for value in [&status["idleReason"], &message["reason"]] {
+        if let Some(w) = word(value) {
+            out = format!("{out} {w}");
+        }
+    }
+    if let Some(code) = message["detailedErrorCode"].as_i64() {
+        out = format!("{out} code {code}");
+    }
+    Some(out)
 }
 
 #[cfg(test)]
@@ -295,6 +322,17 @@ mod tests {
         assert_eq!(frames.take(), Ok(None));
         frames.add(b);
         assert_eq!(frames.take(), Ok(Some(message)));
+    }
+
+    #[test]
+    fn the_journal_never_gets_the_address() {
+        let status = json!({"type": "MEDIA_STATUS", "status": [{"playerState": "IDLE",
+            "idleReason": "ERROR", "media": {"contentId": "http://h/secret/live.m3u8"}}]});
+        assert_eq!(said(&status).as_deref(), Some("IDLE ERROR"));
+        let failed = json!({"type": "LOAD_FAILED", "detailedErrorCode": 905,
+            "reason": "http://h/secret"});
+        assert_eq!(said(&failed).as_deref(), Some("LOAD_FAILED code 905"));
+        assert_eq!(said(&json!({"type": "PONG"})), None);
     }
 
     #[test]

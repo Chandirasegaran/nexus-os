@@ -127,7 +127,10 @@ stamp() { LC_ALL=C date -u -d "$1" '+%a, %d %b %Y %H:%M:%S UTC'; }
 {
   echo "Origin: NexusOS"
   echo "Label: NexusOS"
-  echo "Suite: $channel"
+  # apt wants the folder's name here, or it warns "Conflicting distribution".
+  # Not as "Codename": apt refuses a list whose Codename changed, and every
+  # computer with the older list would get no more updates. Suite may change.
+  echo "Suite: $suite"
   echo "Architectures: amd64 all"
   echo "Date: $(stamp now)"
   echo "Valid-Until: $(stamp "now + $days days")"

@@ -237,6 +237,30 @@ fn pong(link: &mut cast2::Connection, message: &cast2::Message) -> Result<()> {
     Ok(())
 }
 
+/// How long a television may take to show the picture.
+const PATIENCE: Duration = Duration::from_secs(20);
+/// Whether the player's `state` shows what was sent. `since` keeps when the wait
+/// for that began, and is `None` while there is nothing to wait for.
+fn shows(
+    state: &str,
+    live: bool,
+    still: bool,
+    playing: bool,
+    since: &mut Option<Instant>,
+) -> bool {
+    let shows = state == "PLAYING"
+        || (state == "PAUSED" && !live)
+        || (still && state != "BUFFERING");
+    if shows {
+        *since = None;
+    } else if state == "BUFFERING" {
+        since.get_or_insert_with(Instant::now);
+    } else if state == "PAUSED" && playing {
+        // Paused with the television's remote: the picture was there.
+        *since = None;
+    }
+    shows
+}
 const ME: &str = "sender-0";
 const DEVICE: &str = "receiver-0";
 
@@ -277,7 +301,10 @@ fn chromecast(
             let (share, picture, sound) = sources(&what)?;
             kept.0 = share;
             let folder = Folder::new()?;
-            let (_, height) = media::encoder()?;
+            let height = match what {
+                What::Screen => media::encoder()?.1,
+                _ => 1080,
+            };
             let running = media::Running::start(
                 &picture,
                 sound,
@@ -285,14 +312,19 @@ fn chromecast(
                 &Out::Live(&folder.0),
                 orders.failed(),
             )?;
-            // The playlist appears with the first piece.
+            // A player starts three pieces behind the newest one (RFC 8216,
+            // 6.3.3), so it is told of the stream only when there are three.
             let list = folder.0.join("live.m3u8");
             let end = Instant::now() + Duration::from_secs(20);
-            while !list.is_file() {
-                if Instant::now() > end || orders.stopped() {
+            while std::fs::read_to_string(&list).map_or(0, |l| l.matches("#EXTINF").count()) < 3 {
+                match orders.wait(None, Duration::from_millis(100)).0 {
+                    Some(Order::Stop) => return Ok(()),
+                    Some(Order::Failed) => return Err("The picture did not start.".into()),
+                    _ => {}
+                }
+                if Instant::now() > end {
                     return Err("The picture did not start.".into());
                 }
-                std::thread::sleep(Duration::from_millis(100));
             }
             let source = Source::Live {
                 folder: folder.0.clone(),
@@ -348,43 +380,29 @@ fn chromecast(
         cast2::MEDIA,
         cast2::load(2, &url, mime, live, &name),
     )?;
-    let media_session = until(&mut link, orders, |m| {
-        let status = m.json();
-        match status["type"].as_str()? {
-            "LOAD_FAILED" | "LOAD_CANCELLED" | "INVALID_REQUEST" => {
-                Some(Err("The device could not play this.".into()))
-            }
-            "MEDIA_STATUS" => status["status"][0]["mediaSessionId"].as_i64().map(Ok),
-            _ => None,
-        }
-    });
-    let media_session = match media_session {
-        Ok(n) => n,
-        Err(e) => {
-            let _ = say(&mut link, DEVICE, cast2::RECEIVER, stop);
-            return Err(e);
-        }
-    };
-    casting(note);
-
+    // Only the player's own word makes this "casting"; a photo never "plays".
+    let still = mime.starts_with("image/");
+    let mut media_session = None;
+    let mut playing = false;
+    let mut waiting_since = Some(Instant::now());
+    let mut last = String::new();
     let mut paused = false;
     let mut request = 10;
     let mut ping = Instant::now() + Duration::from_secs(5);
     let mut heard = Instant::now();
-    loop {
+    let failed = loop {
+        let patience = waiting_since.map(|since| since + PATIENCE);
         let (order, mut ready) = if link.buffered() {
             (None, true)
         } else {
-            let most = ping.saturating_duration_since(Instant::now());
+            let until = patience.map_or(ping, |p| p.min(ping));
+            let most = until.saturating_duration_since(Instant::now());
             orders.wait(Some(link.socket()), most)
         };
         match order {
-            Some(Order::Stop) => break,
-            Some(Order::Failed) => {
-                let _ = say(&mut link, DEVICE, cast2::RECEIVER, stop);
-                return Err("The picture stopped.".into());
-            }
-            Some(Order::PlayPause) if !live => {
+            Some(Order::Stop) => return say(&mut link, DEVICE, cast2::RECEIVER, stop),
+            Some(Order::Failed) => break "The picture stopped.",
+            Some(Order::PlayPause) if !live && media_session.is_some() => {
                 paused = !paused;
                 request += 1;
                 let kind = if paused { "PAUSE" } else { "PLAY" };
@@ -399,31 +417,68 @@ fn chromecast(
         }
         if Instant::now() >= ping {
             say(&mut link, DEVICE, cast2::HEARTBEAT, json!({"type": "PING"}))?;
+            // Asked too, in case a change was not told.
+            request += 1;
+            let ask = json!({"type": "GET_STATUS", "requestId": request});
+            say(&mut link, &transport, cast2::MEDIA, ask)?;
             ping = Instant::now() + Duration::from_secs(5);
             if heard.elapsed() > Duration::from_secs(30) {
                 return Err("The device stopped answering.".into());
             }
         }
-        while ready {
+        let mut ended = None;
+        while ready && ended.is_none() {
             if let Some(message) = link.receive()? {
                 heard = Instant::now();
                 pong(&mut link, &message)?;
                 let status = message.json();
+                if let Some(said) = cast2::said(&status)
+                    && said != last
+                {
+                    eprintln!("nexus-castd: the player: {said}");
+                    last = said;
+                }
+                let now = &status["status"][0];
                 // Somebody else took the device, or the file came to its end.
                 if status["type"] == "RECEIVER_STATUS" && player(&status).is_none()
                     || status["type"] == "CLOSE"
-                    || status["status"][0]["idleReason"] == "FINISHED"
+                    || now["idleReason"] == "FINISHED"
                 {
                     return Ok(());
                 }
-                if let Some(state) = status["status"][0]["playerState"].as_str() {
+                if now["idleReason"] == "ERROR"
+                    || matches!(
+                        status["type"].as_str(),
+                        Some("LOAD_FAILED" | "LOAD_CANCELLED" | "INVALID_REQUEST")
+                            if !playing
+                    )
+                {
+                    ended = Some("The device could not play this.");
+                }
+                media_session = now["mediaSessionId"].as_i64().or(media_session);
+                if let Some(state) = now["playerState"].as_str() {
                     paused = state == "PAUSED";
+                    if shows(state, live, still, playing, &mut waiting_since) && !playing {
+                        playing = true;
+                        casting(note);
+                    }
                 }
             }
             ready = link.buffered();
         }
-    }
-    say(&mut link, DEVICE, cast2::RECEIVER, stop)
+        if let Some(why) = ended {
+            break why;
+        }
+        if waiting_since.is_some_and(|since| since.elapsed() >= PATIENCE) {
+            break if live {
+                "The device showed no picture."
+            } else {
+                "The device did not start playing."
+            };
+        }
+    };
+    let _ = say(&mut link, DEVICE, cast2::RECEIVER, stop);
+    Err(failed.into())
 }
 
 fn dlna(device: &Device, path: &Path, orders: &mut Orders, casting: &dyn Fn(&str)) -> Result<()> {
@@ -627,4 +682,24 @@ fn miracast(device: &Device, orders: &mut Orders, casting: &dyn Fn(&str)) -> Res
     let _ = screen.write_all(goodbye.encode().as_bytes());
     drop((running, share, link));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn casting_means_playing_and_a_pause_ends_no_cast() {
+        let mut since = Some(Instant::now());
+        for state in ["IDLE", "BUFFERING", "PAUSED"] {
+            assert!(!shows(state, true, false, false, &mut since), "{state}");
+            assert!(since.is_some(), "{state}");
+        }
+        assert!(shows("PLAYING", true, false, false, &mut since) && since.is_none());
+        // It buffers, then somebody pauses it with the television's remote.
+        shows("BUFFERING", true, false, true, &mut since);
+        assert!(since.is_some());
+        shows("PAUSED", true, false, true, &mut since);
+        assert!(since.is_none(), "a paused cast would end after 20 s");
+    }
 }

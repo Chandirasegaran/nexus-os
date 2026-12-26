@@ -96,6 +96,21 @@ a check || fail "check"
 grep -q 'Something new' /var/lib/nexus/apps/news.md || fail "the notes did not come"
 pass "update found, notes fetched and checked, a foreign package from our source ignored"
 
+# apt itself has nothing to say about either list, read as the shipped source
+# reads it (docs/upgrades.md: "Conflicting distribution").
+bash "$root/tools/deb/repo.sh" --out "$work/index" --key a@invalid --channel test "$work/release" >"$out/repo.log" 2>&1 ||
+    fail "repo.sh: $(cat "$out/repo.log")"
+cp -r "$work/index/index/apt-index-test" "$srv/apt/"
+for suite in apt-index apt-index-test; do
+    sed "s|^Suites:.*|Suites: $suite/|" "$root/distro/overlay/etc/apt/sources.list.d/nexusos.sources" >"$work/one.sources"
+    rm -rf "$work/lists" && mkdir -p "$work/lists/partial"
+    apt-get -o Dir::Etc::SourceList="$work/one.sources" -o Dir::Etc::SourceParts=- -o Dir::State::Lists="$work/lists" \
+        -o APT::Sandbox::User=root update >"$out/apt-$suite.log" 2>&1 || fail "apt on $suite: $(cat "$out/apt-$suite.log")"
+    grep -q "$suite/ InRelease" "$out/apt-$suite.log" || fail "apt did not read $suite"
+    ! grep -qE '^(W|E|N|Warning|Error|Notice):' "$out/apt-$suite.log" || fail "apt on $suite: $(cat "$out/apt-$suite.log")"
+done
+pass "apt has nothing to say about apt-index and apt-index-test"
+
 # 3. Notes that do not have the signed hash are not taken.
 echo "evil" >>"$srv/apt/apt-index/news.md"
 rm /var/lib/nexus/apps/news.md
