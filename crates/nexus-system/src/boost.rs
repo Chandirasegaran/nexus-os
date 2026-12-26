@@ -7,11 +7,12 @@
 
 use std::net::Ipv4Addr;
 
-use zbus::zvariant::OwnedValue;
+use serde::Serialize;
+use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
 use crate::{
     dbus::{Objects, Props, get},
-    helper::interface_name,
+    helper::{AP_IFACE, PROFILE, interface_name},
 };
 
 /// Our rules have the priorities `PRIORITY..=PRIORITY + 3`.
@@ -20,7 +21,10 @@ pub const PRIORITY: u32 = 30000;
 /// `OWN_TABLES` + the interface index.
 pub const TABLE: u32 = 21000;
 pub const OWN_TABLES: u32 = 22000;
-/// There while Boost is on; everyone may read it.
+/// The most connections a caller may name as switched off.
+pub const MOST: usize = 32;
+/// There while Boost is on, one line for each connection it shares between;
+/// everyone may read it.
 pub const MARK: &str = "/run/nexus-system/boost";
 
 /// Never shared out: they go the way they went before (private networks,
@@ -38,45 +42,117 @@ const DEVICE: &str = "org.freedesktop.NetworkManager.Device";
 const IP4: &str = "org.freedesktop.NetworkManager.IP4Config";
 const ACTIVE: &str = "org.freedesktop.NetworkManager.Connection.Active";
 
-/// A connection that is up, has a gateway and is not metered.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Link {
-    pub name: String,
+const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
+const AP: &str = "org.freedesktop.NetworkManager.AccessPoint";
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Route {
     pub address: Ipv4Addr,
     pub prefix: u32,
     pub gateway: Ipv4Addr,
-    /// NetworkManager reached the internet through it: no sign-in page, not
-    /// only a local network.
-    pub internet: bool,
+}
+
+/// Why a connection that is up cannot be shared between.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Why {
+    SignIn,
+    NoInternet,
+    /// Internet, but no IPv4 gateway to send to.
+    NoRoute,
+}
+
+/// A connection that is up.
+#[derive(Debug, Clone, PartialEq, Serialize, Default)]
+pub struct Line {
+    /// NetworkManager's, of the connection. The choice is kept by it.
+    pub uuid: String,
+    pub interface: String,
+    /// The name people know it by.
+    pub title: String,
+    /// May cost money: said or guessed by NetworkManager.
+    pub metered: bool,
+    /// NetworkManager's `Ip4Connectivity`: 2 a sign-in page, 4 the internet.
+    pub connectivity: u32,
+    pub route: Option<Route>,
+}
+
+impl Line {
+    pub fn why(&self) -> Option<Why> {
+        match (self.connectivity, self.route) {
+            (2, _) => Some(Why::SignIn),
+            (4, Some(_)) => None,
+            (4, None) => Some(Why::NoRoute),
+            _ => Some(Why::NoInternet),
+        }
+    }
+
+    /// Whether this and `other` most likely end at the same router.
+    fn same_router(&self, other: &Line) -> bool {
+        let router = |l: &Line| l.route.map(|r| (r.gateway, r.prefix));
+        router(self).is_some() && router(self) == router(other)
+    }
+}
+
+/// The connections new traffic is shared between: those with internet that are
+/// not switched `off`. Two at one router count once, as that gains nothing.
+/// Fewer than two means nothing is shared.
+pub fn shared<'a>(lines: &'a [Line], off: &[String]) -> Vec<&'a Line> {
+    let mut out: Vec<&Line> = Vec::new();
+    for line in lines {
+        if line.why().is_none()
+            && !off.contains(&line.uuid)
+            && !out.iter().any(|o| o.same_router(line))
+        {
+            out.push(line);
+        }
+    }
+    out
+}
+
+/// The row that stands for `line` when it is chosen but shares a router with
+/// one listed before it.
+pub fn twin<'a>(lines: &'a [Line], off: &[String], line: &Line) -> Option<&'a Line> {
+    if off.contains(&line.uuid) {
+        return None;
+    }
+    shared(lines, off)
+        .into_iter()
+        .find(|o| o.uuid != line.uuid && o.same_router(line))
+}
+
+/// Whether `text` has the form of a UUID.
+fn uuid(text: &str) -> bool {
+    text.len() == 36
+        && text.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
+}
+
+/// What a caller says is switched off, or nothing of it. The words are only
+/// ever compared with NetworkManager's, never put into a command.
+pub fn choice(off: Vec<String>) -> Result<Vec<String>, &'static str> {
+    if off.len() > MOST {
+        return Err("too many connections");
+    }
+    if !off.iter().all(|u| uuid(u)) {
+        return Err("not a connection identifier");
+    }
+    Ok(off)
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Reading {
-    pub links: Vec<Link>,
+    pub lines: Vec<Line>,
     /// Ethernet, Wi-Fi, Bluetooth and modem interfaces, connected or not.
     pub hardware: Vec<String>,
     pub vpn: bool,
 }
 
 impl Reading {
-    /// The connections new traffic may be shared between. Two with the same
-    /// gateway and subnet count once: most likely the same router, which gains
-    /// nothing.
-    pub fn spread(&self) -> Vec<&Link> {
-        let mut out: Vec<&Link> = Vec::new();
-        for link in self.links.iter().filter(|l| l.internet) {
-            if !out
-                .iter()
-                .any(|o| (o.gateway, o.prefix) == (link.gateway, link.prefix))
-            {
-                out.push(link);
-            }
-        }
-        out
-    }
-
+    /// Whether there is anything to choose between.
     pub fn available(&self) -> bool {
-        !self.vpn && self.spread().len() >= 2
+        !self.vpn && shared(&self.lines, &[]).len() >= 2
     }
 }
 
@@ -108,36 +184,75 @@ pub fn read(objects: &Objects) -> Reading {
             continue;
         }
         reading.hardware.push(name.clone());
-        // 100 activated; 1 and 3 are metered, said or guessed.
-        if get::<u32>(device, "State") != Some(100)
-            || matches!(get::<u32>(device, "Metered"), Some(1 | 3))
-        {
+        // 100 activated.
+        if get::<u32>(device, "State") != Some(100) || name == AP_IFACE {
             continue;
         }
-        let Some(config) = get::<zbus::zvariant::OwnedObjectPath>(device, "Ip4Config")
+        let Some(active) = get::<OwnedObjectPath>(device, "ActiveConnection")
+            .and_then(|p| objects.get(&p)?.get(ACTIVE))
+        else {
+            continue;
+        };
+        let id: String = get(active, "Id").unwrap_or_default();
+        let uuid: String = get(active, "Uuid").unwrap_or_default();
+        // A card that runs our hotspot is no way to the internet.
+        if id == PROFILE || uuid.is_empty() {
+            continue;
+        }
+        let route = get::<OwnedObjectPath>(device, "Ip4Config")
             .and_then(|p| objects.get(&p)?.get(IP4))
-        else {
-            continue;
-        };
-        let Some((address, prefix)) = first_address(config) else {
-            continue;
-        };
-        let Some(gateway) =
-            get::<String>(config, "Gateway").and_then(|g| g.parse::<Ipv4Addr>().ok())
-        else {
-            continue;
-        };
-        reading.links.push(Link {
-            name,
-            address,
-            prefix,
-            gateway,
-            internet: get::<u32>(device, "Ip4Connectivity") == Some(4),
+            .and_then(|config| {
+                let (address, prefix) = first_address(config)?;
+                let gateway = get::<String>(config, "Gateway")?.parse().ok()?;
+                Some(Route {
+                    address,
+                    prefix,
+                    gateway,
+                })
+            });
+        reading.lines.push(Line {
+            title: title(objects, interfaces, device, id),
+            uuid,
+            interface: name,
+            // 1 and 3 are metered, said or guessed.
+            metered: matches!(get::<u32>(device, "Metered"), Some(1 | 3)),
+            connectivity: get(device, "Ip4Connectivity").unwrap_or(0),
+            route,
         });
     }
-    reading.links.sort_by(|a, b| a.name.cmp(&b.name));
+    reading.lines.sort_by(|a, b| a.interface.cmp(&b.interface));
     reading.hardware.sort();
     reading
+}
+
+/// The Wi-Fi network's name, "Ethernet", or what a phone or modem is called.
+fn title(
+    objects: &Objects,
+    interfaces: &std::collections::HashMap<String, Props>,
+    device: &Props,
+    connection: String,
+) -> String {
+    let kind: u32 = get(device, "DeviceType").unwrap_or(0);
+    if kind == 2 {
+        let ssid = interfaces
+            .get(WIRELESS)
+            .and_then(|w| get::<OwnedObjectPath>(w, "ActiveAccessPoint"))
+            .and_then(|p| get::<Vec<u8>>(objects.get(&p)?.get(AP)?, "Ssid"))
+            .filter(|s| !s.is_empty());
+        return ssid.map_or(connection, |s| String::from_utf8_lossy(&s).into_owned());
+    }
+    let driver: String = get(device, "Driver").unwrap_or_default();
+    // Phones on a cable, and some USB network adapters.
+    let usb = matches!(
+        driver.as_str(),
+        "rndis_host" | "cdc_ether" | "cdc_ncm" | "ipheth"
+    );
+    match kind {
+        1 if !usb => "Ethernet".into(),
+        // NetworkManager's own name for a plugged in cable says nothing.
+        1 if connection.starts_with("Wired connection") => "USB connection".into(),
+        _ => connection,
+    }
 }
 
 fn first_address(config: &Props) -> Option<(Ipv4Addr, u32)> {
@@ -158,11 +273,22 @@ pub struct Plan {
     pub rules: Vec<(u32, String)>,
 }
 
+impl Plan {
+    /// Whether new connections are shared.
+    pub fn spreads(&self) -> bool {
+        self.rules.iter().any(|r| r.0 == PRIORITY + 3)
+    }
+}
+
 /// `links` are connections with their interface index. New connections are
 /// shared between those in `spread`; with fewer than two nothing is shared,
 /// and only the connections already running keep their way.
-pub fn plan(links: &[(u32, &Link)], spread: &[&Link]) -> Plan {
+pub fn plan(links: &[(u32, &Line)], spread: &[&Line]) -> Plan {
     let mut plan = Plan::default();
+    let links: Vec<(u32, &Line, Route)> = links
+        .iter()
+        .filter_map(|(i, l)| Some((*i, *l, l.route?)))
+        .collect();
     if links.is_empty() {
         return plan;
     }
@@ -174,19 +300,20 @@ pub fn plan(links: &[(u32, &Link)], spread: &[&Link]) -> Plan {
             .push((PRIORITY + 1, format!("from all to {net} lookup main")));
     }
     // A connection that has its address stays on its line.
-    for (index, link) in links {
+    for (index, line, route) in links {
         let table = OWN_TABLES + index;
         plan.routes.push(format!(
             "default via {} dev {} onlink table {table}",
-            link.gateway, link.name
+            route.gateway, line.interface
         ));
         plan.rules
-            .push((PRIORITY + 2, format!("from {} lookup {table}", link.address)));
+            .push((PRIORITY + 2, format!("from {} lookup {table}", route.address)));
     }
     if spread.len() >= 2 {
         let hops: String = spread
             .iter()
-            .map(|l| format!(" nexthop via {} dev {} onlink", l.gateway, l.name))
+            .filter_map(|l| Some((l, l.route?)))
+            .map(|(l, r)| format!(" nexthop via {} dev {} onlink", r.gateway, l.interface))
             .collect();
         plan.routes.push(format!("default table {TABLE}{hops}"));
         // Only what this computer itself starts: not the hotspot's devices,
@@ -229,26 +356,95 @@ pub fn steered(rule_listing: &str, default_routes: &str, hardware: &[String]) ->
 mod tests {
     use super::*;
     use std::collections::HashMap;
-    use zbus::zvariant::{OwnedObjectPath, Value};
+    use zbus::zvariant::{ObjectPath, Value};
 
-    fn link(name: &str, third: u8, internet: bool) -> Link {
-        Link {
-            name: name.into(),
-            address: Ipv4Addr::new(192, 168, third, 50),
-            prefix: 24,
-            gateway: Ipv4Addr::new(192, 168, third, 1),
-            internet,
+    const A: &str = "aaaaaaaa-0000-0000-0000-000000000001";
+    const B: &str = "bbbbbbbb-0000-0000-0000-000000000002";
+    const C: &str = "cccccccc-0000-0000-0000-000000000003";
+
+    fn line(uuid: &str, name: &str, third: u8) -> Line {
+        Line {
+            uuid: uuid.into(),
+            interface: name.into(),
+            title: name.into(),
+            metered: false,
+            connectivity: 4,
+            route: Some(Route {
+                address: Ipv4Addr::new(192, 168, third, 50),
+                prefix: 24,
+                gateway: Ipv4Addr::new(192, 168, third, 1),
+            }),
         }
     }
 
-    fn value(v: Value) -> OwnedValue {
-        v.try_into().unwrap()
+    fn three() -> Vec<Line> {
+        vec![line(A, "eth0", 1), line(B, "wlan0", 2), line(C, "usb0", 3)]
+    }
+
+    fn names(lines: &[Line], off: &[&str]) -> Vec<String> {
+        let off: Vec<String> = off.iter().map(|u| (*u).to_owned()).collect();
+        shared(lines, &off)
+            .iter()
+            .map(|l| l.interface.clone())
+            .collect()
+    }
+
+    #[test]
+    fn the_choice_leaves_out_what_is_switched_off() {
+        let lines = three();
+        assert_eq!(names(&lines, &[]), ["eth0", "wlan0", "usb0"], "none chosen off");
+        assert_eq!(names(&lines, &[B]), ["eth0", "usb0"], "one off");
+        assert!(names(&lines, &[A, B, C]).is_empty(), "all off");
+        let unknown = "dddddddd-0000-0000-0000-000000000004";
+        assert_eq!(names(&lines, &[unknown]).len(), 3);
+        // Unplugged and back: the same connection is still off.
+        assert_eq!(names(&[lines[0].clone(), lines[2].clone()], &[B]), ["eth0", "usb0"]);
+        assert_eq!(names(&lines, &[B]), ["eth0", "usb0"]);
+    }
+
+    #[test]
+    fn a_metered_line_counts_and_one_without_internet_says_why() {
+        let mut lines = three();
+        lines[2].metered = true;
+        assert_eq!(names(&lines, &[]).len(), 3);
+        lines[0].connectivity = 2;
+        lines[1].connectivity = 3;
+        assert_eq!(lines[0].why(), Some(Why::SignIn));
+        assert_eq!(lines[1].why(), Some(Why::NoInternet));
+        assert_eq!(names(&lines, &[]), ["usb0"]);
+        lines[2].route = None;
+        assert_eq!(lines[2].why(), Some(Why::NoRoute));
+    }
+
+    #[test]
+    fn one_router_twice_is_one_line() {
+        let lines = [line(A, "eth0", 1), line(B, "wlan0", 1)];
+        assert_eq!(names(&lines, &[]), ["eth0"]);
+        assert_eq!(names(&lines, &[A]), ["wlan0"], "the other stands in");
+        assert_eq!(twin(&lines, &[], &lines[1]).map(|l| l.uuid.as_str()), Some(A));
+        assert!(twin(&lines, &[], &lines[0]).is_none());
+    }
+
+    #[test]
+    fn a_bad_choice_is_refused_whole() {
+        assert_eq!(choice(vec![A.into()]), Ok(vec![A.into()]));
+        for bad in [
+            "",
+            "eth0",
+            "aaaaaaaa-0000-0000-0000-00000000000g",
+            "aaaaaaaa 0000 0000 0000 000000000001",
+            "aaaaaaaa-0000-0000-0000-000000000001; rm",
+        ] {
+            assert!(choice(vec![A.into(), bad.into()]).is_err(), "{bad}");
+        }
+        assert!(choice(vec![A.into(); MOST]).is_ok());
+        assert!(choice(vec![A.into(); MOST + 1]).is_err());
     }
 
     fn add(objects: &mut Objects, path: &str, interface: &str, props: Vec<(&str, Value)>) {
         let props = props
             .into_iter()
-            .map(|(k, v)| (k.to_owned(), value(v)))
+            .map(|(k, v)| (k.to_owned(), OwnedValue::try_from(v).unwrap()))
             .collect();
         objects
             .entry(OwnedObjectPath::try_from(path).unwrap())
@@ -256,24 +452,34 @@ mod tests {
             .insert(interface.into(), props);
     }
 
-    fn device(objects: &mut Objects, n: u8, kind: u32, metered: u32, internet: u32) {
-        let config = format!("/ip/{n}");
+    fn path(text: &str) -> Value<'static> {
+        ObjectPath::try_from(text.to_owned()).unwrap().into()
+    }
+
+    fn device(objects: &mut Objects, n: u8, kind: u32, driver: &str, id: &str, metered: u32) {
+        let (at, config, active) = (format!("/dev/{n}"), format!("/ip/{n}"), format!("/act/{n}"));
         add(
             objects,
-            &format!("/dev/{n}"),
+            &at,
             DEVICE,
             vec![
                 ("DeviceType", kind.into()),
                 ("State", 100u32.into()),
                 ("Interface", format!("eth{n}").into()),
+                ("Driver", driver.to_owned().into()),
                 ("Metered", metered.into()),
-                ("Ip4Connectivity", internet.into()),
-                (
-                    "Ip4Config",
-                    zbus::zvariant::ObjectPath::try_from(config.as_str())
-                        .unwrap()
-                        .into(),
-                ),
+                ("Ip4Connectivity", 4u32.into()),
+                ("Ip4Config", path(&config)),
+                ("ActiveConnection", path(&active)),
+            ],
+        );
+        add(
+            objects,
+            &active,
+            ACTIVE,
+            vec![
+                ("Id", id.to_owned().into()),
+                ("Uuid", format!("uuid-{n}").into()),
             ],
         );
         let address: HashMap<String, Value> = HashMap::from([
@@ -292,23 +498,41 @@ mod tests {
     }
 
     #[test]
-    fn metered_offline_and_signed_out_lines_are_left_out() {
+    fn connections_are_named_as_people_know_them() {
         let mut objects = Objects::new();
-        device(&mut objects, 1, 1, 2, 4);
-        device(&mut objects, 2, 2, 4, 4);
-        device(&mut objects, 3, 1, 1, 4); // metered
-        device(&mut objects, 4, 1, 3, 4); // guessed metered
-        device(&mut objects, 5, 1, 2, 2); // sign-in page
-        device(&mut objects, 6, 14, 2, 4); // not a network card
+        device(&mut objects, 1, 1, "e1000e", "Wired connection 1", 2);
+        device(&mut objects, 2, 2, "iwlwifi", "Home 1", 4);
+        device(&mut objects, 3, 1, "rndis_host", "Wired connection 2", 3);
+        device(&mut objects, 4, 8, "qmi_wwan", "My provider", 1);
+        device(&mut objects, 5, 14, "bridge", "br", 2); // not a network card
+        device(&mut objects, 6, 2, "iwlwifi", PROFILE, 2);
+        add(
+            &mut objects,
+            "/dev/2",
+            WIRELESS,
+            vec![("ActiveAccessPoint", path("/ap/1"))],
+        );
+        add(&mut objects, "/ap/1", AP, vec![("Ssid", b"Attic".to_vec().into())]);
         let reading = read(&objects);
-        let names: Vec<&str> = reading.spread().iter().map(|l| l.name.as_str()).collect();
-        assert_eq!(names, ["eth1", "eth2"]);
-        assert_eq!(reading.links.len(), 3, "the portal keeps what runs on it");
+        let seen: Vec<(&str, bool)> = reading
+            .lines
+            .iter()
+            .map(|l| (l.title.as_str(), l.metered))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("Ethernet", false),
+                ("Attic", false),
+                ("USB connection", true),
+                ("My provider", true),
+            ]
+        );
         assert!(reading.available());
 
         add(
             &mut objects,
-            "/active/1",
+            "/act/9",
             ACTIVE,
             vec![("Type", "wireguard".into())],
         );
@@ -316,22 +540,8 @@ mod tests {
     }
 
     #[test]
-    fn one_router_twice_is_one_line() {
-        let reading = Reading {
-            links: vec![link("eth0", 1, true), link("wlan0", 1, true)],
-            ..Reading::default()
-        };
-        assert!(!reading.available());
-        let reading = Reading {
-            links: vec![link("eth0", 1, true), link("wlan0", 2, false)],
-            ..Reading::default()
-        };
-        assert!(!reading.available(), "one of them has no internet");
-    }
-
-    #[test]
     fn the_plan_shares_only_new_traffic_of_this_computer() {
-        let (a, b) = (link("eth0", 1, true), link("wlan0", 2, true));
+        let (a, b) = (line(A, "eth0", 1), line(B, "wlan0", 2));
         let full = plan(&[(2, &a), (3, &b)], &[&a, &b]);
         assert_eq!(
             full.routes,
@@ -347,10 +557,13 @@ mod tests {
         assert!(full.rules.iter().all(|r| ours(r.0)));
         assert!(full.routes.iter().all(|r| r.contains("table")), "main stays");
 
-        // Switched off: what runs keeps its line, nothing new is shared.
-        let after = plan(&[(2, &a), (3, &b)], &[]);
-        assert!(after.rules.iter().all(|r| r.0 != 30003));
-        assert!(after.rules.iter().any(|r| r.0 == 30002));
+        // Switched off, or one line chosen: what runs keeps its way, nothing
+        // new is shared.
+        for spread in [vec![], vec![&a]] {
+            let after = plan(&[(2, &a), (3, &b)], &spread);
+            assert!(after.rules.iter().all(|r| r.0 != 30003));
+            assert!(after.rules.iter().any(|r| r.0 == 30002));
+        }
         assert_eq!(plan(&[], &[]), Plan::default());
     }
 

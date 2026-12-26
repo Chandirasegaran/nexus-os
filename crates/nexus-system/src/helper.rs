@@ -50,9 +50,10 @@ pub enum Action {
     ChargeLimit {
         percent: u8,
     },
-    /// Network boost on or off.
+    /// Network boost on or off, leaving out the connections with these UUIDs.
     Boost {
         on: bool,
+        off: Vec<String>,
     },
     /// Let `peer` (an address, or "private") reach `port` here, until
     /// [`Action::ClosePortFor`] or until this program leaves the bus.
@@ -259,6 +260,9 @@ pub async fn ask(action: &Action) -> Result<(), String> {
                 }
                 Body::Byte(b) => conn.call_method(to.0, to.1, to.2, to.3, &(b,)).await,
                 Body::Flag(b) => conn.call_method(to.0, to.1, to.2, to.3, &(b,)).await,
+                Body::Choice(on, off) => {
+                    conn.call_method(to.0, to.1, to.2, to.3, &(on, off)).await
+                }
                 Body::Port(peer, protocol, port) => {
                     conn.call_method(to.0, to.1, to.2, to.3, &(peer, protocol, port))
                         .await
@@ -284,7 +288,7 @@ pub async fn ask(action: &Action) -> Result<(), String> {
         Action::Unblock { mac } => call("Unblock")(Body::Mac(*mac)).await,
         Action::ChargeLimit { percent } => call("SetChargeLimit")(Body::Byte(*percent)).await,
         Action::KeyboardAuto { on } => call("SetKeyboardAuto")(Body::Flag(*on)).await,
-        Action::Boost { on } => call("SetBoost")(Body::Flag(*on)).await,
+        Action::Boost { on, off } => call("SetBoost")(Body::Choice(*on, off.clone())).await,
         Action::MuteLight { light, muted } => {
             let method = match light {
                 crate::lights::Light::Microphone => "SetMicrophoneLight",
@@ -313,6 +317,7 @@ enum Body {
     Mac([u8; 6]),
     Byte(u8),
     Flag(bool),
+    Choice(bool, Vec<String>),
     Port(String, String, u16),
 }
 

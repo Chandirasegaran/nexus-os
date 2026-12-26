@@ -25,6 +25,10 @@ pub enum Effect {
     },
     Dark(bool),
     Dnd(bool),
+    /// Network boost on or off, with the choice kept in the settings.
+    Boost(bool),
+    /// Use the connection with this UUID in Network boost, or leave it out.
+    BoostUse(String, bool),
     /// Focus until this time, seconds since 1970; 0 ends it.
     Focus(i64),
     /// Hold back an app's messages during focus, or no longer.

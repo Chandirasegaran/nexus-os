@@ -162,8 +162,10 @@ pub struct Boost {
     /// Two or more connections could be used together right now.
     pub available: bool,
     pub on: bool,
-    /// The interfaces that would be, or are, shared between.
-    pub lines: Vec<String>,
+    /// The UUIDs of the connections new traffic is shared between.
+    pub used: Vec<String>,
+    /// The connections that are up.
+    pub lines: Vec<crate::boost::Line>,
     /// Why it was last refused.
     pub note: Option<String>,
 }
@@ -229,9 +231,12 @@ pub enum Command {
         uuid: String,
     },
     CheckInternet,
-    /// Network boost on or off.
+    /// Network boost on or off, or a new choice while on. `off` names the
+    /// connections to leave out, by UUID.
     Boost {
         on: bool,
+        #[serde(default)]
+        off: Vec<String>,
     },
 }
 
@@ -785,11 +790,17 @@ impl Service<'_, '_> {
         }
         state.vpns.sort_by(|a, b| a.name.cmp(&b.name));
 
-        let lines = crate::boost::read(&self.objects);
+        let reading = crate::boost::read(&self.objects);
+        let used = std::fs::read_to_string(crate::boost::MARK);
         state.boost = Boost {
-            available: lines.available(),
-            on: std::path::Path::new(crate::boost::MARK).exists(),
-            lines: lines.spread().iter().map(|l| l.name.clone()).collect(),
+            available: reading.available(),
+            on: used.is_ok(),
+            used: used
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_owned)
+                .collect(),
+            lines: reading.lines,
             note: self.boost_note.clone(),
         };
 
@@ -886,8 +897,8 @@ impl Service<'_, '_> {
     async fn command(&mut self, command: Command) {
         match command {
             Command::Scan => self.scan().await,
-            Command::Boost { on } => {
-                let asked = crate::helper::ask(&crate::helper::Action::Boost { on }).await;
+            Command::Boost { on, off } => {
+                let asked = crate::helper::ask(&crate::helper::Action::Boost { on, off }).await;
                 self.boost_note = asked.err();
             }
             Command::Connect {

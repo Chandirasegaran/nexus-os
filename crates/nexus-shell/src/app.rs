@@ -36,7 +36,7 @@ use iced_layershell::{
 use nexus_config::Settings;
 use nexus_ipc::{Event as Compositor, OutputInfo, Rect, Request, WindowInfo};
 use nexus_notifications::{self as notes, Center, Note, Urgency};
-use nexus_system::{Update, audio, keyboard as keylight, media, power, sounds};
+use nexus_system::{Update, audio, boost, keyboard as keylight, media, network, power, sounds};
 use nexus_ui::{Ui, glyph, icons::Icons, motion::Appear, status::Cell};
 use std::{
     collections::{HashMap, HashSet},
@@ -1576,6 +1576,30 @@ impl Shell {
                 match s.wallpaper.outputs.get_mut(&output) {
                     Some(own) => *own = next,
                     None => s.wallpaper.picture = next,
+                }
+                self.change(s)
+            }
+            Effect::Boost(on) => {
+                sys::send(Cmd::Network(network::Command::Boost {
+                    on,
+                    off: self.data.settings.boost.off.clone(),
+                }));
+                Do::none()
+            }
+            Effect::BoostUse(uuid, used) => {
+                let mut s = self.data.settings.clone();
+                s.boost.off.retain(|u| *u != uuid);
+                if !used {
+                    s.boost.off.push(uuid);
+                    // The oldest goes first; the helper takes no more.
+                    let extra = s.boost.off.len().saturating_sub(boost::MOST);
+                    s.boost.off.drain(..extra);
+                }
+                if self.data.sys.network.boost.on {
+                    sys::send(Cmd::Network(network::Command::Boost {
+                        on: true,
+                        off: s.boost.off.clone(),
+                    }));
                 }
                 self.change(s)
             }

@@ -503,6 +503,16 @@ fn lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Tile>, D::Error
     Ok(value.try_into().unwrap_or_default())
 }
 
+/// `[boost]`: Network boost.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct Boost {
+    /// The connections the person switched off, by NetworkManager's UUID. A
+    /// new connection is not here, so it is used.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub off: Vec<String>,
+}
+
 /// `[touch]`: touch screen interactions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -536,6 +546,7 @@ pub struct Settings {
     pub quick_settings: QuickSettings,
     pub privacy: Privacy,
     pub touch: Touch,
+    pub boost: Boost,
     pub wellbeing: wellbeing::Wellbeing,
 }
 
@@ -648,6 +659,7 @@ pub fn parse(text: &str) -> Loaded {
         quick_settings: section(&table, "quick_settings", w),
         privacy: section(&table, "privacy", w),
         touch: section(&table, "touch", w),
+        boost: section(&table, "boost", w),
         wellbeing: section(&table, "wellbeing", w),
     };
     Loaded {
@@ -747,6 +759,7 @@ pub fn merge(old: &str, s: &Settings) -> io::Result<String> {
     put(&mut t, "quick_settings", &s.quick_settings)?;
     put(&mut t, "privacy", &s.privacy)?;
     put(&mut t, "touch", &s.touch)?;
+    put(&mut t, "boost", &s.boost)?;
     put(&mut t, "wellbeing", &s.wellbeing)?;
     toml::to_string_pretty(&t).map_err(io::Error::other)
 }
@@ -879,6 +892,7 @@ mod tests {
     #[test]
     fn tiles_keep_their_order_through_a_save() {
         let mut s = super::Settings::default();
+        s.boost.off = vec!["aaaaaaaa-0000-0000-0000-000000000001".into()];
         s.quick_settings.tiles = ["dark", "from-the-future", "wifi"]
             .map(|n| super::Tile {
                 name: n.into(),
