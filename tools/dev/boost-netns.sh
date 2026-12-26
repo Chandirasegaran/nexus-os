@@ -85,8 +85,17 @@ done
 wrong() { for r in 1 2; do in_ r$r tc -s filter show dev c ingress; done | awk '/Sent/ { n += $4 } END { print NR ? n + 0 : "no filter" }'; }
 policy() { in_ client cat /proc/sys/net/ipv4/fib_multipath_hash_policy; }
 mkdir -p /run/nexus-system
-nsenter --net=/run/netns/nxb-client "$bin/nexus-system-helper" &
-helper=$!
+# Not through in_: $! has to be the helper itself, or a kill misses it.
+start_helper() {
+    nsenter --net=/run/netns/nxb-client "$bin/nexus-system-helper" &
+    helper=$!
+}
+die() {
+    [[ $(cat "/proc/$helper/comm") == nexus-system-he* ]] || fail "that is not the helper"
+    kill -9 $helper
+    wait $helper 2>/dev/null || true
+}
+start_helper
 sleep 1
 ask() { # true|false [UUIDs to leave out]
     dbus-send --system --print-reply --dest=org.nexusos.System1 /org/nexusos/System1 \
@@ -205,20 +214,18 @@ echo "PASS: a line without internet is refused, a metered one is used"
 # The helper killed while on: clean puts everything back.
 ask true
 [[ $(policy) == 1 ]] || fail "not sharing by connection"
-kill -9 $helper
+die
 in_ client "$bin/nexus-system-helper" clean || true
 snapshot >"$work/after"
 diff "$work/before" "$work/after" || fail "not as it was before"
 echo "PASS: after a killed helper and clean, the setting, rules and routes are as before"
 in_ client sysctl -qw net.ipv4.fib_multipath_hash_policy=2
-nsenter --net=/run/netns/nxb-client "$bin/nexus-system-helper" &
-helper=$!
+start_helper
 sleep 1
 ask true
 [[ $(policy) == 1 ]] || fail "not sharing by connection"
-kill -9 $helper
-nsenter --net=/run/netns/nxb-client "$bin/nexus-system-helper" &
-helper=$!
+die
+start_helper
 sleep 2
 [[ $(policy) == 2 ]] || fail "the next helper did not put back the value found: $(policy)"
 echo "PASS: a new helper after a killed one puts the value found back"
