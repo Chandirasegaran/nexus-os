@@ -81,3 +81,5 @@ iced_tiny_skia = { path = "crates/vendor/iced_tiny_skia" }
 smithay = { path = "crates/vendor/smithay" }
 # Unknown sound formats; see crates/vendor/pulseaudio/NEXUS.md.
 pulseaudio = { path = "crates/vendor/pulseaudio" }
+# The waiting pointer over empty places; see crates/vendor/iced_layershell/NEXUS.md.
+iced_layershell = { path = "crates/vendor/iced_layershell" }
