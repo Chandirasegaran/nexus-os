@@ -674,6 +674,8 @@ pub fn tile(name: &str, on: bool, t: f32, ink: Color, ground: Color) -> String {
         "hotspot" => crossed(stroke(
             "M12 11.5v.01M8.5 15a5 5 0 1 1 7 0M5.5 18a9 9 0 1 1 13 0",
         )),
+        // Two ways joining into one.
+        "boost" => stroke("M7 20v-3l5-5V4M17 20v-3l-5-5M8.5 7.5 12 4l3.5 3.5"),
         "airplane" => filled(
             "M12 3a1.5 1.5 0 0 1 1.5 1.5V9l8 5v2l-8-2.5V19l2 1.5V22l-3.5-1-3.5 1v-1.5L10.5 19v-5.5l-8 2.5v-2l8-5V4.5A1.5 1.5 0 0 1 12 3z",
         ),

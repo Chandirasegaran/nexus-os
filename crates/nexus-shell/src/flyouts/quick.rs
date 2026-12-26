@@ -55,6 +55,7 @@ pub enum Page {
     Wifi,
     Bluetooth,
     Hotspot,
+    Boost,
     Sound,
     Vpn,
     Night,
@@ -69,6 +70,7 @@ impl Page {
             Page::Wifi => "Wi-Fi",
             Page::Bluetooth => "Bluetooth",
             Page::Hotspot => "Hotspot",
+            Page::Boost => "Network boost",
             Page::Sound => "Sound",
             Page::Vpn => "VPN",
             Page::Night => "Night light",
@@ -414,6 +416,22 @@ impl Quick {
                 on: h.on,
                 press,
                 page: Some(Page::Hotspot),
+            });
+        }
+        // Only while there is something to join.
+        let boost = &n.boost;
+        if boost.available || boost.on {
+            let state = match (&boost.note, boost.on) {
+                (Some(_), false) => "Could not turn on".into(),
+                (_, true) => format!("{} connections", boost.lines.len()),
+                _ => "Off".into(),
+            };
+            tiles.push(Tile {
+                id: "boost",
+                state,
+                on: boost.on,
+                press: toggle(send(Cmd::Network(network::Command::Boost { on: !boost.on }))),
+                page: Some(Page::Boost),
             });
         }
         if n.available || b.available {
@@ -1286,6 +1304,15 @@ impl Quick {
                     ));
                 }
             }
+            Page::Boost => {
+                let boost = &sys.network.boost;
+                if boost.available || boost.on {
+                    head = head.push(toggle(
+                        boost.on,
+                        Cmd::Network(network::Command::Boost { on: !boost.on }),
+                    ));
+                }
+            }
             Page::Night => {
                 head = head.push(ui.toggle(
                     data.night_kelvin > 0,
@@ -1944,6 +1971,48 @@ impl Quick {
         page.into()
     }
 
+    /// What Boost does and does not do, and the connections it uses.
+    fn boost<'a>(&'a self, data: &'a Data, ui: Ui) -> Element<'a, Message> {
+        let boost = &data.sys.network.boost;
+        let mut page = column![
+            self.note(
+                ui,
+                "Downloads from different websites can use different connections, \
+                 so together they can finish sooner."
+            ),
+            self.note(
+                ui,
+                "A single download, or several from one website, does not get faster."
+            ),
+        ]
+        .spacing(10);
+        let n = &data.sys.network;
+        let names: Vec<&str> = boost
+            .lines
+            .iter()
+            .map(|line| {
+                if n.wifi_device.as_ref() == Some(line) {
+                    "Wi-Fi"
+                } else if n.wired.iter().any(|d| d.name == *line) {
+                    "Ethernet"
+                } else {
+                    "Phone or modem"
+                }
+            })
+            .collect();
+        if boost.available || boost.on {
+            let what = if boost.on { "Using" } else { "Can use" };
+            page = page.push(self.note(ui, format!("{what}: {}", names.join(", "))));
+        }
+        if !boost.available && !boost.on {
+            page = page.push(self.note(ui, "It needs two connections with internet."));
+        }
+        if let Some(note) = &boost.note {
+            page = page.push(self.note(ui, note.clone()));
+        }
+        page.into()
+    }
+
     fn night<'a>(&'a self, data: &'a Data, ui: Ui) -> Element<'a, Message> {
         let n = &data.settings.night_light;
         // Warmth 0 to 100 is 6000 K down to 2500 K.
@@ -2157,6 +2226,7 @@ impl Panel for Quick {
                     Page::Wifi => self.wifi(data, ui),
                     Page::Bluetooth => self.bluetooth(data, ui),
                     Page::Hotspot => self.hotspot(data, ui),
+                    Page::Boost => self.boost(data, ui),
                     Page::Sound => self.sound(data, ui),
                     Page::Vpn => self.vpn(data, ui),
                     Page::Screens => self.screens_page(data, ui),
