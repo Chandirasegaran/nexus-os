@@ -16,11 +16,13 @@ pub mod personalize;
 pub mod power;
 pub mod printers;
 pub mod privacy;
+pub mod remote;
 pub mod shortcuts;
 pub mod sound;
 mod system;
 pub mod time;
 pub mod update;
+mod wellbeing;
 mod windows;
 
 use crate::{
@@ -54,6 +56,8 @@ pub enum Msg {
     /// What the fingerprint reader asks now.
     Finger(String),
     FingerDone,
+    /// What the face service says while it learns.
+    Face(accounts::FaceNews),
     Switches(Update<switches::State, switches::Event>),
     /// What upower has of the battery's last day.
     History(Vec<Option<power::Point>>),
@@ -87,6 +91,7 @@ pub enum Msg {
     About(Box<about::About>, Option<String>),
     Audio(Update<audio::State, audio::Event>),
     Casting(casting::Seen),
+    Remote(Box<remote::Seen>, Option<String>),
     Update(update::Event),
     Boot(Box<boot::Seen>),
     Thumb(PathBuf, iced::widget::image::Handle),
@@ -119,6 +124,7 @@ pub enum Then {
     PinSet,
     PinRemove,
     PinAtStart(bool),
+    PinAuto(bool),
     FingerAdd,
     FingerRemove,
     Shortcut(Box<shortcuts::Change>),
@@ -127,6 +133,7 @@ pub enum Then {
     BootWords,
     BootRestart(String),
     BootRestore,
+    RemoteAccount,
 }
 
 /// What a page asks of the window.
@@ -165,17 +172,21 @@ pub struct State {
     pub devices: devices::State,
     pub printers: printers::State,
     pub casting: casting::State,
+    pub remote: remote::State,
     pub update: update::State,
     pub time: Option<time::Time>,
     pub boot: boot::State,
     pub privacy: Option<privacy::Privacy>,
     pub about: Option<about::About>,
+    pub wellbeing: Option<wellbeing::Seen>,
     /// The page or category on screen.
     pub in_view: &'static str,
     pub me: accounts::Me,
     pub accounts: Option<accounts::Accounts>,
     /// Gives up saving a finger.
     pub finger: Option<async_channel::Sender<()>>,
+    /// A face being learned.
+    pub face: Option<accounts::FaceSetup>,
     pub switches: Option<Switches>,
     pub history: Vec<Option<power::Point>>,
     pub developer: developer::State,
@@ -199,15 +210,18 @@ impl State {
             devices: devices::State::default(),
             printers: printers::State::default(),
             casting: casting::State::default(),
+            remote: remote::State::default(),
             update: update::State::new(),
             time: None,
             boot: boot::State::default(),
             privacy: None,
             about: None,
+            wellbeing: None,
             in_view: "",
             me: accounts::me(),
             accounts: None,
             finger: None,
+            face: None,
             switches: None,
             history: Vec::new(),
             developer: developer::State::default(),
@@ -288,6 +302,7 @@ impl State {
             "touch-edge-swipes" => self.has_touch,
             "battery" | "charge-limit" | "battery-percent" => has_battery(),
             "pin" | "finger" => std::path::Path::new(nexus_auth::pin::SOCKET).exists(),
+            "face" | "face-admin" => has_face(),
             "boot-time" | "boot-scan" | "boot-restore" => boot::offered(),
             "camera-allowed" | "microphone-allowed" | "location-allowed" => {
                 std::path::Path::new(nexus_system::helper::HELPER).exists()
@@ -387,10 +402,12 @@ pub fn module(page: &str) -> &'static str {
         "bluetooth" | "mouse" | "keyboard" => "devices",
         "printers" => "printers",
         "casting" => "casting",
+        "remote" => "remote",
         "wifi" | "ethernet" | "hotspot" | "vpn" | "proxy" => "network",
         "colours" | "background" | "taskbar" | "motion" => "personalize",
         "account" | "signin" => "accounts",
         "update" => "update",
+        "wellbeing" => "wellbeing",
         "date" | "language" => "time",
         "seeing" | "movement" => "accessibility",
         "camera" | "firewall" | "lock" | "recent" => "privacy",
@@ -443,6 +460,7 @@ pub fn groups(state: &State, page: &str) -> Vec<Group> {
         "devices" => devices::groups(state),
         "printers" => printers::groups(state),
         "casting" => casting::groups(state),
+        "remote" => remote::groups(state),
         "power" => power::groups(state),
         "time" => time::groups(state),
         "privacy" => privacy::groups(state),
@@ -453,6 +471,7 @@ pub fn groups(state: &State, page: &str) -> Vec<Group> {
         "developer" => developer::groups(state),
         "update" => update::groups(state),
         "boot" => boot::groups(state),
+        "wellbeing" => wellbeing::groups(state),
         _ => Vec::new(),
     };
     for g in &mut all {
@@ -493,6 +512,7 @@ pub fn enter(state: &mut State, at: &'static str, fx: &mut Fx) {
         }
         "accounts" => accounts::enter(fx),
         "update" => update::enter(state, fx),
+        "wellbeing" => wellbeing::enter(state),
         _ => match if at == "network" || at == "personalize" || at == "time" || at == "privacy" {
             at
         } else {
@@ -502,6 +522,7 @@ pub fn enter(state: &mut State, at: &'static str, fx: &mut Fx) {
             "devices" => devices::enter(state, fx, at == "bluetooth"),
             "printers" => printers::enter(state, fx),
             "casting" => casting::enter(state, fx),
+            "remote" => remote::enter(state, fx),
             "power" => power::enter(state, fx),
             "time" => time::enter(fx),
             "privacy" => privacy::enter(state, fx),
@@ -541,6 +562,7 @@ pub fn act(state: &mut State, page: &str, id: &str, value: Value, fx: &mut Fx) {
         "network" => network::act(state, id, value, fx),
         "devices" => devices::act(state, id, value, fx),
         "printers" => printers::act(state, id, value, fx),
+        "remote" => remote::act(state, id, value, fx),
         "power" => power::act(state, id, value, fx),
         "time" => time::act(state, id, value, fx),
         "privacy" => privacy::act(state, id, value, fx),
@@ -551,6 +573,7 @@ pub fn act(state: &mut State, page: &str, id: &str, value: Value, fx: &mut Fx) {
         "developer" => developer::act(state, id, value, fx),
         "update" => update::act(state, id, value, fx),
         "boot" => boot::act(state, id, value, fx),
+        "wellbeing" => wellbeing::act(state, id, value, fx),
         _ => {}
     }
 }
@@ -572,6 +595,10 @@ pub fn message(state: &mut State, msg: Msg, fx: &mut Fx) {
         Msg::Power(_) => {}
         Msg::Audio(update) => sound::update(state, update),
         Msg::Casting(seen) => casting::update(state, seen),
+        Msg::Remote(seen, said) => {
+            remote::update(state, *seen);
+            fx.toast = said;
+        }
         Msg::Update(event) => update::event(state, event, fx),
         Msg::Boot(seen) => boot::update(state, *seen, fx),
         Msg::Thumb(path, handle) => {
@@ -623,6 +650,7 @@ pub fn message(state: &mut State, msg: Msg, fx: &mut Fx) {
             state.finger = None;
             fx.close_sheet = true;
         }
+        Msg::Face(news) => accounts::face_news(state, news, fx),
         Msg::Switches(update) => privacy::switched(update, fx),
         Msg::History(history) => state.history = history,
         Msg::Developer(found) => developer::found(state, found),
@@ -657,12 +685,14 @@ pub fn submit(
         | Then::PinSet
         | Then::PinRemove
         | Then::PinAtStart(_)
+        | Then::PinAuto(_)
         | Then::FingerAdd
         | Then::FingerRemove => accounts::submit(state, then, values, fx),
         Then::Shortcut(_) | Then::ShortcutReset => shortcuts::submit(state, then, fx),
         Then::BootName(_) | Then::BootWords | Then::BootRestart(_) | Then::BootRestore => {
             boot::submit(state, then, values, fx)
         }
+        Then::RemoteAccount => remote::submit(values, fx),
     }
 }
 
@@ -671,6 +701,17 @@ pub fn cancel(state: &mut State, then: &Then) {
     if let Then::BluetoothAnswer(id) = then {
         devices::answer(state, *id, false, None);
     }
+}
+
+/// An infrared or ordinary camera that face unlock has something to say about.
+/// Asked once, and only of a service that is there.
+fn has_face() -> bool {
+    static FOUND: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FOUND.get_or_init(|| {
+        let me = accounts::me().login;
+        let status = nexus_auth::face::status(std::path::Path::new(nexus_auth::face::SOCKET), &me);
+        status.camera != nexus_auth::face::Camera::None
+    })
 }
 
 /// Half hours of a day, for the time lists.

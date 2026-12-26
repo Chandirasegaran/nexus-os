@@ -20,6 +20,7 @@ use iced_layershell::{
     to_layer_message,
 };
 use nexus_auth::{
+    face,
     look::Look,
     pin,
     secret::Secret,
@@ -42,6 +43,9 @@ const LESS: &str = "Less";
 const BLOCK: &str = "Block for now";
 const CANCEL: &str = "Cancel";
 const ALLOW: &str = "Allow";
+const FACE: &str = "Use face unlock";
+/// Setting up and allowing face unlock take the password and nothing else.
+const PASSWORD_ONLY: &str = "org.nexusos.face.";
 
 type Receiver = iced::futures::channel::mpsc::UnboundedReceiver<News>;
 static NEWS: OnceLock<Mutex<Option<Receiver>>> = OnceLock::new();
@@ -54,6 +58,8 @@ enum Message {
     Keyboard(Keyboard),
     Pasted(Option<String>),
     Checked(Option<(String, Outcome)>),
+    /// The camera, for the request with this cookie.
+    Faced(Option<(String, Outcome)>),
     /// The fingerprint reader, for the request with this cookie.
     Finger(String, Finger),
     Leave,
@@ -133,8 +139,6 @@ struct Asker {
     /// The installed application this program is, by name.
     app: Option<String>,
     details: bool,
-    /// The person has a PIN that works now.
-    pin: bool,
     /// What the reader last said, and the helper that asks it.
     finger: Option<Finger>,
     waiting: Waiting,
@@ -165,18 +169,6 @@ fn program(ask: &Ask) -> (String, bool) {
         String::from_utf8_lossy(first).chars().take(200).collect(),
         true,
     )
-}
-
-/// Whether `nexus-authd` would take a PIN of this account here. It answers
-/// only about the person who asks.
-fn has_pin(account: &str) -> bool {
-    let ask = |verb: &[u8]| {
-        pin::ask(
-            std::path::Path::new(pin::SOCKET),
-            &[verb, account.as_bytes()],
-        )
-    };
-    matches!(ask(b"status"), Ok(pin::Reply::Set { .. }))
 }
 
 /// Text from outside, on one line and not too long.
@@ -271,17 +263,25 @@ impl Asker {
         {
             screen.buttons.insert(1, BLOCK);
         }
-        self.pin = has_pin(&self.account);
-        let what = if self.pin {
-            "Password or PIN"
-        } else {
-            "Password"
-        };
-        screen.prompt = format!("{what} of {}", self.account);
+        screen.prompt = format!("Password of {}", self.account);
+        let password_only = ask.action.starts_with(PASSWORD_ONLY);
+        if !password_only {
+            // The service answers only about the person who asks.
+            screen.offer(pin::offer(&self.account));
+            // A button and no more: nothing is allowed by merely sitting here.
+            let status = face::status(std::path::Path::new(face::SOCKET), &self.account);
+            if status.enrolled && status.admin {
+                screen.buttons.insert(1, FACE);
+            }
+        }
         self.screen = Some(screen);
         let cookie = ask.cookie.clone();
         self.waiting = Waiting::default();
-        let reader = self.reader(cookie);
+        let reader = if password_only {
+            Task::none()
+        } else {
+            self.reader(cookie)
+        };
         if self.window.is_some() {
             return reader;
         }
@@ -348,7 +348,7 @@ impl Asker {
         let (Some(screen), Some((ask, _))) = (&mut self.screen, self.queue.front()) else {
             return Task::none();
         };
-        let password: Secret = std::mem::take(&mut screen.secret);
+        let password: Secret = screen.take_secret();
         let (account, cookie) = (self.account.clone(), ask.cookie.clone());
         Task::perform(
             ui::blocking(move || {
@@ -356,6 +356,23 @@ impl Asker {
                 (cookie, outcome)
             }),
             Message::Checked,
+        )
+    }
+
+    /// The camera, asked by the button: a conversation of its own, as the
+    /// fingerprint reader has.
+    fn look(&mut self) -> Task<Message> {
+        let (Some(screen), Some((ask, _))) = (&mut self.screen, self.queue.front()) else {
+            return Task::none();
+        };
+        screen.note = Some("Looking for you\u{2026}".into());
+        let (account, cookie) = (self.account.clone(), ask.cookie.clone());
+        Task::perform(
+            ui::blocking(move || {
+                let outcome = helper::run(&account, &cookie, &Secret::face());
+                (cookie, outcome)
+            }),
+            Message::Faced,
         )
     }
 
@@ -402,6 +419,7 @@ impl Asker {
                     Some(Act::Submit) => return self.check(),
                     Some(Act::Button(_)) if pressed == Some(CANCEL) => return self.cancel(false),
                     Some(Act::Button(_)) if pressed == Some(BLOCK) => return self.cancel(true),
+                    Some(Act::Button(_)) if pressed == Some(FACE) => return self.look(),
                     Some(Act::Button(i)) if matches!(pressed, Some(DETAILS | LESS)) => {
                         self.details = !self.details;
                         screen.buttons[i] = if self.details { LESS } else { DETAILS };
@@ -425,6 +443,12 @@ impl Asker {
             Message::Checked(Some((cookie, outcome))) => {
                 // An answer for a request that has gone is dropped.
                 if self.queue.front().is_some_and(|q| q.0.cookie == cookie) {
+                    if outcome == Outcome::Yes
+                        && self.screen.as_ref().is_some_and(ui::Screen::still_typing)
+                    {
+                        let again = Message::Checked(Some((cookie, outcome)));
+                        return Task::perform(ui::moment(), move |_| again.clone());
+                    }
                     match outcome {
                         Outcome::Yes => {
                             self.refused.remove(&self.program);
@@ -432,17 +456,27 @@ impl Asker {
                         }
                         Outcome::No(why) => {
                             if let Some(screen) = &mut self.screen {
-                                screen.wrong(if self.pin && why == helper::WRONG {
-                                    "Wrong password or PIN"
-                                } else {
-                                    &why
-                                });
+                                let said = if why == helper::WRONG { screen.refused() } else { &why };
+                                screen.wrong(said);
+                                // The PIN may be switched off now.
+                                screen.offer(pin::offer(&self.account));
                                 if screen.send_ahead() {
                                     return self.check();
                                 }
                             }
                         }
                     }
+                }
+            }
+            Message::Faced(Some((cookie, outcome)))
+                if self.queue.front().is_some_and(|q| q.0.cookie == cookie) =>
+            {
+                if outcome == Outcome::Yes {
+                    self.refused.remove(&self.program);
+                    return self.finish(true);
+                }
+                if let Some(screen) = &mut self.screen {
+                    screen.note = Some("Face not recognised".into());
                 }
             }
             // Of a request that has gone: dropped.
@@ -563,7 +597,11 @@ impl Asker {
             }
             buttons = buttons.push(screen.button(i).map(Message::Screen));
         }
-        let card = container(card.push(entry).push(buttons))
+        let mut card = card.push(entry);
+        if let Some(switch) = screen.switch_button() {
+            card = card.push(container(switch.map(Message::Screen)).center_x(Length::Fill));
+        }
+        let card = container(card.push(buttons))
             .padding(24)
             .width(Length::Fill)
             .style(move |_| {

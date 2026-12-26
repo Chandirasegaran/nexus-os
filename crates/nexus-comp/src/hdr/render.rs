@@ -55,7 +55,7 @@ pub fn can_float(renderer: &mut GlesRenderer) -> bool {
 struct Linear<'a, E> {
     inner: &'a E,
     program: &'a GlesTexProgram,
-    uniforms: [Uniform<'static>; 3],
+    uniforms: [Uniform<'static>; 4],
 }
 
 impl<E: Element> Element for Linear<'_, E> {
@@ -123,6 +123,7 @@ pub struct Canvas {
     opaque: bool,
     id: Id,
     commit: CommitCounter,
+    grey: Option<[f32; 3]>,
 }
 
 /// How to compose a canvas.
@@ -135,6 +136,8 @@ pub struct Look {
     pub sdr: f32,
     /// What shows where nothing is drawn, in sRGB.
     pub clear: Color32F,
+    /// Show it grey, tinted to this white (sRGB). Never for a capture.
+    pub grey: Option<[f32; 3]>,
 }
 
 impl Canvas {
@@ -150,6 +153,7 @@ impl Canvas {
             opaque: look.clear.a() >= 1.0,
             id: Id::new(),
             commit: CommitCounter::default(),
+            grey: look.grey,
         })
     }
 
@@ -173,6 +177,11 @@ impl Canvas {
         let Some(canvas) = canvas else {
             return Err("no canvas".into());
         };
+        // The same picture shown another way is a new picture.
+        if canvas.grey != look.grey {
+            canvas.grey = look.grey;
+            canvas.commit.increment();
+        }
         let wrapped: Vec<Linear<'_, E>> = elements
             .iter()
             .map(|e| Linear {
@@ -215,7 +224,7 @@ impl Canvas {
 
     /// The canvas as the monitor's PQ signal.
     pub fn for_monitor(&self, programs: &Programs, sdr: f32) -> Output {
-        self.output(programs.encode.clone(), shaders::encode_uniforms(sdr), true)
+        self.output(programs.encode.clone(), shaders::encode_uniforms(sdr, self.grey), true)
     }
 
     /// The canvas as an sRGB picture. `peak` is the brightest content in SDR
@@ -225,7 +234,7 @@ impl Canvas {
         let opaque = self.opaque;
         self.output(
             programs.tone_map.clone(),
-            shaders::tone_map_uniforms(peak),
+            shaders::tone_map_uniforms(peak, self.grey),
             opaque,
         )
     }
@@ -245,6 +254,80 @@ impl Canvas {
             program,
             uniforms,
         }
+    }
+}
+
+/// The grey picture of a screen that needs no linear light: it is drawn as
+/// always into this, then shown through `shaders::grey`.
+pub struct Plain {
+    texture: GlesTexture,
+    size: Size<i32, Physical>,
+    scale: f64,
+    damage: OutputDamageTracker,
+    drawn: bool,
+    id: Id,
+    commit: CommitCounter,
+    tint: [f32; 3],
+}
+
+impl Plain {
+    /// Make the picture show `elements`, drawing only what changed.
+    pub fn compose<E: RenderElement<GlesRenderer>>(
+        slot: &mut Option<Self>,
+        renderer: &mut GlesRenderer,
+        program: GlesTexProgram,
+        look: &Look,
+        elements: &[E],
+    ) -> Result<Output, Box<dyn std::error::Error>> {
+        if !slot
+            .as_ref()
+            .is_some_and(|p| p.size == look.size && p.scale == look.scale)
+        {
+            *slot = None;
+        }
+        let plain = match slot {
+            Some(plain) => plain,
+            None => slot.insert(Self {
+                texture: renderer
+                    .create_buffer(Fourcc::Abgr8888, (look.size.w, look.size.h).into())?,
+                size: look.size,
+                scale: look.scale,
+                damage: OutputDamageTracker::new(look.size, look.scale, Transform::Normal),
+                drawn: false,
+                id: Id::new(),
+                commit: CommitCounter::default(),
+                tint: [1.0; 3],
+            }),
+        };
+        let mut target = renderer.bind(&mut plain.texture)?;
+        let result = plain.damage.render_output(
+            renderer,
+            &mut target,
+            usize::from(plain.drawn),
+            elements,
+            look.clear,
+        );
+        let changed = matches!(&result, Ok(r) if r.damage.is_some());
+        let failed = result.err().map(|e| e.to_string());
+        drop(target);
+        plain.drawn = failed.is_none();
+        if let Some(err) = failed {
+            return Err(err.into());
+        }
+        let tint = look.grey.unwrap_or([1.0; 3]);
+        if changed || tint != plain.tint {
+            plain.commit.increment();
+            plain.tint = tint;
+        }
+        Ok(Output {
+            opaque: true,
+            texture: plain.texture.clone(),
+            size: plain.size,
+            id: plain.id.clone(),
+            commit: plain.commit,
+            program,
+            uniforms: shaders::grey_uniforms(tint),
+        })
     }
 }
 
@@ -450,18 +533,27 @@ mod tests {
             Source {
                 tf: Tf::Gamma22,
                 primaries: Primaries::DisplayP3,
+                yuv: false,
             },
             Source {
                 tf: Tf::Pq,
                 primaries: Primaries::Bt2020,
+                yuv: false,
+            },
+            Source {
+                tf: Tf::Pq,
+                primaries: Primaries::Bt2020,
+                yuv: true,
             },
             Source {
                 tf: Tf::ExtLinear,
                 primaries: Primaries::Srgb,
+                yuv: false,
             },
             Source {
                 tf: Tf::ScRgb,
                 primaries: Primaries::Srgb,
+                yuv: false,
             },
         ];
         for source in sources {
@@ -472,6 +564,7 @@ mod tests {
                 transform: Transform::Normal,
                 sdr,
                 clear: Color32F::new(0.0, 0.0, 0.0, 1.0),
+                grey: None,
             };
             let mut canvas = None;
             let canvas =
@@ -506,8 +599,11 @@ mod tests {
                     for c in 0..3 {
                         let got = f32::from(got[i * 4 + c]);
                         // The dark end of the sRGB curve magnifies half-float steps.
+                        // What half floats leave of a zero, the 2.2 curve
+                        // makes a shade of 3 or 4 in screenshots.
+                        let black = name != "PQ" && want[c] * 255.0 < 1.0 && got <= 4.0;
                         assert!(
-                            (got - want[c] * 255.0).abs() <= 2.0,
+                            black || (got - want[c] * 255.0).abs() <= 2.0,
                             "{name} {source:?} pixel {i}: {got} is not {}",
                             want[c] * 255.0
                         );
@@ -515,5 +611,60 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_grey_picture_has_no_colour_but_keeps_the_warmth() {
+        let Some(mut renderer) = renderer() else {
+            eprintln!("HDR-GPU-SKIPPED: no software GPU here");
+            return;
+        };
+        let renderer = &mut renderer;
+        let programs = Programs::compile(renderer).unwrap();
+        let grey = shaders::grey(renderer).unwrap();
+        let tint = [1.0, 0.8, 0.6];
+        let look = Look {
+            size: (W, 2).into(),
+            scale: 1.0,
+            transform: Transform::Normal,
+            sdr: 203.0,
+            clear: Color32F::new(0.0, 0.0, 0.0, 1.0),
+            grey: Some(tint),
+        };
+        let elements = [element(renderer)];
+        let plain = Plain::compose(&mut None, renderer, grey, &look, &elements).unwrap();
+        let plain = through(renderer, plain);
+        let mut canvas = None;
+        let canvas = Canvas::compose(&mut canvas, renderer, &programs, &look, &elements, |_| {
+            Source::default()
+        })
+        .unwrap();
+        let linear = through(renderer, canvas.for_screenshot(&programs, 1.0));
+        let monitor = through(renderer, canvas.for_monitor(&programs, 203.0));
+        // Pure red, green, blue and an orange all come out as shades of the tint.
+        for i in [2, 3, 4, 11] {
+            for (name, got) in [("plain", &plain), ("linear", &linear)] {
+                let p = &got[i * 4..i * 4 + 3];
+                for c in 1..3 {
+                    // The tint leaves red alone. The linear passes tint light,
+                    // the plain one the finished picture.
+                    let want = if name == "plain" {
+                        f32::from(p[0]) * tint[c]
+                    } else {
+                        let light = color::sdr_decode;
+                        let lit = light(f32::from(p[0]) / 255.0) * light(tint[c]);
+                        color::tone_map([lit; 3], 1.0)[0] * 255.0
+                    };
+                    assert!(
+                        (f32::from(p[c]) - want).abs() <= 3.0,
+                        "{name} pixel {i}: {p:?} is not grey"
+                    );
+                }
+            }
+            let p = &monitor[i * 4..i * 4 + 3];
+            assert!(p[0] > p[1] && p[1] > p[2], "monitor pixel {i}: {p:?}");
+        }
+        // Green looks lighter than blue.
+        assert!(plain[3 * 4] > plain[4 * 4]);
     }
 }

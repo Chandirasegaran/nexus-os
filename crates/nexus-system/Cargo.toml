@@ -17,6 +17,8 @@ async-io = "2"
 async-lock = "3"
 futures-lite = "2"
 libc = "0.2"
+# The NT hash of the remote desktop password (MIT/Apache-2.0).
+md4 = "0.11"
 # The PulseAudio native protocol in Rust, spoken to pipewire-pulse: no C library.
 pulseaudio = "0.3"
 # Sound files: WAV, OGG Vorbis, FLAC and MP3 (MPL-2.0).

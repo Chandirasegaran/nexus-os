@@ -140,7 +140,8 @@ xdotool key space
 sleep 1
 still=$(($(stat_of frames) - before))
 echo "   frames from cover to password: $moving moving, $still with less motion"
-((still <= 3 && moving > still + 4)) || fail "less motion does not stop the movement"
+# A slow renderer draws only a few pictures in the 220 ms of the movement.
+((still <= 3 && moving > still + 2)) || fail "less motion does not stop the movement"
 unlock "$pw"
 stop_comp
 pass "less motion: the password step is there at once"

@@ -1,11 +1,11 @@
-//! A port opened through the system firewall for a program of NexusOS: casting
-//! (to the one chosen device) and the remote desktop server (to private
-//! networks). Only the checks and the rule text are here; `daemon` applies them.
+//! A port opened through the system firewall for a program of NexusOS: casting,
+//! to the one chosen device. The remote desktop server has rules of its own,
+//! bound to the networks marked as private (`remote.rs`). Only the checks and the rule text are here; `daemon` applies them.
 
 use std::net::IpAddr;
 
 /// The programs that may ask. The helper compares the caller's executable.
-pub const PROGRAMS: [&str; 2] = ["/usr/libexec/nexus-castd", "/usr/libexec/nexus-remoted"];
+pub const PROGRAMS: [&str; 1] = ["/usr/libexec/nexus-castd"];
 /// Marks our rules in the system's table.
 pub const TAG: &str = "nexus_port";
 /// Ports open at one time, for all callers together.

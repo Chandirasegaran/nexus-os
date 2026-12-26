@@ -5,8 +5,8 @@ set -euo pipefail
 out="$(realpath -m "${1:?where to}")"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 programs=(
-  admin-helper appd apps ask authd calc castd comp drivers edit files greeter installer lock msg music
-  archive calendar clock photos portal portal-chooser portal-files portal-print remind remote session settings setup shell snip splash system-helper tasks terminal tray-watcher update weather weather-service
+  admin-helper appd apps ask authd calc castd comp drivers edit faced files greeter installer lock msg music
+  archive calendar clock photos portal portal-chooser portal-files portal-print remind remote remoted session settings setup shell snip splash system-helper tasks terminal tray-watcher update weather weather-service
 )
 rm -rf "$out.new"
 mkdir -p "$out.new"
@@ -16,7 +16,9 @@ docker run --rm --init --cpus "${NEXUS_CPUS:-8}" --memory 6g \
   -e CARGO_TARGET_DIR=/target -w /src "${NEXUS_BUILD_IMAGE:-nexusos-unlock-test}" \
   bash -ec 'cargo build -q --locked --release --workspace --bins --lib
     for p; do install -s -m 755 "/target/release/nexus-$p" /out/; done
-    install -s -m 644 /target/release/libpam_nexus_pin.so /out/' _ "${programs[@]}"
+    install -s -m 644 /target/release/libpam_nexus_pin.so /target/release/libpam_nexus_face.so /out/
+    # The made-up camera and model of the tests never ship.
+    ! grep -rqa NEXUS-FACE-STANDIN /out' _ "${programs[@]}"
 rm -rf "$out"
 mv "$out.new" "$out"
 ls "$out" | wc -l

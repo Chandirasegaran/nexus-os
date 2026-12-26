@@ -36,6 +36,9 @@ image = { version = "0.25", default-features = false, features = [
     "tiff",
 ] }
 kamadak-exif = "0.6"
+# For the previews of files (nexus-files/src/thumbs.rs).
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
+lofty = "0.22"
 resvg = { version = "0.45", default-features = false, features = ["text", "system-fonts"] }
 miniz_oxide = "0.8"
 zbus = "5"

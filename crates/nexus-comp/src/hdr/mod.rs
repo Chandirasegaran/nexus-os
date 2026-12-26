@@ -43,7 +43,7 @@ pub struct Decode {
 }
 
 impl Decode {
-    pub fn uniforms(&self, id: &Id) -> [Uniform<'static>; 3] {
+    pub fn uniforms(&self, id: &Id) -> [Uniform<'static>; 4] {
         let source = self.surfaces.get(id).map(|d| d.source).unwrap_or_default();
         shaders::decode_uniforms(source, self.sdr)
     }
@@ -122,6 +122,7 @@ pub fn for_monitor<E: RenderElement<GlesRenderer>>(
         transform: Transform::Normal,
         sdr: sdr as f32,
         clear,
+        grey: crate::render::grey_white(state),
     };
     let slot = state.hdr.canvases.entry(name.to_owned()).or_default();
     let surfaces = &state.hdr.surfaces;

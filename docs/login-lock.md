@@ -13,6 +13,8 @@ sign in as small icons under it. Motion as in "Boot, as one shot" of `PLAN.md`.
 | `nexus-ask` | the user | Password window: polkit agent for the session |
 | `nexus-authd` | root, socket-activated, sandboxed by systemd | Keeps and checks PINs |
 | `pam_nexus_pin.so` | in the caller | Asks `nexus-authd`; no logic of its own |
+| `nexus-faced` | its own user, socket-activated, sandboxed by systemd | Face unlock: [face-unlock.md](face-unlock.md) |
+| `pam_nexus_face.so` | in the caller | Asks `nexus-faced` for yes or no |
 | `nexus-auth` (library) | | The shared state machine, field and views. No GPU, no D-Bus: all of it unit-tested |
 
 The old `crates/nexus-greeter` keeps its greetd message format; its simulated
@@ -35,9 +37,49 @@ fingerprint and face states go.
   the PIN off until the password was used. The service takes the user from the
   socket's peer credentials and lets a user set only their own PIN, with their
   password.
+- **One box, one secret at a time**, as on Windows. With a PIN that works now,
+  the lock screen, the login screen and the password window start with "PIN" and
+  offer "Use password instead" (there "Use PIN instead"), by Tab and Enter,
+  mouse or touch. Changing empties the box. The last way used is kept by the
+  running program only. A PIN switched off, or not yet allowed after start-up,
+  leaves the password with one sentence saying why; no PIN, only the password.
+  The fingerprint reader goes on beside either.
+- **The PIN opens by itself**, as on Windows: with as many characters typed as
+  it has, it is tried once, without Enter (Enter still sends fewer). A wrong one
+  is one try. `nexus-authd` keeps the length in the PIN's root-only file, written
+  when the PIN is set, or for an older one at its next right try (until then
+  Enter is needed), says it only in answer to `offer` and never logs it. Never
+  for a password, while the PIN is off, or during the wait after mistakes (then
+  Enter is needed). Keys pressed while it is checked are
+  dropped, and the screen keeps the keyboard until nothing was typed for half a
+  second, so typing past the end reaches neither desktop nor next field.
+  A password typed into the PIN box goes after that many characters and is one
+  wrong try.
+  **The switch:** Settings, Sign-in options, "PIN opens without Enter", on
+  unless switched off, and changing it takes the password. It is there because
+  the length is given out: somebody who asks as that person or at the login
+  screen learns how many characters to guess. Five tries against the 10,000 PINs
+  of four digits are one chance in 2,000, so it is on by default; who would
+  rather not tell switches it off, and then `offer` says only `ok`, so no screen
+  learns the length and every PIN takes Enter.
+- **How the way travels:** greetd and polkit cannot name a PAM service for each
+  try, so a PIN is sent with byte 0x01 before it (a field takes no control
+  character). `pam_nexus_pin` checks only what is so marked, so a password typed
+  wrong costs no PIN try, and the mark makes a PIN typed in password mode, or a
+  password in PIN mode, fail `pam_unix`. The PAM files are unchanged: old ones
+  work, and without the module or `nexus-authd` the password works. A plain
+  text prompt (`pkttyagent`) takes the password only.
+- **What the login screen tells a stranger:** that an account has a PIN, or had
+  one that is now off. Accepted, as Windows does the same: it needs somebody at
+  the computer, who still has five tries at most, and after start-up no PIN at
+  all unless the owner chose so. The greeter's user may ask `offer` and nothing
+  else.
+- The on-screen keyboard does not change to digits: whether a PIN is all digits
+  is not kept, and keeping it would tell something about the PIN.
 - **Fingerprint:** `fprintd`. Three misses: password or PIN only. Enrolment needs
   the password.
-- **Face:** separate service, later step in this phase; see `PLAN.md`.
+- **Face:** `nexus-faced`, hidden until there is a model; see
+  [face-unlock.md](face-unlock.md).
 - First sign-in after start-up asks for the password, because it opens the
   keyring. A setting allows PIN or finger there; the keyring then asks once when
   first needed.
@@ -95,6 +137,45 @@ wipes what was typed. A finger on the reader works on both.
 The login screen after a start begins at the password, with the same corner of
 buttons; it has no weather, music or notices.
 
+**The wallpaper is the graphics card's work.** Fading a full screen on the
+processor took about 240 ms a picture at 1920 x 1080 on two cores. The lock and
+login programs now hand `nexus-comp` the sharp and the blurred wallpaper once,
+each as a subsurface below their window, and send one number as the fade goes on
+(`wp_alpha_modifier_v1`, offered to these two programs only). The window itself
+is see-through and holds the clock, the field and the buttons, drawn on the
+processor as before: under 2 ms of its own time a picture there (numbers below),
+and the first picture after the key is no slower. Where the window
+manager does not offer it, the program draws the wallpaper itself.
+
+- Under all of the lock screen `nexus-comp` paints its own opaque ground, so a
+  missing picture, a dead program or a new screen shows plain colour, never the
+  desktop.
+- `tools/dev/smoke/fade.sh` checks, over a bright desktop: an ordinary program
+  is not offered the fade (only where `wayland-info` is installed); pictures of
+  the cover, early and midway in the move and of the password show nothing of
+  the desktop; nor do pictures taken after `nexus-lock` is killed midway, and
+  the screen stays locked.
+- The code is `nexus-auth`, `ui/ground.rs`, and a hook in our copy of
+  `iced_tiny_skia`. No wgpu and no OpenGL in these programs.
+
+**Not proven** (26 December 2026):
+
+- The aim is under 12 ms a picture on the i3-3220. **Not measured there.**
+  Measured on a faster computer in a quick build, `docker run --cpus 2`,
+  1920 x 1080, with the test's window manager drawing in software beside it:
+
+  | a picture of the move | before | after |
+  |---|---|---|
+  | the program's own processor time, median / most | 259 / 267 ms | 1.8 / 3.9 ms |
+  | elapsed, median / nine in ten / most | 259 / 266 / 268 ms | 2.9 / 33 / 71 ms |
+
+  The slow tenth of the elapsed times is waiting for a processor. Whether a real
+  graphics card removes it is not shown.
+- Real graphics hardware, and the login screen on a real display.
+- A screen plugged in while locked (the ground is painted for each screen, but
+  no test adds one).
+- The memory the pictures take in `nexus-comp`: not measured.
+
 **Finger and face, shown.** Our own sign, made from the Power ring, above the
 name; it tells the state in shape, movement and words, never by colour alone:
 
@@ -106,8 +187,9 @@ name; it tells the state in shape, movement and words, never by colour alone:
   "Hello, Asha"; then the screen opens. 350 ms in all, and the unlocking itself
   never waits for it: the desktop is ready behind the last frames.
 - *No:* a short shake, "Not recognised, try again"; after three, the sign folds
-  into the password field.
-- *Cannot see:* "Too dark", "Come closer", "The camera is off".
+  into the password field. For a face: "Not recognised" and a click tries again.
+- *Cannot see:* "Too dark", "Come closer", "The camera is off" (not built: the
+  face sign says "Not recognised").
 
 It appears only when a reader or camera is set up and working. Searching stops
 after 10 s and starts again with a key, a touch or a wake, so that neither the
@@ -145,6 +227,9 @@ both steps; a player with hostile titles and pictures; the on-screen keyboard
 types a password with capitals and signs and the text is in no log; idle on the
 cover draws one frame a minute, and none for the music's position.
 
+- [Remote desktop](remote-desktop.md): somebody connected sees and uses the lock
+  screen only, never the desktop behind it. The greeter is never shown remotely.
+
 ## Password window
 
 - `nexus-ask` is started by `nexus-comp` over a private socket, and only that
@@ -155,7 +240,7 @@ cover draws one frame a minute, and none for the music's position.
 - Shows: what will be done (polkit's text), the program that asks with its path
   and icon, the account used. "Details" shows the action id. A program's own
   words are marked as such and never replace ours.
-- Password or PIN goes to `polkit-agent-helper-1`, as in every polkit agent. The
+- Password or PIN (as chosen above) goes to `polkit-agent-helper-1`, as in every polkit agent. The
   fingerprint reader is a second helper for the same request, opened with an empty
   answer (`/etc/pam.d/polkit-1`). PIN and finger count only once the password was
   used since start-up. Face, later, only when turned on for this.
@@ -164,6 +249,31 @@ cover draws one frame a minute, and none for the music's position.
 - polkit's defaults stay. No rule of ours says yes without a password, except for
   the listed small things of the user at the screen (Wi-Fi, Bluetooth, power).
 - `sudo` in the terminal keeps asking in the terminal.
+- Over [remote desktop](remote-desktop.md) the picture is black and input is
+  dropped while the password window is open: it is answered at the computer.
+
+## Num Lock
+
+`nexus-comp` switches it on when it starts, for the login screen and for the
+desktop, with the key's light; a keyboard plugged in later gets the light too.
+No notice shows, as no key was pressed. The key still switches it, and reading
+the settings again leaves it as it is. Settings, Keyboard, "Num Lock on at
+start" (`[keyboard] num_lock`, on when not said) switches this off. The login
+screen belongs to nobody, so it always has it on.
+
+A keyboard with the number block on its letter keys would type numbers. It
+**cannot be known**: the keyboard does that itself when it sees the light, and
+tells the system nothing. So it is left off only where it could matter and costs
+nothing: a laptop (by the firmware's chassis type) whose own screen is narrower
+than 335 mm (15.6 inch is 344), with no USB or Bluetooth keyboard. Such a laptop
+has no number block of its own anyway. Not covered: a 15 inch laptop from before
+about 2012 with that kind of keyboard (press Num Lock once; on the login screen
+too). The rule is looked at once, at start: a keyboard plugged in later gets the
+light as it is, and switches nothing; one unplugged later leaves Num Lock on.
+
+**Not proven:** tried in a window only. The light (at start and on a keyboard
+plugged in later, both only on a real console) and the laptop rule are checked
+by reading the code and a unit test of the rule, not on real keyboards.
 
 ## Passwords in memory
 
@@ -191,7 +301,9 @@ Caps Lock. Paste works in the password window, not on lock and login.
 - PAM helper that hangs, crashes, sends rubbish, exits 0 without a success: no
   unlock.
 - PIN: counter survives power cut and service kill between try and answer; other
-  users cannot read, set or test it; five wrong ones switch it off.
+  users cannot read, set or test it; five wrong ones switch it off; a PIN typed
+  as the password and a password typed as a PIN are refused without a try; the
+  password works with `nexus-authd` stopped.
 - Password text appears in no log, core file or IPC trace, and not in the memory
   of `nexus-lock` after unlock.
 - Secure prompt: a hostile client cannot cover it, read it, type into it or take

@@ -6,6 +6,7 @@ etc/hostname
 etc/hosts
 etc/locale.gen
 etc/default/locale
+etc/locale.conf
 root/.zshrc
 usr/libexec/nexus/live-setup
 usr/libexec/nexus/boot-report

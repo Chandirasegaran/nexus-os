@@ -145,7 +145,7 @@ wait "$probe_pid" 2>/dev/null || true
 expect "probe closed" 1 nwin
 
 # 5. Settings shows touchscreen edge swipes and Three fingers.
-start --page mouse
+start --page mouse --row touch-edge-swipes
 is "mouse page" mouse 'a["page"]'
 is "edge swipes row shown" true '"touch-edge-swipes" in r'
 is "three fingers shown" true '"gesture-workspaces" in r'

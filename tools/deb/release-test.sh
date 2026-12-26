@@ -44,7 +44,7 @@ offers() { # what both addresses must hold: version percent
         # The channel "Test": the same version, for everybody or for nobody.
         [[ "$(sed -n 's/^Version: //p; s/^Phased-Update-Percentage: //p' "$place/$a/apt-index-test/Packages" | tr '\n' ' ')" == "${1%% *}${1:+ }" ]] ||
             { echo "FAIL: $a: Test offers $(cat "$place/$a/apt-index-test/Packages"), wanted $1"; exit 1; }
-        grep -qx "Suite: test" "$place/$a/apt-index-test/Release"
+        grep -qx "Suite: apt-index-test" "$place/$a/apt-index-test/Release"
         for i in apt-index apt-index-test; do
             gpgv --quiet --keyring "$place/key/public.gpg" "$place/$a/$i/InRelease" >/dev/null 2>&1 || { echo "FAIL: $a: signature of $i"; exit 1; }
         done
@@ -58,6 +58,36 @@ only() { # what Test must hold, and what the others must hold, on both addresses
         [[ "$(sed -n 's/^Version: //p' "$place/$a/apt-index/Packages" 2>/dev/null)" == "$2" ]] || { echo "FAIL: $a: the others have not '$2'"; exit 1; }
         gpgv --quiet --keyring "$place/key/public.gpg" "$place/$a/apt-index-test/InRelease" >/dev/null 2>&1 || { echo "FAIL: $a: signature of Test"; exit 1; }
     done
+}
+
+# A computer's own apt, with lists of its own: not one warning, on both
+# addresses, and none either when it has the list of 0.1.1 ("Suite: stable") and
+# gets the new one.
+quiet() { # suite folder-of-lists
+    command -v apt-get >/dev/null || { echo "SKIP: no apt-get here"; return 0; }
+    local a="$t/apt" o
+    mkdir -p "$a/lists/partial" "$a/cache/archives/partial" "$a/none"
+    : >"$a/status"
+    echo "deb [signed-by=$place/key/public.gpg] file:$2 $1/" >"$a/sources"
+    # Nothing of this computer's own apt settings, hooks or lists.
+    printf 'Dir::Etc::Main "%s";\nDir::Etc::Parts "%s";\n' /dev/null "$a/none" >"$a/conf"
+    export APT_CONFIG="$a/conf"
+    o=(-o "Dir::Etc::SourceList=$a/sources" -o Dir::Etc::SourceParts=- -o "Dir::State=$a" -o "Dir::State::Lists=$a/lists"
+        -o Dir::Etc::Preferences=/dev/null -o "Dir::Etc::PreferencesParts=$a/none"
+        -o "Dir::Cache=$a/cache" -o "Dir::State::status=$a/status" -o APT::Sandbox::User=root)
+    if ! apt-get "${o[@]}" update >"$t/log" 2>&1 || grep -qE '^(W|E|N|Warning|Error|Notice):' "$t/log"; then
+        echo "FAIL: apt on $1"
+        cat "$t/log"
+        exit 1
+    fi
+}
+old_list() { # a list as 0.1.1 had it, an hour ago, signed
+    local d="$t/old/apt-index"
+    mkdir -p "$d"
+    : >"$d/Packages"
+    { printf 'Origin: NexusOS\nLabel: NexusOS\nSuite: stable\nDate: %s\nSHA256:\n' "$(LC_ALL=C date -u -d '-1 hour' '+%a, %d %b %Y %H:%M:%S UTC')"
+        printf ' %s 0 Packages\n' "$(sha256sum "$d/Packages" | cut -d' ' -f1)"; } >"$d/Release"
+    "${g[@]}" --yes --clearsign --output "$d/InRelease" "$d/Release"
 }
 
 # Before anything is out: a small version for the channel Test alone.
@@ -95,6 +125,23 @@ file="$(sed -n 's/^Filename: //p' "$place/server/apt-index/Packages")"
 cmp "$place/github/$file" "$t/out/nexusos-0.1.1.deb"
 no "needs a higher number" 0.1.1 "$t/out"
 echo "PASS: published: list, package and sums on both addresses"
+
+for a in server github; do
+    for i in apt-index apt-index-test; do
+        rm -rf "$t/apt"
+        quiet "$i" "$place/$a"
+    done
+done
+# The same place, the old list first, then ours: what an installed computer sees.
+rm -rf "$t/apt"
+old_list
+mkdir -p "$t/seen"
+cp -R "$t/old/apt-index" "$t/seen/"
+# The old one has the warning this change is about.
+(quiet apt-index "$t/seen" >/dev/null) && { echo "FAIL: the old list should warn"; exit 1; }
+cp "$place/server/apt-index"/* "$t/seen/apt-index/"
+quiet apt-index "$t/seen"
+echo "PASS: apt says nothing about the lists, also on a computer that had the old one"
 
 ok promote 50
 offers "0.1.1 50 "

@@ -70,6 +70,10 @@ impl Nexus {
         w.mapped = true;
         w.screen = name;
         w.workspace = ws;
+        let pid = w.pid(&self.display);
+        w.installed = nexus_launcher::data_dirs().first().and_then(|d| {
+            nexus_launcher::installed_by_apps(d, std::path::Path::new("/proc"), pid)
+        });
         w.refresh_names();
         let size = w.inner.geometry().size;
         let top = w.top();

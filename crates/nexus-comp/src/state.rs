@@ -12,6 +12,7 @@ use crate::{
     window::{Closing, Window},
     workspaces::{Driven, Workspaces},
 };
+use nexus_motion::Policy;
 use smithay::{
     desktop::{PopupManager, layer_map_for_output},
     input::{Seat, SeatState, keyboard::XkbConfig},
@@ -58,6 +59,7 @@ use smithay::{
         socket::ListeningSocketSource,
         text_input::TextInputManagerState,
         viewporter::ViewporterState,
+        alpha_modifier::AlphaModifierState,
         virtual_keyboard::VirtualKeyboardManagerState,
         xdg_activation::XdgActivationState,
         xdg_foreign::XdgForeignState,
@@ -103,6 +105,15 @@ impl ClientData for ClientState {
 }
 
 /// Filter for privileged globals.
+/// Whether `client` is the lock or the login screen, which may have their
+/// wallpaper faded by the graphics card.
+pub fn is_cover(client: &Client) -> bool {
+    use crate::lockdown::Role;
+    client
+        .get_data::<ClientState>()
+        .is_some_and(|c| matches!(c.role, Role::Locker | Role::Greeter))
+}
+
 /// Whether `client` is the lock program the compositor started.
 pub fn is_locker(client: &Client) -> bool {
     client
@@ -190,6 +201,7 @@ pub struct Nexus {
     pub dmabuf_global: Option<DmabufGlobal>,
     pub activation_state: XdgActivationState,
     pub idle_notifier_state: IdleNotifierState<Nexus>,
+    pub wellbeing: crate::wellbeing::Wellbeing,
     pub idle_inhibitors:
         HashSet<smithay::reexports::wayland_server::protocol::wl_surface::WlSurface>,
     pub session_lock_state: SessionLockManagerState,
@@ -261,6 +273,8 @@ pub struct Nexus {
     pub dnd_icon: Option<smithay::reexports::wayland_server::protocol::wl_surface::WlSurface>,
 
     pub locked: bool,
+    /// The keymap is being changed: what it does to the lights does not count.
+    pub keeping_locks: bool,
     /// Settings is waiting for a new shortcut.
     pub recording: Option<crate::recorder::Recording>,
     /// Idle for a while: a shade lies over the desktop until the next input.
@@ -305,11 +319,17 @@ pub struct Nexus {
 
     /// Night light colour temperature in kelvin; 0 is off.
     pub night: u32,
+    /// The screens are shown in grey.
+    pub grey: bool,
     /// The monitor arrangement asked for while running; it wins over the
     /// settings file.
     pub wanted: crate::monitors::Wanted,
     /// Until when each screen shows its number.
     pub identify: Option<Duration>,
+    /// Another computer at this session.
+    pub remote: crate::remote::Remote,
+    /// The key being handled came from there.
+    pub remote_typing: bool,
     /// A held key that repeats its action: key code and its timer.
     pub repeating: Option<(u32, smithay::reexports::calloop::RegistrationToken)>,
 }
@@ -317,6 +337,7 @@ pub struct Nexus {
 pub struct Globals {
     _output: OutputManagerState,
     _viewporter: ViewporterState,
+    _alpha: AlphaModifierState,
     _fractional: FractionalScaleManagerState,
     _relative: RelativePointerManagerState,
     _constraints: PointerConstraintsState,
@@ -392,6 +413,7 @@ impl Nexus {
         let globals = Globals {
             _output: OutputManagerState::new_with_xdg_output::<Self>(&dh),
             _viewporter: ViewporterState::new::<Self>(&dh),
+            _alpha: AlphaModifierState::new::<Self>(&dh),
             _fractional: FractionalScaleManagerState::new::<Self>(&dh),
             _relative: RelativePointerManagerState::new::<Self>(&dh),
             _constraints: PointerConstraintsState::new::<Self>(&dh),
@@ -410,7 +432,7 @@ impl Nexus {
         let ipc = Ipc::new(&handle, &socket_name)?;
 
         Ok(Self {
-            cursor: Cursor::load(config.pointer.size),
+            cursor: Cursor::load(config.pointer.size, config.motion != Policy::Full),
             loop_signal: event_loop.get_signal(),
             socket_name,
             started: Instant::now(),
@@ -428,6 +450,7 @@ impl Nexus {
             dmabuf_global: None,
             activation_state: XdgActivationState::new::<Self>(&dh),
             idle_notifier_state: IdleNotifierState::new(&dh, handle.clone()),
+            wellbeing: Default::default(),
             idle_inhibitors: HashSet::new(),
             session_lock_state: SessionLockManagerState::new::<Self, _>(&dh, is_locker),
             foreign_list_state: ForeignToplevelListState::new_with_filter::<Self>(&dh, trusted),
@@ -478,6 +501,7 @@ impl Nexus {
             last_click: None,
             dnd_icon: None,
             locked: false,
+            keeping_locks: false,
             recording: None,
             dimmed: false,
             locker: None,
@@ -505,9 +529,12 @@ impl Nexus {
             frame_pending: false,
             last_frame: Duration::ZERO,
             night: 0,
+            grey: false,
             wanted: Default::default(),
             identify: None,
             repeating: None,
+            remote: Default::default(),
+            remote_typing: false,
         })
     }
 
@@ -528,7 +555,8 @@ impl Nexus {
         cmd.args(args)
             .env_remove(crate::NOTIFY_ENV)
             .env("WAYLAND_DISPLAY", &self.socket_name)
-            .env(nexus_ipc::SOCKET_ENV, self.ipc.path());
+            .env(nexus_ipc::SOCKET_ENV, self.ipc.path())
+            .envs(self.cursor.environment());
         match self.x_display {
             Some(n) => cmd.env("DISPLAY", format!(":{n}")),
             None => cmd.env_remove("DISPLAY"),
@@ -538,6 +566,25 @@ impl Nexus {
             // Wait on a thread so the child never stays a zombie.
             Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
             Err(err) => tracing::error!("cannot start {program}: {err}"),
+        }
+    }
+
+    /// An animated pointer was drawn: draw again when its next picture is due.
+    /// Nothing else keeps it turning, so a pointer that is not drawn (hidden,
+    /// screens off) costs nothing.
+    pub fn turn_cursor(&mut self, wait: Duration) {
+        if self.cursor.waiting {
+            return;
+        }
+        let timer = Timer::from_duration(wait);
+        let armed = self.handle.insert_source(timer, |_, _, state| {
+            state.cursor.waiting = false;
+            state.schedule_redraw();
+            TimeoutAction::Drop
+        });
+        match armed {
+            Ok(_) => self.cursor.waiting = true,
+            Err(err) => tracing::error!("cannot set a timer: {err}"),
         }
     }
 
@@ -608,6 +655,7 @@ impl Nexus {
         self.sync_scales();
         self.refresh_pointer();
         crate::capture::refresh(self);
+        self.wellbeing_sync();
         self.publish();
         if let Err(err) = self.display.flush_clients() {
             tracing::warn!("flush failed: {err}");
@@ -1011,6 +1059,7 @@ impl Nexus {
 
     /// Note activity for idle notification.
     pub fn activity(&mut self) {
+        self.wellbeing_input();
         self.last_input = self.now();
         crate::backend::drm::set_screens(self, true);
         if std::mem::take(&mut self.dimmed) {
@@ -1029,14 +1078,20 @@ impl Nexus {
                 options: config.keyboard.options.clone(),
                 ..Default::default()
             };
+            // Caps Lock and Num Lock stay as the person left them.
+            let kept = keyboard.modifier_state();
+            self.keeping_locks = true;
             if let Err(err) = keyboard.set_xkb_config(self, xkb) {
                 tracing::warn!("bad keyboard settings, keeping the old ones: {err}");
             }
+            self.keeping_locks = false;
+            self.set_locks(kept.caps_lock, kept.num_lock);
             let (delay, rate) = config.keyboard.repeat();
             keyboard.change_repeat_info(rate, delay);
         }
-        if config.pointer.size != self.config.pointer.size {
-            self.cursor = Cursor::load(config.pointer.size);
+        let calm = config.motion != Policy::Full;
+        if self.cursor.configure(config.pointer.size, calm) {
+            self.x_root_cursor();
             self.schedule_redraw();
         }
         // The environment switches and output layout are fixed at start.
@@ -1052,6 +1107,7 @@ impl Nexus {
         self.config.gestures = config.gestures;
         self.config.touch = config.touch;
         self.config.scale = config.scale;
+        self.wellbeing_reload();
         crate::backend::drm::reload(self);
         crate::backend::winit::reload(self);
         tracing::info!("configuration reloaded");

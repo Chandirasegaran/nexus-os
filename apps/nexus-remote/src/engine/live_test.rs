@@ -154,3 +154,68 @@ fn certificate_picture_keyboard_mouse_resize() {
 fn var_ready(typed: &str) -> bool {
     typed.starts_with("ready")
 }
+
+/// Against `nexus-remoted`, driven by tools/dev/smoke/remote-desktop*.sh: one
+/// command a line from the pipe NX_RDP_COMMANDS, what happens on standard
+/// output.
+#[test]
+#[ignore = "needs nexus-remoted"]
+fn driven() {
+    use std::io::BufRead as _;
+
+    let commands = var("NX_RDP_COMMANDS").expect("NX_RDP_COMMANDS");
+    let trust = var("NX_RDP_TRUST").map(|fingerprint| Trust {
+        fingerprint,
+        nla: true,
+    });
+    let (link, mut events) = connect(Target { trust, ..target() });
+    let screen = link.screen.clone();
+    let told = std::thread::spawn(move || {
+        while let Some(event) = next(&mut events) {
+            match event {
+                Event::Connected => println!("connected"),
+                Event::Picture => drop(screen.lock().unwrap().changes()),
+                Event::Clipboard(text) => println!("clipboard {text}"),
+                Event::Ended(end) => {
+                    println!("ended {end:?}");
+                    std::process::exit(0);
+                }
+            }
+        }
+    });
+    let pipe = std::io::BufReader::new(std::fs::File::open(commands).unwrap());
+    for line in pipe.lines() {
+        let line = line.unwrap();
+        let (word, rest) = line.split_once(' ').unwrap_or((&line, ""));
+        match word {
+            // As characters, the way a tablet's keyboard sends them.
+            "type" => {
+                for c in rest.chars() {
+                    link.send(Command::Input(vec![
+                        Operation::UnicodeKeyPressed(c),
+                        Operation::UnicodeKeyReleased(c),
+                    ]));
+                }
+            }
+            // As a key, by its place on the board.
+            "enter" => {
+                let key = scancode(iced::keyboard::key::Code::Enter).unwrap();
+                link.send(Command::Input(vec![Operation::KeyPressed(key)]));
+                link.send(Command::Input(vec![Operation::KeyReleased(key)]));
+            }
+            "paste" => link.send(Command::Clipboard(rest.to_owned())),
+            "shot" => {
+                let s = link.screen.lock().unwrap();
+                let mut out = format!("P6 {} {} 255\n", s.width, s.height).into_bytes();
+                for pixel in s.rgba.as_chunks::<4>().0 {
+                    out.extend_from_slice(&pixel[..3]);
+                }
+                std::fs::write(rest, out).unwrap();
+            }
+            "leave" => link.send(Command::Leave),
+            _ => panic!("what is {word}"),
+        }
+    }
+    drop(link);
+    told.join().unwrap();
+}

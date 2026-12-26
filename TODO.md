@@ -28,6 +28,7 @@ Last updated: 25 December 2026, on branch `main`. The design is in [docs/PLAN.md
 - [x] Installer: erase, beside Windows or Linux, by hand, encrypted; clock in local time
 - [x] `cargo audit`: no known vulnerability in our crates (25 December)
 - [x] Boot menu in Settings: order, default, names, hiding, waiting time, restart into, scan, restore ([docs/boot-menu.md](docs/boot-menu.md)); in virtual machines only, not on a real computer, not with Secure Boot
+- [x] Mouse pointer: the busy circle turns (slower with "Less motion"), sharp on scaled screens, the same theme and size for programs the window manager starts; sharpness on a real screen and the graphics card's cursor plane not tried. No busy sign yet while a program starts
 
 ## Before the first test release
 
@@ -43,8 +44,14 @@ Last updated: 25 December 2026, on branch `main`. The design is in [docs/PLAN.md
 
 - [ ] Casting: Miracast, Chromecast, DLNA and AirPlay speakers
 - [ ] Network boost over several connections: sharing by website is built (docs/network-boost.md); open: review of the root code, gain depends on chance (2 of 5 runs reach the plan's figure), try two real lines, split downloads
-- [ ] Face unlock with an infrared camera
+- [ ] Face unlock with an infrared camera: built and hidden; needs a model, a
+      library that runs it and a real computer ([docs/face-unlock.md](docs/face-unlock.md))
 - [ ] Remote desktop, both ways
+  - [x] Others connect to this computer (`docs/remote-desktop.md`); tried in containers only
+  - [ ] Try on real computers and networks, with Windows and phone clients
+  - [ ] Sound, other screens, resize, sign in when nobody is signed in
+- [x] Digital wellbeing: time by app, app limits, Focus, breaks, evening (`docs/wellbeing.md`)
+- [x] Digital wellbeing: the grey picture in the evening
 - [ ] Theme editor
 - [ ] Kit for building apps
 - [ ] Updates and upgrades, planned in `docs/upgrades.md`: `.deb` packages and our own signed repository first
@@ -70,4 +77,5 @@ Last updated: 25 December 2026, on branch `main`. The design is in [docs/PLAN.md
 - [ ] Wi-Fi, Bluetooth, sound, webcam, a printer
 - [ ] Trackpad, touch screen, sleep, lid, battery life
 - [ ] Fingerprint reader
+- [ ] The turning pointer on the cursor plane
 - [ ] First target: Lenovo Yoga Slim 7i, as a third system beside Windows and Pop!_OS

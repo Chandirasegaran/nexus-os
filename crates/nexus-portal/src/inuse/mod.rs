@@ -55,6 +55,8 @@ pub enum Action {
     Close { pid: u32 },
     /// Refuse this program the location from now on.
     Refuse { app_id: String },
+    /// End the connection of another computer.
+    Disconnect,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -229,6 +231,10 @@ pub fn perform(action: &Action) {
                     .map_err(Into::into)
             }),
         Action::Refuse { app_id } => location::refuse(app_id),
+        Action::Disconnect => nexus_ipc::Client::connect()
+            .and_then(|mut c| c.request(&nexus_ipc::Request::RemoteDisconnect))
+            .map(drop)
+            .map_err(Into::into),
     };
     if let Err(err) = result {
         eprintln!("in-use marks: {err}");

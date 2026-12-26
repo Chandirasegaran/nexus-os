@@ -10,11 +10,18 @@
 //! the process SIGUSR1 is not needed: `probe activate-unasked` asks without one.
 //!
 //! `probe idle MS` - prints `idled` and `resumed`.
+//!
+//! `probe shape` - a window that names pointer shapes through
+//! wp_cursor_shape_v1: each line of its input is a shape's number, or `hide`.
 
 use std::{
     fs::File,
     io::{Seek, SeekFrom, Write},
     os::fd::AsFd,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
 };
 use wayland_client::{
     Connection, Dispatch, QueueHandle, WEnum, delegate_noop,
@@ -26,6 +33,10 @@ use wayland_client::{
     },
 };
 use wayland_protocols::{
+    wp::cursor_shape::v1::client::{
+        wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1},
+        wp_cursor_shape_manager_v1::WpCursorShapeManagerV1,
+    },
     ext::idle_notify::v1::client::{
         ext_idle_notification_v1::{self, ExtIdleNotificationV1},
         ext_idle_notifier_v1::ExtIdleNotifierV1,
@@ -66,6 +77,8 @@ struct State {
     at: (usize, f64, f64),
     activate: bool,
     buffers: u32,
+    /// In `shape` mode, the serial of the last time the pointer came in.
+    entered: Option<Arc<AtomicU32>>,
 }
 
 impl State {
@@ -196,7 +209,7 @@ impl Dispatch<xdg_toplevel::XdgToplevel, usize> for State {
 
 impl Dispatch<wl_seat::WlSeat, ()> for State {
     fn event(
-        _: &mut Self,
+        state: &mut Self,
         seat: &wl_seat::WlSeat,
         event: wl_seat::Event,
         _: &(),
@@ -207,7 +220,8 @@ impl Dispatch<wl_seat::WlSeat, ()> for State {
             capabilities: WEnum::Value(c),
         } = event
         {
-            if c.contains(wl_seat::Capability::Pointer) {
+            // In `shape` mode the pointer is made with its shape device.
+            if c.contains(wl_seat::Capability::Pointer) && state.entered.is_none() {
                 seat.get_pointer(qh, ());
             }
             if c.contains(wl_seat::Capability::Touch) {
@@ -255,9 +269,13 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
             } => {
                 if let Some(i) = state.windows.iter().position(|w| w.surface == surface) {
                     state.at = (i, surface_x, surface_y);
-                    let cursor = state.pointer_surface.clone();
-                    pointer.set_cursor(serial, Some(&cursor), 0, 0);
-                    state.paint(qh, &cursor, (16, 16), POINTER);
+                    if let Some(entered) = &state.entered {
+                        entered.store(serial, Ordering::SeqCst);
+                    } else {
+                        let cursor = state.pointer_surface.clone();
+                        pointer.set_cursor(serial, Some(&cursor), 0, 0);
+                        state.paint(qh, &cursor, (16, 16), POINTER);
+                    }
                     println!("enter {i}");
                 }
             }
@@ -366,6 +384,8 @@ delegate_noop!(State: ignore wl_data_source::WlDataSource);
 delegate_noop!(State: ignore wl_data_offer::WlDataOffer);
 delegate_noop!(State: ignore XdgActivationV1);
 delegate_noop!(State: ignore ExtIdleNotifierV1);
+delegate_noop!(State: ignore WpCursorShapeManagerV1);
+delegate_noop!(State: ignore WpCursorShapeDeviceV1);
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -391,7 +411,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         at: (0, 0.0, 0.0),
         activate: mode.starts_with("activate"),
         buffers: 0,
+        entered: None,
     };
+    if mode == "shape" {
+        let manager: WpCursorShapeManagerV1 = globals.bind(&qh, 1..=1, ())?;
+        let pointer = state.seat.get_pointer(&qh, ());
+        let device = manager.get_pointer(&pointer, &qh, ());
+        let serial = Arc::new(AtomicU32::new(0));
+        state.entered = Some(serial.clone());
+        let conn = conn.clone();
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lines().map_while(Result::ok) {
+                let serial = serial.load(Ordering::SeqCst);
+                match line.parse::<u32>().map(Shape::try_from) {
+                    Ok(Ok(shape)) => device.set_shape(serial, shape),
+                    _ => pointer.set_cursor(serial, None, 0, 0),
+                }
+                let _ = conn.flush();
+            }
+        });
+    }
 
     if mode == "idle" {
         let ms = args.get(1).and_then(|a| a.parse().ok()).unwrap_or(1000);

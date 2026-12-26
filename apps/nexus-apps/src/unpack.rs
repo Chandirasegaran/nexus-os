@@ -1,6 +1,7 @@
 //! Safe archive unpacking inside bubblewrap, file classification, and
 //! finding the runnable program and icon inside an unpacked folder.
 
+use nexus_launcher::{DesktopEntry, parse_desktop_entry};
 use std::{
     fs,
     io::Read,
@@ -285,31 +286,138 @@ pub fn is_source(seen: &[(PathBuf, PathBuf)]) -> bool {
     })
 }
 
-pub fn icon_in(seen: &[(PathBuf, PathBuf)], name: &str) -> Option<PathBuf> {
-    let wanted = slug(name);
+/// The menu entry an unpacked program brings, the one that starts `program`
+/// if there are several.
+pub fn menu_of(seen: &[(PathBuf, PathBuf)], program: &Path) -> Option<DesktopEntry> {
+    let wanted = program.file_name();
+    let mut entries: Vec<DesktopEntry> = seen
+        .iter()
+        .filter(|f| f.0.extension().is_some_and(|x| x == "desktop"))
+        .filter_map(|f| {
+            let mut text = String::new();
+            let file = fs::File::open(&f.1).ok()?;
+            file.take(1 << 20).read_to_string(&mut text).ok()?;
+            parse_desktop_entry(&text)
+        })
+        .collect();
+    let starts = entries.iter().position(|e| {
+        e.exec
+            .split_whitespace()
+            .next()
+            .is_some_and(|w| Path::new(w.trim_matches('"')).file_name() == wanted)
+    });
+    (!entries.is_empty()).then(|| entries.swap_remove(starts.unwrap_or(0)))
+}
+
+/// The largest picture the window reads.
+const MOST_ICON: u64 = 2 << 20;
+
+/// "png" or "svg" and the side in pixels, by what is in the file. `None` for
+/// anything else, and for a picture that is far from square.
+fn picture(path: &Path) -> Option<(&'static str, u32)> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() >= MOST_ICON {
+        return None;
+    }
+    let mut head = [0u8; 256];
+    let n = fs::File::open(path).ok()?.read(&mut head).ok()?;
+    let head = &head[..n];
+    if head.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let side = |at: usize| Some(u32::from_be_bytes(head.get(at..at + 4)?.try_into().ok()?));
+        let (w, h) = (side(16)?, side(20)?);
+        let square = w > 0 && u64::from(w.abs_diff(h)) * 10 <= u64::from(w);
+        return square.then_some(("png", w));
+    }
+    let text = String::from_utf8_lossy(head);
+    let start = text.trim_start_matches('\u{feff}').trim_start();
+    (start.starts_with("<svg") || (start.starts_with("<?xml") && path.extension()? == "svg"))
+        .then_some(("svg", 512))
+}
+
+/// "logo-512@2x" is "logo".
+fn bare(stem: &str) -> String {
+    let mut s = slug(stem);
+    while let Some((head, tail)) = s.rsplit_once('-') {
+        let size = tail.trim_end_matches("px").trim_end_matches('x');
+        if size.is_empty() || !size.chars().all(|c| c.is_ascii_digit() || c == 'x') {
+            break;
+        }
+        s = head.to_owned();
+    }
+    s
+}
+
+/// How much a file looks like the app's icon; 0 for not at all.
+fn icon_score(rel: &Path, names: &[String], menu_icon: &str) -> i32 {
+    let Some(stem) = rel.file_stem().map(|s| s.to_string_lossy()) else {
+        return 0;
+    };
+    let path = rel.to_string_lossy().to_lowercase();
+    if path.contains("node_modules/") {
+        return 0;
+    }
+    if !menu_icon.is_empty() && (stem == menu_icon || rel == Path::new(menu_icon)) {
+        return 100;
+    }
+    let stem = bare(&stem);
+    let theme = (path.contains("share/icons/") && path.contains("/apps/"))
+        || path.contains("share/pixmaps/");
+    let mut score = if theme {
+        80
+    } else if names.contains(&stem) {
+        70
+    } else if ["icon", "logo", "appicon", "app-icon"].contains(&stem.as_str()) {
+        60
+    } else if names.iter().any(|n| stem.contains(n.as_str())) {
+        45
+    } else if stem.contains("icon") || stem.contains("logo") {
+        40
+    } else {
+        return 0;
+    };
+    // Variants for one place, and the pictures of parts the program uses.
+    let odd = [
+        "white", "black", "mono", "tray", "notif", "symbolic", "badge", "overlay", "disabled",
+        "splash", "banner",
+    ];
+    if odd.iter().any(|w| stem.contains(w)) {
+        score -= 25;
+    }
+    if path.contains("packages/") {
+        score -= 30;
+    }
+    score
+}
+
+/// The best icon among the files of an unpacked program, and its kind. `seen`
+/// is `walk(root, ..)`; `menu_icon` is the `Icon=` of its own menu entry and
+/// `names` what the program is called.
+pub fn icon_in(
+    root: &Path,
+    seen: &[(PathBuf, PathBuf)],
+    names: &[String],
+    menu_icon: &str,
+) -> Option<(PathBuf, &'static str)> {
+    let names: Vec<String> = names.iter().map(|n| slug(n)).collect();
+    // `.DirIcon` of an AppDir is often a link; followed inside the folder only.
+    let dir_icon = fs::canonicalize(root.join(".DirIcon"))
+        .ok()
+        .filter(|real| fs::canonicalize(root).is_ok_and(|r| real.starts_with(r)))
+        .map(|real| (90, real));
     seen.iter()
-        .filter(|(rel, full)| {
-            // The path goes into a menu entry: one line.
-            !rel.to_string_lossy().chars().any(char::is_control)
-                && rel.extension().is_some_and(|x| x == "png" || x == "svg")
-                && fs::symlink_metadata(full).is_ok_and(|m| m.is_file() && m.len() < 2 << 20)
+        .filter_map(|(rel, full)| {
+            let score = icon_score(rel, &names, menu_icon);
+            (score > 0).then(|| (score, full.clone()))
         })
-        .map(|(rel, _)| {
-            let stem = slug(&rel.file_stem().unwrap_or_default().to_string_lossy());
-            let score = if stem == wanted {
-                3
-            } else if stem.contains("icon") || stem.contains("logo") {
-                2
-            } else if stem.contains(&wanted) {
-                1
-            } else {
-                0
-            };
-            (score, rel.clone())
+        .chain(dir_icon)
+        .filter_map(|(score, full)| {
+            let (kind, side) = picture(&full)?;
+            // The largest up to 512; beyond that only for want of another.
+            let side = if side > 512 { 255 } else { side };
+            Some(((score, side), full, kind))
         })
-        .filter(|s| s.0 > 0)
-        .max_by_key(|s| s.0)
-        .map(|s| s.1)
+        .max_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)))
+        .map(|(_, full, kind)| (full, kind))
 }
 
 pub fn size_kb(dir: &Path) -> u64 {

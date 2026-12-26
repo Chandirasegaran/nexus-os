@@ -17,7 +17,7 @@ use std::{
 };
 
 /// Every tile there is, with its name on screen.
-pub const ALL: [(&str, &str); 22] = [
+pub const ALL: [(&str, &str); 23] = [
     ("wifi", "Wi-Fi"),
     ("ethernet", "Ethernet"),
     ("bluetooth", "Bluetooth"),
@@ -25,6 +25,7 @@ pub const ALL: [(&str, &str); 22] = [
     ("boost", "Net boost"),
     ("airplane", "Aeroplane mode"),
     ("dnd", "Do not disturb"),
+    ("focus", "Focus"),
     ("dark", "Dark mode"),
     ("night", "Night light"),
     ("power", "Power mode"),
@@ -67,6 +68,7 @@ pub fn default_list(has_wifi: bool) -> Vec<Tile> {
         "screens",
         "cast",
         "keyboard",
+        "focus",
     ]
     .into_iter()
     .filter(|id| !has_wifi || *id != "ethernet")

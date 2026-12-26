@@ -32,7 +32,7 @@ impl Default for Prefs {
             columns: vec![
                 (Column::Name, 0.0),
                 (Column::Modified, 140.0),
-                (Column::Type, 130.0),
+                (Column::Type, 170.0),
                 (Column::Size, 90.0),
             ],
         }

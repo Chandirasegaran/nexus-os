@@ -61,6 +61,7 @@ pub enum Page {
     Night,
     Screens,
     Battery,
+    Focus,
 }
 
 impl Page {
@@ -76,6 +77,7 @@ impl Page {
             Page::Night => "Night light",
             Page::Screens => "Brightness",
             Page::Battery => "Battery",
+            Page::Focus => "Focus",
         }
     }
 }
@@ -126,6 +128,12 @@ pub enum Do {
     Pressed,
     Released,
     LongPress(u64),
+    /// The time typed for "focus until".
+    FocusAt(String),
+    /// Focus for so many minutes.
+    FocusFor(u32),
+    /// Focus until the typed time.
+    FocusUntil,
 }
 
 #[derive(Debug, Default)]
@@ -147,6 +155,10 @@ pub struct Quick {
     hotspot_password: String,
     qr: Option<(String, image::Handle)>,
     hours: (String, String),
+    /// "Focus until", as typed.
+    focus_at: String,
+    /// Apps that can be held back, read when the page opens.
+    senders: Vec<String>,
     /// A slider being dragged, shown before the service answers.
     volume: Option<u32>,
     app_volume: Option<(u32, u32)>,
@@ -468,6 +480,21 @@ impl Quick {
             (false, true) => format!("From {}", night.from),
             _ => "Off".into(),
         };
+        let focus = data
+            .settings
+            .wellbeing
+            .focus_left(chrono::Local::now().timestamp());
+        tiles.push(Tile {
+            id: "focus",
+            state: focus.map_or_else(|| "Off".into(), |l| format!("{} min left", l.div_ceil(60))),
+            on: focus.is_some(),
+            // Off, it first asks for how long.
+            press: match focus {
+                Some(_) => toggle(Effect::Focus(0)),
+                None => does(Do::Go(Page::Focus)),
+            },
+            page: Some(Page::Focus),
+        });
         tiles.push(Tile {
             id: "night",
             state,
@@ -1971,6 +1998,68 @@ impl Quick {
         page.into()
     }
 
+    fn focus_page<'a>(&'a self, data: &'a Data, ui: Ui) -> Element<'a, Message> {
+        let settings = &data.settings.wellbeing;
+        let button = |label: &'static str, message: Message| {
+            ui.button(label, nexus_ui::Kind::Raised, Some(message), false)
+        };
+        let mut page = column![].spacing(12);
+        let now = chrono::Local::now();
+        if let Some(left) = settings.focus_left(now.timestamp()) {
+            let until = now + chrono::TimeDelta::seconds(i64::from(left));
+            page = page.push(
+                row![
+                    container(ui.text(format!("On until {}", until.format("%H:%M"))))
+                        .width(Length::Fill),
+                    button("End focus", Message::Do(Effect::Focus(0)))
+                ]
+                .align_y(Alignment::Center),
+            );
+        } else {
+            page = page
+                .push(ui.text("Messages wait quietly for"))
+                .push(
+                    row![
+                        button("25 minutes", does(Do::FocusFor(25))),
+                        button("50 minutes", does(Do::FocusFor(50)))
+                    ]
+                    .spacing(8),
+                )
+                .push(
+                    row![
+                        ui.text("Until"),
+                        ui.text_field("17:00", &self.focus_at)
+                            .id("quick-focus")
+                            .on_input(|v| does(Do::FocusAt(v)))
+                            .on_submit(does(Do::FocusUntil)),
+                        button("Start", does(Do::FocusUntil))
+                    ]
+                    .spacing(8)
+                    .align_y(Alignment::Center),
+                );
+        }
+        if !self.senders.is_empty() {
+            let mut apps = column![ui.text("Also hide until it ends")].spacing(8);
+            for app in &self.senders {
+                apps = apps.push(
+                    row![
+                        one_line(app.clone(), 14),
+                        ui.toggle(
+                            settings.focus_hide.contains(app),
+                            Some(Message::Do(Effect::FocusHide(app.clone()))),
+                            false
+                        )
+                    ]
+                    .align_y(Alignment::Center),
+                );
+            }
+            page = page.push(
+                iced::widget::scrollable(apps).height(Length::Shrink),
+            );
+        }
+        page.into()
+    }
+
     /// What Boost does and does not do, and the connections it uses.
     fn boost<'a>(&'a self, data: &'a Data, ui: Ui) -> Element<'a, Message> {
         let boost = &data.sys.network.boost;
@@ -2146,6 +2235,12 @@ impl Quick {
         self.password.clear();
         self.name.clear();
         self.show = false;
+        if page == Page::Focus {
+            self.senders = crate::app::senders();
+            self.senders.extend(data.settings.wellbeing.focus_hide.iter().cloned());
+            self.senders.sort();
+            self.senders.dedup();
+        }
         self.refresh(data);
         let mut effects = Vec::new();
         if from == Page::Bluetooth {
@@ -2209,6 +2304,19 @@ fn arrow(step: u32) -> String {
     )
 }
 
+/// The next time the clock reads `text` (`HH:MM`), seconds since 1970.
+fn next_at(text: &str, now: chrono::DateTime<chrono::Local>) -> Option<i64> {
+    let minutes = nexus_config::minutes_of(text.trim())?;
+    let at = |day: chrono::NaiveDate| {
+        let time = day.and_hms_opt(minutes / 60, minutes % 60, 0)?;
+        time.and_local_timezone(chrono::Local).earliest()
+    };
+    let today = at(now.date_naive()).filter(|t| *t > now);
+    today
+        .or_else(|| at(now.date_naive().succ_opt()?))
+        .map(|t| t.timestamp())
+}
+
 /// What a row of the Wi-Fi page is, so that it stays itself when rows move.
 fn key(what: &str) -> u64 {
     use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
@@ -2232,6 +2340,7 @@ impl Panel for Quick {
                     Page::Vpn => self.vpn(data, ui),
                     Page::Screens => self.screens_page(data, ui),
                     Page::Battery => self.battery_page(data, ui),
+                    Page::Focus => self.focus_page(data, ui),
                     Page::Night | Page::Main => self.night(data, ui),
                 };
                 column![self.header(data, ui), content].spacing(10).into()
@@ -2582,6 +2691,16 @@ impl Panel for Quick {
             Do::LongPress(press) => {
                 if press == self.press && self.hover.is_some() {
                     self.start_edit(data);
+                }
+            }
+            Do::FocusAt(text) => self.focus_at = text,
+            Do::FocusFor(minutes) => {
+                let until = chrono::Local::now().timestamp() + i64::from(minutes) * 60;
+                return vec![Effect::Focus(until)];
+            }
+            Do::FocusUntil => {
+                if let Some(until) = next_at(&self.focus_at, chrono::Local::now()) {
+                    return vec![Effect::Focus(until)];
                 }
             }
             Do::Warmth(v) => self.warmth = Some(v),

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Apps repair
+Comment=Give installed programs their names and icons
+Exec=nexus-apps --repair
+TryExec=nexus-apps
+OnlyShowIn=NexusOS;
+NoDisplay=true

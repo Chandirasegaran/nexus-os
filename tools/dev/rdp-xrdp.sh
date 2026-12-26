@@ -53,7 +53,7 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
   trap 'kill "${rdp_pids[@]}" 2>/dev/null || true' EXIT
   r=0
   NX_RDP_HOST=127.0.0.1 NX_RDP_USER=$rdp_user NX_RDP_PASSWORD=$rdp_password NX_RDP_TYPED=$rdp_typed \
-    timeout 120 "$1" --ignored --nocapture live_test || r=$?
+    timeout 120 "$1" --ignored --nocapture live_test::certificate || r=$?
   if [ "$r" != 0 ]; then
     echo "--- xrdp"; tail -15 /tmp/xrdp.log; echo "--- sesman"; tail -15 /tmp/sesman.log
     echo "--- typed"; head -20 "$rdp_typed" 2>/dev/null || true

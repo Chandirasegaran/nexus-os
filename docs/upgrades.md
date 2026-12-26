@@ -232,6 +232,12 @@ all others is not touched, and the next release takes its place.
 
 The packages live only in the GitHub release. The index stays on the server,
 because it must change in one step and the files of a GitHub release cannot.
+The list is a flat apt source, so its `Release` must say `Suite: apt-index` or
+`apt-index-test`, the folder's name, or apt warns "Conflicting distribution".
+Never add or change `Codename`: apt then refuses the list on computers that have
+an older one, and they get no more updates. A published list gets the new `Suite`
+with the next release, `promote` or `refresh`.
+
 `tools/deb/release-test.sh` tries all of this with a thrown-away key and two
 folders. The building and the tests of the ISO and of the update come before it,
 by hand: see the skill `nexusos-dev`.

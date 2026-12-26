@@ -3,6 +3,7 @@
 //! PAM decides whether a password is right, in a child process. Passwords are
 //! held only in [`secret::Secret`].
 
+pub mod face;
 pub mod look;
 pub mod pam;
 pub mod pin;

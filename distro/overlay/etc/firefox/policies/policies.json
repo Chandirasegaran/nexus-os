@@ -1,0 +1,7 @@
+{
+  "policies": {
+    "Preferences": {
+      "gfx.color_management.hdr": { "Value": true, "Status": "default" }
+    }
+  }
+}

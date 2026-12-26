@@ -1,6 +1,6 @@
 //! Background tasks, dialogs, keyboard actions and sheet flows.
 
-use crate::app::{Apps, Busy, Msg, Sheet};
+use crate::app::{Apps, Msg, Sheet};
 use crate::worker::off_or;
 use iced::{
     Task,
@@ -11,9 +11,10 @@ use nexus_app::{Cx, Dialog, KeyPress};
 use nexus_appd::{
     Plan, Status,
     service::client,
-    work::{Job, NO_ROOM, Work},
+    work::{Job, Work},
 };
 use nexus_apps::{
+    jobs::{State, What},
     model::{self, Source},
     store,
     unpack::FileKind,
@@ -26,9 +27,6 @@ type Remove = Box<dyn Fn(Vec<PathBuf>) -> Msg>;
 
 impl Apps {
     pub fn typed(&mut self, k: KeyPress, cx: &mut Cx<Msg>) -> Task<Msg> {
-        if self.busy.is_some() {
-            return Task::none();
-        }
         if k.modifiers.control() {
             return self.ctrl_key(&k.key, cx);
         }
@@ -119,9 +117,8 @@ impl Apps {
                 };
                 let c = u.update.install.get(self.selected)?;
                 Some(Msg::Run(
-                    Job::Update(vec![c.name.clone()]),
-                    format!("Updating {}", c.name),
-                    false,
+                    What::Update(vec![c.name.clone()]),
+                    c.name.clone(),
                 ))
             }
             _ => {
@@ -217,91 +214,64 @@ impl Apps {
     /// `data` goes to the Trash only once the package has gone: a cancelled
     /// password must leave everything where it was.
     pub fn remove_deb(&mut self, package: String, data: Vec<PathBuf>) -> Task<Msg> {
-        self.then_trash = data;
-        let title = format!("Uninstalling {package}");
-        let job = Job::Remove {
-            names: vec![package],
-            purge: false,
-        };
-        self.run(Some(job), title, false)
-    }
-
-    fn trash_after(&mut self) -> Task<Msg> {
-        let data = std::mem::take(&mut self.then_trash);
-        if data.is_empty() {
-            return Task::none();
-        }
-        let home = self.home.clone();
-        off_or(Msg::Nothing, move || home.trash(data), Msg::DataTrashed)
+        let name = self
+            .installed_package(&package)
+            .and_then(|i| Some(self.rows.as_ref()?.get(i)?.name.clone()))
+            .unwrap_or_else(|| package.clone());
+        self.start_job(What::Remove { package, data }, name)
     }
 
     pub fn confirm_sheet(&mut self) -> Task<Msg> {
         match &self.sheet {
-            Some(Sheet::Deb(info, verb)) if info.plan.refused.is_none() => {
-                let job = Job::InstallDeb(info.token.clone());
-                let title = format!("{verb}: {}", info.package);
-                self.run(Some(job), title, false)
+            Some(Sheet::Deb(info, _, path)) if info.plan.refused.is_none() => {
+                let what = What::Deb {
+                    path: path.clone(),
+                    package: info.package.clone(),
+                    version: info.version.clone(),
+                    removes: info.plan.remove.iter().map(|c| c.name.clone()).collect(),
+                };
+                let name = info.package.clone();
+                self.start_job(what, name)
             }
             Some(Sheet::User(staged, chosen)) => {
                 let staged = staged.clone();
                 let chosen = *chosen;
                 let home = self.home.clone();
+                self.sheet = Some(Sheet::Placing(staged.record.name.clone()));
                 off_or(
                     Msg::Nothing,
                     move || home.install(&staged, chosen),
                     Msg::UserInstalled,
                 )
             }
+            Some(Sheet::Job(id)) => match self.job(*id).map(|j| (*id, &j.state)) {
+                Some((id, State::Done)) => Task::done(Msg::OpenDone(id)),
+                Some((id, State::NoRoom)) => Task::done(Msg::Retry(id)),
+                _ => Task::none(),
+            },
             _ => Task::none(),
         }
     }
-
-    pub fn handle_done(
-        &mut self,
-        result: Result<(), String>,
-        job: Option<Job>,
-        cx: &mut Cx<Msg>,
-    ) -> Task<Msg> {
-        self.busy = None;
-        let trash = if result.is_ok() && matches!(job, Some(Job::Remove { .. })) {
-            self.trash_after()
-        } else {
-            // "Continue anyway" is never asked of a removal.
-            self.then_trash.clear();
-            Task::none()
-        };
-        match result {
-            Ok(()) => {
-                if matches!(job, Some(Job::InstallDeb(_) | Job::Install(_))) {
-                    cx.toast("Installed");
-                }
-                self.drop_sheet();
-            }
-            Err(e) if e.starts_with(NO_ROOM) && job.is_some() => {
-                let job = job.unwrap_or(Job::CleanUp);
-                cx.dialog(Dialog {
-                    title: "No room for an undo".into(),
-                    body: "The disk is too full to keep the old versions. Free some space, or go on without a way back.".into(),
-                    actions: vec![
-                        ("Cancel", None),
-                        ("Continue anyway", Some(Msg::Run(job, "Installing".into(), true))),
-                    ],
-                });
-            }
-            Err(e) => cx.dialog(Dialog {
-                title: "It did not work".into(),
-                body: e,
-                actions: vec![("Close", None)],
-            }),
-        }
-        Task::batch([trash, self.changed()])
-    }
 }
 
-pub fn sheet_controls(sheet: &Sheet) -> Vec<Msg> {
+pub fn sheet_controls(app: &Apps, sheet: &Sheet) -> Vec<Msg> {
     let mut all = vec![Msg::Cancel];
     match sheet {
-        Sheet::Deb(info, _) if info.plan.refused.is_none() => all.push(Msg::Confirm),
+        Sheet::Deb(info, ..) if info.plan.refused.is_none() => all.push(Msg::Confirm),
+        Sheet::Placing(_) => all.clear(),
+        &Sheet::Job(id) => {
+            if let Some(j) = app.job(id) {
+                if j.cancellable() {
+                    all.push(Msg::Stop(id));
+                }
+                match &j.state {
+                    State::Done if app.installed_by(j).is_some() => all.push(Msg::OpenDone(id)),
+                    State::Failed(_) => all.push(Msg::Details),
+                    State::NoRoom => all.push(Msg::Retry(id)),
+                    _ => {}
+                }
+            }
+        }
         Sheet::User(staged, _) => {
             if staged.unsure {
                 all.splice(0..0, (0..staged.programs.len()).map(Msg::Choose));
@@ -318,10 +288,10 @@ pub fn updates_controls(app: &Apps) -> Vec<Msg> {
     let mut all = vec![Msg::CheckUpdates];
     if let Some(Ok(u)) = &app.updates {
         if !u.update.install.is_empty() {
-            all.push(Msg::Run(Job::Update(Vec::new()), "Updating".into(), false));
+            all.push(Msg::Run(What::Update(Vec::new()), "updates".into()));
         }
         if !u.unused.remove.is_empty() {
-            all.push(Msg::Run(Job::CleanUp, "Cleaning up".into(), false));
+            all.push(Msg::Run(What::CleanUp, "cleaning up".into()));
         }
     }
     if !app.status.undo.is_empty() {
@@ -330,60 +300,25 @@ pub fn updates_controls(app: &Apps) -> Vec<Msg> {
     all
 }
 
-pub fn run_job_stream(job: Option<Job>, without_undo: bool) -> Task<Msg> {
-    let stream = iced::stream::channel(
-        64,
-        async move |mut out: iced::futures::channel::mpsc::Sender<Msg>| {
-            let tell = {
-                let out = out.clone();
-                move |percent, words| {
-                    // Best-effort progress forwarding; dropped ticks are harmless.
-                    let _ = out.clone().try_send(Msg::Progress(percent, words));
-                }
-            };
-            let result = match &job {
-                Some(j) => client::run(j.clone(), without_undo, tell).await,
-                None => client::undo(tell).await,
-            };
-            // Best-effort final completion delivery.
-            let _ = iced::futures::SinkExt::send(&mut out, Msg::Done(result, job)).await;
-        },
-    );
-    Task::stream(stream)
-}
-
-pub fn refresh_stream() -> Task<Msg> {
-    let stream = iced::stream::channel(
-        64,
-        async move |mut out: iced::futures::channel::mpsc::Sender<Msg>| {
-            let tell = {
-                let out = out.clone();
-                move |percent, words| {
-                    // Best-effort progress forwarding; dropped ticks are harmless.
-                    let _ = out.clone().try_send(Msg::Progress(percent, words));
-                }
-            };
-            let result = client::refresh(tell).await;
-            // Best-effort completion delivery.
-            let _ = iced::futures::SinkExt::send(&mut out, Msg::Done(result, None)).await;
-        },
-    );
-    Task::stream(stream)
-}
-
 pub fn inspect_deb_task(seq: u64, path: PathBuf, name: String) -> Task<Msg> {
     Task::perform(
         async move {
             let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
-            client::inspect(file).await
+            let info = match client::inspect(file).await {
+                // Busy installing something else: read it ourselves, so that
+                // it can join the line. It is looked at again at its turn.
+                Err(e) if e.contains("Another install is running") => model::peek_deb(&path),
+                other => other,
+            };
+            info.map(|i| (i, path))
         },
         move |r| {
             Msg::Sheet(
                 seq,
                 match r {
-                    Ok(info) => {
+                    Ok((info, path)) => {
                         let v = model::verb(&info);
-                        Sheet::Deb(Box::new(info), v)
+                        Sheet::Deb(Box::new(info), v, path)
                     }
                     Err(e) => Sheet::Text(name.clone(), e, None),
                 },
@@ -461,9 +396,8 @@ pub fn show_install_plan(package: &str, plan: Result<Plan, String>, cx: &mut Cx<
                     (
                         "Install",
                         Some(Msg::Run(
-                            Job::Install(vec![package.to_owned()]),
-                            format!("Installing {package}"),
-                            false,
+                            What::Install(vec![package.to_owned()]),
+                            package.to_owned(),
                         )),
                     ),
                 ],
@@ -498,14 +432,6 @@ pub fn refuse(cx: &mut Cx<Msg>, name: &str, why: String) {
         body: why,
         actions: vec![("Close", None)],
     });
-}
-
-pub fn busy_state(title: String) -> Busy {
-    Busy {
-        title,
-        percent: 0,
-        words: "Waiting".into(),
-    }
 }
 
 pub fn group_count() -> usize {

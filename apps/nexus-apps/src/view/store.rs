@@ -94,9 +94,10 @@ fn store_row<'a>(app: &'a Apps, ui: Ui, at: usize, e: &'a Entry, wide: bool) -> 
         .spacing(12)
         .align_y(Alignment::Center)
         .into();
-    let action = match app.installed_package(&e.package) {
-        Some(i) => ui.button("Open", Kind::Plain, Some(Msg::Open(i)), false),
-        None => ui.button(
+    let action = match (app.job_on(&e.package), app.installed_package(&e.package)) {
+        (Some(j), _) => ui.button("Show", Kind::Plain, Some(Msg::Show(j.id)), false),
+        (None, Some(i)) => ui.button("Open", Kind::Plain, Some(Msg::Open(i)), false),
+        (None, None) => ui.button(
             "Install",
             Kind::Plain,
             Some(Msg::Install(e.package.clone())),

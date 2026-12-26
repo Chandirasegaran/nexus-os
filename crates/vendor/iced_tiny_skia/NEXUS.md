@@ -12,3 +12,7 @@ partial redraw of a transparent surface paints the shadow over the panel again.
 - `src/window/compositor.rs`: more than six damaged regions are redrawn as the
   one that holds them all (`joined`). Each region walks every layer and clears
   the window's clip mask; a scrolled list took half a second a frame.
+- `src/window/compositor.rs`: `UNDER`, a hook that gets the Wayland surface of
+  every window before it is shown. The lock and login screens hang their
+  wallpaper under it, for the graphics card to fade (`nexus-auth`,
+  `ui/ground.rs`).

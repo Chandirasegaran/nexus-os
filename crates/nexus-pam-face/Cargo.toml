@@ -1,0 +1,13 @@
+[package]
+name = "nexus-pam-face"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "pam_nexus_face.so: asks nexus-faced for a yes or no, and sees no pictures"
+
+[lib]
+name = "pam_nexus_face"
+crate-type = ["cdylib"]
+
+[dependencies]
+nexus-auth = { path = "../nexus-auth", default-features = false }

@@ -8,7 +8,7 @@ description = "Signing in: the password buffer, PAM in a child process, the fiel
 [features]
 default = ["ui"]
 # The views; without it there is no GPU or drawing code.
-ui = ["dep:iced", "dep:nexus-ipc", "dep:nexus-ui", "dep:tiny-skia", "dep:image", "dep:xkbcommon", "dep:zbus"]
+ui = ["dep:iced", "dep:iced_tiny_skia", "dep:wayland-client", "dep:wayland-backend", "dep:wayland-protocols", "dep:nexus-ipc", "dep:nexus-ui", "dep:tiny-skia", "dep:image", "dep:xkbcommon", "dep:zbus"]
 
 [dependencies]
 libc = "0.2"
@@ -29,6 +29,12 @@ iced = { version = "0.14", default-features = false, features = [
     "canvas",
 ], optional = true }
 tiny-skia = { version = "0.11", optional = true }
+# The wallpaper the graphics card fades: subsurfaces on the toolkit's own
+# connection, hung under its windows by a hook of our copy of the renderer.
+iced_tiny_skia = { version = "0.14", default-features = false, optional = true }
+wayland-client = { version = "0.31", optional = true }
+wayland-backend = { version = "0.3", features = ["client_system"], optional = true }
+wayland-protocols = { version = "0.32", features = ["client", "staging"], optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"], optional = true }
 # The on-screen keyboard reads the layout's own map; the compositor uses the same.
 xkbcommon = { version = "0.8", optional = true }

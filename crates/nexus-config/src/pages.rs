@@ -24,6 +24,7 @@ pub const CATEGORIES: &[Page] = &[
     category("time", "Time and language"),
     category("accessibility", "Accessibility"),
     category("privacy", "Privacy and security"),
+    category("wellbeing", "Digital wellbeing"),
     category("update", "Update"),
 ];
 
@@ -37,6 +38,7 @@ pub const PAGES: &[Page] = &[
     page("windows", "Windows and workspaces", "system", "Snapping, gaps, hot corners"),
     page("shortcuts", "Keyboard shortcuts", "system", "See and search every shortcut"),
     page("boot", "Boot menu", "system", "What starts, in which order, after how long"),
+    page("remote", "Remote desktop", "system", "Let other computers connect to this one"),
     page("about", "About", "system", "This computer, hardware, versions"),
     page("developer", "Developer", "system", "Who makes NexusOS"),
     page("bluetooth", "Bluetooth", "devices", "Earphones, keyboards, phones"),
@@ -199,6 +201,30 @@ pub const ENTRIES: &[Entry] = &[
         "cast casting chromecast tv television miracast dlna wireless display mirror",
     ),
     e(
+        "remote",
+        "remote-on",
+        "Let others connect to this computer",
+        "remote desktop rdp access from another computer phone screen sharing",
+    ),
+    e(
+        "remote",
+        "remote-account",
+        "Name and password",
+        "remote desktop rdp sign in user password for connecting",
+    ),
+    e(
+        "remote",
+        "remote-generate",
+        "Password made for you",
+        "remote desktop rdp generate random password",
+    ),
+    e(
+        "remote",
+        "remote-vpn",
+        "Over the internet",
+        "remote desktop vpn router port forwarding",
+    ),
+    e(
         "mouse",
         "mouse-speed",
         "Mouse speed",
@@ -283,6 +309,12 @@ pub const ENTRIES: &[Entry] = &[
         "repeat-delay",
         "Delay before a key repeats",
         "keyboard held key",
+    ),
+    e(
+        "keyboard",
+        "num-lock",
+        "Num Lock on at start",
+        "numlock number pad keypad keyboard",
     ),
     // Display
     e(
@@ -620,6 +652,49 @@ pub const ENTRIES: &[Entry] = &[
         "Keyboards and input languages",
         "layout tamil typing",
     ),
+    // Digital wellbeing
+    e(
+        "wellbeing",
+        "wellbeing-on",
+        "Count my time at the screen",
+        "screen time usage app limits digital wellbeing health",
+    ),
+    e(
+        "wellbeing",
+        "evening",
+        "Quiet and warm in the evening",
+        "bedtime night light grey grayscale do not disturb wellbeing",
+    ),
+    e(
+        "wellbeing",
+        "break-eyes",
+        "Look away every 20 minutes",
+        "break reminder eyes rest wellbeing",
+    ),
+    e(
+        "wellbeing",
+        "break-stand",
+        "Stand up every hour",
+        "break reminder move rest wellbeing",
+    ),
+    e(
+        "wellbeing",
+        "limits",
+        "App limits",
+        "time limit per app a day block screen time wellbeing",
+    ),
+    e(
+        "wellbeing",
+        "wellbeing-keep",
+        "Keep for",
+        "screen time history weeks wellbeing",
+    ),
+    e(
+        "wellbeing",
+        "wellbeing-delete",
+        "Delete all that was counted",
+        "clear screen time history privacy wellbeing",
+    ),
     // Privacy and security
     e(
         "recent",
@@ -705,6 +780,8 @@ pub const ENTRIES: &[Entry] = &[
     e("account", "account-password", "Password", "change sign in account"),
     e("signin", "pin", "PIN", "sign in unlock code number password windows hello and fingerprint"),
     e("signin", "finger", "Fingerprint", "sign in unlock reader biometric windows hello"),
+    e("signin", "face", "Face unlock", "sign in camera infrared biometric windows hello"),
+    e("signin", "face-admin", "Face unlock for administrator actions", "password window camera"),
     // Camera, microphone, location
     e("camera", "camera-allowed", "Camera on or off", "webcam privacy switch"),
     e("camera", "microphone-allowed", "Microphone on or off", "mic mute privacy switch"),
@@ -788,6 +865,12 @@ pub const ENTRIES: &[Entry] = &[
         "pin-at-start",
         "PIN right after start-up",
         "sign in boot restart",
+    ),
+    e(
+        "signin",
+        "pin-auto",
+        "PIN opens without Enter",
+        "automatic unlock auto submit",
     ),
     e(
         "hotspot",

@@ -9,6 +9,7 @@ pub mod boost;
 pub mod boot;
 pub mod firewall;
 pub mod privacy;
+pub mod remote;
 
 use std::{
     collections::HashMap,
@@ -50,6 +51,10 @@ const MUTELIGHT: &str = "org.nexusos.system.mute-light";
 const OFF: &str = "org.nexusos.system.privacy.off";
 const ON: &str = "org.nexusos.system.privacy.on";
 const PORT: &str = "org.nexusos.system.open-port";
+/// Turning remote access on and widening it; asks for the password.
+const REMOTE_ON: &str = "org.nexusos.system.remote-access";
+/// Looking at it and taking it back; the person at the screen.
+const REMOTE_OFF: &str = "org.nexusos.system.remote-off";
 
 /// How long a hotspot whose program has gone waits for it to come back.
 const ORPHAN: Duration = Duration::from_secs(30);
@@ -74,6 +79,7 @@ struct Shared {
     /// The opened ports, each with the bus name of the program that asked.
     ports: Mutex<Vec<(String, Port)>>,
     boost: Mutex<Option<boost::Active>>,
+    remote: Mutex<remote::Open>,
     busy: AtomicUsize,
     last: std::sync::Mutex<Instant>,
     /// Tells the main loop to look again.
@@ -480,7 +486,7 @@ impl System {
         let wanted =
             ports::parse(&peer, &protocol, port).map_err(|e| Error::InvalidArgs(e.into()))?;
         allowed(conn, &header, PORT).await?;
-        let owner = our_program(conn, &header).await?;
+        let owner = our_program(conn, &header, &ports::PROGRAMS).await?;
         let mut open = self.0.ports.lock().await;
         let new = (owner, wanted);
         if open.contains(&new) {
@@ -520,6 +526,150 @@ impl System {
         Ok(())
     }
 
+    async fn remote_state(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> Result<(bool, String, Vec<String>), Error> {
+        let _busy = self.busy();
+        allowed(conn, &header, REMOTE_OFF).await?;
+        let (uid, _) = uid_of(conn, &header).await?;
+        let record = remote::read(uid).unwrap_or_default();
+        Ok((remote::is_on(uid), record.name, record.private))
+    }
+
+    /// The name and NT hash, for the remote desktop server alone.
+    async fn remote_account(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> Result<(String, String), Error> {
+        let _busy = self.busy();
+        allowed(conn, &header, REMOTE_OFF).await?;
+        our_program(conn, &header, &[crate::remote::PROGRAM]).await?;
+        let (uid, _) = uid_of(conn, &header).await?;
+        let record = remote::read(uid).filter(|_| remote::is_on(uid));
+        record
+            .map(|r| (r.name, r.hash))
+            .ok_or_else(|| failed("remote access is off"))
+    }
+
+    async fn remote_set(
+        &self,
+        name: String,
+        hash: String,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<(), Error> {
+        let _busy = self.busy();
+        if !crate::remote::good_name(&name) || !crate::remote::good_hash(&hash) {
+            return Err(Error::InvalidArgs("not a name and a hash".into()));
+        }
+        allowed(conn, &header, REMOTE_ON).await?;
+        let (uid, _) = uid_of(conn, &header).await?;
+        let mut record = remote::read(uid).unwrap_or_default();
+        record.name = name;
+        record.hash = hash;
+        remote::write(uid, &record).map_err(failed)?;
+        remote::switch(uid, true).map_err(failed)?;
+        Self::remote_changed(&emitter).await.ok();
+        Ok(())
+    }
+
+    async fn remote_on(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<(), Error> {
+        let _busy = self.busy();
+        allowed(conn, &header, REMOTE_ON).await?;
+        let (uid, _) = uid_of(conn, &header).await?;
+        if remote::read(uid).is_none_or(|r| r.hash.is_empty()) {
+            return Err(failed("set a name and a password first"));
+        }
+        remote::switch(uid, true).map_err(failed)?;
+        Self::remote_changed(&emitter).await.ok();
+        Ok(())
+    }
+
+    async fn remote_off(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<(), Error> {
+        let _busy = self.busy();
+        allowed(conn, &header, REMOTE_OFF).await?;
+        let (uid, _) = uid_of(conn, &header).await?;
+        remote::switch(uid, false).map_err(failed)?;
+        {
+            let mut open = self.0.remote.lock().await;
+            open.who.retain(|w| w.1 != uid);
+            remote::sync(conn, &mut open).await;
+        }
+        Self::remote_changed(&emitter).await.ok();
+        Ok(())
+    }
+
+    async fn remote_network(
+        &self,
+        uuid: String,
+        private: bool,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<(), Error> {
+        let _busy = self.busy();
+        if !crate::remote::good_uuid(&uuid) {
+            return Err(Error::InvalidArgs("not a connection".into()));
+        }
+        allowed(conn, &header, if private { REMOTE_ON } else { REMOTE_OFF }).await?;
+        let (uid, _) = uid_of(conn, &header).await?;
+        let mut record = remote::read(uid).unwrap_or_default();
+        record.private.retain(|u| *u != uuid);
+        if private {
+            if record.private.len() >= 64 {
+                return Err(failed("too many networks"));
+            }
+            record.private.push(uuid);
+        }
+        remote::write(uid, &record).map_err(failed)?;
+        remote::sync(conn, &mut *self.0.remote.lock().await).await;
+        Self::remote_changed(&emitter).await.ok();
+        Ok(())
+    }
+
+    /// Open the port on the private networks until the caller leaves the bus.
+    async fn remote_open(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> Result<(), Error> {
+        let _busy = self.busy();
+        allowed(conn, &header, REMOTE_OFF).await?;
+        let owner = our_program(conn, &header, &[crate::remote::PROGRAM]).await?;
+        let (uid, _) = uid_of(conn, &header).await?;
+        if !remote::is_on(uid) {
+            return Err(failed("remote access is off"));
+        }
+        let mut open = self.0.remote.lock().await;
+        if !open.who.iter().any(|w| w.0 == owner) {
+            open.who.push((owner.clone(), uid));
+        }
+        remote::sync(conn, &mut open).await;
+        // It may have left while we worked; the loop sees one that leaves later.
+        if !there(conn, &owner).await {
+            open.who.retain(|w| w.0 != owner);
+            remote::sync(conn, &mut open).await;
+        }
+        if open.stale {
+            return Err(failed("the firewall refused the rules"));
+        }
+        Ok(())
+    }
+
     /// Network boost on or off (docs/network-boost.md).
     async fn set_boost(
         &self,
@@ -546,6 +696,9 @@ impl System {
     async fn boost_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 
     #[zbus(signal)]
+    async fn remote_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+
+    #[zbus(signal)]
     async fn privacy_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 }
 
@@ -559,8 +712,12 @@ async fn there(conn: &Connection, name: &str) -> bool {
     }
 }
 
-/// The caller's bus name, if it is one of [`ports::PROGRAMS`].
-async fn our_program(conn: &Connection, header: &Header<'_>) -> Result<String, Error> {
+/// The caller's bus name, if its program is one of `programs`.
+async fn our_program(
+    conn: &Connection,
+    header: &Header<'_>,
+    programs: &[&str],
+) -> Result<String, Error> {
     let refused = || Error::AccessDenied("only for NexusOS's own programs".into());
     let sender = header.sender().ok_or_else(refused)?;
     let pid = zbus::fdo::DBusProxy::new(conn)
@@ -570,7 +727,7 @@ async fn our_program(conn: &Connection, header: &Header<'_>) -> Result<String, E
         .await?;
     let exe = std::fs::read_link(format!("/proc/{pid}/exe")).map_err(|_| refused())?;
     // Still on the bus, so the number was still its own when we looked.
-    if !ports::PROGRAMS.iter().any(|p| exe.as_os_str() == *p) || !there(conn, sender).await {
+    if !programs.iter().any(|p| exe.as_os_str() == *p) || !there(conn, sender).await {
         return Err(refused());
     }
     Ok(sender.to_string())
@@ -605,8 +762,9 @@ fn owned(open: &[(String, Port)]) -> impl Iterator<Item = &Port> {
 pub fn clean() -> Result<(), String> {
     lights::give_back(Path::new("/sys"), Path::new(lights::HELD));
     let ports = firewall::load_ports([]);
+    let remote = firewall::load_tagged(crate::remote::TAG, "");
     let boost = boost::clean();
-    firewall::remove().and(ports).and(boost)
+    firewall::remove().and(ports).and(remote).and(boost)
 }
 
 fn charge_limit(percent: u8) -> Result<(), String> {
@@ -691,6 +849,7 @@ async fn run() -> zbus::Result<()> {
         up: Mutex::new(None),
         ports: Mutex::new(Vec::new()),
         boost: Mutex::new(None),
+        remote: Mutex::new(remote::Open::default()),
         busy: AtomicUsize::new(0),
         last: std::sync::Mutex::new(Instant::now()),
         poke,
@@ -732,8 +891,10 @@ async fn run() -> zbus::Result<()> {
         let deadline = {
             let (open, retry) = {
                 let ports = shared.ports.lock().await;
-                let retry = closing(&ports).then(|| Instant::now() + RETRY);
-                (!ports.is_empty(), retry)
+                let remote = shared.remote.lock().await;
+                let retry = (closing(&ports) || remote.stale).then(|| Instant::now() + RETRY);
+                let open = !ports.is_empty() || !remote.who.is_empty() || remote.stale;
+                (open, retry)
             };
             let up = shared.up.lock().await;
             let other = match up.as_ref() {
@@ -803,7 +964,6 @@ async fn run() -> zbus::Result<()> {
             .await;
         match wake {
             Wake::Poke => {}
-            Wake::Network => still_wanted(&conn, &shared).await,
             // Nothing of Boost is carried through sleep: the lines may be
             // others when the computer wakes.
             Wake::Sleep => {
@@ -816,7 +976,21 @@ async fn run() -> zbus::Result<()> {
                     }
                 }
             }
+            Wake::Network => {
+                still_wanted(&conn, &shared).await;
+                let mut remote = shared.remote.lock().await;
+                if !remote.who.is_empty() {
+                    remote::sync(&conn, &mut remote).await;
+                }
+            }
             Wake::Gone(name) => {
+                {
+                    let mut remote = shared.remote.lock().await;
+                    if remote.who.iter().any(|w| w.0 == name) {
+                        remote.who.retain(|w| w.0 != name);
+                        remote::sync(&conn, &mut remote).await;
+                    }
+                }
                 forget(&mut *shared.ports.lock().await, |o| o.0 == name);
                 let mut up = shared.up.lock().await;
                 if let Some(up) = up.as_mut().filter(|u| u.owner == name) {
@@ -841,10 +1015,17 @@ async fn run() -> zbus::Result<()> {
                 let boosting = active.is_some();
                 drop(active);
                 forget(&mut *shared.ports.lock().await, |_| false);
+                {
+                    let mut remote = shared.remote.lock().await;
+                    if remote.stale {
+                        remote::sync(&conn, &mut remote).await;
+                    }
+                }
                 if shared.up.lock().await.is_some() {
                     still_wanted(&conn, &shared).await;
                 } else if shared.busy.load(Ordering::SeqCst) == 0
                     && shared.ports.lock().await.is_empty()
+                    && shared.remote.lock().await.who.is_empty()
                     && !lights::holding(Path::new(lights::HELD))
                     && !boosting
                     && shared

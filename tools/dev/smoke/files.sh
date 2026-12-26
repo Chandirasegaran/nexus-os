@@ -54,6 +54,20 @@ pull() {
 
 start_comp a
 app=""
+# Stand-ins for the programs that draw PDF pages, film frames and HEIC
+# pictures: the test image has none of them. Without bubblewrap in a container,
+# the helper is told it is already fenced.
+stubs=$HOME/stubs
+mkdir -p "$stubs"
+convert -size 180x256 xc:white -fill '#b91c1c' -draw 'rectangle 20,30 160,60' "$stubs/page.png"
+printf '#!/bin/sh\nfor last; do :; done\ncp "%s/page.png" "$last.png"\n' "$stubs" >"$stubs/pdftoppm"
+printf '#!/bin/sh\ncp "%s/page.png" "$4"\n' "$stubs" >"$stubs/ffmpegthumbnailer"
+printf '#!/bin/sh\ncp "%s/page.png" "$2"\n' "$stubs" >"$stubs/heif-dec"
+chmod +x "$stubs"/{pdftoppm,ffmpegthumbnailer,heif-dec}
+export PATH=$stubs:$PATH NEXUS_FENCED=1
+python3 "$root/tools/dev/smoke/files-kinds.py" "$HOME/types" "$HOME/looks" \
+    "$(find "$root/assets/fonts" -name '*.ttf' | head -n 1)"
+
 start() {
     env WAYLAND_DISPLAY="$sock" "$files" "$@" >>"$out/files.log" 2>&1 &
     app=$!
@@ -259,6 +273,42 @@ rm -f "$XDG_DATA_HOME/nexus/files.json"
 start "$t"
 sleep 1.5; on sunset.png; shot icons-light
 key ctrl+5; sleep 0.5; shot details-light
+
+# Every kind of file has its picture, and what can have a preview gets one.
+show() { key ctrl+l; run "$1"; key Return; is "in $1" false 'a["loading"]'; sleep 0.3; }
+looks_all="book.epub camera.cr2 drawing.svg film.mp4 letters.ttf notes.txt paper.pdf photo.heic picture.png really-a-jpeg.txt scan.tiff script.py song.mp3"
+previews() { # label
+    for _ in $(seq 150); do
+        [[ $(st 'len(a["pictured"])') == 13 ]] && break
+        sleep 0.1
+    done
+    is "$1" "$looks_all" '" ".join(sorted(a["pictured"]))'
+}
+# Larger window: nothing is asked for that is not on screen.
+key super+Up; sleep 0.6
+show "$HOME/looks"; key ctrl+1; previews "previews in the grid"; sleep 0.3; shot looks-light
+key ctrl+5; sleep 0.5; previews "previews in details"; shot looks-details-light
+key ctrl+2
+for thing in notes.txt:text paper.pdf:picture song.mp3:picture letters.ttf:picture drawing.svg:picture book.epub:picture camera.cr2:picture script.py:text; do
+    key Escape; run "${thing%:*}"
+    sleep 0.3; key space
+    for _ in $(seq 50); do [[ $(st 'a["sheet"]["content"]') != loading ]] && break; sleep 0.1; done
+    is "Space on ${thing%:*}" "${thing#*:}" 'a["sheet"]["content"]'
+    case ${thing%:*} in notes.txt | letters.ttf) shot "space-${thing%.*}" ;; esac
+    key space; sleep 1
+done
+show "$HOME/types"; key ctrl+2; sleep 0.5; shot types-medium-light
+key ctrl+3; sleep 0.5; shot types-small-light
+key ctrl+5; sleep 0.5; shot types-details-light
+key ctrl+2
+# The same in the dark theme, which is followed without a restart.
+printf '[appearance]\ndark = true\n' >"$XDG_CONFIG_HOME/nexus/settings.toml"; sleep 1
+sleep 0.5; shot types-dark
+show "$HOME/looks"; key ctrl+1; previews "previews in the dark"; sleep 0.3; shot looks-dark
+key ctrl+2
+printf '[appearance]\ndark = false\n' >"$XDG_CONFIG_HOME/nexus/settings.toml"; sleep 1
+show "$t"
+key super+Down; sleep 0.6
 
 # Idle means no frames.
 sleep 2.5

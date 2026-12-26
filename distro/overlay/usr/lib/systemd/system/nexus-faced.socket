@@ -1,0 +1,12 @@
+[Unit]
+Description=NexusOS face unlock
+# Without a recognition model there is no face unlock, and nothing runs.
+ConditionPathIsDirectory=/usr/share/nexus/face
+
+[Socket]
+ListenStream=/run/nexus-faced.sock
+# Anyone may connect: the service reads who it is from the socket.
+SocketMode=0666
+
+[Install]
+WantedBy=sockets.target

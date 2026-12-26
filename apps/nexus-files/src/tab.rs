@@ -152,7 +152,7 @@ fn group_key(item: &Item, by: GroupBy, today: i64) -> (i64, String) {
             }
         }
         GroupBy::Type => {
-            let words = types::of(&e.ending(), e.is_dir()).0;
+            let words = types::of(e).0;
             (if e.is_dir() { 0 } else { 1 }, words)
         }
         GroupBy::Size => match e.size {

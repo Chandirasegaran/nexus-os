@@ -1,7 +1,9 @@
 //! A window of one colour that says what its pixels mean, for the HDR smoke
 //! test (`wp_color_management_v1`).
 //!
-//! `colour R G B [srgb|pq|scrgb]` - R, G and B are the values put into the
+//! `colour R G B [srgb|pq|scrgb|browser]` - `browser` is a page in that colour
+//! which says nothing, with a PQ BT.2020 video of 160 120 90 in a subsurface,
+//! as a web browser plays HDR. R, G and B are the values put into the
 //! buffer, 0 to 255; `pq` means PQ with BT.2020 primaries. It prints what the
 //! screen would like (`preferred tf=.. primaries=.. reference=.. max=..`), and
 //! `shown` once the window is filled.
@@ -14,7 +16,10 @@ use std::{
 use wayland_client::{
     Connection, Dispatch, QueueHandle, WEnum, delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
-    protocol::{wl_buffer, wl_compositor, wl_registry, wl_shm, wl_shm_pool, wl_surface},
+    protocol::{
+        wl_buffer, wl_compositor, wl_registry, wl_shm, wl_shm_pool, wl_subcompositor,
+        wl_subsurface, wl_surface,
+    },
 };
 use wayland_protocols::{
     wp::color_management::v1::client::{
@@ -31,6 +36,8 @@ use wayland_protocols::{
 struct State {
     shm: wl_shm::WlShm,
     surface: wl_surface::WlSurface,
+    /// The subsurface a browser's video is in.
+    video: Option<wl_surface::WlSurface>,
     colour: u32,
     size: (i32, i32),
     /// Waited for before the window shows anything.
@@ -46,6 +53,20 @@ impl State {
         if w <= 0 || h <= 0 || (self.own && !self.described) {
             return;
         }
+        if let Some(video) = self.video.clone() {
+            self.fill(&video, (400, 300), 0xffa0_785a, qh);
+        }
+        self.fill(&self.surface.clone(), (w, h), self.colour, qh);
+        println!("shown");
+    }
+
+    fn fill(
+        &mut self,
+        surface: &wl_surface::WlSurface,
+        (w, h): (i32, i32),
+        colour: u32,
+        qh: &QueueHandle<Self>,
+    ) {
         self.buffers += 1;
         let dir = std::env::var("XDG_RUNTIME_DIR").expect("XDG_RUNTIME_DIR");
         let path = format!("{dir}/colour-{}-{}", std::process::id(), self.buffers);
@@ -57,7 +78,7 @@ impl State {
             .open(&path)
             .expect("buffer file");
         let _ = std::fs::remove_file(&path);
-        let row: Vec<u8> = self.colour.to_le_bytes().repeat(w as usize);
+        let row: Vec<u8> = colour.to_le_bytes().repeat(w as usize);
         for _ in 0..h {
             file.write_all(&row).expect("write");
         }
@@ -65,10 +86,9 @@ impl State {
         let pool = self.shm.create_pool(file.as_fd(), w * h * 4, qh, ());
         let buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Xrgb8888, qh, ());
         pool.destroy();
-        self.surface.attach(Some(&buffer), 0, 0);
-        self.surface.damage_buffer(0, 0, w, h);
-        self.surface.commit();
-        println!("shown");
+        surface.attach(Some(&buffer), 0, 0);
+        surface.damage_buffer(0, 0, w, h);
+        surface.commit();
     }
 }
 
@@ -100,6 +120,16 @@ fn main() {
     let preferred = feedback.get_preferred(&qh, true);
     preferred.get_information(&qh, ());
 
+    let browser = kind == "browser";
+    let video = browser.then(|| {
+        let subcompositor: wl_subcompositor::WlSubcompositor =
+            globals.bind(&qh, 1..=1, ()).expect("subcompositor");
+        let video = compositor.create_surface(&qh, ());
+        let sub = subcompositor.get_subsurface(&video, &surface, &qh, ());
+        sub.set_position(400, 150);
+        sub.set_desync();
+        video
+    });
     let own = kind != "srgb";
     if own {
         let description = if kind == "scrgb" {
@@ -110,7 +140,7 @@ fn main() {
             creator.set_primaries_named(wp_color_manager_v1::Primaries::Bt2020);
             creator.create(&qh, false)
         };
-        let object = manager.get_surface(&surface, &qh, ());
+        let object = manager.get_surface(video.as_ref().unwrap_or(&surface), &qh, ());
         object.set_image_description(&description, wp_color_manager_v1::RenderIntent::Perceptual);
     }
     surface.commit();
@@ -118,6 +148,7 @@ fn main() {
     let mut state = State {
         shm,
         surface,
+        video,
         colour,
         size: (0, 0),
         own,
@@ -255,6 +286,8 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
 }
 
 delegate_noop!(State: wl_compositor::WlCompositor);
+delegate_noop!(State: wl_subcompositor::WlSubcompositor);
+delegate_noop!(State: wl_subsurface::WlSubsurface);
 delegate_noop!(State: ignore wl_shm::WlShm);
 delegate_noop!(State: wl_shm_pool::WlShmPool);
 delegate_noop!(State: ignore wl_buffer::WlBuffer);

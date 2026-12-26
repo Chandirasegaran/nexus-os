@@ -5,13 +5,13 @@ pub mod sheet;
 pub mod store;
 pub mod updates;
 
-use crate::app::{Apps, Busy, Msg, SEARCH};
+use crate::app::{Apps, Msg, SEARCH};
 use iced::{
     Alignment, Element, Length,
     widget::{Space, column, container, row, text},
 };
 use nexus_app::Cx;
-use nexus_apps::model;
+use nexus_apps::{jobs::Item, model};
 use nexus_ui::{Kind, Ui, bold};
 
 pub fn heading<'a>(ui: Ui, words: impl Into<String>) -> Element<'a, Msg> {
@@ -129,12 +129,12 @@ impl Apps {
 
     pub fn page_view<'a>(&'a self, cx: &'a Cx<Msg>) -> Element<'a, Msg> {
         let ui = cx.ui;
-        if let Some(busy) = &self.busy {
-            return busy_view(ui, busy);
-        }
         let mut page = column![].spacing(12).padding(16);
         if let Some(banner) = self.status_banner(ui) {
             page = page.push(banner);
+        }
+        for job in self.jobs.iter().filter(|j| j.active()) {
+            page = page.push(self.activity(cx, job));
         }
         page = match self.page {
             0 => installed::view(self, cx, page),
@@ -145,9 +145,9 @@ impl Apps {
     }
 
     fn status_banner<'a>(&'a self, ui: Ui) -> Option<Element<'a, Msg>> {
-        if self.status.busy {
+        if self.status.busy && !self.jobs.iter().any(Item::active) {
             let bar = row![
-                ui.text("Finishing an interrupted install\u{2026}")
+                ui.text("Another install is running\u{2026}")
                     .size(14)
                     .width(Length::Fill),
             ]
@@ -181,29 +181,61 @@ impl Apps {
     }
 }
 
-fn busy_view<'a>(ui: Ui, busy: &'a Busy) -> Element<'a, Msg> {
-    let done = (busy.percent.min(100) as u16).max(1);
-    let bar = container(row![
-        container(Space::new().height(8))
-            .width(Length::FillPortion(done))
+/// A thin bar: how far, or moving when there is no number.
+pub fn bar<'a>(cx: &Cx<Msg>, percent: Option<u32>, phase: f32) -> Element<'a, Msg> {
+    let ui = cx.ui;
+    let (before, filled) = match percent {
+        Some(p) => (0, p.min(100) as u16),
+        None if cx.reduce_motion => (35, 30),
+        None => ((phase.fract() * 70.0) as u16, 30),
+    };
+    let part = |n: u16, fill: Option<iced::Color>| {
+        container(Space::new().height(6))
+            .width(Length::FillPortion(n.max(1)))
             .style(move |_| container::Style {
-                background: Some(ui.accent().into()),
+                background: fill.map(Into::into),
                 ..container::Style::default()
-            }),
-        Space::new().width(Length::FillPortion(101 - done)),
-    ])
-    .style(move |_| container::Style {
-        background: Some(ui.line().into()),
-        ..container::Style::default()
-    });
-    let content = column![
-        heading(ui, busy.title.as_str()),
-        bar,
-        muted_line(ui, busy.words.as_str())
-    ]
-    .spacing(12)
-    .max_width(420);
-    container(content).center(Length::Fill).padding(24).into()
+            })
+    };
+    let mut parts = row![];
+    if before > 0 {
+        parts = parts.push(part(before, None));
+    }
+    if filled > 0 {
+        parts = parts.push(part(filled, Some(ui.accent())));
+    }
+    if before + filled < 100 {
+        parts = parts.push(part(100 - before - filled, None));
+    }
+    container(parts)
+        .style(move |_| container::Style {
+            background: Some(ui.line().into()),
+            ..container::Style::default()
+        })
+        .into()
+}
+
+impl Apps {
+    /// A job's line at the top of every page.
+    fn activity<'a>(&'a self, cx: &'a Cx<Msg>, job: &'a Item) -> Element<'a, Msg> {
+        let ui = cx.ui;
+        let doing = job.doing();
+        let mut words = column![ui.text(doing.clone()).size(14)].spacing(4);
+        let line = job.line();
+        if line != doing {
+            words = words.push(muted_line(ui, line));
+        }
+        words = words.push(bar(cx, job.percent(), self.phase));
+        let inner = row![
+            words.width(Length::Fill),
+            self.control_button(ui, "Show", Kind::Plain, Msg::Show(job.id)),
+        ]
+        .spacing(12)
+        .align_y(Alignment::Center);
+        ui.well(inner.padding([8, 12]), 8.0)
+            .width(Length::Fill)
+            .into()
+    }
 }
 
 /// Whether two messages are the same button.
@@ -212,6 +244,7 @@ pub fn same(a: &Msg, b: &Msg) -> bool {
         (Msg::BySize(x), Msg::BySize(y)) => x == y,
         (Msg::Group(x), Msg::Group(y)) | (Msg::Choose(x), Msg::Choose(y)) => x == y,
         (Msg::Run(x, ..), Msg::Run(y, ..)) => x == y,
+        (Msg::Show(x), Msg::Show(y)) => x == y,
         _ => std::mem::discriminant(a) == std::mem::discriminant(b),
     }
 }

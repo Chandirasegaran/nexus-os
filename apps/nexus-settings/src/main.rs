@@ -167,7 +167,7 @@ impl Settings {
             return match self.at {
                 "home" => overview::home(&self.state, &self.most),
                 // A category that is a page itself.
-                "update" => pages::groups(&self.state, "update"),
+                "update" | "wellbeing" => pages::groups(&self.state, self.at),
                 at if self.is_category() => overview::category(&self.state, at),
                 at => pages::groups(&self.state, at),
             };
@@ -1027,6 +1027,8 @@ impl App for Settings {
         let mut fx = Fx::default();
         if let Some(page) = page {
             self.sheet = None;
+            // No sheet, no camera.
+            self.state.face = None;
             self.jump(page, row.as_deref(), &mut fx);
             self.state.update.open_news = page == "update" && row.as_deref() == Some("news");
         }
@@ -1278,11 +1280,13 @@ mod searched {
         include_str!("pages/power.rs"),
         include_str!("pages/printers.rs"),
         include_str!("pages/privacy.rs"),
+        include_str!("pages/remote.rs"),
         include_str!("pages/shortcuts.rs"),
         include_str!("pages/sound.rs"),
         include_str!("pages/system.rs"),
         include_str!("pages/time.rs"),
         include_str!("pages/update.rs"),
+        include_str!("pages/wellbeing.rs"),
         include_str!("pages/windows.rs"),
     ];
 
@@ -1295,7 +1299,23 @@ mod searched {
         "boot-rebuild",
         "boot-first",
         "cast-devices",
+        "today-time",
+        "today-unlocks",
+        "today-hours",
+        "week-time",
+        "week-unlocks",
+        "week-days",
+        "evening-from",
+        "evening-to",
+        "evening-grey",
         "cast-note",
+        "remote-state",
+        "remote-name",
+        "remote-address",
+        "remote-user",
+        "remote-print",
+        "remote-nonet",
+        "remote-who",
         "top",
         "others",
         "install",
@@ -1368,6 +1388,7 @@ mod searched {
             ("bluetooth", "bluetooth"),
             ("pin", "pin"),
             ("fingerprint", "finger"),
+            ("face unlock", "face"),
             ("night light", "night-light"),
             ("mouse speed", "mouse-speed"),
             ("hdr", "hdr"),

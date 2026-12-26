@@ -216,7 +216,7 @@ pub fn size(bytes: u64) -> String {
 /// The large line on top, the line below it, and the button beside them.
 fn headline(u: &State, now: u64) -> (String, String, Option<&'static str>) {
     if let Some((what, percent, words)) = &u.doing {
-        let downloading = words.starts_with("Retrieving") || words.starts_with("Downloading");
+        let downloading = words.starts_with("download");
         let title = match what {
             Doing::Checking => "Checking for updates".to_owned(),
             Doing::Undoing => format!("Undoing the last update, {percent} %"),
@@ -672,7 +672,7 @@ mod tests {
         d.status.restart_needed = true;
         assert_eq!(headline(&state(d), 100).2, Some("Restart now"));
         let mut u = state(ok);
-        u.doing = Some((Doing::Installing, 40, "Retrieving file 1 of 2".into()));
+        u.doing = Some((Doing::Installing, 40, "download 2000000".into()));
         assert_eq!(headline(&u, 100).0, "Downloading 40 %");
         assert_eq!(size(82_400_000), "82 MB");
         assert_eq!(paused_weeks(0, 100), 0);

@@ -31,6 +31,19 @@ use smithay::{
 use std::{os::fd::OwnedFd, process::Stdio};
 
 impl Nexus {
+    /// The arrow over the X11 root and over windows that name no pointer;
+    /// without this the X server shows its old cross.
+    pub fn x_root_cursor(&mut self) {
+        let Some(arrow) = self.cursor.x11() else {
+            return;
+        };
+        if let Some(wm) = self.xwm.as_mut()
+            && let Err(err) = wm.set_cursor(&arrow.pixels, arrow.size.into(), arrow.hotspot.into())
+        {
+            tracing::warn!("cannot set the X11 pointer: {err}");
+        }
+    }
+
     /// Start the X server; `startup` runs once it is ready (or has failed).
     pub fn start_xwayland(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         let (xwayland, client) = XWayland::spawn(
@@ -52,6 +65,7 @@ impl Nexus {
                         Ok(wm) => {
                             state.xwm = Some(wm);
                             state.x_display = Some(display_number);
+                            state.x_root_cursor();
                             tracing::info!(display = display_number, "xwayland ready");
                         }
                         Err(err) => tracing::error!("cannot manage X11 windows: {err}"),
@@ -260,6 +274,11 @@ impl XwmHandler for Nexus {
         mime_type: String,
         fd: OwnedFd,
     ) {
+        if target == SelectionTarget::Clipboard
+            && let Some(Some(text)) = current_data_device_selection_userdata(&self.seat).as_deref()
+        {
+            return crate::remote::give(text.clone(), fd);
+        }
         let result = match target {
             SelectionTarget::Clipboard => {
                 request_data_device_client_selection(&self.seat, mime_type, fd)
@@ -279,10 +298,11 @@ impl XwmHandler for Nexus {
         }
         match target {
             SelectionTarget::Clipboard => {
-                set_data_device_selection(&self.display, &self.seat, mime_types, ());
+                self.remote_copied(mime_types.clone());
+                set_data_device_selection(&self.display, &self.seat, mime_types, None);
             }
             SelectionTarget::Primary => {
-                set_primary_selection(&self.display, &self.seat, mime_types, ());
+                set_primary_selection(&self.display, &self.seat, mime_types, None);
             }
         }
     }
@@ -290,7 +310,11 @@ impl XwmHandler for Nexus {
     fn cleared_selection(&mut self, _: XwmId, target: SelectionTarget) {
         match target {
             SelectionTarget::Clipboard => {
-                if current_data_device_selection_userdata(&self.seat).is_some() {
+                // Only what an X11 program set.
+                if matches!(
+                    current_data_device_selection_userdata(&self.seat).as_deref(),
+                    Some(None)
+                ) {
                     clear_data_device_selection(&self.display, &self.seat);
                 }
             }

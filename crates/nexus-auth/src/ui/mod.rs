@@ -5,6 +5,7 @@
 mod back;
 pub mod corner;
 pub mod cover;
+pub mod ground;
 pub mod osk;
 mod print;
 pub mod sign;
@@ -14,7 +15,7 @@ pub use cover::{Cover, Media, Music, plain};
 use corner::{Kind, Menu};
 use sign::{Sensor, Sign, State};
 
-use crate::{look::Look, secret::Secret, wait::Wait};
+use crate::{look::Look, pin::Reply, secret::Secret, wait::Wait};
 use iced::{
     Alignment, Background, Border, Color, ContentFit, Element, Length,
     font::Weight,
@@ -22,7 +23,7 @@ use iced::{
         Key, Modifiers,
         key::{Code, Named, Physical},
     },
-    widget::{button, column, container, image, responsive, row, space, stack, text},
+    widget::{button, column, container, image, mouse_area, responsive, row, space, stack, text},
 };
 use nexus_ui::{Ui, glyph, weight};
 use std::time::{Duration, Instant};
@@ -34,6 +35,16 @@ const GO: &str = "M5 12h14M13 6l6 6-6 6";
 const DOTS: usize = 24;
 /// From the cover to the password and back.
 const TURN: Duration = Duration::from_millis(220);
+/// [`TURN`], which the tests stretch to take pictures in the middle of it.
+fn turn() -> Duration {
+    static SET: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    *SET.get_or_init(|| {
+        std::env::var("NEXUS_TURN_MS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .map_or(TURN, |ms: u64| Duration::from_millis(ms.max(1)))
+    })
+}
 /// Without a key for this long the password step goes back to the cover.
 pub const IDLE: Duration = Duration::from_secs(30);
 /// "Larger text" draws everything this much bigger.
@@ -51,6 +62,8 @@ pub enum Step {
 enum Control {
     Field,
     Eye,
+    /// Between the PIN and the password.
+    Switch,
     Person(usize),
     Button(usize),
     Media(Media),
@@ -62,6 +75,8 @@ enum Control {
 pub enum Act {
     Submit,
     ChooseUser(usize),
+    /// Handled here: the programs have nothing to do.
+    Switch,
     Button(usize),
     /// A button of the music card.
     Media(Media),
@@ -69,15 +84,21 @@ pub enum Act {
     Power(Power),
     /// An accessibility choice changed, to be kept.
     Access,
+    /// Look for the face once more.
+    LookAgain,
 }
 
 #[derive(Debug, Clone)]
 pub enum Message {
     Key {
+        /// Where on the keyboard, to tell a repeat from a second tap.
+        code: Physical,
         key: Key,
         modifiers: Modifiers,
         text: Option<String>,
     },
+    /// A key was let go; `None`: all of them.
+    KeyUp(Option<Physical>),
     Eye,
     Act(Act),
     /// A button of the mouse or a finger went down or up outside any button.
@@ -85,6 +106,8 @@ pub enum Message {
     Released,
     /// Open or close a corner menu.
     Toggle(Kind),
+    /// The face sign was clicked: look again.
+    LookAgain,
     /// An entry of the open menu.
     Pick(usize),
     Dismiss,
@@ -115,6 +138,16 @@ impl Person {
 pub struct Screen {
     pub secret: Secret,
     pub wait: Wait,
+    /// What the PIN service said of this person.
+    offered: Option<Reply>,
+    /// The box takes the PIN, and nothing else.
+    pin: bool,
+    /// The password was the last way used here.
+    by_password: bool,
+    /// The check began with the PIN's last character, not with Enter.
+    by_itself: bool,
+    /// The keys held down.
+    down: Vec<Physical>,
     /// PAM is being asked.
     pub checking: bool,
     /// Enter was pressed while the answer before was still checked or waited
@@ -171,6 +204,11 @@ impl Screen {
         Self {
             secret: Secret::default(),
             wait: Wait::default(),
+            offered: None,
+            pin: false,
+            by_password: false,
+            by_itself: false,
+            down: Vec::new(),
             checking: false,
             ahead: false,
             note: None,
@@ -240,6 +278,81 @@ impl Screen {
         }
     }
 
+    /// What the PIN service says now. A PIN that works is what the box starts
+    /// with, unless the password was used last or something is typed already;
+    /// one that stops working leaves the password.
+    pub fn offer(&mut self, offered: Option<Reply>) {
+        let usable = matches!(offered, Some(Reply::Ok | Reply::Ready(_)));
+        if self.pin && !usable {
+            self.turn_to(false);
+        } else if usable && !self.by_password && self.secret.is_empty() {
+            self.pin = true;
+        }
+        self.offered = offered;
+    }
+
+    fn has_pin(&self) -> bool {
+        matches!(self.offered, Some(Reply::Ok | Reply::Ready(_)))
+    }
+
+    /// Whether more keys may be on their way: after a PIN that went by itself
+    /// the program keeps the keyboard until nothing was typed for a moment, so
+    /// that what follows reaches neither the desktop nor another field.
+    pub fn still_typing(&self) -> bool {
+        self.by_itself && self.touched.elapsed() < QUIET
+    }
+
+    /// Someone else was chosen.
+    pub fn another_person(&mut self) {
+        self.turn_to(false);
+        self.offered = None;
+        self.by_password = false;
+    }
+
+    /// The box takes a PIN.
+    pub fn takes_pin(&self) -> bool {
+        self.pin
+    }
+
+    /// The box is emptied: what was typed for one way is not for the other.
+    fn turn_to(&mut self, pin: bool) {
+        self.pin = pin;
+        self.secret.clear();
+        self.ahead = false;
+        self.revealed = false;
+        self.note = None;
+    }
+
+    /// What was typed, to be checked; marked when it is a PIN.
+    pub fn take_secret(&mut self) -> Secret {
+        self.by_password = !self.pin;
+        let secret = std::mem::take(&mut self.secret);
+        if self.pin { secret.as_pin() } else { secret }
+    }
+
+    /// What to say when the answer was wrong.
+    pub fn refused(&self) -> &'static str {
+        if self.pin { "Wrong PIN" } else { "Wrong password" }
+    }
+
+    /// The words in the empty box.
+    fn asks(&self) -> String {
+        if self.pin {
+            self.prompt.replacen("Password", "PIN", 1)
+        } else {
+            self.prompt.clone()
+        }
+    }
+
+    /// The button below the box, while there is a PIN to change to or from.
+    pub fn switch_button(&self) -> Option<Element<'_, Message>> {
+        self.has_pin().then(|| {
+            let label = if self.pin { "Use password instead" } else { "Use PIN instead" };
+            let on = self.focused(Control::Switch);
+            self.chip(label.to_owned(), Message::Act(Act::Switch), on, false)
+        })
+    }
+
     /// Ready to take keys: not checking and not in the wait after a mistake.
     pub fn open(&self) -> bool {
         !self.checking && self.wait.left(Instant::now()) == 0
@@ -272,13 +385,23 @@ impl Screen {
             Message::Eye => self.revealed = !self.revealed,
             Message::Act(act) => return self.act(act),
             Message::Key {
+                code,
                 key,
                 modifiers,
                 text,
             } => {
+                let held = self.down.contains(&code);
+                if held && !may_repeat(&key) {
+                    return None;
+                }
+                if !held {
+                    self.down.push(code);
+                }
                 self.stirred();
                 return self.key(key, modifiers, text.as_deref());
             }
+            Message::KeyUp(Some(code)) => self.down.retain(|d| *d != code),
+            Message::KeyUp(None) => self.down.clear(),
             Message::Pressed => {
                 self.stirred();
                 self.pressed = true;
@@ -288,6 +411,10 @@ impl Screen {
                 if std::mem::take(&mut self.pressed) && self.menu.is_none() {
                     self.advance();
                 }
+            }
+            Message::LookAgain => {
+                self.stirred();
+                return Some(Act::LookAgain);
             }
             Message::Toggle(kind) => {
                 self.stirred();
@@ -314,11 +441,12 @@ impl Screen {
         self.touched = now;
         if let Some(sign) = self.sign
             && sign.resting
-            && (sign.state == State::No || sign.sensor == Sensor::Face && sign.state == State::Looking)
+            && sign.state == State::No
+            && sign.sensor == Sensor::Finger
         {
             let mut again = Sign::new(sign.sensor, State::Looking, now);
             // A finger's lines are not drawn a second time.
-            again.resting = sign.sensor == Sensor::Finger || self.access.less_motion;
+            again.resting = true;
             self.sign = Some(again);
         }
     }
@@ -373,7 +501,7 @@ impl Screen {
     }
 
     fn frame(&mut self, now: Instant) {
-        if self.turn.is_some_and(|t| now.duration_since(t) >= TURN) {
+        if self.turn.is_some_and(|t| now.duration_since(t) >= turn()) {
             self.turn = None;
         }
         if let Some(sign) = &mut self.sign {
@@ -385,7 +513,7 @@ impl Screen {
     fn shown(&self) -> f32 {
         let p = self
             .turn
-            .map_or(1.0, |t| (t.elapsed().as_secs_f32() / TURN.as_secs_f32()).min(1.0));
+            .map_or(1.0, |t| (t.elapsed().as_secs_f32() / turn().as_secs_f32()).min(1.0));
         let eased = 1.0 - (1.0 - p).powi(3);
         match self.step {
             Step::Password => eased,
@@ -404,6 +532,7 @@ impl Screen {
                     return None;
                 }
                 self.ahead = false;
+                self.by_itself = false;
                 self.checking = true;
                 self.note = None;
                 Some(Act::Submit)
@@ -415,6 +544,16 @@ impl Screen {
                 Some(Act::ChooseUser(i))
             }
             Act::ChooseUser(_) => None,
+            Act::LookAgain => Some(Act::LookAgain),
+            Act::Switch => {
+                self.stirred();
+                if !self.checking && self.has_pin() {
+                    self.turn_to(!self.pin);
+                    self.by_password = !self.pin;
+                    self.focus = Some(0);
+                }
+                None
+            }
             other => {
                 self.stirred();
                 Some(other)
@@ -427,6 +566,9 @@ impl Screen {
         let mut out = Vec::new();
         if self.step == Step::Password {
             out.extend([Control::Field, Control::Eye]);
+            if self.has_pin() {
+                out.push(Control::Switch);
+            }
             if self.people.len() > 1 {
                 out.extend((0..self.people.len()).map(Control::Person));
             }
@@ -448,6 +590,7 @@ impl Screen {
         match control {
             Control::Field => self.act(Act::Submit),
             Control::Eye => self.update(Message::Eye),
+            Control::Switch => self.act(Act::Switch),
             Control::Person(i) => self.act(Act::ChooseUser(i)),
             Control::Button(i) => self.act(Act::Button(i)),
             Control::Media(m) => self.act(Act::Media(m)),
@@ -630,14 +773,18 @@ impl Screen {
                     {
                         self.caps = c.is_ascii_uppercase() != modifiers.shift();
                     }
-                    self.enter_text(t);
+                    return self.enter_text(t);
                 }
             }
         }
         None
     }
 
-    fn enter_text(&mut self, text: &str) {
+    fn enter_text(&mut self, text: &str) -> Option<Act> {
+        // Keys pressed while a PIN is checked are not kept.
+        if self.pin && self.checking {
+            return None;
+        }
         self.focus = Some(0);
         if std::mem::take(&mut self.ahead) {
             // One answer was finished with Enter: this starts another.
@@ -646,17 +793,25 @@ impl Screen {
         if !self.secret.push(text) {
             self.note = Some("That is as long as a password can be".into());
         }
+        // As many characters as the PIN has: tried once, without Enter.
+        let whole = self.offered == Some(Reply::Ready(self.secret.chars()));
+        if !(self.pin && whole && self.open()) {
+            return None;
+        }
+        let act = self.act(Act::Submit);
+        self.by_itself = act.is_some();
+        act
     }
 
     fn tap(&mut self, key: osk::Key) -> Option<Act> {
         match key {
             osk::Key::Char(row, at) => {
                 if let Some(t) = self.osk.typed(row, at) {
-                    self.enter_text(&t);
                     self.osk.consume_oneshot();
+                    return self.enter_text(&t);
                 }
             }
-            osk::Key::Space => self.enter_text(" "),
+            osk::Key::Space => return self.enter_text(" "),
             osk::Key::Back => {
                 self.ahead = false;
                 self.secret.pop();
@@ -673,20 +828,29 @@ impl Screen {
         None
     }
 
-    /// The wallpaper, `t` of the way from sharp to blurred, under a shade that
-    /// keeps the words readable.
-    fn wall<'a, M: 'a>(&'a self, t: f32) -> Element<'a, M> {
+    /// The colour over the wallpaper, and how much of it over the sharp and
+    /// the blurred one.
+    fn shade(&self) -> (Color, f32, f32) {
         let (tone, sharp, soft) = if self.ui.dark {
             (Color::BLACK, 0.28, 0.55)
         } else {
             (Color::WHITE, 0.35, 0.5)
         };
-        let alpha = if self.access.contrast {
-            0.8
+        if self.access.contrast {
+            (tone, 0.8, 0.8)
         } else {
-            sharp + (soft - sharp) * t
+            (tone, sharp, soft)
+        }
+    }
+
+    /// The wallpaper, `t` of the way from sharp to blurred, under a shade that
+    /// keeps the words readable.
+    fn wall<'a, M: 'a>(&'a self, t: f32) -> Element<'a, M> {
+        let (tone, sharp, soft) = self.shade();
+        let shade = Color {
+            a: sharp + (soft - sharp) * t,
+            ..tone
         };
-        let shade = Color { a: alpha, ..tone };
         let picture = |handle: &image::Handle, opacity: f32| {
             image(handle.clone())
                 .content_fit(ContentFit::Cover)
@@ -772,7 +936,7 @@ impl Screen {
             text(if self.checking {
                 "Checking…".to_owned()
             } else {
-                self.prompt.clone()
+                self.asks()
             })
             .size(16)
             .color(soft)
@@ -855,7 +1019,11 @@ impl Screen {
         } else if self.caps {
             "Caps Lock is on".into()
         } else {
-            String::new()
+            match self.offered {
+                Some(Reply::Off { .. }) => "PIN off after wrong tries. Use your password".into(),
+                Some(Reply::PasswordFirst) => "PIN works after your password, once per start".into(),
+                _ => String::new(),
+            }
         }
     }
 
@@ -912,13 +1080,33 @@ impl Screen {
     /// The whole screen.
     pub fn view(&self) -> Element<'_, Message> {
         let t = self.shown();
+        // The graphics card's wallpaper lies under the window, where it can.
+        let under = ground::active();
+        if under {
+            let (tone, sharp, soft) = self.shade();
+            let [r, g, b, _] = tone.into_rgba8();
+            ground::show(
+                ground::Want {
+                    sharp: self.wallpaper.clone(),
+                    soft: self.blurred.clone(),
+                    tone: [r, g, b],
+                    shade: (sharp, soft),
+                },
+                t,
+            );
+        }
         responsive(move |size| {
             let body = match self.step {
                 Step::Cover => self.cover_view(size),
                 Step::Password => self.password_view(size, t),
             };
             let tight = self.tight(size);
-            let mut all = stack![self.wall(t), body]
+            let behind: Element<'_, Message> = if under {
+                space().width(Length::Fill).height(Length::Fill).into()
+            } else {
+                self.wall(t)
+            };
+            let mut all = stack![behind, body]
                 .width(Length::Fill)
                 .height(Length::Fill);
             if self.corner {
@@ -996,9 +1184,21 @@ impl Screen {
         if picture > 0.0 {
             let first = name.split_whitespace().next().unwrap_or_default();
             if let Some(sign) = self.sign {
-                middle = middle
-                    .push(sign.view(Instant::now(), self.access.less_motion, ink, accent))
-                    .push(text(sign.words(first)).size(14).color(ink));
+                let mut shown = column![
+                    sign.view(Instant::now(), self.access.less_motion, ink, accent),
+                    text(sign.words(first)).size(14).color(ink)
+                ]
+                .align_x(Alignment::Center)
+                .spacing(if tight { 4 } else { 10 });
+                // A click on the face sign looks again.
+                middle = if sign.sensor == Sensor::Face {
+                    if matches!(sign.state, State::No | State::Blind(_)) {
+                        shown = shown.push(text("Click to try again").size(12).color(soft));
+                    }
+                    middle.push(mouse_area(shown).on_press(Message::LookAgain))
+                } else {
+                    middle.push(shown)
+                };
             } else if let Some(handle) = &self.face {
                 middle = middle.push(image(handle.clone()).width(picture).height(picture));
             } else {
@@ -1012,7 +1212,12 @@ impl Screen {
                 );
             }
         } else if let Some(sign) = self.sign {
-            middle = middle.push(text(sign.words(&name)).size(14).color(ink));
+            let words = text(sign.words(&name)).size(14).color(ink);
+            middle = if sign.sensor == Sensor::Face {
+                middle.push(mouse_area(words).on_press(Message::LookAgain))
+            } else {
+                middle.push(words)
+            };
         }
         if room >= 110.0 {
             middle = middle.push(text(name).size(if tight { 18 } else { 22 }).color(ink).font(weight(Weight::Semibold)));
@@ -1020,6 +1225,9 @@ impl Screen {
         middle = middle
             .push(self.field())
             .push(text(self.line()).size(14).color(ink).height(20));
+        if let Some(switch) = self.switch_button() {
+            middle = middle.push(switch);
+        }
         if room >= 240.0 {
             middle = middle.push(text(self.layout.clone()).size(13).color(soft).height(18));
         }
@@ -1131,6 +1339,14 @@ pub fn blocking<T: Send + 'static>(
     async { receive.await.ok() }
 }
 
+/// How long nothing may be typed before a PIN that went by itself lets go.
+const QUIET: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// A short wait off the screen's thread, to look again after.
+pub fn moment() -> impl std::future::Future<Output = Option<()>> + Send {
+    blocking(|| std::thread::sleep(std::time::Duration::from_millis(100)))
+}
+
 /// Seconds until the minute changes, for the clock.
 pub fn to_next_minute() -> std::time::Duration {
     use chrono::Timelike;
@@ -1193,6 +1409,19 @@ pub fn events(event: iced::Event, status: iced::event::Status) -> Option<Message
     }
 }
 
+/// A held key repeats only where that is of use. The toolkit repeats by its own
+/// clock without saying so, and on a busy computer it may read the release of a
+/// short tap too late: a letter would come twice, and a right password or PIN
+/// be refused. So a key that comes again before it was let go counts once.
+fn may_repeat(key: &Key) -> bool {
+    matches!(
+        key,
+        Key::Named(
+            Named::Backspace | Named::Tab | Named::ArrowLeft | Named::ArrowRight | Named::ArrowUp | Named::ArrowDown
+        )
+    )
+}
+
 /// Key presses, as [`Message::Key`].
 pub fn keys(event: iced::Event) -> Option<Message> {
     match event {
@@ -1203,6 +1432,7 @@ pub fn keys(event: iced::Event) -> Option<Message> {
             text,
             ..
         }) => Some(Message::Key {
+            code: physical_key,
             // Shift+Tab arrives under another name; it is still Tab.
             key: if physical_key == Physical::Code(Code::Tab) {
                 Key::Named(Named::Tab)
@@ -1212,6 +1442,11 @@ pub fn keys(event: iced::Event) -> Option<Message> {
             modifiers,
             text: text.map(|t| t.to_string()),
         }),
+        iced::Event::Keyboard(iced::keyboard::Event::KeyReleased { physical_key, .. }) => {
+            Some(Message::KeyUp(Some(physical_key)))
+        }
+        // Releases are not told to a window without the keyboard.
+        iced::Event::Window(iced::window::Event::Unfocused) => Some(Message::KeyUp(None)),
         _ => None,
     }
 }
@@ -1225,11 +1460,14 @@ mod tests {
     }
 
     fn press(s: &mut Screen, named: Option<Named>, typed: &str) -> Option<Act> {
-        s.update(Message::Key {
+        let act = s.update(Message::Key {
+            code: Physical::Code(Code::KeyA),
             key: named.map_or_else(|| Key::Character(typed.into()), Key::Named),
             modifiers: Modifiers::default(),
             text: named.is_none().then(|| typed.to_owned()),
-        })
+        });
+        s.update(Message::KeyUp(None));
+        act
     }
 
     #[test]
@@ -1286,6 +1524,109 @@ mod tests {
         assert!(s.revealed);
         press(&mut s, None, "a");
         assert_eq!(s.focus, Some(0), "typing goes back to the field");
+    }
+
+    #[test]
+    fn a_letter_read_twice_by_a_busy_computer_counts_once() {
+        let mut s = screen();
+        let two = Physical::Code(Code::Digit2);
+        let down = |key: Key, code, text: &str| Message::Key {
+            code,
+            key,
+            modifiers: Modifiers::default(),
+            text: Some(text.into()),
+        };
+        let tap = || down(Key::Character("2".into()), two, "2");
+        s.update(tap());
+        s.update(tap());
+        assert_eq!(s.secret.as_str(), "2", "again without a release: the toolkit's repeat");
+        s.update(Message::KeyUp(Some(two)));
+        s.update(tap());
+        assert_eq!(s.secret.as_str(), "22", "typed twice");
+        // A release that went elsewhere does not leave the key dead.
+        s.update(Message::KeyUp(None));
+        s.update(tap());
+        assert_eq!(s.secret.as_str(), "222");
+        // Held Backspace goes on.
+        let back = Physical::Code(Code::Backspace);
+        for _ in 0..3 {
+            s.update(down(Key::Named(Named::Backspace), back, ""));
+        }
+        assert!(s.secret.is_empty());
+    }
+
+    #[test]
+    fn the_box_takes_the_pin_or_the_password_and_never_both() {
+        let mut s = screen();
+        assert!(!s.takes_pin() && s.switch_button().is_none(), "no PIN, no button");
+        s.offer(Some(Reply::Ok));
+        assert!(s.takes_pin());
+        assert_eq!(s.asks(), "PIN");
+        press(&mut s, None, "2468");
+        assert_eq!(s.take_secret().as_bytes(), b"\x012468");
+        // Changing the way empties the box, and the choice stays.
+        press(&mut s, None, "24");
+        s.update(Message::Act(Act::Switch));
+        assert!(!s.takes_pin() && s.secret.is_empty());
+        press(&mut s, None, "2468");
+        assert_eq!(s.take_secret().as_bytes(), b"2468");
+        s.offer(Some(Reply::Ok));
+        assert!(!s.takes_pin(), "the password was used last");
+        // By keyboard: Tab, Tab to the button under the box.
+        press(&mut s, Some(Named::Tab), "");
+        press(&mut s, Some(Named::Tab), "");
+        press(&mut s, Some(Named::Enter), "");
+        assert!(s.takes_pin() && s.focus == Some(0));
+        // Five wrong ones: the password, by itself, with the reason.
+        press(&mut s, None, "12");
+        s.offer(Some(Reply::Off { at_start: false }));
+        assert!(!s.takes_pin() && s.secret.is_empty() && s.switch_button().is_none());
+        assert_eq!(s.line(), "PIN off after wrong tries. Use your password");
+        // Nobody answered: the password, and nothing said.
+        s.offer(None);
+        assert!(!s.takes_pin() && s.line().is_empty());
+        // Typed already when the answer comes: it stays a password.
+        let mut s = screen();
+        press(&mut s, None, "se");
+        s.offer(Some(Reply::Ok));
+        assert!(!s.takes_pin() && s.secret.as_str() == "se");
+    }
+
+    #[test]
+    fn a_whole_pin_goes_by_itself_and_only_once() {
+        let mut s = screen();
+        s.offer(Some(Reply::Ready(4)));
+        assert_eq!(press(&mut s, None, "2"), None);
+        assert_eq!(press(&mut s, None, "4"), None);
+        assert_eq!(press(&mut s, None, "6"), None, "a shorter one waits");
+        assert_eq!(press(&mut s, None, "8"), Some(Act::Submit));
+        assert!(s.still_typing());
+        assert_eq!(s.take_secret().as_bytes(), b"\x012468");
+        // Typed past the end: nothing of it is kept, and no second try.
+        for key in ["1", "2", "3", "4"] {
+            assert_eq!(press(&mut s, None, key), None);
+        }
+        assert_eq!(press(&mut s, Some(Named::Enter), ""), None);
+        assert!(s.secret.is_empty());
+        s.wrong("Wrong PIN");
+        assert!(!s.send_ahead() && s.secret.is_empty());
+        // Enter still sends fewer, and the program need not wait then.
+        press(&mut s, None, "24");
+        assert_eq!(press(&mut s, Some(Named::Enter), ""), Some(Act::Submit));
+        assert!(!s.still_typing());
+        // Never a password, however long.
+        let mut s = screen();
+        s.offer(Some(Reply::Ready(4)));
+        s.update(Message::Act(Act::Switch));
+        for key in ["2", "4", "6", "8", "9"] {
+            assert_eq!(press(&mut s, None, key), None);
+        }
+        // A PIN whose length is not known yet needs Enter.
+        let mut s = screen();
+        s.offer(Some(Reply::Ok));
+        for key in ["2", "4", "6", "8"] {
+            assert_eq!(press(&mut s, None, key), None);
+        }
     }
 
     fn lock_screen() -> Screen {

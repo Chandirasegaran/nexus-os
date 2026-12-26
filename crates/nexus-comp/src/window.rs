@@ -156,6 +156,9 @@ pub struct Window {
     pub snapshot: Vec<SnapshotPart>,
     pub title: String,
     pub app_id: String,
+    /// The menu entry of a program that Apps installed, told by its process:
+    /// it stands for whatever its windows call themselves.
+    pub installed: Option<String>,
     pub foreign: Option<ForeignToplevelHandle>,
 }
 
@@ -185,6 +188,7 @@ impl Window {
             snapshot: Vec::new(),
             title: String::new(),
             app_id: String::new(),
+            installed: None,
             foreign: None,
         }
     }
@@ -292,6 +296,7 @@ impl Window {
             })
         };
         let clip = |s: String| -> String { s.chars().take(256).collect() };
+        let app_id = self.installed.clone().unwrap_or(app_id);
         let (title, app_id) = (clip(title), clip(app_id));
         let changed = title != self.title || app_id != self.app_id;
         self.title = title;

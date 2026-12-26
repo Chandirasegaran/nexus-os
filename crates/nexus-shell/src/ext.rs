@@ -23,6 +23,8 @@ pub enum Ext {
     /// A toast's time is up.
     Expire(u32),
     /// Something of ours went wrong, or needs saying.
+    /// This computer can do face unlock and it is not set up.
+    OfferFace,
     Say {
         title: String,
         body: String,
@@ -47,6 +49,8 @@ pub enum Ext {
     EdgeHold(u64),
     /// The workspace maps shown after a switch have had their time.
     MapsTimeout(u64),
+    /// Focus was to run until this time.
+    FocusEnd(i64),
     /// Flash the screen in place of a sound.
     Flash,
     FlashDone(u64),

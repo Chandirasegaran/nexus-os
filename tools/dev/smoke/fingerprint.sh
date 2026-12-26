@@ -61,6 +61,7 @@ echo "root:nx-finger-test" | chpasswd
 install -m 644 "${CARGO_TARGET_DIR:-$root/target}/release/libpam_nexus_pin.so" /usr/lib/x86_64-linux-gnu/security/pam_nexus_pin.so
 for f in nexus-authd polkit-1; do install -m 644 "$root/distro/overlay/etc/pam.d/$f" "/etc/pam.d/$f"; done
 rm -rf /var/lib/nexus-authd-finger /run/nexus-authd-finger
+rm -f /run/nexus-authd.sock
 "$bin/nexus-authd" --socket /run/nexus-authd.sock --state /var/lib/nexus-authd-finger --run /run/nexus-authd-finger >"$out/authd.log" 2>&1 &
 expect "the PIN service" yes sh -c 'test -S /run/nexus-authd.sock && echo yes'
 admin() { # what is typed, then the finger that comes

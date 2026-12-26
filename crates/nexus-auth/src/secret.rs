@@ -33,6 +33,25 @@ impl Secret {
         true
     }
 
+    /// The same, marked as a PIN ([`crate::pin::MARK`]). No PIN is near the
+    /// limit; a text that is stays as it is, and is then no PIN.
+    pub fn as_pin(mut self) -> Self {
+        if self.len < LIMIT {
+            self.bytes.copy_within(0..self.len, 1);
+            self.bytes[0] = crate::pin::MARK;
+            self.len += 1;
+        }
+        self
+    }
+
+    /// What tells `pam_nexus_face` to look: its mark alone ([`crate::face::MARK`]).
+    pub fn face() -> Self {
+        let mut s = Self::default();
+        s.bytes[0] = crate::face::MARK;
+        s.len = 1;
+        s
+    }
+
     /// Remove the last character.
     pub fn pop(&mut self) {
         let Some(mut at) = self.len.checked_sub(1) else {

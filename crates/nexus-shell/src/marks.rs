@@ -108,6 +108,7 @@ fn offer(u: &Use) -> Option<(&'static str, bool, &Action)> {
         Action::Mute { muted: true, .. } => ("Unmute", false),
         Action::Close { .. } => ("Close app", true),
         Action::Refuse { .. } => ("Block", true),
+        Action::Disconnect => ("Disconnect", true),
     };
     Some((label, ends, action))
 }
@@ -159,6 +160,8 @@ struct Surface {
 #[derive(Default)]
 pub struct Marks {
     pub uses: Vec<Use>,
+    /// Somebody at this computer from another one; also among `uses`.
+    remote: Option<Use>,
     surfaces: Vec<Surface>,
     /// Distance of each top bar's slot from the right edge.
     slots: HashMap<String, i32>,
@@ -181,8 +184,29 @@ impl Marks {
         inuse::watch(|uses| ext::send(Ext::InUse(uses)));
     }
 
-    pub fn set(&mut self, uses: Vec<Use>, reduce: bool) {
+    /// Another computer connected from `from`, or left.
+    pub fn set_remote(&mut self, from: Option<String>, reduce: bool) {
+        let remote = from.map(|from| Use {
+            kind: Kind::Screen,
+            key: "remote".into(),
+            app_id: "org.nexusos.Settings".into(),
+            name: format!("Connected from {from}"),
+            pid: 0,
+            since: inuse::now(),
+            target: String::new(),
+            muted: false,
+            actions: vec![Action::Disconnect],
+        });
+        let mut uses = self.uses.clone();
+        uses.retain(|u| !u.actions.contains(&Action::Disconnect));
+        self.remote = remote;
+        self.set(uses, reduce);
+    }
+
+    pub fn set(&mut self, mut uses: Vec<Use>, reduce: bool) {
         let before = kinds(&self.uses);
+        uses.retain(|u| !u.actions.contains(&Action::Disconnect));
+        uses.extend(self.remote.clone());
         self.uses = uses;
         if let Some(&new) = kinds(&self.uses).iter().find(|k| !before.contains(k)) {
             self.serial += 1;
@@ -224,7 +248,13 @@ impl Marks {
         0.65 + 0.35 * (at * std::f32::consts::TAU).cos()
     }
 
-    /// When the screen recording began.
+    /// A camera or microphone is in use, as in a call.
+    pub fn in_call(&self) -> bool {
+        self.uses
+            .iter()
+            .any(|u| matches!(u.kind, Kind::Camera | Kind::Microphone))
+    }
+
     /// Somebody else sees the screen, or it is being recorded.
     pub fn screen_is_seen(&self) -> bool {
         self.uses.iter().any(|u| u.kind == Kind::Screen)

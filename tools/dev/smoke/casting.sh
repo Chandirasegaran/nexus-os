@@ -14,9 +14,12 @@ done
 ip=$(ip -4 -o addr show scope global | awk '{sub(/\/.*/, "", $4); print $4; exit}')
 [[ -n $ip ]] || { pass "skipped: no network in this container"; exit 0; }
 
+# One pretend Chromecast at a time on this address: casting-screen.sh has one too.
+exec 8>/tmp/smoke-casting.lock
+flock -w 240 8 || fail "casting-screen.sh did not end"
 export NEXUS_CAST_TEST=1 NEXUS_CAST_SINK=$ip
 # The system bus is a private one with a pretend Avahi on it.
-system=$(dbus-daemon --session --fork --print-address=1 --print-pid=1)
+system=$(dbus-daemon --session --fork --print-address=1 --print-pid=1 8>&-)
 export DBUS_SYSTEM_BUS_ADDRESS=$(head -n 1 <<<"$system")
 system_pid=$(sed -n 2p <<<"$system")
 
@@ -55,7 +58,10 @@ pass "a file arrives whole"
 # A picture out of a stream, and its colour in the middle.
 red() { # stream png
     local raw="$XDG_RUNTIME_DIR/frames.rgb"
-    timeout 30 gst-launch-1.0 -q filesrc location="$1" ! tsdemux ! h264parse ! avdec_h264 ! \
+    # The sound is taken too: when it comes before the first picture and nobody
+    # takes it, tsdemux gives up.
+    timeout 30 gst-launch-1.0 -q filesrc location="$1" ! tsdemux name=d \
+        d. ! queue ! aacparse ! fakesink async=false sync=false d. ! queue ! h264parse ! avdec_h264 ! \
         videoconvert ! tee name=t ! queue ! pngenc snapshot=true ! filesink location="$2" \
         t. ! queue ! videoscale ! videoconvert ! video/x-raw,format=RGB,width=320,height=240 ! \
         filesink location="$raw" || return 1
@@ -78,6 +84,14 @@ pass "the live stream holds the picture"
 red "$out/miracast/miracast.ts" "$out/miracast.png" || fail "no red picture over RTP"
 pass "Miracast delivers the picture"
 
+# The journal has what a fault on a real television needs, and no secret path.
+for line in 'encoder x264enc, 1280x720' 'the player: PLAYING' 'the player: IDLE ERROR' 'the player: BUFFERING' \
+    'the device fetched: .*piece' 'the device fetched: .*playlist'; do
+    grep -q "$line" "$out/castd.log" || fail "the journal lacks: $line"
+done
+! grep -qE 'http://|[0-9a-f]{32}' "$out/castd.log" || fail "the journal holds the secret address"
+pass "the journal says what happened"
+
 # The pretend devices still listen; the cast program must not.
 castd_listens=$(ss -Hlntup | grep -c '"nexus-castd"' || true)
 ((castd_listens == 0)) || fail "nexus-castd still listens"
@@ -85,3 +99,4 @@ pass "nothing of ours listens afterwards"
 kill "$castd" 2>/dev/null || true
 kill $(jobs -p) 2>/dev/null || true
 kill "$system_pid"
+flock -u 8

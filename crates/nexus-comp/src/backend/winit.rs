@@ -1,7 +1,7 @@
 //! Runs the compositor inside a window on another desktop.
 
 use super::Backend;
-use crate::{capture, hdr, render, screencopy, state::Nexus};
+use crate::{capture, hdr, remote, render, screencopy, state::Nexus};
 use shell_core::theme::WALLPAPER;
 use smithay::{
     backend::{
@@ -356,9 +356,18 @@ fn draw(
                     transform: Transform::Normal,
                     sdr: hdr::color::SDR_NITS.2 as f32,
                     clear: WALLPAPER.to_f32().into(),
+                    grey: render::grey_white(state),
                 };
                 vec![hdr::for_screenshot(
                     state, renderer, &mut None, look, build,
+                )?]
+            }
+            None if state.grey => {
+                state.hdr.drop_canvas(&name);
+                let elements = build(state, renderer);
+                let scale = state.config.scale;
+                vec![render::grey_frame(
+                    state, renderer, &name, warm_size, scale, &elements,
                 )?]
             }
             None => {
@@ -385,6 +394,7 @@ fn draw(
         }
         None => false,
     };
+    remote::run(state, winit.graphics.renderer());
     if !state.screencopies.is_empty() {
         // Offscreen, with the context of the window's renderer.
         let renderer = winit.graphics.renderer();

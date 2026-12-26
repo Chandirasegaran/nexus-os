@@ -162,7 +162,7 @@ impl Query {
     /// Everything but the words.
     pub fn filters(&self, e: &nexus_fs::Entry, now: i64) -> bool {
         self.kind.as_ref().is_none_or(|k| {
-            crate::types::of(&e.ending(), e.is_dir())
+            crate::types::of(e)
                 .0
                 .to_lowercase()
                 .contains(k)

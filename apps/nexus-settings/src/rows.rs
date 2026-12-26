@@ -124,6 +124,12 @@ pub enum Control {
     },
     /// A level from 0 to 100.
     Meter(u32),
+    /// Upright bars against `top`, with labels spread evenly below.
+    Bars {
+        values: Vec<u32>,
+        labels: Vec<String>,
+        top: u32,
+    },
     /// A line or two of text, such as a point of "What's new".
     Note(String),
     /// A small title among the rows.
@@ -275,7 +281,11 @@ impl Row {
         self.enabled
             && !matches!(
                 self.control,
-                Control::Info(_) | Control::Meter(_) | Control::Note(_) | Control::Heading
+                Control::Info(_)
+                    | Control::Meter(_)
+                    | Control::Bars { .. }
+                    | Control::Note(_)
+                    | Control::Heading
             )
     }
 
@@ -295,6 +305,7 @@ impl Row {
             Control::Tile { .. } => TILE,
             Control::Note(words) => note_height(words, width),
             Control::Heading => 34.0,
+            Control::Bars { .. } => BARS + 68.0,
             _ if self.icon.is_some() && !matches!(self.control, Control::Open(_)) => 78.0,
             _ if self.icon.is_some() => 66.0,
             _ => 60.0,
@@ -376,6 +387,11 @@ impl Row {
                 .collect::<Vec<_>>()
                 .join(" "),
             Control::Meter(v) => v.to_string(),
+            Control::Bars { values, .. } => values
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(" "),
             Control::Note(w) => w.clone(),
             Control::Heading => self.name.clone(),
             Control::Field(w) | Control::Keys(w) => w.clone(),
@@ -606,6 +622,9 @@ fn surface<'a, M: 'a>(
         })
         .into()
 }
+
+/// The height of the tallest bar.
+const BARS: f32 = 72.0;
 
 /// A colour to choose, and the room between two.
 const DOT: f32 = 30.0;
@@ -943,6 +962,58 @@ pub fn draw<'a, M: Clone + 'a>(
             .align_y(Alignment::End)
             .clip(true)
             .into(),
+        Control::Bars {
+            values,
+            labels,
+            top,
+        } => {
+            let (fill, rest) = (ui.accent(), ui.line());
+            let mut bars = row![].spacing(4).align_y(Alignment::End);
+            for &v in values {
+                let part = v.min(*top) as f32 / (*top).max(1) as f32;
+                // Nothing is a thin line, so that the places can be seen.
+                let (high, colour) = if v == 0 {
+                    (2.0, rest)
+                } else {
+                    ((BARS * part).max(4.0), fill)
+                };
+                bars = bars.push(
+                    container(Space::new().width(Length::Fill).height(high)).style(move |_| {
+                        container::Style {
+                            background: Some(colour.into()),
+                            border: Border {
+                                radius: 3.0.into(),
+                                ..Border::default()
+                            },
+                            ..container::Style::default()
+                        }
+                    }),
+                );
+            }
+            let mut under = row![].spacing(4);
+            for label in labels {
+                under = under.push(
+                    container(text(label).size(11).color(ui.mute()))
+                        .width(Length::Fill)
+                        .align_x(if labels.len() == values.len() {
+                            Alignment::Center
+                        } else {
+                            Alignment::Start
+                        }),
+                );
+            }
+            surface(
+                ui,
+                column![
+                    text(&r.name).size(14).color(ui.ink()),
+                    container(bars).height(BARS).align_y(Alignment::End),
+                    under
+                ]
+                .spacing(8),
+                height,
+                focused,
+            )
+        }
         Control::Meter(level) => {
             let full = (width * 0.34).clamp(140.0, 260.0);
             let (fill, rest) = (ui.accent(), ui.line());

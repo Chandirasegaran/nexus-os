@@ -410,6 +410,11 @@ fn input_groups(s: &Shared) -> Vec<Group> {
         REPEAT_DELAY.iter().map(|d| d.1.to_owned()).collect(),
         REPEAT_DELAY.iter().position(|d| d.0 == delay),
     ));
+    keys.push(Row::toggle(
+        "num-lock",
+        "Num Lock on at start",
+        s.get_bool("keyboard", "num_lock", true),
+    ));
     out.push(group("Keyboard", keys));
     out
 }
@@ -508,6 +513,7 @@ pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {
                 set_layouts(s, fx, &have);
             }
         }
+        ("num-lock", _) => toggle(s, fx, "keyboard", "num_lock", true),
         ("repeat-rate", Value::Number(v)) => {
             s.edit(fx, "keyboard", "repeat_rate", i64::from(v));
         }

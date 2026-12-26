@@ -49,8 +49,8 @@ die() { echo "  $*" >&2; [ ! -f /tmp/dpkg.log ] || tail -15 /tmp/dpkg.log >&2; e
 
 src=/tmp/src
 mkdir -p "$src" /tmp/bins /tmp/stubs
-cp -r /src/tools /src/distro /src/assets /src/config /src/apps /src/crates "$src/"
-for p in nexus-comp nexus-shell nexus-system-helper libpam_nexus_pin.so; do echo "$p" >/tmp/bins/$p; done
+cp -r /src/tools /src/distro /src/assets /src/config /src/apps /src/crates /src/docs "$src/"
+for p in nexus-comp nexus-shell nexus-system-helper libpam_nexus_pin.so libpam_nexus_face.so; do echo "$p" >/tmp/bins/$p; done
 
 # A pretend 0.1.0: every setting as shipped, unowned, with its sums.
 bash "$src/tools/deb/stage.sh" "$src" /tmp/bins /tmp/new
@@ -80,7 +80,7 @@ bash "$src/tools/deb/make.sh" "$src" /tmp/bins 0.1.1 /tmp/out >/dev/null
 
 # Nothing here may act on a real system.
 for c in systemctl pam-auth-update udevadm update-initramfs update-grub update-alternatives \
-  fc-cache glib-compile-schemas usermod; do
+  fc-cache glib-compile-schemas usermod systemd-sysusers; do
   printf '#!/bin/sh\necho %s "$@" >>/tmp/calls\n' "$c" >/tmp/stubs/$c
   chmod 755 /tmp/stubs/$c
 done

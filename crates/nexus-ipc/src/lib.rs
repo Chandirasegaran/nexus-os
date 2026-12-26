@@ -1,6 +1,8 @@
 //! JSON lines over a Unix socket in `$XDG_RUNTIME_DIR`: one request per line,
 //! one reply per line. After `Subscribe`, events arrive as further lines.
 
+pub mod remote;
+
 use serde::{Deserialize, Serialize};
 use std::{
     io::{self, BufRead, BufReader, Write},
@@ -195,6 +197,9 @@ pub struct Stats {
     /// Whether Caps Lock is on, for password fields.
     #[serde(default)]
     pub caps: bool,
+    /// Whether Num Lock is on.
+    #[serde(default)]
+    pub num: bool,
     /// Whether a touch screen is present.
     #[serde(default)]
     pub touch: bool,
@@ -302,6 +307,9 @@ pub enum Request {
     /// Warm the screens' colours to this temperature; 0 turns it off.
     NightLight {
         kelvin: u32,
+        /// Show the screens in grey.
+        #[serde(default)]
+        grey: bool,
     },
     /// Turn the screens off, or on again. Any input also turns them on.
     Screens {
@@ -310,8 +318,27 @@ pub enum Request {
     /// Whether a person just pressed the key for a picture at once. True once
     /// for each press, and only for a moment after it.
     TakeSnapKey,
+    /// Who is connected from another computer: [`Reply::Remote`].
+    Remote,
+    /// Start the remote desktop service; it leaves at once when it is off.
+    RemoteStart,
+    /// End the remote connection. Allowed to anyone: it only takes away.
+    RemoteDisconnect,
     Test {
         input: TestInput,
+    },
+    /// Five more minutes for an app that has reached its limit for today.
+    LimitMore {
+        app: String,
+    },
+    /// No limit for this app until tomorrow.
+    LimitOff {
+        app: String,
+    },
+    /// Ask a window to close, as its own close button does, and keep the
+    /// limit page away long enough to answer a question about saving.
+    LimitClose {
+        id: u64,
     },
 }
 
@@ -327,6 +354,7 @@ pub enum Reply {
     /// The combination pressed, such as `super+shift+s`; none when the wait
     /// ended without one.
     Keys { combo: Option<String> },
+    Remote { from: Option<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -361,6 +389,19 @@ pub enum Event {
     /// The screen was locked or unlocked, or the password window opened or closed.
     Guarded {
         on: bool,
+    },
+    /// Somebody connected from another computer, or left.
+    Remote {
+        from: Option<String>,
+    },
+    /// The window whose app has reached its limit and has the focus, or none.
+    Limit {
+        window: Option<u64>,
+        app: String,
+    },
+    /// Time to look away, or to stand up.
+    Break {
+        stand: bool,
     },
 }
 

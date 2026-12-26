@@ -29,6 +29,8 @@ notice_of brightness 1.6 "Brightness 55%" press XF86MonBrightnessUp
 notice_of mic 1.6 "Microphone off" press XF86AudioMicMute
 notice_of caps 1.6 "Caps Lock on" press Caps_Lock
 notice_of caps-off 1.6 "Caps Lock off" press Caps_Lock
+# It is on at start.
+notice_of num-off 1.6 "Num Lock off" press Num_Lock
 notice_of num 1.6 "Num Lock on" press Num_Lock
 press Num_Lock
 notice_of charger 2.6 "Charging, 55%. 48 min to full" mock plug
@@ -123,27 +125,27 @@ pass "tiles: two pages; dots, keys, wheel and swipe turn them; the panel keeps i
 click 1240 645 # the pencil
 sleep 0.6
 shot tiles-edit
-start="wifi bluetooth hotspot airplane dnd dark night camera micaccess location power vpn screens cast keyboard"
+start="wifi bluetooth hotspot airplane dnd dark night camera micaccess location power vpn screens cast keyboard focus"
 # The first place of "Your tiles" and the steps between.
 x1=999 x2=1173 y=157
 drag $x2 $((y + 114)) $x1 $y tiles-drag # "dark" to the front
-expect "move" "dark wifi bluetooth hotspot airplane dnd night camera micaccess location power vpn screens cast keyboard" tiles
+expect "move" "dark wifi bluetooth hotspot airplane dnd night camera micaccess location power vpn screens cast keyboard focus" tiles
 pass "drag to rearrange"
 click 1075 $((y - 16)) # the corner of the first tile: remove
-expect "remove" "wifi bluetooth hotspot airplane dnd night camera micaccess location power vpn screens cast keyboard" tiles
+expect "remove" "wifi bluetooth hotspot airplane dnd night camera micaccess location power vpn screens cast keyboard focus" tiles
 pass "the corner removes"
 shot tiles-removed
 click 1075 $((y + 12)) # the edge of "wifi": small
-expect "resize" "wifi/small bluetooth hotspot airplane dnd night camera micaccess location power vpn screens cast keyboard" tiles
+expect "resize" "wifi/small bluetooth hotspot airplane dnd night camera micaccess location power vpn screens cast keyboard focus" tiles
 shot tiles-small
 pass "the edge changes the size"
 # "Add" the first of the others with the keyboard: Right to it, then +.
 for _ in $(seq 20); do key Right; done
 for _ in $(seq 20); do key Left; done
-for _ in $(seq 9); do key Right; done
+for _ in $(seq 10); do key Right; done
 key plus
 sleep 0.5
-[[ $(tiles | wc -w) == 15 ]] || fail "add: $(tiles)"
+[[ $(tiles | wc -w) == 16 ]] || fail "add: $(tiles)"
 pass "add from More tiles"
 kept=$(tiles)
 key Escape

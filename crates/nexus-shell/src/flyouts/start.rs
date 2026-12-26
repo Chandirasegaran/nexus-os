@@ -242,7 +242,7 @@ impl Panel for Start {
                         .unwrap_or_default()
                         .to_string_lossy();
                     let content = row![
-                        ui.symbol(search::file_glyph(path, false), 22.0),
+                        file_picture(search::file_icon(path, false), 24.0),
                         column![
                             text(name.into_owned()),
                             ui.muted(folder.into_owned()).size(13)
@@ -423,6 +423,7 @@ pub fn hit_row<'a>(
     let picture: Element<'a, Message> = match &hit.picture {
         Picture::App(id) => data.icons.get(id).view(30.0, ui.alpha),
         Picture::Symbol(path) => container(glyph::line(path, 22.0, ink)).center(30).into(),
+        Picture::File(id) => container(file_picture(*id, 28.0)).center(30).into(),
         Picture::Thumb(picture) => container(iced::widget::image(picture.clone()).width(30))
             .center(30)
             .into(),
@@ -450,4 +451,12 @@ pub fn hit_row<'a>(
     )
     .height(44)
     .into()
+}
+
+/// The drawing for a kind of file.
+pub fn file_picture<'a, M: 'a>(id: shell_core::icons::IconId, size: f32) -> iced::Element<'a, M> {
+    iced::widget::svg(iced::widget::svg::Handle::from_memory(id.svg_bytes()))
+        .width(size)
+        .height(size)
+        .into()
 }

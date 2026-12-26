@@ -412,6 +412,11 @@ impl App for PickerApp {
             "names": names,
             "selected": selected,
             "view_mode": format!("{:?}", self.prefs.view),
+            "pictured": (0..self.model.len())
+                .filter_map(|i| self.model.item(i))
+                .filter(|i| self.thumbs.get(&i.path, i.entry.mtime).is_some())
+                .map(|i| i.display_name.clone())
+                .collect::<Vec<_>>(),
             "hidden": self.model.hidden,
             "filter": self.active_filter,
             "save_name": self.save_name,

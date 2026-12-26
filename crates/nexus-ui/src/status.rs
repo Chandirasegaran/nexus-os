@@ -684,6 +684,14 @@ pub fn tile(name: &str, on: bool, t: f32, ink: Color, ground: Color) -> String {
             let bell = stroke("M7 16v-5a5 5 0 0 1 10 0v5l2 2H5zM10.5 20.5h3");
             if on { slashed(&bell, t, &i) } else { bell }
         }
+        "focus" => {
+            let ring = "M12 3.5a8.5 8.5 0 1 0 .01 0z";
+            stroke(ring) + &stroke("M12 8a4 4 0 1 0 .01 0z") + &if on {
+                full("M12 9.5a2.500 2.500 0 1 0 .01 0z")
+            } else {
+                String::new()
+            }
+        }
         "dark" => filled("M19 14.5A8 8 0 1 1 9.5 5a6.5 6.5 0 0 0 9.5 9.5z"),
         "night" => {
             let sun = "M7 16a5 5 0 0 1 10 0z";

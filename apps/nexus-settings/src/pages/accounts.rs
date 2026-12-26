@@ -1,5 +1,5 @@
 //! Your account (name and password) and the ways to sign in (PIN,
-//! fingerprint). Nothing here runs as root or checks a password itself:
+//! fingerprint, face). Nothing here runs as root or checks a password itself:
 //! the name goes to AccountsService, the password to `passwd`, the PIN to
 //! `nexus-authd` and the finger to `fprintd`. Passwords and PINs are held in
 //! wiped buffers and written to no log.
@@ -12,6 +12,7 @@ use crate::{
 use futures_lite::{FutureExt, StreamExt};
 use iced::{Task, widget::image};
 use nexus_auth::{
+    face,
     pin::{self, Reply},
     secret::Secret,
     user,
@@ -68,8 +69,200 @@ pub struct Accounts {
     pub rename: bool,
     /// `None`: no PIN service here.
     pub pin: Option<Reply>,
+    /// The PIN opens with its last character, without Enter.
+    pub pin_auto: bool,
     /// The fingers saved; `None` without a reader.
     pub fingers: Option<Vec<String>>,
+    /// The camera and what is saved; without the service, nothing.
+    pub face: face::Status,
+}
+
+fn face_socket() -> &'static Path {
+    Path::new(face::SOCKET)
+}
+
+/// Where setting up face unlock is.
+#[derive(Debug, Clone)]
+pub enum FaceStep {
+    /// The password window is up.
+    Password,
+    Welcome,
+    Looking {
+        picture: Option<image::Handle>,
+        percent: u8,
+        hint: face::Hint,
+    },
+    /// Learned; what "Try it now" said.
+    Done(Option<&'static str>),
+    Failed(&'static str),
+}
+
+/// What comes from the service while setting up.
+#[derive(Debug, Clone)]
+pub enum FaceNews {
+    Allowed,
+    Picture(image::Handle),
+    Progress(u8),
+    Hint(face::Hint),
+    /// It ended: `None` when the face was learned.
+    End(Option<String>),
+    Tried(Option<face::Verdict>),
+}
+
+/// The connection of a set-up under way. Shutting it gives up.
+pub struct FaceSetup {
+    stream: std::os::unix::net::UnixStream,
+    /// "Improve recognition": no welcome page.
+    add: bool,
+    percent: u8,
+    hint: face::Hint,
+    picture: Option<image::Handle>,
+}
+
+impl FaceSetup {
+    fn step(&self) -> FaceStep {
+        FaceStep::Looking {
+            picture: self.picture.clone(),
+            percent: self.percent,
+            hint: self.hint,
+        }
+    }
+}
+
+impl Drop for FaceSetup {
+    fn drop(&mut self) {
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+/// The camera's grey picture as a round one, mirrored as in a glass.
+fn round(width: u32, height: u32, grey: &[u8]) -> image::Handle {
+    let mut rgba = Vec::with_capacity(grey.len() * 4);
+    let (cx, cy) = (width as f32 / 2.0, height as f32 / 2.0);
+    let radius = cx.min(cy);
+    for y in 0..height {
+        for x in 0..width {
+            let v = grey[(y * width + width - 1 - x) as usize];
+            let far = (x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy);
+            let alpha = ((radius - far).clamp(0.0, 1.0) * 255.0) as u8;
+            rgba.extend_from_slice(&[v, v, v, alpha]);
+        }
+    }
+    image::Handle::from_rgba(width, height, rgba)
+}
+
+/// Ask the service to learn a face. The pictures stay in this window.
+fn face_start(s: &mut Shared, add: bool, fx: &mut Fx) {
+    let stream = face::enrol(face_socket(), &me_of(s).login, add);
+    let Ok((stream, read)) = stream.and_then(|s| Ok((s.try_clone()?, s))) else {
+        fx.sheet = Some(Sheet::Face(FaceStep::Failed("Face unlock did not answer.")));
+        return;
+    };
+    let (tell, told) = async_channel::bounded(2);
+    std::thread::spawn(move || {
+        let mut events = face::Events::new(read);
+        loop {
+            let news = match events.next_event() {
+                Some(face::Event::Allowed) => FaceNews::Allowed,
+                Some(face::Event::Picture { width, height, pixels }) => {
+                    FaceNews::Picture(round(width, height, &pixels))
+                }
+                Some(face::Event::Progress(p)) => FaceNews::Progress(p),
+                Some(face::Event::Hint(h)) => FaceNews::Hint(h),
+                Some(face::Event::Done) => FaceNews::End(None),
+                Some(face::Event::Failed(why)) => FaceNews::End(Some(why)),
+                None => FaceNews::End(Some("gone".into())),
+            };
+            let end = matches!(news, FaceNews::End(_));
+            if tell.send_blocking(Msg::Face(news)).is_err() || end {
+                break;
+            }
+        }
+    });
+    fx.task(Task::run(told, |m| m));
+    s.face = Some(FaceSetup {
+        stream,
+        add,
+        percent: 0,
+        hint: face::Hint::Straight,
+        picture: None,
+    });
+    fx.sheet = Some(Sheet::Face(FaceStep::Password));
+}
+
+/// Why a set-up ended with nothing kept.
+fn face_failed(why: &str) -> &'static str {
+    match why {
+        "camera" => "The camera cannot be used. Is camera access switched off?",
+        "busy" => "The camera is in use. Try again in a moment.",
+        "time" => "That took too long. Try again with more light on the screen.",
+        "password" => "The password was not given.",
+        _ => "Face unlock did not answer.",
+    }
+}
+
+pub fn face_news(s: &mut Shared, news: FaceNews, fx: &mut Fx) {
+    if let FaceNews::Tried(said) = news {
+        fx.sheet = Some(Sheet::Face(FaceStep::Done(Some(match said {
+            Some(face::Verdict::Yes) => "Recognised. That is you.",
+            Some(face::Verdict::Nobody) => "No face was seen.",
+            Some(face::Verdict::Dark) => "Too dark.",
+            Some(face::Verdict::Far) => "Come closer.",
+            _ => "Not recognised.",
+        }))));
+        return;
+    }
+    // Given up: what still arrives is dropped.
+    let Some(setup) = &mut s.face else {
+        return;
+    };
+    match news {
+        FaceNews::Allowed if setup.add => {
+            let _ = face::go(&setup.stream);
+            fx.sheet = Some(Sheet::Face(setup.step()));
+        }
+        FaceNews::Allowed => fx.sheet = Some(Sheet::Face(FaceStep::Welcome)),
+        FaceNews::Picture(picture) => {
+            setup.picture = Some(picture);
+            fx.sheet = Some(Sheet::Face(setup.step()));
+        }
+        FaceNews::Progress(p) => {
+            setup.percent = p.min(100);
+            fx.sheet = Some(Sheet::Face(setup.step()));
+        }
+        FaceNews::Hint(h) => {
+            setup.hint = h;
+            fx.sheet = Some(Sheet::Face(setup.step()));
+        }
+        FaceNews::End(end) => {
+            s.face = None;
+            fx.sheet = Some(Sheet::Face(match &end {
+                None => FaceStep::Done(None),
+                Some(why) => FaceStep::Failed(face_failed(why)),
+            }));
+            fx.task(system::later(|| Msg::Accounts(Box::new(read()), None)));
+        }
+        FaceNews::Tried(_) => {}
+    }
+}
+
+/// The main button of the set-up.
+pub fn face_ok(s: &mut Shared, step: &FaceStep, fx: &mut Fx) -> Option<Sheet> {
+    match step {
+        FaceStep::Welcome => {
+            let setup = s.face.as_ref()?;
+            let _ = face::go(&setup.stream);
+            Some(Sheet::Face(setup.step()))
+        }
+        FaceStep::Done(_) => {
+            let login = me_of(s).login.clone();
+            fx.task(system::later(move || {
+                Msg::Face(FaceNews::Tried(face::try_it(face_socket(), &login)))
+            }));
+            Some(Sheet::Face(FaceStep::Done(Some("Looking for you\u{2026}"))))
+        }
+        _ => None,
+    }
 }
 
 fn picture(file: &Path) -> Option<image::Handle> {
@@ -150,6 +343,9 @@ fn read() -> Accounts {
     };
     a.pin = pin_status(&a.me.login)
         .filter(|r| matches!(r, Reply::None | Reply::Set { .. } | Reply::Off { .. }));
+    let auto = [b"auto".as_slice(), a.me.login.as_bytes()];
+    a.pin_auto = !matches!(pin::ask(Path::new(pin::SOCKET), &auto), Ok(Reply::No));
+    a.face = face::status(face_socket(), &a.me.login);
     let Ok(c) = system::bus() else {
         return a;
     };
@@ -230,6 +426,10 @@ pub fn groups(s: &Shared, page: &str) -> Vec<Group> {
                 Row::toggle("pin-at-start", "PIN right after start-up", *at_start)
                     .help("Otherwise the first sign-in takes the password."),
             );
+            rows.push(
+                Row::toggle("pin-auto", "PIN opens without Enter", a.pin_auto)
+                    .help("As soon as its last character is typed."),
+            );
         }
         _ => {}
     }
@@ -250,6 +450,31 @@ pub fn groups(s: &Shared, page: &str) -> Vec<Group> {
             )
         };
         rows.push(Row::new("finger", "Fingerprint", Control::Buttons(buttons)).help(help));
+    }
+    match a.face.camera {
+        face::Camera::None => {}
+        face::Camera::Ordinary => rows.push(
+            Row::info("face", "Face unlock", "Not available")
+                .help("Needs an infrared camera: a photo could fool an ordinary one."),
+        ),
+        face::Camera::Infrared if !a.face.enrolled => rows.push(
+            Row::button("face", "Face unlock", "Set up")
+                .help("Unlock by looking at the screen."),
+        ),
+        face::Camera::Infrared => {
+            rows.push(
+                Row::new(
+                    "face",
+                    "Face unlock",
+                    Control::Buttons(vec!["Improve recognition".into(), "Remove".into()]),
+                )
+                .help("Improve it with glasses or in other light."),
+            );
+            rows.push(
+                Row::toggle("face-admin", "Face unlock for administrator actions", a.face.admin)
+                    .help("A button for it in the password window."),
+            );
+        }
     }
     if rows.is_empty() {
         rows.push(Row::info(
@@ -289,6 +514,17 @@ fn ask_password(title: &str, body: &str, ok: &'static str, then: Then) -> Sheet 
 
 pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {
     let Value::Press(at) = value else {
+        if id == "face-admin"
+            && let Some(a) = &s.accounts
+        {
+            let (login, on) = (a.me.login.clone(), !a.face.admin);
+            fx.task(system::later(move || {
+                let done = face::set_admin(face_socket(), &login, on);
+                let said = (!done).then(|| "Not changed".to_owned());
+                Msg::Accounts(Box::new(read()), said)
+            }));
+            return;
+        }
         if id == "pin-at-start"
             && let Some(Reply::Set { at_start } | Reply::Off { at_start }) =
                 s.accounts.as_ref().and_then(|a| a.pin.clone())
@@ -298,6 +534,17 @@ pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {
                 "",
                 "Change",
                 Then::PinAtStart(!at_start),
+            ));
+            nexus_auth::private_memory();
+        }
+        if id == "pin-auto"
+            && let Some(a) = &s.accounts
+        {
+            fx.sheet = Some(ask_password(
+                "PIN opens without Enter",
+                "",
+                "Change",
+                Then::PinAuto(!a.pin_auto),
             ));
             nexus_auth::private_memory();
         }
@@ -345,6 +592,22 @@ pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {
                     Then::FingerAdd,
                 ),
             });
+        }
+        "face" => {
+            if labels("face") == "Remove" {
+                let login = me_of(s).login.clone();
+                fx.task(system::later(move || {
+                    let said = if face::remove(face_socket(), &login) {
+                        "Face data removed"
+                    } else {
+                        "Not removed"
+                    };
+                    Msg::Accounts(Box::new(read()), Some(said.to_owned()))
+                }));
+            } else {
+                face_start(s, labels("face") != "Set up", fx);
+            }
+            return;
         }
         _ => return,
     }
@@ -442,6 +705,18 @@ pub fn submit(s: &mut Shared, then: &Then, values: &[String], fx: &mut Fx) -> Re
                     if on { b"1" } else { b"0" },
                 ];
                 done(authd(&words), Then::PinAtStart(on), "Changed")
+            }));
+        }
+        Then::PinAuto(on) => {
+            let (on, password) = (*on, secret(value(0))?);
+            fx.task(system::later(move || {
+                let words: [&[u8]; 4] = [
+                    b"auto",
+                    login.as_bytes(),
+                    password.as_bytes(),
+                    if on { b"1" } else { b"0" },
+                ];
+                done(authd(&words), Then::PinAuto(on), "Changed")
             }));
         }
         Then::FingerRemove => {
