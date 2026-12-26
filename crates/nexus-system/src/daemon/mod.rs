@@ -5,6 +5,7 @@
 //! runs while rules of ours are loaded, and leaves 30 s after the last thing
 //! it was asked otherwise.
 
+pub mod boost;
 pub mod boot;
 pub mod firewall;
 pub mod privacy;
@@ -40,6 +41,7 @@ use crate::{
     privacy::Device,
 };
 
+const BOOST: &str = "org.nexusos.system.boost";
 const HOTSPOT: &str = "org.nexusos.system.hotspot";
 const LOCAL: &str = "org.nexusos.system.hotspot.local-access";
 const CHARGE: &str = "org.nexusos.system.charge-limit";
@@ -71,6 +73,7 @@ struct Shared {
     up: Mutex<Option<Up>>,
     /// The opened ports, each with the bus name of the program that asked.
     ports: Mutex<Vec<(String, Port)>>,
+    boost: Mutex<Option<boost::Active>>,
     busy: AtomicUsize,
     last: std::sync::Mutex<Instant>,
     /// Tells the main loop to look again.
@@ -517,6 +520,31 @@ impl System {
         Ok(())
     }
 
+    /// Network boost on or off (docs/network-boost.md).
+    async fn set_boost(
+        &self,
+        on: bool,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<(), Error> {
+        let _busy = self.busy();
+        allowed(conn, &header, BOOST).await?;
+        let mut active = self.0.boost.lock().await;
+        if !on {
+            if let Some(active) = active.as_mut() {
+                active.stop();
+            }
+        } else if !active.as_ref().is_some_and(boost::Active::on) {
+            *active = Some(boost::Active::start(conn).await.map_err(failed)?);
+        }
+        let _ = Self::boost_changed(&emitter).await;
+        Ok(())
+    }
+
+    #[zbus(signal)]
+    async fn boost_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+
     #[zbus(signal)]
     async fn privacy_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 }
@@ -577,7 +605,8 @@ fn owned(open: &[(String, Port)]) -> impl Iterator<Item = &Port> {
 pub fn clean() -> Result<(), String> {
     lights::give_back(Path::new("/sys"), Path::new(lights::HELD));
     let ports = firewall::load_ports([]);
-    firewall::remove().and(ports)
+    let boost = boost::clean();
+    firewall::remove().and(ports).and(boost)
 }
 
 fn charge_limit(percent: u8) -> Result<(), String> {
@@ -594,6 +623,7 @@ enum Wake {
     Poke,
     Network,
     Gone(String),
+    Sleep,
     Time,
 }
 
@@ -660,6 +690,7 @@ async fn run() -> zbus::Result<()> {
     let shared = Arc::new(Shared {
         up: Mutex::new(None),
         ports: Mutex::new(Vec::new()),
+        boost: Mutex::new(None),
         busy: AtomicUsize::new(0),
         last: std::sync::Mutex::new(Instant::now()),
         poke,
@@ -680,6 +711,12 @@ async fn run() -> zbus::Result<()> {
         .member("NameOwnerChanged")?
         .build();
     let mut names = dbus::signals(&conn, names).await?;
+    let sleep = MatchRule::builder()
+        .msg_type(Type::Signal)
+        .sender("org.freedesktop.login1")?
+        .member("PrepareForSleep")?
+        .build();
+    let mut sleep = dbus::signals(&conn, sleep).await?;
     let radio = Nl80211::open()
         .and_then(|n| n.events())
         .ok()
@@ -713,7 +750,14 @@ async fn run() -> zbus::Result<()> {
                         + IDLE
                 }),
             };
-            other.into_iter().chain(retry).min()
+            let boost = shared.boost.lock().await.as_ref().map(|b| b.next);
+            // While Boost has rules the service stays.
+            let other = if boost.is_some() && up.is_none() {
+                None
+            } else {
+                other
+            };
+            other.into_iter().chain(retry).chain(boost).min()
         };
         let time = async {
             match deadline {
@@ -745,7 +789,12 @@ async fn run() -> zbus::Result<()> {
                 }
             }
         };
+        let slept = async {
+            let _ = sleep.next().await;
+            Wake::Sleep
+        };
         let wake = time
+            .or(slept)
             .or(poked)
             .or(manager)
             .or(gone)
@@ -755,6 +804,18 @@ async fn run() -> zbus::Result<()> {
         match wake {
             Wake::Poke => {}
             Wake::Network => still_wanted(&conn, &shared).await,
+            // Nothing of Boost is carried through sleep: the lines may be
+            // others when the computer wakes.
+            Wake::Sleep => {
+                if shared.boost.lock().await.take().is_some() {
+                    if let Err(e) = boost::clean() {
+                        eprintln!("nexus-system-helper: {e}");
+                    }
+                    if let Ok(emitter) = SignalEmitter::new(&conn, BUS_PATH) {
+                        let _ = System::boost_changed(&emitter).await;
+                    }
+                }
+            }
             Wake::Gone(name) => {
                 forget(&mut *shared.ports.lock().await, |o| o.0 == name);
                 let mut up = shared.up.lock().await;
@@ -763,12 +824,35 @@ async fn run() -> zbus::Result<()> {
                 }
             }
             Wake::Time => {
+                let mut active = shared.boost.lock().await;
+                if let Some(state) = active.as_mut().filter(|b| b.next <= Instant::now()) {
+                    let was = state.on();
+                    let stays = state.tick(&conn).await;
+                    let now = stays && state.on();
+                    if !stays {
+                        *active = None;
+                    }
+                    if was != now
+                        && let Ok(emitter) = SignalEmitter::new(&conn, BUS_PATH)
+                    {
+                        let _ = System::boost_changed(&emitter).await;
+                    }
+                }
+                let boosting = active.is_some();
+                drop(active);
                 forget(&mut *shared.ports.lock().await, |_| false);
                 if shared.up.lock().await.is_some() {
                     still_wanted(&conn, &shared).await;
                 } else if shared.busy.load(Ordering::SeqCst) == 0
                     && shared.ports.lock().await.is_empty()
                     && !lights::holding(Path::new(lights::HELD))
+                    && !boosting
+                    && shared
+                        .last
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .elapsed()
+                        >= IDLE
                 {
                     let _ = conn.release_name(BUS_NAME).await;
                     return Ok(());

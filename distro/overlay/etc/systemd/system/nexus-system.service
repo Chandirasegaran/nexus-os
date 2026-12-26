@@ -1,5 +1,6 @@
 # The root helper of the hotspot, the charge limit, the mute lights and the
-# privacy switches. D-Bus starts it; it leaves by itself, unless it holds a light. See docs/system-helper.md.
+# privacy switches and of Network boost. D-Bus starts it; it leaves by itself,
+# unless it holds a light or routing rules. See docs/system-helper.md.
 [Unit]
 Description=NexusOS system helper
 After=dbus.service

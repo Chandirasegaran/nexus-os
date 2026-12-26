@@ -50,6 +50,10 @@ pub enum Action {
     ChargeLimit {
         percent: u8,
     },
+    /// Network boost on or off.
+    Boost {
+        on: bool,
+    },
     /// Let `peer` (an address, or "private") reach `port` here, until
     /// [`Action::ClosePortFor`] or until this program leaves the bus.
     OpenPortFor {
@@ -280,6 +284,7 @@ pub async fn ask(action: &Action) -> Result<(), String> {
         Action::Unblock { mac } => call("Unblock")(Body::Mac(*mac)).await,
         Action::ChargeLimit { percent } => call("SetChargeLimit")(Body::Byte(*percent)).await,
         Action::KeyboardAuto { on } => call("SetKeyboardAuto")(Body::Flag(*on)).await,
+        Action::Boost { on } => call("SetBoost")(Body::Flag(*on)).await,
         Action::MuteLight { light, muted } => {
             let method = match light {
                 crate::lights::Light::Microphone => "SetMicrophoneLight",
