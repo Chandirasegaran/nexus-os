@@ -75,8 +75,16 @@ of steps at the side. Nothing is written before the last question.
   there (a copy in memory where there is none), then to the new system in
   `/var/lib/nexus-installer`, with `restore.sh` to put the table back.
 - Every step is known to be harmless when cut by power loss, or named as not.
-  Not harmless: `ntfsresize` and `resize2fs` while they move data. Making a
-  system smaller therefore wants the charger, whatever the battery's charge.
+  Making a system smaller wants the charger, whatever the battery's charge.
+- `ntfsresize` by itself lets the disk store "the file is here now" before the
+  file is there, and a power cut then cost a file its content (72 MB of 300 in
+  a test). It runs with `libnexus_write_order.so` (`crates/nexus-write-order`),
+  which waits for the disk before each such record. Without the library the
+  install stops before the first write. After a cut Windows checks its disk once.
+  `tools/dev/ntfs-order.sh` tries the worst cut at every record: 25 of 31 cost a
+  file its content before, none now. It adds about 2 ms for each moved file.
+- Not harmless: `resize2fs` while it moves data. Whether its own flushing is
+  enough has not been looked at; the cuts of `powercut-linux` cost nothing.
 - Secrets go through stdin only, never in a file, log or command line.
 
 ## Live desktop

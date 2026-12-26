@@ -5,8 +5,10 @@
 //! Power loss, step by step. Harmless: the checks, the backup, writing new
 //! partitions, formatting and filling them (the other systems are untouched and
 //! the firmware still starts what it started), and shrinking a partition entry
-//! after its file system. NOT harmless: `ntfsresize` and `resize2fs` while they
-//! move data. That is why they need the charger, and why the plan says so.
+//! after its file system. `ntfsresize` while it moves data: a file keeps its
+//! content, because its writes are kept in order (`sys::in_order`), but the
+//! volume may need Windows' own disk check. NOT harmless: `resize2fs` while it
+//! moves data. Both need the charger, and the plan says so.
 //!
 //! ext4 is used for `/` unless the user chose another file system by hand: it
 //! is Debian's default and the most robust choice after a power cut.
@@ -43,6 +45,7 @@ const LIVE_FILES: &[&str] = &[
     "etc/polkit-1/rules.d/49-nexus-live.rules",
     "usr/bin/nexus-installer",
     "usr/bin/nexus-setup",
+    "usr/lib/nexusos/libnexus_write_order.so",
     "usr/share/applications/org.nexusos.Setup.desktop",
     "usr/share/icons/hicolor/scalable/apps/org.nexusos.Setup.svg",
     "var/lib/systemd/random-seed",
@@ -368,7 +371,8 @@ impl Ctx<'_> {
         self.step("check-windows", 5, "Checking the Windows file system");
         run(&["ntfsresize", "--info", &s.path])?;
         self.step("trial-resize", 7, "Trying the resize without writing");
-        run(&["ntfsresize", "--no-action", "--size", &size, &s.path])?;
+        // Nothing is written yet: without the library it ends here.
+        sys::in_order(&["ntfsresize", "--no-action", "--size", &size, &s.path], None)?;
         Self::check_charger()?;
         self.step(
             "resize-windows",
@@ -376,7 +380,7 @@ impl Ctx<'_> {
             "Making Windows smaller. Do not turn the computer off",
         );
         self.state = "Resizing the Windows file system was interrupted. Start Windows and let it check the disk. The partition table is unchanged.".into();
-        run_in(&["ntfsresize", "--size", &size, &s.path], b"y\n")?;
+        sys::in_order(&["ntfsresize", "--size", &size, &s.path], Some(b"y\n"))?;
         self.state = "The Windows file system was made smaller; the partition table is unchanged. Windows starts as before and may check its disk once.".into();
         Ok(())
     }

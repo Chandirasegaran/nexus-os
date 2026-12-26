@@ -46,8 +46,28 @@ fn command(args: &[&str]) -> Command {
 
 /// Runs a program. `input` goes to stdin and is never logged.
 pub fn output(args: &[&str], input: Option<&[u8]>) -> Result<Output, String> {
+    output_of(command(args), args, input)
+}
+
+/// Keeps the writes of `ntfsresize` in their order on the disk
+/// (`crates/nexus-write-order`).
+const WRITE_ORDER: &str = "/usr/lib/nexusos/libnexus_write_order.so";
+
+/// Runs `ntfsresize` with its writes kept in order. Fails when the library was
+/// not loaded: the loader only warns and goes on without it.
+pub fn in_order(args: &[&str], input: Option<&[u8]>) -> Result<(), String> {
+    let mut cmd = command(args);
+    cmd.env("LD_PRELOAD", WRITE_ORDER);
+    let out = output_of(cmd, args, input)?;
+    if !out.text.lines().any(|l| l == "nexus-write-order: on") {
+        return Err(format!("{WRITE_ORDER} could not be loaded"));
+    }
+    judged(out, args).map(|_| ())
+}
+
+fn output_of(mut cmd: Command, args: &[&str], input: Option<&[u8]>) -> Result<Output, String> {
     log(&format!("$ {}", args.join(" ")));
-    let mut child = command(args)
+    let mut child = cmd
         .stdin(if input.is_some() {
             Stdio::piped()
         } else {
@@ -79,7 +99,10 @@ pub fn output(args: &[&str], input: Option<&[u8]>) -> Result<Output, String> {
 }
 
 fn checked(args: &[&str], input: Option<&[u8]>) -> Result<String, String> {
-    let out = output(args, input)?;
+    judged(output(args, input)?, args)
+}
+
+fn judged(out: Output, args: &[&str]) -> Result<String, String> {
     if out.code == 0 {
         return Ok(out.stdout);
     }

@@ -11,6 +11,7 @@ members = [
     "crates/nexus-ask",
     "crates/nexus-authd",
     "crates/nexus-pam-pin",
+    "crates/nexus-write-order",
     "crates/nexus-faced",
     "crates/nexus-pam-face",
     "tools/dev/face-standin",
