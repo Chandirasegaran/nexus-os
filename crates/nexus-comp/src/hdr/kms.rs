@@ -17,8 +17,10 @@ pub type Metadata = [u8; 32];
 /// screen like itself, so that it changes as little as it can.
 pub fn metadata(monitor: &edid::Colour) -> Metadata {
     let chroma = monitor.chroma.unwrap_or_else(|| Primaries::Bt2020.chroma());
-    let max = monitor.max_nits.unwrap_or(1000);
-    let average = monitor.max_average_nits.unwrap_or(max.min(400));
+    // 0 is "not said", as GNOME and KDE send it: a figure made up here would
+    // have the monitor tone map for a picture that does not exist.
+    let max = monitor.max_nits.unwrap_or(0);
+    let average = monitor.max_average_nits.unwrap_or(0);
     let mut out = [0; 32];
     // Four bytes of metadata type 0, then the infoframe: PQ, static type 1.
     out[4] = 2;
@@ -34,9 +36,9 @@ pub fn metadata(monitor: &edid::Colour) -> Metadata {
     }
     put(max);
     // Darkest, in steps of 0.0001 nits.
-    put((monitor.min_nits.unwrap_or(0.005) * 10_000.0)
+    put((monitor.min_nits.unwrap_or(0.0) * 10_000.0)
         .round()
-        .clamp(1.0, 65_535.0) as u16);
+        .clamp(0.0, 65_535.0) as u16);
     put(max);
     put(average);
     out
@@ -187,9 +189,9 @@ mod tests {
             (monitor.min_nits.unwrap() * 10_000.0).round() as u16
         );
         assert_eq!(&m[30..], [0, 0]);
-        // A monitor that says nothing gets BT.2020 and 1000 nits.
+        // A monitor that says nothing gets BT.2020 and no luminances.
         let m = metadata(&edid::Colour::default());
         let at = |i: usize| u16::from_ne_bytes([m[i], m[i + 1]]);
-        assert_eq!((at(6), at(8), at(22), at(28)), (35_400, 14_600, 1000, 400));
+        assert_eq!((at(6), at(8), at(22), at(28)), (35_400, 14_600, 0, 0));
     }
 }

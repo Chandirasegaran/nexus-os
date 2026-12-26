@@ -292,7 +292,7 @@ pub fn groups(s: &Shared) -> Vec<Group> {
             None => {
                 one.push(
                     Row::toggle("hdr", "HDR", o.hdr.on)
-                        .help("Brighter highlights and more colours for HDR video and games."),
+                        .help("Normal apps look the same; only HDR videos and games get brighter lights. Restart Firefox after switching."),
                 );
                 if o.hdr.on {
                     one.push(

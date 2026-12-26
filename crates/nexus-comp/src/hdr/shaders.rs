@@ -6,7 +6,8 @@ use smithay::backend::renderer::gles::{
     GlesError, GlesRenderer, GlesTexProgram, Uniform, UniformName, UniformType, UniformValue,
 };
 
-const DECODE_UNIFORMS: &str = "uniform float tf;\nuniform mat3 gamut;\nuniform float gain;\n";
+const DECODE_UNIFORMS: &str =
+    "uniform float tf;\nuniform mat3 gamut;\nuniform float gain;\nuniform mat3 yuv;\n";
 
 const TO_LINEAR: &str = r#"
 float pq_in(float v) {
@@ -15,8 +16,6 @@ float pq_in(float v) {
 }
 vec3 decode(vec3 v) {
     vec3 u = max(v, vec3(0.0));
-    if (tf < 0.5)
-        return mix(u / 12.92, pow((u + 0.055) / 1.055, vec3(2.4)), step(0.04045, u));
     if (tf < 1.5)
         return pow(u, vec3(2.2));
     if (tf < 2.5)
@@ -26,7 +25,7 @@ vec3 decode(vec3 v) {
 vec4 to_linear(vec4 c) {
     if (c.a <= 0.0)
         return vec4(0.0);
-    return vec4(gamut * (decode(c.rgb / c.a) * gain) * c.a, c.a);
+    return vec4(gamut * (decode(yuv * (c.rgb / c.a)) * gain) * c.a, c.a);
 }
 "#;
 
@@ -44,7 +43,7 @@ pub fn into_linear(shader: &str, content: bool) -> String {
         let m =
             columns(color::gamut(Primaries::Srgb, Primaries::Bt2020)).map(|v| format!("{v:.8}"));
         format!(
-            "const float tf = 0.0;\nconst float gain = 1.0;\nconst mat3 gamut = mat3({});\n",
+            "const float tf = 0.0;\nconst float gain = 1.0;\nconst mat3 yuv = mat3(1.0);\nconst mat3 gamut = mat3({});\n",
             m.join(", ")
         )
     };
@@ -58,11 +57,12 @@ pub fn into_linear(shader: &str, content: bool) -> String {
     out
 }
 
-pub fn decode_names() -> [UniformName<'static>; 3] {
+pub fn decode_names() -> [UniformName<'static>; 4] {
     [
         UniformName::new("tf", UniformType::_1f),
         UniformName::new("gamut", UniformType::Matrix3x3),
         UniformName::new("gain", UniformType::_1f),
+        UniformName::new("yuv", UniformType::Matrix3x3),
     ]
 }
 
@@ -77,7 +77,7 @@ fn matrix(name: &'static str, m: color::Mat) -> Uniform<'static> {
 }
 
 /// What a surface's pixels mean, for a screen whose SDR white is `sdr` nits.
-pub fn decode_uniforms(source: Source, sdr: f32) -> [Uniform<'static>; 3] {
+pub fn decode_uniforms(source: Source, sdr: f32) -> [Uniform<'static>; 4] {
     let tf = match source.tf {
         Tf::Srgb => 0.0,
         Tf::Gamma22 => 1.0,
@@ -88,6 +88,7 @@ pub fn decode_uniforms(source: Source, sdr: f32) -> [Uniform<'static>; 3] {
         Uniform::new("tf", tf),
         matrix("gamut", color::gamut(source.primaries, Primaries::Bt2020)),
         Uniform::new("gain", source.gain(sdr)),
+        matrix("yuv", source.yuv_matrix()),
     ]
 }
 
@@ -154,7 +155,7 @@ void main() {
     if (top > 0.0)
         c *= roll_off(top) / top;
     c = clamp(c, 0.0, 1.0);
-    c = mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+    c = pow(c, vec3(1.0 / 2.2));
     gl_FragColor = vec4(c, 1.0) * t.a * alpha;
 }
 "#;
