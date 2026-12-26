@@ -387,9 +387,14 @@ impl Service {
         let _ = stream.set_write_timeout(Some(Duration::from_secs(3)));
         let mut request = Vec::with_capacity(REQUEST_LIMIT);
         let mut byte = [0; 1];
-        // Each word ends with a NUL, the request with a line end.
+        // Each word ends with a NUL, the request with a line end. Sent slowly,
+        // it may not keep one of the few places.
+        let start = Instant::now();
         while !(request.ends_with(b"\0\n")) {
-            if request.len() >= REQUEST_LIMIT || (&stream).read(&mut byte).ok() != Some(1) {
+            if request.len() >= REQUEST_LIMIT
+                || start.elapsed() > Duration::from_secs(3)
+                || (&stream).read(&mut byte).ok() != Some(1)
+            {
                 return;
             }
             request.push(byte[0]);

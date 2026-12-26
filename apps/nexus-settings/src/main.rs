@@ -1027,6 +1027,8 @@ impl App for Settings {
         let mut fx = Fx::default();
         if let Some(page) = page {
             self.sheet = None;
+            // No sheet, no camera.
+            self.state.face = None;
             self.jump(page, row.as_deref(), &mut fx);
             self.state.update.open_news = page == "update" && row.as_deref() == Some("news");
         }

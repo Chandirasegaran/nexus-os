@@ -192,6 +192,11 @@ impl Greeter {
                             ),
                             None => Step::Broken,
                         };
+                        // A further question, such as a new password, is for
+                        // the person to start: drop this conversation.
+                        if matches!(step, Step::Ask { .. }) {
+                            cancel();
+                        }
                         (user, step)
                     }),
                     Message::Faced,

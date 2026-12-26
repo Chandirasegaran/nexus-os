@@ -43,7 +43,8 @@ Last updated: 25 December 2026, on branch `main`. The design is in [docs/PLAN.md
 
 - [ ] Casting: Miracast, Chromecast, DLNA and AirPlay speakers
 - [ ] Network boost over several connections
-- [ ] Face unlock with an infrared camera
+- [ ] Face unlock with an infrared camera: built and hidden; needs a model, its
+      loader and a real computer ([docs/face-unlock.md](docs/face-unlock.md))
 - [ ] Remote desktop, both ways
 - [ ] Theme editor
 - [ ] Kit for building apps
