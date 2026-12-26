@@ -468,7 +468,7 @@ impl Nexus {
             Hit::Seam { seam, .. } => Some(match (seam.x, seam.y) {
                 (true, false) => CursorIcon::ColResize,
                 (false, true) => CursorIcon::RowResize,
-                _ => CursorIcon::Move,
+                _ => CursorIcon::AllResize,
             }),
             Hit::Surface { .. } => None,
             _ => Some(CursorIcon::Default),
@@ -479,7 +479,7 @@ impl Nexus {
             Some(Grab::Seam { seam, .. }) => Some(match (seam.x, seam.y) {
                 (true, false) => CursorIcon::ColResize,
                 (false, true) => CursorIcon::RowResize,
-                _ => CursorIcon::Move,
+                _ => CursorIcon::AllResize,
             }),
             _ => ours,
         };

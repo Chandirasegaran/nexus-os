@@ -28,6 +28,7 @@ Last updated: 25 December 2026, on branch `main`. The design is in [docs/PLAN.md
 - [x] Installer: erase, beside Windows or Linux, by hand, encrypted; clock in local time
 - [x] `cargo audit`: no known vulnerability in our crates (25 December)
 - [x] Boot menu in Settings: order, default, names, hiding, waiting time, restart into, scan, restore ([docs/boot-menu.md](docs/boot-menu.md)); in virtual machines only, not on a real computer, not with Secure Boot
+- [x] Mouse pointer: the busy circle turns (slower with "Less motion"), sharp on scaled screens, the same theme and size for programs the window manager starts; sharpness on a real screen and the graphics card's cursor plane not tried. No busy sign yet while a program starts
 
 ## Before the first test release
 
@@ -70,4 +71,5 @@ Last updated: 25 December 2026, on branch `main`. The design is in [docs/PLAN.md
 - [ ] Wi-Fi, Bluetooth, sound, webcam, a printer
 - [ ] Trackpad, touch screen, sleep, lid, battery life
 - [ ] Fingerprint reader
+- [ ] The turning pointer on the cursor plane
 - [ ] First target: Lenovo Yoga Slim 7i, as a third system beside Windows and Pop!_OS

@@ -1772,19 +1772,22 @@ fn cursor_elements(
                 CursorImageStatus::Named(icon) => icon,
                 _ => Default::default(),
             };
-            if let Some(image) = state.cursor.image(icon) {
-                let at: Point<i32, Logical> = pos.to_i32_round::<i32>() - image.hotspot;
+            if let Some(image) = state.cursor.image(icon, pass.s, pass.now) {
+                let at = pass.phys(pos.to_i32_round()) - image.hotspot;
                 match MemoryRenderBufferRenderElement::from_buffer(
                     renderer,
-                    pass.phys(at).to_f64(),
+                    at.to_f64(),
                     &image.buffer,
                     None,
-                    None,
-                    None,
+                    Some(Rectangle::from_size(image.src)),
+                    Some(image.size),
                     Kind::Cursor,
                 ) {
                     Ok(e) => out.push(Element::Flat(Part::Memory(e))),
                     Err(err) => tracing::warn!("pointer upload failed: {err}"),
+                }
+                if let Some(wait) = image.next {
+                    state.turn_cursor(wait);
                 }
             }
         }

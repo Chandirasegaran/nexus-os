@@ -12,6 +12,7 @@ use crate::{
     window::{Closing, Window},
     workspaces::{Driven, Workspaces},
 };
+use nexus_motion::Policy;
 use smithay::{
     desktop::{PopupManager, layer_map_for_output},
     input::{Seat, SeatState, keyboard::XkbConfig},
@@ -424,7 +425,7 @@ impl Nexus {
         let ipc = Ipc::new(&handle, &socket_name)?;
 
         Ok(Self {
-            cursor: Cursor::load(config.pointer.size),
+            cursor: Cursor::load(config.pointer.size, config.motion != Policy::Full),
             loop_signal: event_loop.get_signal(),
             socket_name,
             started: Instant::now(),
@@ -543,7 +544,8 @@ impl Nexus {
         cmd.args(args)
             .env_remove(crate::NOTIFY_ENV)
             .env("WAYLAND_DISPLAY", &self.socket_name)
-            .env(nexus_ipc::SOCKET_ENV, self.ipc.path());
+            .env(nexus_ipc::SOCKET_ENV, self.ipc.path())
+            .envs(self.cursor.environment());
         match self.x_display {
             Some(n) => cmd.env("DISPLAY", format!(":{n}")),
             None => cmd.env_remove("DISPLAY"),
@@ -553,6 +555,25 @@ impl Nexus {
             // Wait on a thread so the child never stays a zombie.
             Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
             Err(err) => tracing::error!("cannot start {program}: {err}"),
+        }
+    }
+
+    /// An animated pointer was drawn: draw again when its next picture is due.
+    /// Nothing else keeps it turning, so a pointer that is not drawn (hidden,
+    /// screens off) costs nothing.
+    pub fn turn_cursor(&mut self, wait: Duration) {
+        if self.cursor.waiting {
+            return;
+        }
+        let timer = Timer::from_duration(wait);
+        let armed = self.handle.insert_source(timer, |_, _, state| {
+            state.cursor.waiting = false;
+            state.schedule_redraw();
+            TimeoutAction::Drop
+        });
+        match armed {
+            Ok(_) => self.cursor.waiting = true,
+            Err(err) => tracing::error!("cannot set a timer: {err}"),
         }
     }
 
@@ -1055,8 +1076,9 @@ impl Nexus {
             let (delay, rate) = config.keyboard.repeat();
             keyboard.change_repeat_info(rate, delay);
         }
-        if config.pointer.size != self.config.pointer.size {
-            self.cursor = Cursor::load(config.pointer.size);
+        let calm = config.motion != Policy::Full;
+        if self.cursor.configure(config.pointer.size, calm) {
+            self.x_root_cursor();
             self.schedule_redraw();
         }
         // The environment switches and output layout are fixed at start.
