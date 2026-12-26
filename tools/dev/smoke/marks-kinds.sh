@@ -27,6 +27,9 @@ pactl set-default-source mic
 printf '[appearance]\ndark = true\n' >"$XDG_CONFIG_HOME/nexus/settings.toml"
 start_comp kinds NEXUS_TEST_CAPTURE=0
 env WAYLAND_DISPLAY="$sock" "$bin/nexus-portal" >"$out/portal.log" 2>&1 &
+# The portal reads what ours can do when it starts: ours has to be there first,
+# or screen sharing is refused ("Unavailable cursor mode").
+expect "our portal is on the bus" yes sh -c "dbus-send --session --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.NameHasOwner string:org.freedesktop.impl.portal.desktop.nexus | grep -q true && echo yes"
 env WAYLAND_DISPLAY="$sock" "$xdp" >"$out/xdp.log" 2>&1 &
 start_shell
 open_foot 1 -W 60x16
