@@ -3,8 +3,9 @@
 //!
 //! The kernel only knows the sound card's own switches, not what the sound
 //! server does. So the user's session watches the server and tells the root
-//! helper "muted: yes or no"; the helper takes the light from its kernel trigger
-//! and gives it back when the service stops. Lights are found by the kernel's
+//! helper "muted: yes or no". Where the kernel already shows that, the light is
+//! left to it; else the helper takes the light from its kernel trigger and gives
+//! it back when the service stops. Lights are found by the kernel's
 //! naming alone (`*::micmute`, `*::mute`), whatever the laptop.
 
 use std::{
@@ -74,9 +75,35 @@ fn complain(what: String) {
     }
 }
 
+/// How long the kernel gets to show a change by itself.
+const KERNEL: Duration = Duration::from_millis(250);
+
+fn number(file: PathBuf) -> Option<u32> {
+    std::fs::read_to_string(file).ok()?.trim().parse().ok()
+}
+
+/// Whether the kernel's own trigger shows `muted` by itself.
+fn follows(led: &Path, muted: bool) -> bool {
+    let shown = || number(led.join("brightness")).is_some_and(|b| (b > 0) == muted);
+    if trigger(led).is_none_or(|t| !t.starts_with("audio-")) {
+        return false;
+    }
+    let start = std::time::Instant::now();
+    while !shown() {
+        if start.elapsed() > KERNEL {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    true
+}
+
 /// Root only: light every light of this kind when `muted`. None is no error.
 pub fn set(sys: &Path, held: &Path, light: Light, muted: bool) {
     for (name, led) in find(sys, light) {
+        if follows(&led, muted) {
+            continue;
+        }
         if let Some(was) = trigger(&led).filter(|t| t != "none") {
             // Remembered before it is taken, so that it can always go back.
             let kept = held.join(&name);
@@ -88,10 +115,7 @@ pub fn set(sys: &Path, held: &Path, light: Light, muted: bool) {
                 complain(format!("{name}: the trigger stays: {e}"));
             }
         }
-        let max = std::fs::read_to_string(led.join("max_brightness"))
-            .ok()
-            .and_then(|t| t.trim().parse::<u32>().ok())
-            .unwrap_or(1);
+        let max = number(led.join("max_brightness")).unwrap_or(1);
         let value = if muted { max } else { 0 };
         if let Err(e) = std::fs::write(led.join("brightness"), value.to_string()) {
             complain(format!("{name}: the light cannot be set: {e}"));
@@ -310,7 +334,8 @@ mod tests {
         }
         sys.led("platform::mute", Some("audio-mute"), 1);
 
-        for muted in [true, false, true] {
+        // "7" is lit: the first change must be one the kernel did not make.
+        for muted in [false, true, false, true] {
             set(&sys.0, &held, Light::Microphone, muted);
             for (name, _, max) in lights {
                 let wanted = if muted { max } else { 0 };
@@ -332,6 +357,22 @@ mod tests {
         assert_eq!(sys.read("platform::mute", "trigger"), "audio-mute");
         // One that had none is left without.
         assert!(sys.read("asus::micmute", "trigger").contains("[none]"));
+    }
+
+    #[test]
+    fn a_light_the_kernel_drives_well_is_left_to_it() {
+        let sys = Pretend::new("kernel");
+        let held = sys.0.join("run");
+        // Lit already, as the card's own switch is off too.
+        sys.led("platform::micmute", Some("audio-micmute"), 1);
+        set(&sys.0, &held, Light::Microphone, true);
+        assert!(sys.read("platform::micmute", "trigger").contains("[audio-micmute]"));
+        assert!(!holding(&held));
+        // The switch did not follow the sound server: now it is ours.
+        set(&sys.0, &held, Light::Microphone, false);
+        assert_eq!(sys.read("platform::micmute", "trigger"), "none");
+        assert_eq!(sys.read("platform::micmute", "brightness"), "0");
+        assert!(holding(&held));
     }
 
     #[test]

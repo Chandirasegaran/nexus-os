@@ -27,6 +27,8 @@ use std::{
 pub const TRIES: u32 = 3;
 /// How long "Try it now" works after setting up.
 const TRYING: Duration = Duration::from_secs(120);
+/// How long a camera is shown before the person chooses.
+const SHOWING: Duration = Duration::from_secs(180);
 /// Connections handled at once; more are turned away.
 const AT_ONCE: usize = 8;
 
@@ -114,11 +116,45 @@ fn entry(passwd: &str, name: &str) -> Option<u32> {
     })
 }
 
-/// Wait for "go", a few minutes at most.
-fn go(mut stream: &UnixStream) -> bool {
+/// What the set-up window asks for once the password was given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Order {
+    /// Learn with this camera.
+    Go(usize),
+    /// Show what this camera sees.
+    Test(usize),
+}
+
+/// The next order, waited for a few minutes at most.
+fn order(mut stream: &UnixStream) -> Option<Order> {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(300)));
-    let mut said = [0; 3];
-    stream.read_exact(&mut said).is_ok() && said == *b"go\n"
+    let mut said = Vec::new();
+    let mut byte = [0; 1];
+    while said.last() != Some(&b'\n') {
+        if said.len() >= 16 {
+            return None;
+        }
+        stream.read_exact(&mut byte).ok()?;
+        said.push(byte[0]);
+    }
+    let (what, number) = std::str::from_utf8(&said).ok()?.trim_end().split_once(' ')?;
+    let number = number.parse().ok()?;
+    match what {
+        "go" => Some(Order::Go(number)),
+        "test" => Some(Order::Test(number)),
+        _ => None,
+    }
+}
+
+/// Whether the asker said something new, or has hung up.
+fn waiting(stream: &UnixStream) -> bool {
+    let mut p = libc::pollfd {
+        fd: stream.as_raw_fd(),
+        events: libc::POLLIN | libc::POLLRDHUP,
+        revents: 0,
+    };
+    // SAFETY: one descriptor, no waiting.
+    unsafe { libc::poll(&mut p, 1, 0) > 0 }
 }
 
 /// Whether the asker has hung up.
@@ -180,7 +216,7 @@ impl Service {
             return None;
         };
         self.store.read(uid).filter(|r| {
-            r.name == name && r.model == model && r.camera == self.cameras.id()
+            r.name == name && r.model == model && self.cameras.has(&r.camera)
         })
     }
 
@@ -225,7 +261,7 @@ impl Service {
             return Verdict::Off;
         };
         // Counted before the camera opens: ending this service gives no free try.
-        let looks = {
+        let (looks, camera) = {
             let Ok(_records) = self.records.lock() else {
                 return Verdict::Off;
             };
@@ -237,11 +273,11 @@ impl Service {
             if self.store.write(uid, &record).is_err() {
                 return Verdict::Off;
             }
-            record.looks
+            (record.looks, record.camera)
         };
         let outcome = {
             let _mark = Mark::new(self.marker.clone(), uid);
-            engine::attempt(self.cameras.as_ref(), model.get(), &looks, self.limits, &|| {
+            engine::attempt(self.cameras.open(&camera), model.get(), &looks, self.limits, &|| {
                 hung_up(stream)
             })
         };
@@ -284,9 +320,8 @@ impl Service {
             return Verdict::Off;
         };
         let _mark = Mark::new(self.marker.clone(), uid);
-        engine::attempt(self.cameras.as_ref(), model.get(), &record.looks, self.limits, &|| {
-            hung_up(stream)
-        })
+        let camera = self.cameras.open(&record.camera);
+        engine::attempt(camera, model.get(), &record.looks, self.limits, &|| hung_up(stream))
         .verdict
     }
 
@@ -300,9 +335,19 @@ impl Service {
         }
         // Allowed for this connection alone; nothing is looked at until the
         // person at it says so.
-        if !tell(stream, &Event::Allowed) || !go(stream) {
+        if !tell(stream, &Event::Allowed) {
             return Err("cancelled");
         }
+        let lenses = self.cameras.list();
+        let of = |number: usize| lenses.get(number).filter(|l| l.infrared).ok_or("camera");
+        let camera = loop {
+            match order(stream).ok_or("cancelled")? {
+                // More looks go to the camera that has the others.
+                Order::Go(_) if add => break String::new(),
+                Order::Go(number) => break of(number)?.id.clone(),
+                Order::Test(number) => self.show(stream, uid, &of(number)?.id)?,
+            }
+        };
         let _camera = self.camera.try_lock().map_err(|_| "busy")?;
         // Loaded only now: not while the password window waits.
         let model = self.model().ok_or("model")?;
@@ -310,10 +355,11 @@ impl Service {
         if add && old.is_none() {
             return Err("nothing");
         }
+        let camera = old.as_ref().filter(|_| add).map_or(camera, |r| r.camera.clone());
         let before = old.as_ref().filter(|_| add).map_or(&[][..], |r| &r.looks[..]);
         let new = {
             let _mark = Mark::new(self.marker.clone(), uid);
-            engine::enrol(self.cameras.as_ref(), model.get(), before, self.limits, &mut |e| {
+            engine::enrol(self.cameras.open(&camera), model.get(), before, self.limits, &mut |e| {
                 !hung_up(stream) && tell(stream, &e)
             })?
         };
@@ -330,7 +376,7 @@ impl Service {
         looks.drain(..extra);
         let record = Record {
             name: name.to_owned(),
-            camera: self.cameras.id(),
+            camera,
             model: model.get().id(),
             // Off at first, and off again after a new set-up.
             admin: old.as_ref().is_some_and(|r| add && r.admin),
@@ -343,6 +389,16 @@ impl Service {
             trying.insert(uid, Instant::now());
         }
         Ok(())
+    }
+
+    /// What a camera sees, until the window says something else.
+    fn show(&self, stream: &UnixStream, uid: u32, camera: &str) -> Result<(), &'static str> {
+        let _camera = self.camera.try_lock().map_err(|_| "busy")?;
+        let model = self.model().ok_or("model")?;
+        let _mark = Mark::new(self.marker.clone(), uid);
+        engine::show(self.cameras.open(camera), model.get(), SHOWING, &mut |e| {
+            !waiting(stream) && tell(stream, &e)
+        })
     }
 
     fn set_admin(&self, stream: &UnixStream, uid: u32, name: &str, on: bool) -> bool {
@@ -394,6 +450,15 @@ impl Service {
                         bit(record.is_some_and(|r| r.admin))
                     ),
                 );
+            }
+            ("cameras", []) => {
+                if self.camera_kind() != Camera::Infrared {
+                    return;
+                }
+                for (number, lens) in self.cameras.list().iter().enumerate() {
+                    let kind = if lens.infrared { "infrared" } else { "ordinary" };
+                    say(stream, &format!("camera {number} {kind} {}", lens.name));
+                }
             }
             ("offer", []) => {
                 let yes = self.allowed(uid, name, Purpose::Unlock).is_ok();

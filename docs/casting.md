@@ -74,6 +74,27 @@ only a real computer can show.
 
 ## The live stream to a Chromecast
 
+On a real television (Google TV) 0.1.2's first build showed the title and then
+loaded without end: it took the LOAD and did not play the pieces. So there are
+two ways now, one after the other:
+
+1. **One endless file**, Matroska with H.264 and AAC, as VLC sends it. A new
+   connection begins with the file's head and the newest keyframe, at time 0:
+   Chrome's engine, which these players are, showed nothing until its clock had
+   come to the first picture. `pretend serve` gives the address of such a stream
+   for a browser; Chrome plays it. A speaker
+   gets AAC frames (`audio/aac`). It is given 12 s.
+2. **Pieces (HLS)**, now with a list in front that names the codecs and the size,
+   so that the player need not guess them. It is given 20 s.
+
+When the device never fetched anything, the panel says so: "The device could not
+reach this computer. Are both on the same network?" The journal says which way
+it was and what was fetched.
+
+The endless file has no delay of three pieces; how far behind a television is
+with it has not been measured. About the pieces:
+
+
 - HLS with MPEG-TS pieces of 2 s, H.264 and AAC-LC. LOAD says
   `hlsSegmentFormat: ts` and `hlsVideoSegmentFormat: mpeg2_ts`, and is sent once
   the playlist holds three pieces: a player starts three behind the newest
@@ -82,6 +103,12 @@ only a real computer can show.
   repeated, and what the computer plays is mixed over a silence. The sound card
   does not set the pace (it stands still when nothing plays). Without a sound
   output the screen is sent silently; a speaker cast says so instead.
+- With a video chip that encodes, the chip also brings the screen to the
+  television's size (`vapostproc`). The processor of a Yoga Slim 7 (14IMH9) took
+  35 to 60 ms for each picture of its 2880x1800 screen, with a build running
+  beside it: enough while nothing moves, not with a moving pointer.
+- The endless file asks the encoder for a lower bit rate when more than about 2 s
+  wait for the network, and for more again when nothing waits.
 - A processor that cannot keep up sends fewer pictures a second.
 - The panel says "Casting" only when the television says it plays. An error, or
   no picture for 20 s (also later, while buffering), ends the cast with a plain
@@ -108,7 +135,7 @@ installed.
 
 ## Limits
 
-- The screen goes to a Chromecast as a live stream: a delay of about 8 s. Fine for films and slides, not for games. Google's
+- The screen goes to a Chromecast as a live stream: a delay of some seconds (about 8 s in pieces). Fine for films and slides, not for games. Google's
   low-delay mirroring is not built.
 - Without a working encoder chip the picture is 720p.
 - A file is sent as it is. One the television cannot decode does not play;
@@ -118,7 +145,9 @@ installed.
   public networks, choosing a smooth or fast mode, adapting to Wi-Fi speed.
 - Chromecast, Cast speakers and DLNA have been tried against pretend receivers
   only; only real devices can show that they accept this.
-- The panel's clicks and "Cast…" in Files are not tested.
+- "Cast…" in Files is not tested. The panel and the picker were clicked in a
+  virtual machine, with the real firewall and Avahi and a pretend Chromecast in a
+  network of its own.
 
 ## Tests
 

@@ -15,9 +15,10 @@ use wayland_client::{
         wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
     },
 };
+pub use wayland_protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape as Cursor;
 use wayland_protocols::wp::{
     cursor_shape::v1::client::{
-        wp_cursor_shape_device_v1::{self, Shape as Cursor},
+        wp_cursor_shape_device_v1,
         wp_cursor_shape_manager_v1,
     },
     viewporter::client::{wp_viewport, wp_viewporter},
@@ -38,9 +39,8 @@ pub enum Event {
     Enter(usize, f64, f64),
     Motion(f64, f64),
     Button(bool),
-    /// An evdev key code, with Shift and Ctrl.
+    /// An evdev key code, with Shift.
     Key { code: u32, shift: bool },
-    Ctrl(bool),
     Closed,
 }
 
@@ -77,7 +77,6 @@ struct State {
     outputs: Vec<(wl_output::WlOutput, String)>,
     surfaces: Vec<Option<Surface>>,
     shift: bool,
-    ctrl: bool,
     enter_serial: u32,
 }
 
@@ -254,9 +253,8 @@ impl Wl {
         let _ = self.queue.roundtrip(&mut self.state);
     }
 
-    pub fn crosshair(&self, on: bool) {
+    pub fn cursor(&self, shape: Cursor) {
         if let Some(c) = &self.cursor {
-            let shape = if on { Cursor::Crosshair } else { Cursor::Default };
             c.set_shape(self.state.enter_serial, shape);
         }
     }
@@ -523,11 +521,6 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
             }),
             E::Modifiers { mods_depressed, .. } => {
                 state.shift = mods_depressed & 1 != 0;
-                let ctrl = mods_depressed & 4 != 0;
-                if ctrl != state.ctrl {
-                    state.ctrl = ctrl;
-                    state.events.push_back(Event::Ctrl(ctrl));
-                }
             }
             _ => {}
         }

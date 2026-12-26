@@ -61,12 +61,11 @@ is "six places" 6 'len(a["places"])'
 is "all fetched" 10 'a["days"]'
 sleep 3
 kinds=(day night rain snow storm fog)
-checks=('a["sky"]["sun"] > 0.5' 'a["sky"]["stars"] > 0.5' 'a["sky"]["rain"] > 0.5'
-    'a["sky"]["snow"] > 0.5' 'a["sky"]["storm"] > 0.5' 'a["sky"]["fog"] > 0.5')
+pictures=(clear clear rain snow storm fog)
 for i in 0 1 2 3 4 5; do
     ((i == 0)) || key Down
     is "${kinds[$i]} chosen" "$i" 'a["selected"]'
-    is "${kinds[$i]} sky" true "${checks[$i]}"
+    is "${kinds[$i]} picture" "${pictures[$i]}" 'a["picture"]'
     sleep 0.8; shot "dark-${kinds[$i]}"
 done
 key Down; is "round to the first" 0 'a["selected"]'

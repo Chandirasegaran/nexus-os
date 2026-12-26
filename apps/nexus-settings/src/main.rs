@@ -1292,6 +1292,8 @@ mod searched {
 
     /// Rows that only say how things are: nothing to look for.
     const SAID: &[&str] = &[
+        // Says that something is missing, on a page that is found.
+        "remote-open",
         "boot-state",
         "boot-busy",
         "boot-apply",

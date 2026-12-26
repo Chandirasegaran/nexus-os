@@ -109,6 +109,7 @@ wireless-regdb
 rfkill
 iproute2
 iputils-ping
+net-tools
 modemmanager
 mobile-broadband-provider-info
 usb-modeswitch

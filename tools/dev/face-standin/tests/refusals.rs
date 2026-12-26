@@ -127,7 +127,7 @@ impl Test {
         let mut hints = Vec::new();
         loop {
             match events.next_event().expect("the service stopped") {
-                Event::Allowed => face::go(&stream).unwrap(),
+                Event::Allowed => face::go(&stream, 1).unwrap(),
                 Event::Hint(h) => {
                     hints.push(h);
                     match h {
@@ -303,7 +303,7 @@ fn without_the_password_nothing_is_learned_or_allowed() {
 #[test]
 fn the_camera_stays_shut_until_the_person_is_ready() {
     let t = Test::new("ready");
-    for said in [None, Some(&b"no\n"[..])] {
+    for said in [None, Some(&b"no\n"[..]), Some(b"go\n"), Some(b"go -1\n"), Some(b"a line much longer than any\n")] {
         let mut stream = face::enrol(&t.socket, &t.me, false).unwrap();
         let mut events = Events::new(stream.try_clone().unwrap());
         assert_eq!(events.next_event(), Some(Event::Allowed));
@@ -321,12 +321,65 @@ fn the_camera_stays_shut_until_the_person_is_ready() {
 }
 
 #[test]
+fn a_camera_is_chosen_and_tried_first() {
+    let t = Test::new("choose");
+    t.scene("asha second");
+    let all = face::cameras(&t.socket, &t.me);
+    let named: Vec<_> = all.iter().map(|l| (l.number, l.infrared)).collect();
+    assert_eq!(named, [(0, false), (1, true), (2, true)]);
+    let stream = face::enrol(&t.socket, &t.me, false).unwrap();
+    let mut events = Events::new(stream.try_clone().unwrap());
+    assert_eq!(events.next_event(), Some(Event::Allowed));
+    let mut until = |wanted: Hint| loop {
+        match events.next_event().expect("the service stopped") {
+            Event::Hint(h) if h == wanted => return,
+            Event::Hint(_) | Event::Picture { .. } => {}
+            other => panic!("{other:?} while trying a camera"),
+        }
+    };
+    face::test(&stream, 1).unwrap();
+    until(Hint::Ready);
+    t.scene("asha second far");
+    until(Hint::Closer);
+    t.scene("asha second steady");
+    until(Hint::NoLamp);
+    // The other one, without giving the password again.
+    t.scene("asha second");
+    face::test(&stream, 2).unwrap();
+    until(Hint::Ready);
+    assert_eq!(t.kept(), 0, "trying a camera learned something");
+    face::go(&stream, 2).unwrap();
+    loop {
+        match events.next_event().expect("the service stopped") {
+            Event::Hint(Hint::Left) => t.scene("asha second left"),
+            Event::Hint(Hint::Right) => t.scene("asha second right"),
+            Event::Done => break,
+            Event::Failed(why) => panic!("{why}"),
+            _ => {}
+        }
+    }
+    t.scene("asha second");
+    assert_eq!(t.verify(), Verdict::Yes);
+    // Without that camera the other one is not asked.
+    t.scene("asha");
+    assert_eq!(t.verify(), Verdict::Off);
+    // An ordinary camera, or one that is not there, learns nothing.
+    for number in [0, 7] {
+        let stream = face::enrol(&t.socket, &t.me, false).unwrap();
+        let mut events = Events::new(stream.try_clone().unwrap());
+        assert_eq!(events.next_event(), Some(Event::Allowed));
+        face::test(&stream, number).unwrap();
+        assert_eq!(events.next_event(), Some(Event::Failed("camera".into())));
+    }
+}
+
+#[test]
 fn giving_up_keeps_nothing() {
     let t = Test::new("cancel");
     let stream = face::enrol(&t.socket, &t.me, false).unwrap();
     let mut events = Events::new(stream.try_clone().unwrap());
     assert_eq!(events.next_event(), Some(Event::Allowed));
-    face::go(&stream).unwrap();
+    face::go(&stream, 1).unwrap();
     loop {
         if matches!(events.next_event(), Some(Event::Progress(p)) if p > 0) {
             break;
@@ -370,7 +423,7 @@ fn somebody_else_cannot_be_added_and_others_are_out_of_reach() {
     let mut events = Events::new(stream.try_clone().unwrap());
     assert_eq!(events.next_event(), Some(Event::Allowed));
     t.scene("bala");
-    face::go(&stream).unwrap();
+    face::go(&stream, 1).unwrap();
     let said = loop {
         match events.next_event().expect("the service stopped") {
             Event::Hint(Hint::Changed) => break true,
@@ -430,7 +483,7 @@ fn the_hints_say_what_is_wrong() {
         stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let mut events = Events::new(stream.try_clone().unwrap());
         assert_eq!(events.next_event(), Some(Event::Allowed));
-        face::go(&stream).unwrap();
+        face::go(&stream, 1).unwrap();
         loop {
             match events.next_event().expect("no hint") {
                 Event::Hint(h) => {

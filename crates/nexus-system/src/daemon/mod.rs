@@ -234,6 +234,43 @@ impl System {
         Busy(self.0.clone())
     }
 
+    /// Turn remote access on for the caller; asks for the password once.
+    async fn remote_start(
+        &self,
+        account: Option<(String, String)>,
+        uuid: &str,
+        header: &Header<'_>,
+        conn: &Connection,
+        emitter: &SignalEmitter<'_>,
+    ) -> Result<(), Error> {
+        let _busy = self.busy();
+        let good = |(name, hash): &(String, String)| {
+            crate::remote::good_name(name) && crate::remote::good_hash(hash)
+        };
+        if account.as_ref().is_some_and(|a| !good(a)) {
+            return Err(Error::InvalidArgs("not a name and a hash".into()));
+        }
+        if !uuid.is_empty() && !crate::remote::good_uuid(uuid) {
+            return Err(Error::InvalidArgs("not a connection".into()));
+        }
+        allowed(conn, header, REMOTE_ON).await?;
+        let (uid, _) = uid_of(conn, header).await?;
+        let mut record = remote::read(uid).unwrap_or_default();
+        if let Some((name, hash)) = account {
+            record.name = name;
+            record.hash = hash;
+        }
+        if record.hash.is_empty() {
+            return Err(failed("set a name and a password first"));
+        }
+        record.mark(uuid).map_err(failed)?;
+        remote::write(uid, &record).map_err(failed)?;
+        remote::switch(uid, true).map_err(failed)?;
+        remote::sync(conn, &mut *self.0.remote.lock().await).await;
+        Self::remote_changed(emitter).await.ok();
+        Ok(())
+    }
+
     async fn switch(
         &self,
         device: Device,
@@ -554,6 +591,7 @@ impl System {
             .ok_or_else(|| failed("remote access is off"))
     }
 
+    /// Keep a name and a password, and turn it on.
     async fn remote_set(
         &self,
         name: String,
@@ -562,36 +600,35 @@ impl System {
         #[zbus(connection)] conn: &Connection,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> Result<(), Error> {
-        let _busy = self.busy();
-        if !crate::remote::good_name(&name) || !crate::remote::good_hash(&hash) {
-            return Err(Error::InvalidArgs("not a name and a hash".into()));
-        }
-        allowed(conn, &header, REMOTE_ON).await?;
-        let (uid, _) = uid_of(conn, &header).await?;
-        let mut record = remote::read(uid).unwrap_or_default();
-        record.name = name;
-        record.hash = hash;
-        remote::write(uid, &record).map_err(failed)?;
-        remote::switch(uid, true).map_err(failed)?;
-        Self::remote_changed(&emitter).await.ok();
-        Ok(())
+        self.remote_start(Some((name, hash)), "", &header, conn, &emitter)
+            .await
     }
 
+    /// Turn it on with what is kept.
     async fn remote_on(
         &self,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> Result<(), Error> {
-        let _busy = self.busy();
-        allowed(conn, &header, REMOTE_ON).await?;
-        let (uid, _) = uid_of(conn, &header).await?;
-        if remote::read(uid).is_none_or(|r| r.hash.is_empty()) {
-            return Err(failed("set a name and a password first"));
-        }
-        remote::switch(uid, true).map_err(failed)?;
-        Self::remote_changed(&emitter).await.ok();
-        Ok(())
+        self.remote_start(None, "", &header, conn, &emitter).await
+    }
+
+    /// All that is needed to be reached, with one question: a new name and
+    /// password (empty: those kept), and the network to mark as private (empty:
+    /// none).
+    async fn remote_allow(
+        &self,
+        name: String,
+        hash: String,
+        uuid: String,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<(), Error> {
+        let account = (!name.is_empty() || !hash.is_empty()).then_some((name, hash));
+        self.remote_start(account, &uuid, &header, conn, &emitter)
+            .await
     }
 
     async fn remote_off(
@@ -628,12 +665,10 @@ impl System {
         allowed(conn, &header, if private { REMOTE_ON } else { REMOTE_OFF }).await?;
         let (uid, _) = uid_of(conn, &header).await?;
         let mut record = remote::read(uid).unwrap_or_default();
-        record.private.retain(|u| *u != uuid);
         if private {
-            if record.private.len() >= 64 {
-                return Err(failed("too many networks"));
-            }
-            record.private.push(uuid);
+            record.mark(&uuid).map_err(failed)?;
+        } else {
+            record.private.retain(|u| *u != uuid);
         }
         remote::write(uid, &record).map_err(failed)?;
         remote::sync(conn, &mut *self.0.remote.lock().await).await;

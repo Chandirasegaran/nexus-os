@@ -2,9 +2,9 @@
 //! shows a drawn face. Not a test; never shipped.
 //!   cargo run --release -p face-standin --example measure -- FOLDER
 
-use nexus_auth::face::{self, Camera, Verdict};
+use nexus_auth::face::{self, Verdict};
 use nexus_faced::{
-    Cameras, Frame, Models, Stream,
+    Cameras, Frame, Lens, Models, Stream,
     engine::Limits,
     model::{DETECTOR, Folder, RECOGNISER, Tract},
     server::{self, Authority, Passwords, Service},
@@ -71,13 +71,10 @@ impl Stream for Pictures {
 }
 
 impl Cameras for Drawn {
-    fn kind(&self) -> Camera {
-        Camera::Infrared
+    fn list(&self) -> Vec<Lens> {
+        vec![Lens { name: "Drawn".into(), id: "drawn".into(), infrared: true }]
     }
-    fn id(&self) -> String {
-        "drawn".into()
-    }
-    fn open(&self) -> io::Result<Box<dyn Stream>> {
+    fn open(&self, _: &str) -> io::Result<Box<dyn Stream>> {
         Ok(Box::new(Pictures { face: self.0.load(Ordering::SeqCst), lit: false }))
     }
 }

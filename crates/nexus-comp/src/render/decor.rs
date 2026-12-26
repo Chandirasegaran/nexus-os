@@ -82,6 +82,18 @@ pub struct Deco {
     pub title: Option<(Look, MemoryRenderBuffer)>,
     pub shadow: Option<(PixelShaderElement, [i32; 3])>,
     pub ring: Option<(PixelShaderElement, [i32; 3])>,
+    /// Icon and name for the overview.
+    pub label: Option<(Label, MemoryRenderBuffer)>,
+}
+
+/// What a window's name in the overview depends on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Label {
+    pub app_id: String,
+    pub title: String,
+    pub size: (i32, i32),
+    pub scale: i32,
+    pub theme: Theme,
 }
 
 /// Font and glyph caches shared by everything we write.
@@ -203,6 +215,55 @@ impl Painter {
                 }
             },
         );
+    }
+
+    /// A program's icon and what its window is called, in the middle of `room`
+    /// (left, top, width, height, in pixels).
+    pub fn label(
+        &mut self,
+        pm: &mut Pixmap,
+        (app_id, title): (&str, &str),
+        room: [f32; 4],
+        px: f32,
+        color: Color,
+        dark: bool,
+    ) {
+        let [x, y, w, h] = room;
+        let app = self.apps.look(app_id, dark);
+        let words = app.title(title, app_id);
+        let side = (px * 1.45).round();
+        let before = if app.icon.is_some() { side + px * 0.5 } else { 0.0 };
+        let line: String = words.chars().take(120).collect();
+        let wide = self.layout(&line, px, Weight::SEMIBOLD).1.min(w - before);
+        let left = x + ((w - before - wide) / 2.0).max(0.0);
+        if let Some(icon) = &app.icon {
+            let fit = side / icon.width().max(icon.height()) as f32;
+            pm.draw_pixmap(
+                0,
+                0,
+                icon.as_ref(),
+                &PixmapPaint {
+                    quality: FilterQuality::Bilinear,
+                    ..PixmapPaint::default()
+                },
+                SkTransform::from_row(fit, 0.0, 0.0, fit, left.round(), (y + (h - side) / 2.0).round()),
+                None,
+            );
+        }
+        self.text(pm, &words, px, color, left + before, y + h / 2.0, w - before);
+    }
+
+    /// The name of a window in the overview, on a pill of its own.
+    fn pill(&mut self, look: &Label) -> Option<Pixmap> {
+        let k = look.scale as f32;
+        let (w, h) = (look.size.0 as f32, look.size.1 as f32);
+        let mut pm = Pixmap::new((w * k) as u32, (h * k) as u32)?;
+        let whole = [0.0, 0.0, w, h];
+        fill_round(&mut pm, whole, [h / 2.0; 4], look.theme.surface, SkTransform::from_scale(k, k));
+        let room = [12.0 * k, 0.0, (w - 24.0) * k, h * k];
+        let (ink, dark) = (look.theme.ink, look.theme.is_dark());
+        self.label(&mut pm, (&look.app_id, &look.title), room, 13.0 * k, ink, dark);
+        Some(pm)
     }
 
     fn titlebar(&mut self, look: &Look) -> Option<Pixmap> {
@@ -375,6 +436,16 @@ impl Deco {
             self.title = Some((look.clone(), upload(&pm, look.scale)));
         }
         self.title.as_ref().map(|(_, b)| b)
+    }
+
+    /// The name for the overview, redrawn only when it changes.
+    pub fn label(&mut self, painter: &mut Painter, look: Label) -> Option<&MemoryRenderBuffer> {
+        if self.label.as_ref().is_none_or(|(old, _)| *old != look) {
+            let pm = painter.pill(&look)?;
+            let buffer = upload(&pm, look.scale);
+            self.label = Some((look, buffer));
+        }
+        self.label.as_ref().map(|(_, b)| b)
     }
 }
 

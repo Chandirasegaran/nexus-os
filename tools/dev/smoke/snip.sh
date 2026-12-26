@@ -32,6 +32,8 @@ taken() {
     file=$(sed -n 's/^taken //p' "$NEXUS_SNIP_TRACE")
     wait "$snip_pid" || fail "nexus-snip failed"
 }
+# Where a button of the bar beside the held rectangle is.
+held() { sed -n 's/^held .*\b'"$1"'=\([0-9]*\),\([0-9]*\).*/\1 \2/p' "$NEXUS_SNIP_TRACE" | tail -n 1; }
 size_of() { identify -format '%wx%h' "$1"; }
 same() { # want.png got.png what
     local n
@@ -47,7 +49,24 @@ WAYLAND_DISPLAY="$sock" grim -g "200,300 240x130" "$out/want.png"
 open
 grep -q '^dimmed' "$NEXUS_SNIP_TRACE" || fail "no first frame"
 shot picker-dark
-drag 200 300 440 430 selecting
+# Drawn too small and in the wrong place on purpose: nothing is taken yet.
+drag 260 340 400 400 selecting
+wait_for "$NEXUS_SNIP_TRACE" '^held '
+sleep 0.5
+! grep -q '^taken' "$NEXUS_SNIP_TRACE" || fail "taken before it could be sized"
+shot held
+# By the corner at the top left, then the side on the right, then the whole.
+drag 260 340 210 310
+drag 400 360 450 360
+drag 450 400 450 440
+drag 330 370 320 360
+shot held-sized
+# A side drawn over its opposite and back leaves it as it was.
+move 200 360
+xdotool mousedown 1
+for x in 300 460 500 460 300 200; do move $x 360; done
+xdotool mouseup 1
+click $(held Take)
 taken
 [[ $(size_of "$file") == 240x130 ]] || fail "rectangle is $(size_of "$file")"
 [[ $file == "$shots"/*.png ]] || fail "not saved in Pictures: $file"
@@ -59,7 +78,17 @@ holder=$(mine nexus-snip)
 [[ $(wc -w <<<"$holder") == 1 ]] || fail "one holder wanted: $holder"
 WAYLAND_DISPLAY="$sock" wl-copy something
 expect "holder gone after another copy" "" mine nexus-snip
-pass "rectangle by mouse: exact pixels, saved, copied, holder leaves ($(grep dimmed "$NEXUS_SNIP_TRACE"))"
+# A double click inside takes it too.
+open
+key r
+drag 200 300 440 430
+wait_for "$NEXUS_SNIP_TRACE" '^held '
+move 300 360
+xdotool click --repeat 2 --delay 80 1
+taken
+same "$out/want.png" "$file" "double click"
+WAYLAND_DISPLAY="$sock" wl-copy something
+pass "rectangle by mouse, moved and sized before it is taken: exact pixels, saved, copied, holder leaves ($(grep dimmed "$NEXUS_SNIP_TRACE"))"
 
 # Window.
 read -r x y w h < <(rect 1)
@@ -276,6 +305,7 @@ WAYLAND_DISPLAY="$sock" grim -g "540,300 200x100" "$out/want-two.png"
 open
 key r
 drag 540 300 740 400
+key Return
 taken
 same "$out/want-two.png" "$file" "across two screens"
 open --full
@@ -298,6 +328,7 @@ same "$out/want-scaled.png" "$file" "full screen at 1.25"
 open
 key r
 drag 100 100 300 200
+key Return
 taken
 [[ $(size_of "$file") == 200x100 ]] || fail "rectangle at 1.25: $(size_of "$file")"
 convert "$out/want-scaled.png" -crop 200x100+100+100 +repage "$out/want-part.png"

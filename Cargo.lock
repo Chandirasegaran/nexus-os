@@ -5279,6 +5279,8 @@ dependencies = [
  "nexus-config",
  "nexus-forecast",
  "nexus-ui",
+ "resvg",
+ "roxmltree 0.20.0",
  "serde_json",
  "shell-core",
  "tiny-skia",

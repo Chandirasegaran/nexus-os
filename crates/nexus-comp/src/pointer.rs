@@ -3,7 +3,7 @@
 use crate::{
     focus::Focus,
     layout::{self, Edges, Rect, Seam, Snap, Split, Zone},
-    render::{decor::Button, overview},
+    render::{decor::Button, overview, switcher},
     state::Nexus,
     window::{Place, RectAnim},
 };
@@ -68,6 +68,8 @@ pub enum Grab {
         button: u32,
         moved: bool,
     },
+    /// A press that was ours alone: no program hears the button go up.
+    Spent { button: u32 },
 }
 
 impl Grab {
@@ -77,7 +79,7 @@ impl Grab {
             | Grab::Resize { id, .. }
             | Grab::Button { id, .. }
             | Grab::Overview { id, .. } => Some(id),
-            Grab::Seam { .. } => None,
+            Grab::Seam { .. } | Grab::Spent { .. } => None,
         }
     }
 
@@ -87,7 +89,8 @@ impl Grab {
             | Grab::Resize { button, .. }
             | Grab::Seam { button, .. }
             | Grab::Button { button, .. }
-            | Grab::Overview { button, .. } => button,
+            | Grab::Overview { button, .. }
+            | Grab::Spent { button } => button,
         }
     }
 }
@@ -128,6 +131,11 @@ pub enum Hit {
     OverviewWorkspace {
         screen: usize,
         index: usize,
+    },
+    /// The Alt+Tab list is open: a window in it, its panel, or beside it.
+    Switcher {
+        index: Option<usize>,
+        panel: bool,
     },
     Nothing,
 }
@@ -194,6 +202,13 @@ impl Nexus {
                 })
                 .unwrap_or(Hit::Nothing);
         }
+        if self.switcher.is_some() {
+            let places = switcher::places(self, screen);
+            return Hit::Switcher {
+                index: places.as_ref().and_then(|p| p.at(pos)),
+                panel: places.is_some_and(|p| p.panel.to_f64().contains(pos)),
+            };
+        }
         if self.overview_open() {
             if let Some(hit) = self.hit_layer(si, pos, &[Layer::Overlay]) {
                 return hit;
@@ -206,7 +221,7 @@ impl Nexus {
             return overview::placements(self, screen)
                 .into_iter()
                 .rev()
-                .find(|(_, rect, _)| rect.contains(pos))
+                .find(|(_, rect, _)| overview::with_name(*rect).contains(pos))
                 .map_or(Hit::Nothing, |(window, ..)| Hit::OverviewWindow { window });
         }
         let fullscreen = self.has_fullscreen(si);
@@ -458,6 +473,15 @@ impl Nexus {
             ) => Some((screen, workspace, seam)),
             _ => None,
         };
+        if let Some(sw) = &mut self.switcher {
+            let over = match hit {
+                Hit::Switcher { index, .. } => index,
+                _ => None,
+            };
+            if std::mem::replace(&mut sw.hover, over) != over {
+                self.schedule_redraw();
+            }
+        }
         if seam != self.seam_hover {
             self.seam_hover = seam;
             self.schedule_redraw();
@@ -673,7 +697,7 @@ impl Nexus {
                     self.overview_drag(id, start, grip, pos);
                 }
             }
-            Grab::Button { .. } => {}
+            Grab::Button { .. } | Grab::Spent { .. } => {}
         }
         self.schedule_redraw();
     }
@@ -850,6 +874,7 @@ impl Nexus {
                     tracing::info!(id, size = ?w.floating.size, loc = ?w.loc, "resize finished");
                 }
             }
+            Grab::Spent { .. } => {}
             Grab::Button { id, which, .. } => {
                 if let Some(w) = self.window_mut(id) {
                     w.deco.pressed = None;
@@ -1211,6 +1236,13 @@ impl Nexus {
                     button,
                     moved: false,
                 });
+                true
+            }
+            Hit::Switcher { index, panel } => {
+                if button == BTN_LEFT && (index.is_some() || !panel) {
+                    self.switcher_click(index);
+                }
+                self.grab = Some(Grab::Spent { button });
                 true
             }
             Hit::OverviewWorkspace { screen, index } => {

@@ -239,6 +239,26 @@ fn pong(link: &mut cast2::Connection, message: &cast2::Message) -> Result<()> {
 
 /// How long a television may take to show the picture.
 const PATIENCE: Duration = Duration::from_secs(20);
+/// The same for the first way to send it, while there is another.
+const FIRST: Duration = Duration::from_secs(12);
+const PIECES: &str = "application/vnd.apple.mpegurl";
+
+/// How many pieces the playlist holds.
+fn pieces(list: &Path) -> usize {
+    std::fs::read_to_string(list).map_or(0, |l| l.matches("#EXTINF").count())
+}
+
+/// A moment for the picture to start, until `end`.
+fn pause(orders: &mut Orders, end: Instant) -> Result<()> {
+    match orders.wait(None, Duration::from_millis(100)).0 {
+        // Stopped: there is nothing to say.
+        Some(Order::Stop) => Err(String::new()),
+        Some(Order::Failed) => Err("The picture did not start.".into()),
+        _ if Instant::now() > end => Err("The picture did not start.".into()),
+        _ => Ok(()),
+    }
+}
+
 /// Whether the player's `state` shows what was sent. `since` keeps when the wait
 /// for that began, and is `None` while there is nothing to wait for.
 fn shows(
@@ -287,11 +307,11 @@ fn chromecast(
         Option<Folder>,
         Option<media::Running>,
     ) = (None, None, None);
-    let (_server, _hole, url, mime, live, name, note);
+    let (web, _hole, ways, live, name, note);
     match &what {
         What::File(path) => {
             let (server, hole, at, kind) = serve_file(device, path)?;
-            (_server, _hole, url, mime) = (server, hole, at, kind);
+            (web, _hole, ways) = (server, hole, vec![(at, kind)]);
             (live, name, note) = (false, title(path), "");
         }
         What::Screen | What::Sound => {
@@ -312,27 +332,33 @@ fn chromecast(
                 &Out::Live(&folder.0),
                 orders.failed(),
             )?;
-            // A player starts three pieces behind the newest one (RFC 8216,
-            // 6.3.3), so it is told of the stream only when there are three.
-            let list = folder.0.join("live.m3u8");
             let end = Instant::now() + Duration::from_secs(20);
-            while std::fs::read_to_string(&list).map_or(0, |l| l.matches("#EXTINF").count()) < 3 {
-                match orders.wait(None, Duration::from_millis(100)).0 {
-                    Some(Order::Stop) => return Ok(()),
-                    Some(Order::Failed) => return Err("The picture did not start.".into()),
-                    _ => {}
-                }
-                if Instant::now() > end {
-                    return Err("The picture did not start.".into());
-                }
+            let feed = running.feed().ok_or("no feed")?;
+            let mut head = running.head();
+            while !feed.ready() || (matches!(what, What::Screen) && head.is_none()) {
+                pause(orders, end)?;
+                head = running.head();
             }
             let source = Source::Live {
                 folder: folder.0.clone(),
+                head: head.unwrap_or_default(),
+                feed,
             };
             let server = Server::start(net::local_for(peer)?, peer, source)?;
             let hole = Hole::open(&peer.to_string(), "tcp", server.port())?;
-            url = server.url("live.m3u8");
-            (_server, _hole, mime) = (server, hole, "application/vnd.apple.mpegurl");
+            // One endless file first, as VLC sends it, which every player of
+            // Google's takes and which is seconds nearer; else small pieces.
+            ways = match what {
+                What::Screen => vec![
+                    (server.url(http::STREAM), "video/x-matroska"),
+                    (server.url(http::HEAD), PIECES),
+                ],
+                _ => vec![
+                    (server.url(http::SOUND), "audio/aac"),
+                    (server.url("live.m3u8"), PIECES),
+                ],
+            };
+            (web, _hole) = (server, hole);
             (live, name) = (true, "NexusOS".to_string());
             note = if matches!(what, What::Screen) && height < 1080 {
                 "720p: no video encoder chip"
@@ -374,11 +400,17 @@ fn chromecast(
         cast2::CONNECTION,
         json!({"type": "CONNECT"}),
     )?;
+    let mut ways = ways.into_iter().peekable();
+    let (url, mime) = ways.next().ok_or("nothing to show")?;
+    // The number of the LOAD that counts, and the player's number for one that
+    // is given up: what is still said about that is old.
+    let mut loading = 2;
+    let mut old = None;
     say(
         &mut link,
         &transport,
         cast2::MEDIA,
-        cast2::load(2, &url, mime, live, &name),
+        cast2::load(loading, &url, mime, live, &name),
     )?;
     // Only the player's own word makes this "casting"; a photo never "plays".
     let still = mime.starts_with("image/");
@@ -391,7 +423,13 @@ fn chromecast(
     let mut ping = Instant::now() + Duration::from_secs(5);
     let mut heard = Instant::now();
     let failed = loop {
-        let patience = waiting_since.map(|since| since + PATIENCE);
+        // With another way left there is no need to wait that long.
+        let most = if ways.peek().is_some() && !playing {
+            FIRST
+        } else {
+            PATIENCE
+        };
+        let patience = waiting_since.map(|since| since + most);
         let (order, mut ready) = if link.buffered() {
             (None, true)
         } else {
@@ -439,23 +477,29 @@ fn chromecast(
                     last = said;
                 }
                 let now = &status["status"][0];
+                let number = now["mediaSessionId"].as_i64();
+                if number.is_some() && number == old {
+                    ready = link.buffered();
+                    continue;
+                }
                 // Somebody else took the device, or the file came to its end.
                 if status["type"] == "RECEIVER_STATUS" && player(&status).is_none()
                     || status["type"] == "CLOSE"
-                    || now["idleReason"] == "FINISHED"
+                    || (now["idleReason"] == "FINISHED" && (playing || !live))
                 {
                     return Ok(());
                 }
-                if now["idleReason"] == "ERROR"
+                let about = status["requestId"].as_u64().unwrap_or(0);
+                if matches!(now["idleReason"].as_str(), Some("ERROR" | "FINISHED"))
                     || matches!(
                         status["type"].as_str(),
                         Some("LOAD_FAILED" | "LOAD_CANCELLED" | "INVALID_REQUEST")
-                            if !playing
+                            if !playing && (about == 0 || about == u64::from(loading))
                     )
                 {
                     ended = Some("The device could not play this.");
                 }
-                media_session = now["mediaSessionId"].as_i64().or(media_session);
+                media_session = number.or(media_session);
                 if let Some(state) = now["playerState"].as_str() {
                     paused = state == "PAUSED";
                     if shows(state, live, still, playing, &mut waiting_since) && !playing {
@@ -466,16 +510,39 @@ fn chromecast(
             }
             ready = link.buffered();
         }
-        if let Some(why) = ended {
-            break why;
+        let late = waiting_since.is_some_and(|since| since.elapsed() >= most);
+        if ended.is_none() && !late {
+            continue;
         }
-        if waiting_since.is_some_and(|since| since.elapsed() >= PATIENCE) {
-            break if live {
-                "The device showed no picture."
-            } else {
-                "The device did not start playing."
-            };
+        if !playing && let Some((url, mime)) = ways.next() {
+            eprintln!("nexus-castd: it does not take the stream, trying {mime}");
+            // A player starts three pieces behind the newest one (RFC 8216,
+            // 6.3.3), so it is told of them only when there are three.
+            let end = Instant::now() + Duration::from_secs(20);
+            let list = kept.1.as_ref().map(|f| f.0.join("live.m3u8"));
+            while list.as_ref().is_some_and(|l| pieces(l) < 3) {
+                pause(orders, end)?;
+            }
+            request += 1;
+            (loading, old, media_session) = (request, media_session, None);
+            say(
+                &mut link,
+                &transport,
+                cast2::MEDIA,
+                cast2::load(loading, &url, mime, live, &name),
+            )?;
+            waiting_since = Some(Instant::now());
+            continue;
         }
+        break if !web.asked() {
+            "The device could not reach this computer. Are both on the same network?"
+        } else if let Some(why) = ended {
+            why
+        } else if live {
+            "The device showed no picture."
+        } else {
+            "The device did not start playing."
+        };
     };
     let _ = say(&mut link, DEVICE, cast2::RECEIVER, stop);
     Err(failed.into())

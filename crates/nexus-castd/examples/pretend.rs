@@ -1,7 +1,7 @@
 //! Pretend receivers for `tools/dev/smoke/casting.sh`. They speak the same
 //! protocol code as `nexus-castd` and write what arrives into a folder.
 //!
-//! pretend avahi IP | chromecast IP FOLDER CERT KEY | dlna IP FOLDER | miracast IP FOLDER
+//! pretend serve IP PEER FOLDER | avahi IP | chromecast IP FOLDER CERT KEY | dlna IP FOLDER | miracast IP FOLDER
 
 use nexus_castd::{cast2, discover, http, upnp, wfd};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
@@ -199,6 +199,18 @@ fn live_is_good(media: &serde_json::Value, folder: &Path) -> Result<(), String> 
         must(media[field] == want, &format!("LOAD lacks {field} {want}"))?;
     }
     let base = url.rsplit_once('/').ok_or("no folder")?.0;
+    // With a picture there is a list in front that says what is in it.
+    let front = url.ends_with(http::HEAD);
+    let url = &if front {
+        let list = String::from_utf8_lossy(&web(url, "application/vnd.apple.mpegurl")?).into_owned();
+        for part in ["CODECS=\"avc1.", ",mp4a.40.2\"", "RESOLUTION=1"] {
+            must(list.contains(part), &format!("the list lacks {part}"))?;
+        }
+        format!("{base}/{}", list.lines().last().unwrap_or_default())
+    } else {
+        url.to_string()
+    };
+    std::fs::write(folder.join("url"), url).map_err(|e| e.to_string())?;
     let list = String::from_utf8_lossy(&web(url, "application/vnd.apple.mpegurl")?).into_owned();
     must(list.starts_with("#EXTM3U"), "not a playlist")?;
     must(
@@ -236,8 +248,48 @@ fn live_is_good(media: &serde_json::Value, folder: &Path) -> Result<(), String> 
         pictures == 0 || pictures == shows.len(),
         "a piece without the picture",
     )?;
+    must(front == (pictures > 0), "the list in front is for a picture")?;
     note(folder, if pictures > 0 { "picture and sound" } else { "sound" });
     std::fs::write(folder.join("live.ts"), stream).map_err(|e| e.to_string())
+}
+
+/// Whether the player would take the endless file: a head, then pictures at once.
+fn stream_is_good(media: &serde_json::Value, folder: &Path) -> Result<(), String> {
+    let url = media["contentId"].as_str().ok_or("no address")?;
+    let sound = url.ends_with(http::SOUND);
+    let kind = if sound { "audio/aac" } else { "video/x-matroska" };
+    must(media["contentType"] == kind, "wrong contentType")?;
+    must(media["streamType"] == "LIVE", "not LIVE")?;
+    // A browser looks at the beginning, leaves, and comes back.
+    for seconds in [1, 5] {
+        let rest = url.strip_prefix("http://").ok_or("not http")?;
+        let (host, path) = rest.split_once('/').ok_or("no path")?;
+        let mut s = TcpStream::connect(host).map_err(|e| e.to_string())?;
+        s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        write!(s, "GET /{path} HTTP/1.1\r\nHost: {host}\r\nRange: bytes=0-\r\n\r\n")
+            .map_err(|e| e.to_string())?;
+        let end = std::time::Instant::now() + Duration::from_secs(seconds);
+        let (mut all, mut buffer) = (Vec::new(), [0; 65536]);
+        while std::time::Instant::now() < end {
+            match s.read(&mut buffer) {
+                Ok(n) if n > 0 => all.extend_from_slice(&buffer[..n]),
+                other => return Err(format!("the stream stopped: {other:?}")),
+            }
+        }
+        let at = all.windows(4).position(|w| w == b"\r\n\r\n").ok_or("no headers")?;
+        let head = String::from_utf8_lossy(&all[..at]).to_ascii_lowercase() + "\r\n";
+        must(head.starts_with("http/1.1 200"), &head)?;
+        must(!head.contains("\r\ncontent-length:"), "an endless file has no length")?;
+        must(head.contains("access-control-allow-origin: *"), "no CORS")?;
+        must(head.contains(&format!("content-type: {kind}\r\n")), "wrong content type")?;
+        let body = &all[at + 4..];
+        let begins: &[u8] = if sound { &[0xff, 0xf1] } else { &[0x1a, 0x45, 0xdf, 0xa3] };
+        must(body.starts_with(begins), "it does not begin with its head")?;
+        let name = if sound { "stream.aac" } else { "stream.mkv" };
+        std::fs::write(folder.join(name), body).map_err(|e| e.to_string())?;
+    }
+    note(folder, "stream");
+    Ok(())
 }
 
 /// A file as it is.
@@ -252,8 +304,8 @@ fn play(url: &str, folder: &Path) {
 }
 
 /// What the player says of itself.
-fn status(state: &str, idle: Option<&str>) -> serde_json::Value {
-    let mut one = json!({"mediaSessionId": 1, "playerState": state});
+fn status(number: u32, state: &str, idle: Option<&str>) -> serde_json::Value {
+    let mut one = json!({"mediaSessionId": number, "playerState": state});
     if let Some(why) = idle {
         one["idleReason"] = why.into();
     }
@@ -282,6 +334,7 @@ fn chromecast(ip: &str, folder: PathBuf, cert: &str, key: &str) {
         note(&folder, "connected");
         let mut state = ("IDLE", None);
         let mut later = None;
+        let mut loads = 0;
         loop {
             let n = match stream.read(&mut buffer) {
                 Ok(0) | Err(_) => break,
@@ -304,18 +357,27 @@ fn chromecast(ip: &str, folder: PathBuf, cert: &str, key: &str) {
                         let mode = std::fs::read_to_string(folder.join("mode"));
                         let mode = mode.unwrap_or_default();
                         let live = url.ends_with(".m3u8");
-                        if !live {
+                        let stream = url.ends_with(http::STREAM) || url.ends_with(http::SOUND);
+                        loads += 1;
+                        if !live && !stream {
                             let folder = folder.clone();
                             std::thread::spawn(move || play(&url, &folder));
                         }
-                        let checked = if live {
+                        // "any": it plays whatever it is given, for trying by hand.
+                        let checked = if mode.trim() == "any" {
+                            Ok(())
+                        } else if live {
                             live_is_good(media, &folder)
+                        } else if stream && mode.trim() == "pieces" {
+                            Err("this television wants pieces".into())
+                        } else if stream {
+                            stream_is_good(media, &folder)
                         } else {
                             Ok(())
                         };
                         if let Err(why) = &checked {
                             note(&folder, &format!("refused: {why}"));
-                        } else if live {
+                        } else if live || stream {
                             note(&folder, "fetched");
                         }
                         (state, later) = match mode.trim() {
@@ -325,11 +387,11 @@ fn chromecast(ip: &str, folder: PathBuf, cert: &str, key: &str) {
                             "slow" => (("BUFFERING", None), Some(("PLAYING", None))),
                             _ => (("PLAYING", None), None),
                         };
-                        Some(status(state.0, state.1))
+                        Some(status(loads, state.0, state.1))
                     }
                     "GET_STATUS" => {
                         state = later.take().unwrap_or(state);
-                        Some(status(state.0, state.1))
+                        Some(status(loads, state.0, state.1))
                     }
                     "PAUSE" | "PLAY" | "STOP" => {
                         note(&folder, &kind);
@@ -624,6 +686,28 @@ mod avahi {
     }
 }
 
+/// The live stream of a cast, for `peer` to open in a browser by hand: Cast's
+/// player is one. Prints both addresses.
+fn serve(ip: &str, peer: &str, folder: PathBuf) {
+    use nexus_castd::media::{Out, Picture, Running, Sound};
+    let out = Out::Live(&folder);
+    let running = Running::start(&Picture::Test, Sound::Test, 1080, &out, |e| panic!("{e}")).unwrap();
+    let feed = running.feed().unwrap();
+    while !feed.ready() || running.head().is_none() {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let source = http::Source::Live {
+        folder: folder.clone(),
+        head: running.head().unwrap(),
+        feed,
+    };
+    let server = http::Server::start(ip.parse().unwrap(), peer.parse().unwrap(), source).unwrap();
+    println!("{}\n{}", server.url(http::STREAM), server.url(http::HEAD));
+    loop {
+        std::thread::park();
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -631,6 +715,7 @@ fn main() {
         ["chromecast", ip, folder, cert, key] => chromecast(ip, folder.into(), cert, key),
         ["dlna", ip, folder] => dlna(ip, folder.into()),
         ["miracast", ip, folder] => miracast(ip, folder.into()),
+        ["serve", ip, peer, folder] => serve(ip, peer, folder.into()),
         ["avahi", ip] => {
             let _conn = zbus::blocking::connection::Builder::system()
                 .unwrap()

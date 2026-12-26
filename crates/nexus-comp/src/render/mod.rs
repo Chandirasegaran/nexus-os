@@ -8,6 +8,7 @@ pub mod overview;
 pub mod shaders;
 pub mod spotlight;
 pub mod snapshot;
+pub mod switcher;
 
 use crate::pointer::Grab;
 use crate::capture::Source;
@@ -17,7 +18,7 @@ use crate::{
     window::{Place, RADIUS, Window, outer},
 };
 use crate::hdr::{Decode, color::Source as Pixels, render::Programs};
-use decor::{Deco, Look, Painter};
+use decor::{Deco, Label, Look, Painter};
 use shaders::{Rounded, Shaders};
 use shell_core::theme::{Color, Theme};
 use smithay::{
@@ -1121,6 +1122,21 @@ fn screen_elements(
         let w = &mut state.windows[i];
         let active = focused == Some(w.id);
         let theme = state.config.theme;
+        if let Some(rect) = cells.get(&w.id) {
+            let room = overview::name_rect(*rect);
+            let label = Label {
+                app_id: w.app_id.clone(),
+                title: w.title.clone(),
+                size: (room.size.w, room.size.h),
+                scale: pass.s.ceil() as i32,
+                theme,
+            };
+            // Not while the window is still flying there: the pill would swell.
+            if overview > 0.6 && let Some(buffer) = w.deco.label(painter, label) {
+                let shown = ((overview - 0.6) / 0.4) as f32;
+                out.extend(memory(renderer, pass, buffer, room.loc, shown));
+            }
+        }
         window_parts(renderer, pass, painter, w, place, active, theme, out);
         if drawn_dragged && dragged == Some(state.windows[i].id) {
             snap_hint_elements(state, pass, si, out);
@@ -1508,10 +1524,6 @@ fn strip_elements(
     }
 }
 
-const THUMB_W: i32 = 200;
-const THUMB_H: i32 = 140;
-const PANEL_PAD: i32 = 16;
-
 fn switcher_elements(
     state: &mut Nexus,
     renderer: &mut GlesRenderer,
@@ -1519,68 +1531,40 @@ fn switcher_elements(
     screens: &[usize],
     out: &mut Vec<Element>,
 ) {
+    use switcher::{NAME_H, PICTURE_H};
     let Some(sw) = state.switcher.clone() else {
         return;
     };
     let si = state.current_screen();
-    if !screens.contains(&si) || sw.ids.is_empty() {
+    if !screens.contains(&si) {
         return;
     }
-    let work = state.screens[si].work_area();
-    let cols = ((work.size.w - 4 * PANEL_PAD) / (THUMB_W + PANEL_PAD)).clamp(1, 8) as usize;
-    let n = sw.ids.len();
-    // Show the row around the selection when there are very many.
-    let max_rows = ((work.size.h - 80) / (THUMB_H + PANEL_PAD)).clamp(1, 4) as usize;
-    let first = (sw.selected / (cols * max_rows)) * cols * max_rows;
-    let shown = &sw.ids[first..n.min(first + cols * max_rows)];
-    let used = shown.len().min(cols);
-    let rows = shown.len().div_ceil(cols);
-    let w = used as i32 * (THUMB_W + PANEL_PAD) + PANEL_PAD;
-    let h = rows as i32 * (THUMB_H + PANEL_PAD) + PANEL_PAD + 32;
-    let at: Point<i32, Logical> = (
-        work.loc.x + (work.size.w - w) / 2,
-        work.loc.y + (work.size.h - h) / 2,
-    )
-        .into();
-    let cell = |i: usize| -> Point<i32, Logical> {
-        (
-            PANEL_PAD + (i % cols) as i32 * (THUMB_W + PANEL_PAD),
-            PANEL_PAD + (i / cols) as i32 * (THUMB_H + PANEL_PAD),
-        )
-            .into()
+    let Some(places) = switcher::places(state, &state.screens[si]) else {
+        return;
     };
-
-    for (i, id) in shown.iter().enumerate() {
+    let theme = state.config.theme;
+    let mut names = Vec::new();
+    for (id, cell) in sw.ids[places.first..].iter().zip(&places.cells) {
         let slot = Rectangle::new(
-            (at + cell(i) + Point::from((6, 6))).to_f64(),
-            (f64::from(THUMB_W - 12), f64::from(THUMB_H - 12)).into(),
+            (cell.loc + Point::from((6, 6))).to_f64(),
+            (f64::from(cell.size.w - 12), f64::from(PICTURE_H - 12)).into(),
         );
-        if let Some(index) = state.windows.iter().position(|w| w.id == *id) {
-            let painter = state.gfx.painter.get_or_insert_with(Painter::new);
-            let theme = state.config.theme;
-            thumbnail(
-                renderer,
-                pass,
-                painter,
-                &mut state.windows[index],
-                slot,
-                theme,
-                out,
-            );
-        }
+        let Some(index) = state.windows.iter().position(|w| w.id == *id) else {
+            names.push(Default::default());
+            continue;
+        };
+        let painter = state.gfx.painter.get_or_insert_with(Painter::new);
+        let w = &mut state.windows[index];
+        thumbnail(renderer, pass, painter, w, slot, theme, out);
+        names.push((w.app_id.clone(), w.title.clone()));
     }
 
-    let title = sw
-        .ids
-        .get(sw.selected)
-        .and_then(|id| state.window(*id))
-        .map(|w| w.title.clone())
-        .unwrap_or_default();
     let k = pass.s.ceil() as i32;
-    let theme = state.config.theme;
+    let panel = places.panel;
     let key = format!(
-        "{shown:?}/{}/{title}/{w}x{h}/{k}/{}{}",
+        "{places:?}/{}/{:?}/{names:?}/{k}/{}{}",
         sw.selected,
+        sw.hover,
         theme.surface.hex(),
         theme.accent.hex()
     );
@@ -1590,45 +1574,50 @@ fn switcher_elements(
         .as_ref()
         .is_none_or(|(old, _)| *old != key)
     {
-        let Some(mut pm) = Pixmap::new((w * k) as u32, (h * k) as u32) else {
+        let size = panel.size;
+        let Some(mut pm) = Pixmap::new((size.w * k) as u32, (size.h * k) as u32) else {
             return;
         };
         let t = SkTransform::from_scale(k as f32, k as f32);
-        decor::fill_round(
-            &mut pm,
-            [0.0, 0.0, w as f32, h as f32],
-            [16.0; 4],
-            theme.surface,
-            t,
-        );
-        let selected = cell(sw.selected - first);
-        for (inset, color) in [(0, theme.accent), (3, theme.panel)] {
-            decor::fill_round(
+        let whole = [0.0, 0.0, size.w as f32, size.h as f32];
+        decor::fill_round(&mut pm, whole, [16.0; 4], theme.surface, t);
+        for (i, (cell, (app_id, title))) in places.cells.iter().zip(&names).enumerate() {
+            let at = cell.loc - panel.loc;
+            let edge = if places.first + i == sw.selected {
+                Some(theme.accent)
+            } else if sw.hover == Some(places.first + i) {
+                Some(theme.line)
+            } else {
+                None
+            };
+            for (inset, color) in edge.into_iter().flat_map(|c| [(0, c), (3, theme.panel)]) {
+                let room = [
+                    (at.x + inset) as f32,
+                    (at.y + inset) as f32,
+                    (cell.size.w - 2 * inset) as f32,
+                    (cell.size.h - 2 * inset) as f32,
+                ];
+                decor::fill_round(&mut pm, room, [(12 - inset) as f32; 4], color, t);
+            }
+            let room = [
+                (at.x + 10) * k,
+                (at.y + PICTURE_H - 3) * k,
+                (cell.size.w - 20) * k,
+                NAME_H * k,
+            ];
+            state.gfx.painter().label(
                 &mut pm,
-                [
-                    (selected.x + inset) as f32,
-                    (selected.y + inset) as f32,
-                    (THUMB_W - 2 * inset) as f32,
-                    (THUMB_H - 2 * inset) as f32,
-                ],
-                [(12 - inset) as f32; 4],
-                color,
-                t,
+                (app_id, title),
+                room.map(|v| v as f32),
+                13.0 * k as f32,
+                theme.ink,
+                theme.is_dark(),
             );
         }
-        state.gfx.painter().text(
-            &mut pm,
-            &title,
-            14.0 * k as f32,
-            theme.ink,
-            (PANEL_PAD * k) as f32,
-            ((h - 24) * k) as f32,
-            ((w - 2 * PANEL_PAD) * k) as f32,
-        );
         state.gfx.switcher = Some((key, decor::upload(&pm, k)));
     }
     if let Some((_, buffer)) = &state.gfx.switcher {
-        out.extend(memory(renderer, pass, buffer, at, 1.0));
+        out.extend(memory(renderer, pass, buffer, panel.loc, 1.0));
     }
 }
 

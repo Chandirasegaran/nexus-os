@@ -692,7 +692,7 @@ pub fn submit(
         Then::BootName(_) | Then::BootWords | Then::BootRestart(_) | Then::BootRestore => {
             boot::submit(state, then, values, fx)
         }
-        Then::RemoteAccount => remote::submit(values, fx),
+        Then::RemoteAccount => remote::submit(state, values, fx),
     }
 }
 

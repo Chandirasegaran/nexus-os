@@ -2,7 +2,7 @@
 //! stream, under a random path, to one address. Also the small client that
 //! talks to a television.
 
-use crate::{Result, net, text};
+use crate::{Result, media::Feed, net, text};
 use std::{
     collections::BTreeMap,
     fs::File,
@@ -44,9 +44,20 @@ impl Read for Timed {
 pub enum Source {
     /// One file; the only name is `media` with the file's ending.
     File { path: PathBuf, name: String },
-    /// A live stream's folder: the playlist and its numbered pieces.
-    Live { folder: PathBuf },
+    /// A live stream: a folder with the playlist and its numbered pieces, the
+    /// list in front of it (empty: none), and the same as one endless file.
+    Live {
+        folder: PathBuf,
+        head: String,
+        feed: Feed,
+    },
 }
+
+/// The endless file of a live stream, with and without a picture.
+pub const STREAM: &str = "live.mkv";
+pub const SOUND: &str = "live.aac";
+/// The list in front of the playlist.
+pub const HEAD: &str = "main.m3u8";
 
 type Open = Arc<Mutex<BTreeMap<u64, TcpStream>>>;
 
@@ -119,6 +130,11 @@ impl Server {
             })
             .map_err(text)?;
         Ok(server)
+    }
+
+    /// Whether the device has asked for anything at all.
+    pub fn asked(&self) -> bool {
+        !lock(&self.asked).is_empty()
     }
 
     pub fn port(&self) -> u16 {
@@ -231,7 +247,8 @@ fn live_name(name: &str) -> bool {
 
 fn tally(asked: &Asked, name: Option<&str>, code: &'static str) {
     let what = match name {
-        Some("live.m3u8") => "playlist",
+        Some(name) if name.ends_with(".m3u8") => "playlist",
+        Some(STREAM | SOUND) => "stream",
         Some(name) if name.ends_with(".ts") => "piece",
         Some(_) => "file",
         None => "something else",
@@ -275,7 +292,10 @@ fn answer(mut stream: TcpStream, token: &str, source: &Source, asked: &Asked) ->
         .and_then(|p| p.strip_prefix('/'));
     let file = name.and_then(|name| match source {
         Source::File { path, name: only } => (name == only).then(|| (path.clone(), name)),
-        Source::Live { folder } => live_name(name).then(|| (folder.join(name), name)),
+        Source::Live { folder, head, .. } => (live_name(name)
+            || matches!(name, STREAM | SOUND)
+            || (name == HEAD && !head.is_empty()))
+        .then(|| (folder.join(name), name)),
     });
     // Cast's player is a web page: without these it may not read what it fetched.
     let cors = "Access-Control-Allow-Origin: *\r\n\
@@ -300,6 +320,33 @@ fn answer(mut stream: TcpStream, token: &str, source: &Source, asked: &Asked) ->
     let Some((path, name)) = file else {
         return refuse(&mut stream, "404 Not Found");
     };
+    if let Source::Live { head, feed, .. } = source {
+        let start = |stream: &mut TcpStream, length: &str| {
+            tally(asked, known, "200 OK");
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\n{cors}Content-Type: {}\r\n{length}\
+                 Cache-Control: no-store\r\nConnection: close\r\n\r\n",
+                content_type(name)
+            )
+            .map_err(text)
+        };
+        if name == HEAD {
+            start(&mut stream, &format!("Content-Length: {}\r\n", head.len()))?;
+            return match method {
+                "GET" => stream.write_all(head.as_bytes()).map_err(text),
+                _ => Ok(()),
+            };
+        }
+        if matches!(name, STREAM | SOUND) {
+            // No length: it goes on until somebody stops it.
+            start(&mut stream, "")?;
+            return match method {
+                "GET" => feed.give(&mut stream),
+                _ => Ok(()),
+            };
+        }
+    }
     let Ok(mut file) = File::open(path) else {
         return refuse(&mut stream, "404 Not Found");
     };
@@ -452,8 +499,9 @@ mod tests {
     #[test]
     fn a_silent_device_cannot_keep_the_server() {
         let here: IpAddr = "127.0.0.1".parse().unwrap();
-        let source = Source::Live {
-            folder: "/nonexistent".into(),
+        let source = Source::File {
+            path: "/nonexistent".into(),
+            name: "x".into(),
         };
         let server = Server::start(here, here, source).unwrap();
         let address = server.address;

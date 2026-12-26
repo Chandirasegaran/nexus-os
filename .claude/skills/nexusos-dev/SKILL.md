@@ -98,7 +98,7 @@ python3 -B tools/iso/login_test.py installed
 ```
 
 - `test-install.sh all` has every way to install: beside Windows, encrypted, by hand, power cut in the middle. Run it after any change to `apps/nexus-installer`.
-- `login_test.py` uses the disk that `NEXUS_KEEP=1` kept, with the same `NEXUS_VM_DIR` and `NEXUS_ISO`. Modes: `live installed accounts monitors pin sleep soak extras`. `soak` is long use, and watches memory and crashes.
+- `login_test.py` uses the disk that `NEXUS_KEEP=1` kept, with the same `NEXUS_VM_DIR` and `NEXUS_ISO`. Modes: `live installed accounts monitors pin sleep soak extras remote`. `remote` connects with FreeRDP (`NEXUS_RDP` says how to start it). `soak` is long use, and watches memory and crashes.
 - Give one virtual machine 2 to 3 GB, and run at most two; `NEXUS_VM_MOST=4` with `test-install.sh -j 4 all` allows more on a PC with 30 GB of memory. Test disks take 5 GB each; delete them afterwards.
 
 ## Find a fault

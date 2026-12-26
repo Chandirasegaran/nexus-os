@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+<defs><linearGradient id="moon" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F4F0DA"/><stop offset="1" stop-color="#C9D2EA"/></linearGradient><linearGradient id="cloud" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#C9DAE6"/></linearGradient></defs>
+<g transform="translate(46 -4) scale(0.66)">
+<g><animateTransform attributeName="transform" type="rotate" values="-5 64 64;6 64 64;-5 64 64" dur="7s" calcMode="spline" keyTimes="0;0.5;1" keySplines="0.45 0 0.55 1;0.45 0 0.55 1" repeatCount="indefinite"/><path fill="url(#moon)" d="M70 26A39 39 0 1 0 102 78A33 33 0 0 1 70 26Z"/></g></g><path fill="#FFF3C4" d="M30 22L31.4 26.6L36 28L31.4 29.4L30 34L28.6 29.4L24 28L28.6 26.6Z"><animate attributeName="opacity" values="1;0.2;1" dur="3s" begin="-1s" calcMode="spline" keyTimes="0;0.5;1" keySplines="0.45 0 0.55 1;0.45 0 0.55 1" repeatCount="indefinite"/></path><g transform="translate(-4 16) scale(0.94)">
+<g><animateTransform attributeName="transform" type="translate" values="-4 0;4 0;-4 0" dur="6s" calcMode="spline" keyTimes="0;0.5;1" keySplines="0.45 0 0.55 1;0.45 0 0.55 1" repeatCount="indefinite"/><path fill="url(#cloud)" d="M38 92a22 22 0 0 1-2-43.9A30 30 0 0 1 93 44a24 24 0 0 1-1 48Z"/></g></g>
+</svg>

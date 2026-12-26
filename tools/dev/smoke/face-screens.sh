@@ -69,7 +69,7 @@ s = socket.socket(socket.AF_UNIX); s.connect("/run/nexus-faced.sock")
 s.sendall(b"enrol\0root\0new\0\n")
 f = s.makefile("rb")
 assert f.readline() == b"allowed\n"
-s.sendall(b"go\n")
+s.sendall(b"go 1\n")
 end = time.time() + 4
 while time.time() < end:
     words = f.readline().split()

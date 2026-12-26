@@ -34,6 +34,15 @@ pub enum Camera {
     Damaged,
 }
 
+/// A camera that can be chosen, or one that is only named.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lens {
+    /// What [`go`] and [`test`] call it.
+    pub number: usize,
+    pub name: String,
+    pub infrared: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Status {
     pub camera: Camera,
@@ -99,9 +108,13 @@ pub enum Hint {
     OnePerson,
     NotLive,
     Changed,
+    /// While a camera is tried: it sees a face well.
+    Ready,
+    /// While a camera is tried: its infrared light never goes on.
+    NoLamp,
 }
 
-const HINTS: [(Hint, &str, &str); 9] = [
+const HINTS: [(Hint, &str, &str); 11] = [
     (Hint::Straight, "straight", "Look straight at the screen"),
     (Hint::Closer, "closer", "Come closer"),
     (Hint::Back, "back", "Move back"),
@@ -111,6 +124,8 @@ const HINTS: [(Hint, &str, &str); 9] = [
     (Hint::OnePerson, "one", "Only one person, please"),
     (Hint::NotLive, "not-live", "Hold still and look at the camera"),
     (Hint::Changed, "changed", "That looks like somebody else"),
+    (Hint::Ready, "ready", "This camera sees you well"),
+    (Hint::NoLamp, "no-lamp", "The infrared light of this camera stays off"),
 ];
 
 impl Hint {
@@ -210,6 +225,32 @@ pub fn status(socket: &Path, user: &str) -> Status {
         .unwrap_or_default()
 }
 
+fn parse_cameras(said: &str) -> Vec<Lens> {
+    said.lines()
+        .filter_map(|l| {
+            let mut w = l.splitn(4, ' ');
+            (w.next()? == "camera").then_some(())?;
+            Some(Lens {
+                number: w.next()?.parse().ok()?,
+                infrared: w.next()? == "infrared",
+                name: w.next()?.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// The cameras of this computer, for the person to choose from.
+pub fn cameras(socket: &Path, user: &str) -> Vec<Lens> {
+    let ask = || -> io::Result<String> {
+        let stream = send(socket, &["cameras", user])?;
+        stream.set_read_timeout(Some(QUICK))?;
+        let mut said = String::new();
+        stream.take(4096).read_to_string(&mut said)?;
+        Ok(said)
+    };
+    ask().map(|s| parse_cameras(&s)).unwrap_or_default()
+}
+
 /// Whether the sign-in screens should look for `user` now.
 pub fn offer(socket: &Path, user: &str) -> bool {
     line(socket, &["offer", user], QUICK).is_ok_and(|s| s == "yes\n")
@@ -285,9 +326,15 @@ pub fn enrol(socket: &Path, user: &str, add: bool) -> io::Result<UnixStream> {
     send(socket, &["enrol", user, if add { "add" } else { "new" }])
 }
 
-/// The person is ready: open the camera. Only this connection was allowed.
-pub fn go(mut stream: &UnixStream) -> io::Result<()> {
-    stream.write_all(b"go\n")
+/// The person is ready: learn with camera `number`. Only this connection was
+/// allowed.
+pub fn go(mut stream: &UnixStream, number: usize) -> io::Result<()> {
+    stream.write_all(format!("go {number}\n").as_bytes())
+}
+
+/// Show what camera `number` sees, before [`go`], as often as wanted.
+pub fn test(mut stream: &UnixStream, number: usize) -> io::Result<()> {
+    stream.write_all(format!("test {number}\n").as_bytes())
 }
 
 #[cfg(test)]
@@ -302,6 +349,9 @@ mod tests {
         for no in ["yes", "YES\n", "yes \n", "yes\nyes\n", "", "\n"] {
             assert_ne!(Verdict::parse(no), Some(Verdict::Yes), "{no:?}");
         }
+        let two = parse_cameras("camera 0 ordinary My camera\ncamera 1 infrared My camera\nrubbish\n");
+        assert_eq!(two.len(), 2);
+        assert_eq!((two[1].number, two[1].infrared, &two[1].name[..]), (1, true, "My camera"));
         assert_eq!(parse_status("status infrared 1 0"), None);
         assert_eq!(parse_status("status infrared 1 0\n").map(|s| s.enrolled), Some(true));
     }

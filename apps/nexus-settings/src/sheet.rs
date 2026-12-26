@@ -7,6 +7,7 @@ use iced::{
     widget::{Space, canvas, column, operation, row, text},
 };
 use nexus_app::KeyPress;
+use nexus_auth::face;
 use nexus_ui::{Kind, Ui, bold};
 
 /// The id of the first field, to put the keyboard in it.
@@ -34,6 +35,8 @@ pub enum Act {
     Typed(usize, Hidden),
     Ok,
     Cancel,
+    /// This camera for face unlock.
+    Camera(usize),
     /// Keep the new screen layout, or go back.
     Keep(bool),
 }
@@ -139,7 +142,7 @@ impl Sheet {
                 Self::Keep(_) => Act::Keep(false),
                 Self::Form(_) => Act::Ok,
                 Self::Picture { .. } | Self::Finger(_) | Self::Record(_) => Act::Cancel,
-                Self::Face(FaceStep::Welcome | FaceStep::Done(_)) => Act::Ok,
+                Self::Face(FaceStep::Welcome | FaceStep::Choose { .. } | FaceStep::Done(_)) => Act::Ok,
                 Self::Face(_) => Act::Cancel,
             })),
             Key::Named(Named::Tab) => Some(Msg::Task(press.modifiers.shift())),
@@ -197,6 +200,7 @@ impl Sheet {
                 None
             }
             (Self::Face(step), Act::Ok) => pages::accounts::face_ok(state, &step, fx),
+            (Self::Face(_), Act::Camera(number)) => pages::accounts::face_camera(state, number),
             (Self::Face(_), Act::Cancel) => {
                 // Shuts the connection: the camera stops and nothing is kept.
                 state.face = None;
@@ -275,11 +279,21 @@ impl Sheet {
                             .center_x(Length::Fill),
                     );
                 }
+                if let FaceStep::Choose { cameras, chosen, picture, hint } = step {
+                    content = content.push(cameras_list(ui, cameras, *chosen));
+                    content = content.push(sees(picture.clone()));
+                    let said = hint.map_or("Starting the camera\u{2026}", face::Hint::text);
+                    content = content.push(
+                        iced::widget::container(text(said).size(15).color(ui.ink()))
+                            .center_x(Length::Fill),
+                    );
+                }
                 if let FaceStep::Done(Some(said)) = step {
                     content = content.push(text(*said).size(13).color(ui.ink()));
                 }
                 let (left, main) = match step {
                     FaceStep::Welcome => ("Cancel", Some("Get started")),
+                    FaceStep::Choose { .. } => ("Cancel", Some("Use this camera")),
                     FaceStep::Done(_) => ("Done", Some("Try it now")),
                     FaceStep::Failed(_) => ("Close", None),
                     _ => ("Cancel", None),
@@ -326,6 +340,12 @@ impl Sheet {
                     said["hint"] = hint.text().into();
                     said["picture"] = picture.is_some().into();
                 }
+                if let FaceStep::Choose { cameras, chosen, picture, hint } = step {
+                    said["cameras"] = cameras.iter().map(|c| c.name.clone()).collect::<Vec<_>>().into();
+                    said["chosen"] = (*chosen).into();
+                    said["hint"] = hint.map(face::Hint::text).into();
+                    said["picture"] = picture.is_some().into();
+                }
                 if let FaceStep::Done(tried) = step {
                     said["tried"] = (*tried).into();
                 }
@@ -354,6 +374,7 @@ fn face_words(step: &FaceStep) -> (String, String) {
             "The infrared camera learns your face, so that you can unlock by looking at the screen. \
              Pictures are never saved, and everything stays on this computer. It takes about ten seconds.",
         ),
+        FaceStep::Choose { .. } => ("Choose a camera", "Look at it and see whether it finds you."),
         FaceStep::Looking { .. } => ("Learning your face", ""),
         FaceStep::Done(_) => ("All set", "Your password and PIN keep working."),
         FaceStep::Failed(why) => ("Face unlock was not set up", *why),
@@ -409,6 +430,44 @@ impl<M> canvas::Program<M> for Ring {
         }
         vec![frame.into_geometry()]
     }
+}
+
+/// The cameras to choose from. An ordinary one is there, with why it cannot be
+/// used, so that nobody looks for it in vain.
+fn cameras_list<'a>(ui: Ui, cameras: &[face::Lens], chosen: Option<usize>) -> Element<'a, Msg> {
+    let rows = cameras.iter().map(|c| {
+        let on = chosen == Some(c.number);
+        let kind = if c.infrared {
+            "Infrared camera"
+        } else {
+            "Ordinary camera: a photo could fool it"
+        };
+        let ink = match (on, c.infrared) {
+            (true, _) => ui.on_accent(),
+            (_, true) => ui.ink(),
+            _ => ui.mute(),
+        };
+        let small = if on { ui.on_accent() } else { ui.mute() };
+        let words = column![
+            text(c.name.clone()).size(14).color(ink),
+            text(kind).size(12).color(small),
+        ]
+        .spacing(2)
+        .width(Length::Fill);
+        let press = c.infrared.then_some(Msg::Sheet(Act::Camera(c.number)));
+        ui.row_button(words, press, on, false).width(Length::Fill).height(52).into()
+    });
+    iced::widget::Column::with_children(rows).spacing(6).into()
+}
+
+/// What a camera sees while it is tried; its room is kept until it does.
+fn sees<'a>(picture: Option<iced::widget::image::Handle>) -> Element<'a, Msg> {
+    const SIDE: f32 = 180.0;
+    let inside: Element<'a, Msg> = match picture {
+        Some(picture) => iced::widget::image(picture).width(SIDE).height(SIDE).into(),
+        None => Space::new().width(SIDE).height(SIDE).into(),
+    };
+    iced::widget::container(inside).center_x(Length::Fill).into()
 }
 
 fn looking<'a>(ui: Ui, picture: Option<iced::widget::image::Handle>, percent: u8) -> Element<'a, Msg> {

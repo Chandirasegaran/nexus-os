@@ -87,7 +87,7 @@ open(scene, "w").write(person)
 while True:
     words = f.readline().decode().split()
     if not words or words[0] == "failed": sys.exit("not learned: %s" % words)
-    if words[0] == "allowed": s.sendall(b"go\n")
+    if words[0] == "allowed": s.sendall(b"go 1\n")
     elif words[0] == "frame": f.read(int(words[1]) * int(words[2]))
     elif words[0] == "hint":
         turn = words[1] if words[1] in ("left", "right") else ""

@@ -49,7 +49,9 @@ pub fn named(pid: u32, app_id: &str) -> Asker {
         .then(|| std::fs::read_link(format!("/proc/{pid}/exe")).ok())
         .flatten()
         .and_then(|p| Some(p.file_name()?.to_string_lossy().into_owned()))
-        .map(|p| p.trim_end_matches(" (deleted)").to_owned());
+        .map(|p| p.trim_end_matches(" (deleted)").to_owned())
+        // Ours, with no window and so no entry of its own.
+        .map(|p| if p == "nexus-castd" { "Casting".into() } else { p });
     let dirs = data_dirs();
     let found = app_of(&dirs, app_id).or_else(|| app_of(&dirs, program.as_deref()?));
     match found {

@@ -35,6 +35,20 @@ pub struct Record {
     pub private: Vec<String>,
 }
 
+impl Record {
+    /// Mark a connection as private; an empty one is none.
+    pub fn mark(&mut self, uuid: &str) -> Result<(), String> {
+        if uuid.is_empty() || self.private.iter().any(|u| u == uuid) {
+            return Ok(());
+        }
+        if self.private.len() >= 64 {
+            return Err("too many networks".into());
+        }
+        self.private.push(uuid.to_owned());
+        Ok(())
+    }
+}
+
 /// What the person at the screen may see of it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct State {
@@ -139,14 +153,11 @@ pub async fn account() -> zbus::Result<(String, String)> {
     call("RemoteAccount", &()).await?.body().deserialize()
 }
 
-/// Asks for the account password, then keeps the two and turns it on.
-pub async fn set(name: &str, hash: &str) -> zbus::Result<()> {
-    call("RemoteSet", &(name, hash)).await.map(drop)
-}
-
-/// Asks for the account password, then turns it on with what is kept.
-pub async fn on() -> zbus::Result<()> {
-    call("RemoteOn", &()).await.map(drop)
+/// Asks once for the account password, then turns it on: with this name and
+/// hash, or with those kept when both are empty, and with the connection `uuid`
+/// marked as private unless that is empty.
+pub async fn allow(name: &str, hash: &str, uuid: &str) -> zbus::Result<()> {
+    call("RemoteAllow", &(name, hash, uuid)).await.map(drop)
 }
 
 pub async fn off() -> zbus::Result<()> {
@@ -173,6 +184,17 @@ mod tests {
     fn the_hash_is_the_one_every_client_computes() {
         assert_eq!(nt_hash("password"), "8846f7eaee8fb117ad06bdd830b7586c");
         assert!(good_hash(&nt_hash("தமிழ் கடவுச்சொல்")));
+    }
+
+    #[test]
+    fn a_network_is_marked_once_and_not_without_end() {
+        let mut r = Record::default();
+        r.mark("").unwrap();
+        r.mark("a").unwrap();
+        r.mark("a").unwrap();
+        assert_eq!(r.private, ["a"]);
+        r.private = vec![String::new(); 64];
+        assert!(r.mark("b").is_err());
     }
 
     #[test]

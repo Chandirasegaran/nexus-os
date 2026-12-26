@@ -87,6 +87,13 @@ pub enum FaceStep {
     /// The password window is up.
     Password,
     Welcome,
+    /// Which camera, with what the chosen one sees.
+    Choose {
+        cameras: Vec<face::Lens>,
+        chosen: Option<usize>,
+        picture: Option<image::Handle>,
+        hint: Option<face::Hint>,
+    },
     Looking {
         picture: Option<image::Handle>,
         percent: u8,
@@ -114,18 +121,42 @@ pub struct FaceSetup {
     stream: std::os::unix::net::UnixStream,
     /// "Improve recognition": no welcome page.
     add: bool,
+    /// The camera to use; `None` once the learning has begun.
+    choosing: Option<usize>,
+    cameras: Vec<face::Lens>,
     percent: u8,
-    hint: face::Hint,
+    hint: Option<face::Hint>,
     picture: Option<image::Handle>,
 }
 
 impl FaceSetup {
     fn step(&self) -> FaceStep {
+        if self.choosing.is_some() {
+            return FaceStep::Choose {
+                cameras: self.cameras.clone(),
+                chosen: self.choosing,
+                picture: self.picture.clone(),
+                hint: self.hint,
+            };
+        }
         FaceStep::Looking {
             picture: self.picture.clone(),
             percent: self.percent,
-            hint: self.hint,
+            hint: self.hint.unwrap_or(face::Hint::Straight),
         }
+    }
+
+    /// Show what camera `number` sees.
+    fn try_camera(&mut self, number: usize) {
+        let _ = face::test(&self.stream, number);
+        self.choosing = Some(number);
+        (self.picture, self.hint) = (None, None);
+    }
+
+    fn learn(&mut self, number: usize) {
+        let _ = face::go(&self.stream, number);
+        self.choosing = None;
+        (self.picture, self.hint) = (None, None);
     }
 }
 
@@ -153,6 +184,7 @@ fn round(width: u32, height: u32, grey: &[u8]) -> image::Handle {
 
 /// Ask the service to learn a face. The pictures stay in this window.
 fn face_start(s: &mut Shared, add: bool, fx: &mut Fx) {
+    let cameras = face::cameras(face_socket(), &me_of(s).login);
     let stream = face::enrol(face_socket(), &me_of(s).login, add);
     let Ok((stream, read)) = stream.and_then(|s| Ok((s.try_clone()?, s))) else {
         fx.sheet = Some(Sheet::Face(FaceStep::Failed("Face unlock did not answer.")));
@@ -183,8 +215,10 @@ fn face_start(s: &mut Shared, add: bool, fx: &mut Fx) {
     s.face = Some(FaceSetup {
         stream,
         add,
+        choosing: None,
+        cameras,
         percent: 0,
-        hint: face::Hint::Straight,
+        hint: None,
         picture: None,
     });
     fx.sheet = Some(Sheet::Face(FaceStep::Password));
@@ -219,7 +253,7 @@ pub fn face_news(s: &mut Shared, news: FaceNews, fx: &mut Fx) {
     };
     match news {
         FaceNews::Allowed if setup.add => {
-            let _ = face::go(&setup.stream);
+            setup.learn(0);
             fx.sheet = Some(Sheet::Face(setup.step()));
         }
         FaceNews::Allowed => fx.sheet = Some(Sheet::Face(FaceStep::Welcome)),
@@ -232,7 +266,7 @@ pub fn face_news(s: &mut Shared, news: FaceNews, fx: &mut Fx) {
             fx.sheet = Some(Sheet::Face(setup.step()));
         }
         FaceNews::Hint(h) => {
-            setup.hint = h;
+            setup.hint = Some(h);
             fx.sheet = Some(Sheet::Face(setup.step()));
         }
         FaceNews::End(end) => {
@@ -251,8 +285,14 @@ pub fn face_news(s: &mut Shared, news: FaceNews, fx: &mut Fx) {
 pub fn face_ok(s: &mut Shared, step: &FaceStep, fx: &mut Fx) -> Option<Sheet> {
     match step {
         FaceStep::Welcome => {
-            let setup = s.face.as_ref()?;
-            let _ = face::go(&setup.stream);
+            let setup = s.face.as_mut()?;
+            let first = setup.cameras.iter().find(|c| c.infrared).map_or(0, |c| c.number);
+            setup.try_camera(first);
+            Some(Sheet::Face(setup.step()))
+        }
+        FaceStep::Choose { chosen, .. } => {
+            let setup = s.face.as_mut()?;
+            setup.learn((*chosen)?);
             Some(Sheet::Face(setup.step()))
         }
         FaceStep::Done(_) => {
@@ -264,6 +304,15 @@ pub fn face_ok(s: &mut Shared, step: &FaceStep, fx: &mut Fx) -> Option<Sheet> {
         }
         _ => None,
     }
+}
+
+/// Another camera was picked in the list.
+pub fn face_camera(s: &mut Shared, number: usize) -> Option<Sheet> {
+    let setup = s.face.as_mut()?;
+    if setup.choosing.is_some_and(|c| c != number) {
+        setup.try_camera(number);
+    }
+    Some(Sheet::Face(setup.step()))
 }
 
 fn picture(file: &Path) -> Option<image::Handle> {

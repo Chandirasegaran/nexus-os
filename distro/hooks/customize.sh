@@ -30,6 +30,15 @@ if [ -n "${NEXUS_DEB:-}" ]; then
   done
 fi
 
+# The light of the microphone key needs a driver of ours, and the image must have
+# it. The key DKMS signed it with would be the same on every computer: gone.
+if [ -n "${NEXUS_DEB:-}" ]; then
+  ls "$root"/lib/modules/*/updates/dkms/lenovo-wmi-hotkey-utilities.ko* ||
+    grep -qs '^CONFIG_LENOVO_WMI_HOTKEY_UTILITIES=' "$root"/boot/config-* ||
+    { echo "ERROR: the light driver was not built"; exit 1; }
+  rm -f "$root"/var/lib/dkms/mok.*
+fi
+
 chroot "$root" locale-gen
 # Database for the "which package has this command" answer.
 # Without our own list: an image is made before the release that fills it.

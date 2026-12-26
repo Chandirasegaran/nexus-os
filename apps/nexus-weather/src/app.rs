@@ -1,6 +1,7 @@
 //! The window's state and what each message does to it.
 
 use crate::{
+    draw::icon,
     look::{self, Conditions, Look},
     units, view, work,
 };
@@ -63,8 +64,7 @@ pub struct Forecasts {
     pub metric: usize,
     /// The hour the sky shows; `None` is now.
     pub hour: Option<usize>,
-    /// The sky fades from the first to the second since `changed`.
-    pub from: Look,
+    /// The sky, which fades in since `changed`.
     pub to: Look,
     pub changed: Instant,
     /// When the chart began to draw itself in.
@@ -95,9 +95,6 @@ impl Forecasts {
             return Conditions {
                 code: 1,
                 cloud: 20.0,
-                rain: 0.0,
-                wind: 8.0,
-                from: 270.0,
                 unix: now,
                 latitude: at.as_ref().map_or(20.0, |c| c.latitude),
                 longitude: at.as_ref().map_or(0.0, |c| c.longitude),
@@ -107,9 +104,6 @@ impl Forecasts {
         Conditions {
             code: hour.map_or(f.code, |h| h.code),
             cloud: hour.map_or(f.cloud, |h| h.cloud),
-            rain: hour.map_or(f.rain, |h| h.rain),
-            wind: hour.map_or(f.wind, |h| h.wind),
-            from: f.from,
             unix: hour
                 .and_then(|h| units::unix_of(&h.time, f.offset))
                 .unwrap_or(now),
@@ -118,12 +112,10 @@ impl Forecasts {
         }
     }
 
-    /// Start a fade to the sky that is due, from the one now on screen.
+    /// Start a fade to the sky that is due.
     fn turn_sky(&mut self) {
         let next = look::look(&self.conditions());
         if next != self.to {
-            let share = self.changed.elapsed().as_secs_f32() / view::FADE.as_secs_f32();
-            self.from = look::mix(&self.from, &self.to, share);
             self.to = next;
             self.changed = Instant::now();
         }
@@ -371,7 +363,6 @@ impl App for Forecasts {
             search: Search::default(),
             metric: 0,
             hour: None,
-            from: Look::default(),
             to: Look::default(),
             changed: Instant::now(),
             drawn: Instant::now(),
@@ -379,8 +370,6 @@ impl App for Forecasts {
             scale: 1.0,
         };
         app.read();
-        // The first sky does not fade in from black.
-        app.from = app.to;
         app
     }
 
@@ -496,8 +485,12 @@ impl App for Forecasts {
             "wind": units::wind_unit(&self.settings.wind).0,
             "temperature": now.map(|f| nexus_forecast::degrees(f.temperature, self.settings.fahrenheit)),
             "days": now.map(|f| f.days.len()),
-            "sky": { "stars": self.to.stars, "sun": self.to.sun[2], "rain": self.to.rain,
-                     "snow": self.to.snow, "fog": self.to.fog, "storm": self.to.storm },
+            "picture": now.map(|f| {
+                let hour = self.hour.and_then(|i| f.hours.get(i));
+                let kind = icon::kind(hour.map_or(f.code, |h| h.code));
+                format!("{kind:?}").to_lowercase()
+            }),
+            "day": now.map(|f| self.hour.and_then(|i| f.hours.get(i)).map_or(f.day, |h| h.day)),
             "saver": self.saver,
         })
     }

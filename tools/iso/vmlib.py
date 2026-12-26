@@ -87,7 +87,7 @@ def same_bytes(overlay, base, offset, size):
 class VM:
     def __init__(self, out, name, firmware, disks, iso=None, vars_file=None, usb_iso=None,
                  payload=None, throttle=None, agent=True,
-                 gpu="virtio-vga", sector=512, tablet=False):
+                 gpu="virtio-vga", sector=512, tablet=False, forward=None):
         os.makedirs(out, exist_ok=True)
         self.out, self.name = out, name
         self.serial = os.path.join(out, f"{name}.serial.log")
@@ -102,7 +102,7 @@ class VM:
                "-device", gpu + (",xres={},yres={}".format(*os.environ["NEXUS_VM_RES"].split("x")) if os.environ.get("NEXUS_VM_RES") else ""),
                "-serial", f"file:{self.serial}", "-qmp", f"unix:{sock['qmp']},server=on,wait=off",
                "-rtc", "base=localtime", "-no-reboot",
-               "-netdev", "user,id=n0", "-device", "virtio-net-pci,netdev=n0",
+               "-netdev", "user,id=n0" + (",hostfwd=tcp:127.0.0.1:{}-:{}".format(*forward) if forward else ""), "-device", "virtio-net-pci,netdev=n0",
                "-device", "virtio-serial-pci",
                "-chardev", f"socket,id=agent,path={sock['agent']},server=on,wait=off",
                "-device", "virtserialport,chardev=agent,name=nx"]

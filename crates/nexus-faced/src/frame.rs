@@ -45,6 +45,23 @@ impl Frame {
         sum as f32 / self.pixels.len().max(1) as f32
     }
 
+    /// The light of the brightest tenth. A lamp lights a face and hardly the
+    /// room behind it, so the middle of the whole picture says little.
+    pub fn bright(&self) -> f32 {
+        let mut counts = [0u64; 256];
+        for p in &self.pixels {
+            counts[usize::from(*p)] += 1;
+        }
+        let wanted = (self.pixels.len() as u64 / 10).max(1);
+        let (mut had, mut sum) = (0, 0);
+        for (value, count) in counts.iter().enumerate().rev() {
+            let take = (*count).min(wanted - had);
+            had += take;
+            sum += take * value as u64;
+        }
+        sum as f32 / wanted as f32
+    }
+
     /// Sum and count of the light added by the lamp over `area`.
     fn added(lit: &Self, unlit: &Self, area: Area) -> (u64, u64) {
         let (x0, y0, x1, y1) = area;
@@ -122,6 +139,14 @@ mod tests {
 
     fn rounded(r: f32) -> f32 {
         if r < 1.0 { 190.0 - 70.0 * r * r } else { 30.0 }
+    }
+
+    #[test]
+    fn a_lit_face_in_a_black_room_is_not_dark() {
+        let night = frame(|r| if r < 0.9 { 120.0 } else { 2.0 });
+        assert!(night.mean() < 25.0 && night.bright() > 60.0, "{} {}", night.mean(), night.bright());
+        assert!(frame(|_| 8.0).bright() < 9.0);
+        assert_eq!(Frame::default().bright(), 0.0);
     }
 
     #[test]

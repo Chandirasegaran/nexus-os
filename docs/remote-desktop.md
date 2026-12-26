@@ -10,8 +10,9 @@ Settings, System, Remote desktop.
 1. **Name and password**: a name and a password of their own, at least 10
    characters, or **Make one** (shown once). Never the PIN. Saving asks for your
    account password and turns it on.
-2. **Networks**: mark the network you are on as private. Until then the firewall
-   stays closed.
+2. **Networks**: the network in use is marked as private with it, if none in use
+   is yet: others on it can connect. On another network later the page says
+   "Nobody can connect yet" and has **Allow**; until then the firewall stays closed.
 3. On the other computer use any Remote Desktop program (Windows, Android,
    iPhone, Mac, FreeRDP, our app) with the address, name and password shown.
    The first time it shows a certificate: compare its fingerprint with the one
@@ -129,7 +130,8 @@ servers. It pulls `reqwest` (for Kerberos, which we do not use) into the build.
 
 `tools/dev/smoke/remote-desktop.sh` and `remote-desktop-refusals.sh`: the real
 window manager, server and root helper, with our client and FreeRDP; polkit,
-NetworkManager and nft are stand-ins. The switch in Settings is clicked with the
+NetworkManager and nft are stand-ins. `tools/iso/login_test.py remote` does it
+in a virtual machine with the real ones and FreeRDP. The switch in Settings is clicked with the
 stand-in polkit. Build and run:
 
 ```sh
@@ -138,6 +140,5 @@ SMOKE_CRATES="nexus-remoted nexus-remote nexus-system nexus-lock nexus-settings"
 ```
 
 Not tried: Settings with the real password window (the real `polkitd` takes no
-agent in a container, which has no login session), a real computer and network, the real nftables and NetworkManager,
-Windows, Android, iPhone and Mac clients, the password window during a session,
+agent in a container, which has no login session), a real computer and network, Windows, Android, iPhone and Mac clients, the password window during a session,
 another session in front, several screens, HDR, a screen with scaling.

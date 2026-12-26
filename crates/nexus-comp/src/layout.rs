@@ -412,6 +412,8 @@ pub struct Cell {
 
 /// Height kept clear above the overview grid for the workspace strip.
 pub const OVERVIEW_TOP: i32 = 140;
+/// Room under each window of the overview for its name.
+pub const OVERVIEW_NAME: i32 = 36;
 
 /// Lay `windows` out as the overview grid inside `area` (the work area).
 pub fn overview(windows: &[Rect], area: Rect) -> Vec<Cell> {
@@ -430,7 +432,7 @@ pub fn overview(windows: &[Rect], area: Rect) -> Vec<Cell> {
         .enumerate()
         .map(|(i, w)| {
             let (ww, wh) = (f64::from(w.size.w.max(1)), f64::from(w.size.h.max(1)));
-            let scale = 0.9f64.min((cw - 28.0) / ww).min((ch - 28.0) / wh).max(0.02);
+            let scale = 0.9f64.min((cw - 28.0) / ww).min((ch - 28.0 - f64::from(OVERVIEW_NAME)) / wh).max(0.02);
             let row = i / cols;
             let in_row = if row == rows - 1 {
                 n - row * cols
@@ -440,7 +442,8 @@ pub fn overview(windows: &[Rect], area: Rect) -> Vec<Cell> {
             let x0 = f64::from(area.loc.x) + (f64::from(area.size.w) - in_row as f64 * cw) / 2.0;
             Cell {
                 x: x0 + (i % cols) as f64 * cw + (cw - ww * scale) / 2.0,
-                y: f64::from(area.loc.y + OVERVIEW_TOP) + row as f64 * ch + (ch - wh * scale) / 2.0,
+                y: f64::from(area.loc.y + OVERVIEW_TOP) + row as f64 * ch
+                    + (ch - f64::from(OVERVIEW_NAME) - wh * scale) / 2.0,
                 scale,
             }
         })
@@ -466,7 +469,7 @@ pub fn overview_put(
     let (y, fy) = along(
         wanted.y,
         area.loc.y + OVERVIEW_TOP,
-        area.size.h - OVERVIEW_TOP,
+        area.size.h - OVERVIEW_TOP - OVERVIEW_NAME,
         thumb.h,
     );
     ((x, y).into(), (fx, fy).into())
@@ -509,13 +512,13 @@ mod tests {
     fn a_window_dropped_in_the_overview_stays_on_screen() {
         let area = r(0, 32, 1000, 740);
         let thumb = Size::from((200.0, 100.0));
-        let (at, share) = overview_put(p(400.0, 422.0), thumb, area);
-        assert_eq!((at, share), (p(400.0, 422.0), p(0.5, 0.5)));
+        let (at, share) = overview_put(p(400.0, 404.0), thumb, area);
+        assert_eq!((at, share), (p(400.0, 404.0), p(0.5, 0.5)));
         // Under the strip, and off the edges.
         let (at, share) = overview_put(p(-50.0, 40.0), thumb, area);
         assert_eq!((at, share), (p(0.0, 172.0), p(0.0, 0.0)));
         let (at, share) = overview_put(p(2000.0, 2000.0), thumb, area);
-        assert_eq!((at, share), (p(800.0, 672.0), p(1.0, 1.0)));
+        assert_eq!((at, share), (p(800.0, 636.0), p(1.0, 1.0)));
         // Larger than the room.
         let (at, share) = overview_put(p(5.0, 5.0), (1200.0, 900.0).into(), area);
         assert_eq!((at, share), (p(0.0, 172.0), p(0.0, 0.0)));
@@ -645,7 +648,7 @@ mod tests {
             let cells = overview(&windows, area);
             let boxes: Vec<_> = cells
                 .iter()
-                .map(|c| (c.x, c.y, c.x + 900.0 * c.scale, c.y + 600.0 * c.scale))
+                .map(|c| (c.x, c.y, c.x + 900.0 * c.scale, c.y + 600.0 * c.scale + f64::from(OVERVIEW_NAME)))
                 .collect();
             for (i, a) in boxes.iter().enumerate() {
                 assert!(a.0 >= 0.0 && a.2 <= 1280.0 && a.1 >= 130.0 && a.3 <= 740.0);

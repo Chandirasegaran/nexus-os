@@ -75,19 +75,39 @@ until("stop reached the device", lambda: "STOP" in log("chromecast"))
 os.rename(f"{out}/chromecast/log", f"{out}/chromecast/log.file")
 print("ok chromecast file")
 
-# All sound to a Cast speaker.
+
+def mode(what):
+    with open(f"{out}/chromecast/mode", "w") as f:
+        f.write(what)
+
+
+# All sound to a Cast speaker: as one endless file, and to one that refuses
+# that, in pieces.
 cast.Sound(names["speaker"])
 until("speaker", casting)
-until("sound pieces fetched", lambda: "fetched" in log("chromecast"))
+if "stream" not in log("chromecast"):
+    fail("the speaker did not get the endless file")
+stop()
+mode("pieces")
+cast.Sound(names["speaker"])
+until("speaker, pieces", casting)
 stop()
 os.rename(f"{out}/chromecast/live.ts", f"{out}/chromecast/sound.ts")
 os.rename(f"{out}/chromecast/log", f"{out}/chromecast/log.sound")
 print("ok speaker")
 
 # The screen to the Chromecast, as a live stream.
+# This one refuses the endless file and gets the pieces.
+cast.Screen(names["chromecast"])
+until("chromecast screen, pieces", casting)
+if "picture and sound" not in log("chromecast"):
+    fail("the television did not get the pieces")
+stop()
+mode("")
 cast.Screen(names["chromecast"])
 until("chromecast screen", casting)
-until("live pieces fetched", lambda: "fetched" in log("chromecast"))
+if "stream" not in log("chromecast"):
+    fail("the television did not get the endless file")
 stop()
 print("ok chromecast screen")
 
@@ -98,12 +118,6 @@ until("dlna fetched", lambda: "fetched" in log("dlna"))
 stop()
 until("stop reached the television", lambda: "stop" in log("dlna"))
 print("ok dlna file")
-
-
-
-def mode(what):
-    with open(f"{out}/chromecast/mode", "w") as f:
-        f.write(what)
 
 
 def refused():
@@ -127,8 +141,8 @@ print("ok casting means playing")
 
 # A player that fails, and one that stays busy: an end and a plain sentence.
 for what, sentence, seconds in [
-    ("error", "The device could not play this.", 15),
-    ("stuck", "The device showed no picture.", 40),
+    ("error", "The device could not play this.", 30),
+    ("stuck", "The device showed no picture.", 55),
 ]:
     mode(what)
     loads = log("chromecast").count("load ")
@@ -139,9 +153,12 @@ for what, sentence, seconds in [
     took = time.time() - begun
     if refused() != sentence:
         fail(f"{what}: said {refused()!r}")
-    # Without a picture it is given 20 s, no less and not much more.
-    if what == "stuck" and not 18 <= took <= 25:
-        fail(f"stuck: ended after {took:.1f} s, not 20")
+    if log("chromecast").count("load ") != loads + 2:
+        fail(f"{what}: not both ways were tried")
+    # Without a picture it is given 12 s for the one way and 20 s for the
+    # other, no less and not much more. The pretend one looks for 6 s first.
+    if what == "stuck" and not 30 <= took <= 45:
+        fail(f"stuck: ended after {took:.1f} s, not 32 to 40")
     print(f"ok chromecast {what}: {sentence!r} {took:.1f} s after LOAD")
 mode("")
 cast.Stop()

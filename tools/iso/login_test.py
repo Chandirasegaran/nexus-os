@@ -1,9 +1,9 @@
 """Login, lock, sleep and the password window in QEMU.
 
     NEXUS_KEEP=1 tools/iso/test-install.sh uefi   # makes the installed disk
-    python3 -B tools/iso/login_test.py [live|installed|accounts|monitors|pin|sleep|soak|extras]
+    python3 -B tools/iso/login_test.py [live|installed|accounts|monitors|pin|sleep|soak|extras|remote]
 """
-import base64, json, os, sys, time
+import base64, json, os, subprocess, sys, time
 
 from vmlib import VM, close, login_screen
 from install_test import BASE, PASSWORD, USER, Scenario, live, qcow2
@@ -428,6 +428,47 @@ echo $n $p $(awk '/^Pss:/{print $2}' /proc/$p/smaps_rollup) $(ls /proc/$p/fd | w
 awk '/^MemTotal/{t=$2} /^MemAvailable/{a=$2} END{print "used", 1, t-a, 0}' /proc/meminfo"""
 
 
+def remote():
+    """Remote desktop on an installed system with the real firewall and
+    NetworkManager: one question for the password, then another computer (this
+    one, with FreeRDP: NEXUS_RDP says how to start it) sees the desktop."""
+    s = Scenario("login-remote")
+    client = os.environ.get("NEXUS_RDP", "xfreerdp3").split()
+    port, word = 13389, "remote-pass-12"
+
+    def connect(password):
+        return subprocess.run([*client, f"/v:127.0.0.1:{port}", "/u:asha", f"/p:{password}", "/cert:ignore",
+                               "+auth-only"], capture_output=True, text=True, timeout=60)
+
+    def came():
+        return vm.sh("journalctl -b -t nexus-comp --no-pager | grep -c 'remote connection from'")[1].strip()
+
+    with installed_vm(s, forward=(port, 3389)) as vm:
+        vm.ready()
+        sign_in(s, vm, [PASSWORD], "signs in")
+        time.sleep(5)
+        s.check("closed before it is on", vm.sh("ss -Hltn | grep -q :3389 || nft list ruleset | grep -q 'dport 3389'")[0] != 0)
+        vm.sh(f"""uuid=$(nmcli -t -f UUID,TYPE c show --active | grep ethernet | cut -d: -f1)
+hash=$(printf {word} | iconv -t utf-16le | openssl md4 -provider legacy -provider default | sed 's/.*= //')
+echo "busctl call org.nexusos.System1 /org/nexusos/System1 org.nexusos.System1 RemoteAllow sss asha $hash $uuid && nexus-msg '{{\\"cmd\\":\\"remote-start\\"}}'" >/tmp/allow.sh; chmod 644 /tmp/allow.sh""", check=True)
+        terminal(s, vm)
+        vm.type("sh /tmp/allow.sh\n")
+        s.check("it asks for the password", vm.wait_screen(secure_prompt, 20), vm.shot("asks"))
+        s.check("and is still closed", vm.sh("nft list ruleset | grep -q 'dport 3389'")[0] != 0)
+        vm.type(PASSWORD + "\n")
+        s.check("the port opens for the network in use", until(
+            lambda: vm.sh("ss -Hltn | grep -q :3389 && nft list ruleset | grep -q 'dport 3389'")[0] == 0, 30),
+            vm.sh("nft list ruleset | grep 3389; cat /tmp/allow.sh | cut -c1-90")[1].replace("\n", " | "))
+        time.sleep(1)
+        connect("not-the-password")
+        s.check("a wrong password does not come in", came() == "0", came())
+        said = connect(word)
+        s.check("the right one does", until(lambda: came() != "0", 10), (said.stdout + said.stderr)[-300:])
+        vm.shot("connected")
+        vm.sh("systemctl poweroff")
+    return s.finish()
+
+
 def soak():
     """A long working day in short: every app opened, used and closed, the
     menus, the lock, over and over for NEXUS_SOAK minutes. Nothing may end,
@@ -588,5 +629,5 @@ def extras():
 
 if __name__ == "__main__":
     which = sys.argv[1:] or ["live", "installed", "accounts", "monitors", "pin", "sleep"]
-    results = [{"live": live_boot, "installed": installed, "accounts": accounts, "monitors": monitors, "pin": pin, "sleep": sleep, "soak": soak, "extras": extras}[name]() for name in which]
+    results = [{"live": live_boot, "installed": installed, "accounts": accounts, "monitors": monitors, "pin": pin, "sleep": sleep, "soak": soak, "extras": extras, "remote": remote}[name]() for name in which]
     sys.exit(0 if all(results) else 1)

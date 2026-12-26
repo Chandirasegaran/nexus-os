@@ -174,6 +174,19 @@ for f in /usr/bin/nexus-* /usr/libexec/nexus-*; do ldd "$f" 2>/dev/null || true;
   sed -n "s/.* => \(\/[^ ]*\) .*/\1/p" | sort -u | xargs -r readlink -f | sort -u |
   { xargs -r dpkg -S 2>/dev/null || true; } | cut -d: -f1 | sort -u >"$share/protected-packages"
 
+# Drivers Debian's kernel lacks (/usr/src/nexusos-*), for the kernels that are
+# here; DKMS itself does it for later ones. Never worth a failed update.
+drivers=nexusos-lights/1.0
+if command -v dkms >/dev/null; then
+  dkms status "$drivers" 2>/dev/null | grep -q . || dkms add "$drivers" || true
+  for build in /lib/modules/*/build; do
+    [ -e "$build/Makefile" ] || continue
+    kernel="$(basename "$(dirname "$build")")"
+    dkms status "$drivers" -k "$kernel" 2>/dev/null | grep -q installed && continue
+    dkms install "$drivers" -k "$kernel" || echo "nexusos: $drivers was not built for $kernel" >&2
+  done
+fi
+
 fc-cache -s
 glib-compile-schemas /usr/share/glib-2.0/schemas
 

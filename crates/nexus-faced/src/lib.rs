@@ -3,6 +3,7 @@
 
 pub mod engine;
 pub mod frame;
+pub mod lamp;
 pub mod model;
 pub mod server;
 pub mod store;
@@ -55,12 +56,35 @@ pub trait Models: Send + Sync {
     fn load(&self) -> Result<Box<dyn Model>, String>;
 }
 
-/// The camera of this computer.
+/// One camera of this computer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lens {
+    pub name: String,
+    /// Which piece of hardware it is; face data is only good with the same one.
+    /// Empty when it cannot be used.
+    pub id: String,
+    /// Infrared, so that a photo does not fool it. The others are only named.
+    pub infrared: bool,
+}
+
+/// The cameras of this computer.
 pub trait Cameras: Send + Sync {
-    fn kind(&self) -> face::Camera;
-    /// Which infrared camera it is; face data is only good with the same one.
-    fn id(&self) -> String;
-    fn open(&self) -> io::Result<Box<dyn Stream>>;
+    /// Looked at afresh at each question, always in the same order.
+    fn list(&self) -> Vec<Lens>;
+    /// The infrared camera `id`.
+    fn open(&self, id: &str) -> io::Result<Box<dyn Stream>>;
+
+    fn kind(&self) -> face::Camera {
+        match &self.list()[..] {
+            [] => face::Camera::None,
+            all if all.iter().any(|l| l.infrared) => face::Camera::Infrared,
+            _ => face::Camera::Ordinary,
+        }
+    }
+
+    fn has(&self, id: &str) -> bool {
+        self.list().iter().any(|l| l.infrared && l.id == id)
+    }
 }
 
 /// Pictures as they come, light on and off in turns.

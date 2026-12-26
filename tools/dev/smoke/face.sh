@@ -114,8 +114,21 @@ for look in dark light; do
     [[ ! -e $face/camera ]] || fail "the camera opened before Get started"
     sleep 0.4
     shot "$look-1-welcome"
+    # First the choice of a camera, which shows what each sees and learns nothing.
+    # The ordinary one is listed and cannot be taken.
     scene asha far
     click 775 448 # Get started
+    expect "the cameras" 2 st 'len((a["sheet"] or {}).get("cameras", []))'
+    expect "tried: too far" "Come closer" face_hint
+    expect "a picture to try with" true st '(a["sheet"] or {}).get("picture")'
+    sleep 0.3
+    shot "$look-h-choose"
+    scene asha
+    expect "tried: found" "This camera sees you well" face_hint
+    [[ ! -e $face/state/4242 ]] || fail "learned while only trying the camera"
+    scene asha far
+    key Return # Use this camera
+    expect "learning" "Learning your face" st '(a["sheet"] or {}).get("title")'
     expect "a hint" "Come closer" face_hint
     expect "a live picture" true st '(a["sheet"] or {}).get("picture")'
     sleep 0.3

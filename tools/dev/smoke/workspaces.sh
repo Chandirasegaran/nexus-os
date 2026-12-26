@@ -134,6 +134,35 @@ expect "Alt+Tab goes to the previous window" true field 2 focused
 key alt+Tab
 expect "and back again" true field 1 focused
 pass "Alt+Tab switches in most-recent order"
+# The list by mouse while Alt is held: 1 (in front), 2 and 3, from left to
+# right in the middle of the screen.
+xdotool keydown alt
+xdotool key Tab
+expect "switcher open" true stat_of switcher
+move 420 400
+shot switcher-hover
+xdotool click 1
+expect "a click closes the list" false stat_of switcher
+expect "a click picks what it was on" true field 1 focused
+xdotool keyup alt
+sleep 0.3
+expect "letting go of Alt changes nothing" true field 1 focused
+xdotool keydown alt
+xdotool key Tab
+expect "switcher open" true stat_of switcher
+click 640 467
+expect "a click on the name picks it too" true field 2 focused
+xdotool keyup alt
+xdotool keydown alt
+xdotool key Tab
+expect "switcher open" true stat_of switcher
+click 60 700
+expect "a click beside the list closes it" false stat_of switcher
+xdotool keyup alt
+expect "and changes nothing" true field 2 focused
+key alt+Tab
+expect "keys as before" true field 1 focused
+pass "Alt+Tab: a window can be clicked"
 
 key super+m
 expect "Win+M" true field 1 minimized

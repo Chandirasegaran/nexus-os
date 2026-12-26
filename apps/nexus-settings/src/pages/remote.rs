@@ -34,6 +34,18 @@ pub struct State {
     following: bool,
 }
 
+impl Seen {
+    /// The network to open when nobody could connect yet: the one in use, if
+    /// none in use is private.
+    fn to_open(&self) -> Option<&(String, String)> {
+        let private = |n: &&(String, String)| self.kept.private.contains(&n.0);
+        match self.networks.iter().find(private) {
+            Some(_) => None,
+            None => self.networks.first(),
+        }
+    }
+}
+
 /// `nmcli -t` puts a `\` before a `:` that is part of a name.
 fn networks(list: &str) -> Vec<(String, String)> {
     list.lines()
@@ -139,12 +151,19 @@ fn rows(installed: bool, seen: Option<&Seen>) -> Vec<Group> {
     let on = seen.kept.on;
     let mut top = vec![
         Row::toggle("remote-on", "Let others connect to this computer", on)
-            .help("They see this screen and use it as you do."),
+            .help("They see this screen and use it as you do. The network in use becomes a private one: others on it can connect."),
         Row::button("remote-account", "Name and password", "Change")
             .help("Of their own, for connecting from another computer."),
         Row::button("remote-generate", "Password made for you", "Make one")
             .help("Long and random, shown once."),
     ];
+    if let Some((_, name)) = seen.to_open().filter(|_| on) {
+        top.insert(
+            1,
+            Row::button("remote-open", "Nobody can connect yet", "Allow")
+                .help(format!("\u{201c}{name}\u{201d} is not marked as private.")),
+        );
+    }
     // One plain sentence about the internet.
     top.push(Row::info("remote-vpn", "Over the internet", "Use a VPN")
         .help("Do not open a port on your router for this."));
@@ -201,7 +220,7 @@ fn form(login: &str, password: &str) -> Sheet {
     let form = if password.is_empty() {
         Form::new(
             "Name and password for connecting",
-            "At least 10 characters, and not your PIN. Saving asks for your own password.",
+            "At least 10 characters, and not your PIN. Saving asks for your own password and lets others on this network connect.",
             "Save",
             Then::RemoteAccount,
         )
@@ -212,7 +231,7 @@ fn form(login: &str, password: &str) -> Sheet {
         // Shown, to be written down.
         Form::new(
             "Your new password",
-            "Write it down now: it is not shown again. Saving asks for your own password.",
+            "Write it down now: it is not shown again. Saving asks for your own password and lets others on this network connect.",
             "Save",
             Then::RemoteAccount,
         )
@@ -249,13 +268,16 @@ pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {
         return;
     };
     let kept = seen.kept.clone();
+    let open = seen.to_open().map(|n| n.0.clone()).unwrap_or_default();
     let login = super::accounts::me().login;
     let name = if kept.name.is_empty() { &login } else { &kept.name };
     match id {
         "remote-on" if kept.on => ask(fx, "Off", || helper(remote::off())),
         // Without a name and a password there is nothing to turn on yet.
         "remote-on" if kept.name.is_empty() => fx.sheet = Some(form(name, "")),
-        "remote-on" => ask(fx, "On", || helper(remote::on())),
+        "remote-on" | "remote-open" => {
+            ask(fx, "On", move || helper(remote::allow("", "", &open)));
+        }
         "remote-account" => fx.sheet = Some(form(name, "")),
         "remote-generate" => match remote::generate() {
             Ok(password) => fx.sheet = Some(form(name, &password)),
@@ -283,7 +305,9 @@ fn is_pin(login: &str, password: &str) -> bool {
     )
 }
 
-pub fn submit(values: &[String], fx: &mut Fx) -> Result<(), String> {
+pub fn submit(s: &Shared, values: &[String], fx: &mut Fx) -> Result<(), String> {
+    let open = s.remote.seen.as_ref().and_then(Seen::to_open);
+    let open = open.map(|n| n.0.clone()).unwrap_or_default();
     let value = |i: usize| values.get(i).map_or("", String::as_str);
     let name = value(0).trim().to_owned();
     if !remote::good_name(&name) {
@@ -305,7 +329,7 @@ pub fn submit(values: &[String], fx: &mut Fx) -> Result<(), String> {
         if pin {
             return Err("Not saved: choose a password that is not your PIN".into());
         }
-        helper(remote::set(&name, &hash))
+        helper(remote::allow(&name, &hash, &open))
     });
     Ok(())
 }
@@ -318,6 +342,23 @@ mod tests {
     fn only_real_networks_with_their_names() {
         let list = "u1:802-11-wireless:Cafe\\: upstairs\nu2:loopback:lo\nu3:bridge:docker0\n";
         assert_eq!(networks(list), [("u1".into(), "Cafe: upstairs".into())]);
+    }
+
+    #[test]
+    fn the_network_in_use_is_opened_unless_one_already_is() {
+        let mut seen = Seen {
+            networks: vec![("a".into(), "Home".into()), ("b".into(), "Cable".into())],
+            ..Seen::default()
+        };
+        assert_eq!(seen.to_open().map(|n| &n.0[..]), Some("a"));
+        // It is said in plain words when it is on and nobody can come in.
+        let words = |s: &Seen| format!("{:?}", rows(true, Some(s)));
+        assert!(!words(&seen).contains("remote-open"));
+        seen.kept.on = true;
+        assert!(words(&seen).contains("remote-open"));
+        seen.kept.private = vec!["old".into(), "b".into()];
+        assert_eq!(seen.to_open(), None);
+        assert!(!words(&seen).contains("remote-open"));
     }
 
     #[test]

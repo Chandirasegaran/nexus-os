@@ -5,8 +5,8 @@ Built for 0.1.2. It is there only in a build that was given the two models (see
 `nexus-faced`. It is off until a user sets it up.
 
 **What has been tried:** the whole flow with a made-up camera and model, and the
-two real models on empty pictures, noise and a face drawn by arithmetic. **No
-infrared camera and no face of a person has been tried**, so nothing is known
+two real models on empty pictures, noise and a face drawn by arithmetic. The lamp of one infrared
+camera was tried. **No face of a person has been tried**, so nothing is known
 about how well it knows people or how well it refuses a photo. It is not
 certified and gets its own security review (phase 6 of `PLAN.md`).
 
@@ -24,6 +24,24 @@ end. Who asks is read from the socket. A user reaches their own account, root
 any, the login screen may only ask `offer`. `verify NAME admin` is for root (the
 password window's PAM) alone. Closing the connection stops the camera. The
 service takes no arguments and ends after three idle minutes.
+
+## The camera and its lamp
+
+"Get started" lists every camera with its name and shows live what the chosen
+one sees, with one sentence ("Come closer", "Too dark", "This camera sees you well").
+Nothing is learned before "Use this camera". Ordinary cameras are listed too, so
+that nobody looks for them, and cannot be taken.
+
+Many infrared cameras keep their lamp off until they are told: Windows does that
+through a Microsoft extension of USB video (unit `0f3f95dc-2632-4c4e-92c9-a04782f43bc8`,
+control 6, "face authentication"). `lamp.rs` finds the unit in the camera's USB
+description, asks for a lamp that goes on and off with every picture, and puts
+the old setting back afterwards. Without this the picture stays black: this was
+"Too dark" on a Lenovo Yoga Slim 7 (14IMH9). The unit and its values were read
+on that laptop, and the lamp then lit every second picture.
+
+"Too dark" looks at the brightest tenth of the picture, not at all of it: a face
+in a dark room fills only a part.
 
 ## Limits
 

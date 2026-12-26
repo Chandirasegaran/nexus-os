@@ -6,7 +6,7 @@ use crate::{
     ops::{self, COLOURS, Op, Tool},
     places::Settings,
     take::{Area, Shot},
-    wl::{Event, Place, Result, Wl},
+    wl::{Cursor, Event, Place, Result, Wl},
 };
 use image::RgbaImage;
 use nexus_ipc::WindowInfo;
@@ -118,6 +118,8 @@ enum Item {
     Markup,
     Colour,
     Close,
+    /// Take the rectangle as it is now, or record it.
+    Take,
     /// Quick markup.
     Tool(Tool),
     Undo,
@@ -131,6 +133,12 @@ const GAP: f64 = 2.0;
 const PAD: f64 = 6.0;
 const DELAYS: [u32; 4] = [0, 3, 5, 10];
 const SLIDE: f32 = 0.15;
+/// Two presses this close together are a double click.
+const DOUBLE: Duration = Duration::from_millis(400);
+
+fn near(a: (f64, f64), b: (f64, f64)) -> bool {
+    (a.0 - b.0).hypot(a.1 - b.1) < 5.0
+}
 
 mod key {
     pub const ESC: u32 = 1;
@@ -165,7 +173,8 @@ enum Drag {
     /// The held rectangle, from where it was taken hold of.
     Move((f64, f64), Area),
     /// Its sides that follow the pointer: left, top, right, bottom.
-    Resize([bool; 4]),
+    /// It is resized from what it was, so that a side can pass its opposite.
+    Resize([bool; 4], Area),
     Free,
     Bar((f64, f64)),
 }
@@ -193,7 +202,8 @@ struct Picker<'a> {
     opened: Option<Instant>,
     pointer: Option<(f64, f64)>,
     on: usize,
-    ctrl: bool,
+    /// When and where the button last went down, for a double click.
+    pressed: Option<(Instant, (f64, f64))>,
     sel: Option<Area>,
     free: Vec<(f64, f64)>,
     drag: Drag,
@@ -204,6 +214,16 @@ struct Picker<'a> {
     marking: Option<Marking>,
     /// Picking a colour: the magnifier shows.
     picking: bool,
+}
+
+/// The bar beside a rectangle that can still be moved and sized.
+fn held_items(record: bool) -> Vec<Item> {
+    let mut all = vec![Item::Take, Item::Line];
+    if !record {
+        all.push(Item::Markup);
+    }
+    all.extend([Item::Delay, Item::Line, Item::Close]);
+    all
 }
 
 fn items(record: bool, marking: bool) -> Vec<Item> {
@@ -252,14 +272,18 @@ fn items(record: bool, marking: bool) -> Vec<Item> {
 }
 
 fn width_of(item: Item) -> f64 {
-    if item == Item::Line { 9.0 } else { BUTTON }
+    match item {
+        Item::Line => 9.0,
+        Item::Take => 92.0,
+        _ => BUTTON,
+    }
 }
 
 fn icon(item: Item) -> &'static str {
     match item {
         Item::Snip => icons::SNIP,
         Item::Record => icons::RECORD,
-        Item::Line => "",
+        Item::Line | Item::Take => "",
         Item::Shape(Shape::Rect) => icons::RECT,
         Item::Shape(Shape::Window) => icons::WINDOW,
         Item::Shape(Shape::Full) => icons::FULL,
@@ -290,7 +314,7 @@ impl Picker<'_> {
             Item::Snip => "Snip (V)".into(),
             Item::Record => "Record (V)".into(),
             Item::Line => String::new(),
-            Item::Shape(Shape::Rect) => "Rectangle (R): arrows move, Shift+arrows size".into(),
+            Item::Shape(Shape::Rect) => "Rectangle (R)".into(),
             Item::Shape(Shape::Window) => "Window (W)".into(),
             Item::Shape(Shape::Full) => "Full screen (F)".into(),
             Item::Shape(Shape::Free) => "Freehand (H)".into(),
@@ -301,6 +325,7 @@ impl Picker<'_> {
             Item::Pointer => format!("Pointer: {}", on(self.settings.pointer)),
             Item::Markup => format!("Quick markup: {} (Q)", on(self.settings.markup)),
             Item::Colour => "Colour picker (C)".into(),
+            Item::Take => "Enter, or a double click. Arrows move, Shift+arrows size".into(),
             Item::Close => "Close (Esc)".into(),
             Item::Tool(Tool::Highlighter) => "Highlighter (H)".into(),
             Item::Tool(Tool::Box) => "Rectangle (R)".into(),
@@ -326,11 +351,24 @@ impl Picker<'_> {
             Item::Markup => self.settings.markup,
             Item::Colour => self.picking,
             Item::Tool(t) => self.marking.as_ref().is_some_and(|m| m.tool == t),
+            Item::Take => true,
             Item::Line | Item::Close | Item::Undo | Item::Copy | Item::Save | Item::Editor => false,
         }
     }
 
+    /// A rectangle was drawn and waits: it can be moved, sized or taken.
+    fn held(&self) -> bool {
+        self.shape == Shape::Rect
+            && self.sel.is_some()
+            && self.marking.is_none()
+            && !self.picking
+            && !matches!(self.drag, Drag::New(_))
+    }
+
     fn items(&self) -> Vec<Item> {
+        if self.held() {
+            return held_items(self.record);
+        }
         items(self.record, self.marking.is_some())
     }
 
@@ -342,10 +380,11 @@ impl Picker<'_> {
         let screen = self.shots[self.active].area;
         let (mut x, mut y) = (screen.x + (screen.w - w) / 2.0, screen.y + 16.0);
         // Beside the area being marked up: under it, above it, or in it.
-        if let Some(m) = &self.marking {
-            let a = m.chosen.area;
+        let held = self.sel.filter(|_| self.held());
+        if let Some(a) = self.marking.as_ref().map(|m| m.chosen.area).or(held) {
             x = a.x + (a.w - w) / 2.0;
-            y = a.y + a.h + 10.0;
+            // Under the size, which stands at the corner.
+            y = a.y + a.h + if held.is_some() { 32.0 } else { 10.0 };
             if y + h > screen.y + screen.h {
                 y = a.y - h - 10.0;
             }
@@ -589,6 +628,11 @@ impl Picker<'_> {
             Item::Sound => self.settings.system_sound ^= true,
             Item::Mic => self.settings.microphone ^= true,
             Item::Pointer => self.settings.pointer ^= true,
+            Item::Take => return self.take().and_then(|c| self.done(c)).map(Some),
+            Item::Markup if self.held() => {
+                self.settings.markup = true;
+                return self.take().and_then(|c| self.done(c)).map(Some);
+            }
             Item::Markup => self.settings.markup ^= true,
             Item::Colour => self.picking ^= true,
             Item::Close => return Some(None),
@@ -684,6 +728,10 @@ impl Picker<'_> {
 
     fn down(&mut self) -> Option<Option<Outcome>> {
         let p = self.pointer?;
+        let again = self
+            .pressed
+            .replace((Instant::now(), p))
+            .is_some_and(|(at, q)| at.elapsed() < DOUBLE && near(p, q));
         if let Some((item, _)) = self.item_at(p) {
             return self.press(item);
         }
@@ -699,7 +747,7 @@ impl Picker<'_> {
             let a = m.chosen.area;
             let sides = handles(&a, p);
             if sides.contains(&true) {
-                self.drag = Drag::Resize(sides);
+                self.drag = Drag::Resize(sides, a);
             } else if a.contains(p) {
                 let at = (p.0 as f32, p.1 as f32);
                 m.chosen
@@ -711,11 +759,15 @@ impl Picker<'_> {
         }
         match self.shape {
             Shape::Rect => {
+                if again && self.sel.is_some_and(|a| a.contains(p)) {
+                    let chosen = self.take()?;
+                    return self.done(chosen).map(Some);
+                }
                 self.drag = match self.sel {
                     Some(a) => {
                         let sides = handles(&a, p);
                         if sides.contains(&true) {
-                            Drag::Resize(sides)
+                            Drag::Resize(sides, a)
                         } else if a.contains(p) {
                             Drag::Move(p, a)
                         } else {
@@ -768,17 +820,15 @@ impl Picker<'_> {
                     .inside(&self.desktop()),
                 );
             }
-            Drag::Resize(sides) => {
-                if let Some(a) = self.marking.as_ref().map(|m| m.chosen.area).or(self.sel) {
-                    let l = if sides[0] { p.0 } else { a.x };
-                    let t = if sides[1] { p.1 } else { a.y };
-                    let r = if sides[2] { p.0 } else { a.x + a.w };
-                    let b = if sides[3] { p.1 } else { a.y + a.h };
-                    let new = Area::between((l, t), (r, b));
-                    match &mut self.marking {
-                        Some(m) => m.chosen.area = new,
-                        None => self.sel = Some(new),
-                    }
+            Drag::Resize(sides, a) => {
+                let l = if sides[0] { p.0 } else { a.x };
+                let t = if sides[1] { p.1 } else { a.y };
+                let r = if sides[2] { p.0 } else { a.x + a.w };
+                let b = if sides[3] { p.1 } else { a.y + a.h };
+                let new = Area::between((l, t), (r, b));
+                match &mut self.marking {
+                    Some(m) => m.chosen.area = new,
+                    None => self.sel = Some(new),
                 }
             }
             Drag::Free => self.free.push(p),
@@ -822,8 +872,24 @@ impl Picker<'_> {
                 self.sel = None;
                 None
             }
-            // Ctrl keeps the rectangle, to move and size it first.
-            Drag::New(_) | Drag::Move(..) | Drag::Resize(_) if !self.ctrl => self.take(),
+            // With quick markup on it can be sized there.
+            Drag::New(_) if self.settings.markup && !self.record && self.delay == 0 => self.take(),
+            Drag::New(_) => {
+                self.bar_moved = (0.0, 0.0);
+                self.focus = None;
+                trace_bar(self);
+                None
+            }
+            // Made so flat that nothing is left: as it was before.
+            Drag::Resize(_, a) if self.sel.is_some_and(|s| s.w < 3.0 || s.h < 3.0) => {
+                self.sel = Some(a);
+                trace_bar(self);
+                None
+            }
+            Drag::Move(..) | Drag::Resize(..) => {
+                trace_bar(self);
+                None
+            }
             Drag::Free => {
                 let chosen = self.take();
                 if chosen.is_none() {
@@ -834,6 +900,34 @@ impl Picker<'_> {
             _ => None,
         };
         chosen.and_then(|c| self.done(c))
+    }
+
+    /// What the pointer looks like where it is now.
+    fn cursor(&self) -> Cursor {
+        let Some(p) = self.pointer else {
+            return Cursor::Crosshair;
+        };
+        let sides = match &self.drag {
+            Drag::Resize(sides, _) => *sides,
+            Drag::Move(..) => return Cursor::Move,
+            Drag::None if self.bar().contains(p) => return Cursor::Default,
+            Drag::None => {
+                let held = self.sel.filter(|_| self.held());
+                let marked = self.marking.as_ref().map(|m| m.chosen.area);
+                match held.or(marked) {
+                    Some(a) if handles(&a, p).contains(&true) => handles(&a, p),
+                    Some(a) if held.is_some() && a.contains(p) => return Cursor::Move,
+                    _ => return Cursor::Crosshair,
+                }
+            }
+            _ => return Cursor::Crosshair,
+        };
+        match sides {
+            [true, true, ..] | [_, _, true, true] => Cursor::NwseResize,
+            [true, _, _, true] | [_, true, true, _] => Cursor::NeswResize,
+            [_, true, ..] | [_, _, _, true] => Cursor::NsResize,
+            _ => Cursor::EwResize,
+        }
     }
 
     /// Draw screen `n` into its buffer. `bar` is false for the very first
@@ -1066,7 +1160,7 @@ impl Picker<'_> {
                 continue;
             }
             let side = BUTTON as f32 * k32;
-            let Some(r) = Rect::from_xywh(ix, iy, side, side) else {
+            let Some(r) = Rect::from_xywh(ix, iy, w as f32 * k32, side) else {
                 continue;
             };
             let chosen = self.chosen_item(item);
@@ -1081,6 +1175,16 @@ impl Picker<'_> {
                 ink.stroke(&mut p, &ring, 2.0 * k32, look.ink, 255);
             }
             let colour = if chosen { look.on_accent } else { look.ink };
+            if item == Item::Take {
+                let words = if self.record { "Record" } else { "Take" };
+                let size = 14.0 * k32;
+                let text = self.text.get_or_insert_with(Text::new);
+                let (tw, th) = text.measure(words, size);
+                let c = ink.order(colour);
+                let (tx, ty) = (r.x() + (r.width() - tw) / 2.0, r.y() + (side - th) / 2.0);
+                text.draw(&mut p, words, size, tx, ty, c);
+                continue;
+            }
             if let Some(path) = icons::path(icon(item), ix + 8.0 * k32, iy + 8.0 * k32, 20.0 * k32)
             {
                 ink.stroke(&mut p, &path, 1.7 * k32, colour, 255);
@@ -1200,6 +1304,8 @@ fn trace_bar(p: &Picker<'_>) {
         .collect();
     let what = if p.marking.is_some() {
         "marking"
+    } else if p.held() {
+        "held"
     } else {
         "ready"
     };
@@ -1243,7 +1349,7 @@ pub fn run(
         opened: None,
         pointer: None,
         on: named.unwrap_or(0),
-        ctrl: false,
+        pressed: None,
         sel: None,
         free: Vec::new(),
         drag: Drag::None,
@@ -1259,7 +1365,12 @@ pub fn run(
     }
     let mut surface = 0;
     let mut first = true;
+    let mut shape = None;
     let chosen = loop {
+        if p.pointer.is_some() && shape != Some(p.cursor()) {
+            shape = Some(p.cursor());
+            wl.cursor(p.cursor());
+        }
         for n in 0..p.screens.len() {
             let s = &p.screens[n];
             let at = s.surface;
@@ -1300,7 +1411,7 @@ pub fn run(
             }
             Event::Enter(i, x, y) => {
                 surface = i;
-                wl.crosshair(true);
+                shape = None;
                 if let Some(n) = p.screens.iter().position(|s| s.surface == i) {
                     p.on = n;
                     if !p.placed {
@@ -1344,7 +1455,6 @@ pub fn run(
                 }
                 p.dirty();
             }
-            Event::Ctrl(on) => p.ctrl = on,
             Event::Closed => break None,
         }
     };

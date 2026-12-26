@@ -25,7 +25,7 @@ opens it (use `sudo` there).
 | `OpenPortFor(peer, protocol, port)`, `ClosePortFor(…)` | lets `peer` reach a port here | `open-port` | yes; only NexusOS's own programs |
 | `SetBoost(on)` | Network boost ([network-boost.md](network-boost.md)) | `boost` | yes |
 | `RemoteState()`, `RemoteOff()`, `RemoteNetwork(uuid, false)` | reads or takes back [remote access](remote-desktop.md) | `remote-off` | yes |
-| `RemoteSet(name, hash)`, `RemoteOn()`, `RemoteNetwork(uuid, true)` | switches remote access on, marks a network private | `remote-access` | your password |
+| `RemoteAllow(name, hash, uuid)`, `RemoteSet(name, hash)`, `RemoteOn()`, `RemoteNetwork(uuid, true)` | switches remote access on, marks a network private | `remote-access` | your password |
 | `RemoteAccount()`, `RemoteOpen()` | gives the name and hash; opens port 3389 while the caller is there | `remote-off` | yes; only `nexus-remoted` |
 | `SetChargeLimit(percent)` | 80 or 100 | `charge-limit` | yes |
 | `SetCameraOff`, `SetMicrophoneOff`, `SetLocationOff` with `true` | switches off | `privacy.off` | yes |
@@ -130,6 +130,20 @@ follow one sound card only, or nothing. Here it follows what the person hears an
 says: the default microphone and the default output (`crates/nexus-system/src/lights.rs`).
 
 - Every light named `*::micmute` or `*::mute` is used, on any laptop. No light, no call.
+- A light that Linux already keeps right (it follows the sound card's own mute
+  switch, `audio-micmute`) is left alone: some keyboards light the key by
+  themselves and go dark when the trigger is taken away. Only when it does not
+  show the wanted state within 0.25 s is it taken over.
+- Our part is the same for every maker, but Linux must have a driver for the
+  light. Debian's kernel 7.3 was compared with the kernel's source: the drivers
+  for HP (in the sound driver, by model), ThinkPad, Dell, Asus,
+  Huawei and MSI are in it. Two are left out: the one for newer Lenovo
+  laptops (`lenovo_wmi_hotkey_utilities`), so there was no light at all, and the
+  part of Dell's for models with a microphone switch in hardware
+  (`DELL_WMI_PRIVACY`), which cannot be added beside Dell's own driver, only
+  instead of it, and has not been. The Lenovo one is shipped as source in `/usr/src/nexusos-lights-1.0` and built by DKMS. With
+  Secure Boot on it loads only once DKMS's own key is enrolled; otherwise the
+  light stays off.
 - `SetMicrophoneLight` and `SetSpeakerLight` take only on or off (action
   `mute-light`: the person at the screen, no password).
 - Taking a light remembers its kernel trigger in `/run/nexus-system/lights`; it is

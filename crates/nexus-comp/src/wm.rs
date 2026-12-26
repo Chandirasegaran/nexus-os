@@ -22,6 +22,8 @@ use std::time::Duration;
 pub struct Switcher {
     pub ids: Vec<u64>,
     pub selected: usize,
+    /// The one under the pointer.
+    pub hover: Option<usize>,
 }
 
 impl Switcher {
@@ -793,7 +795,7 @@ impl Nexus {
             } else {
                 0
             };
-            self.switcher = Some(Switcher { ids, selected });
+            self.switcher = Some(Switcher { ids, selected, hover: None });
         }
         if let Some(sw) = &mut self.switcher {
             sw.step(forward);
@@ -809,6 +811,17 @@ impl Nexus {
             self.activate(*id);
         }
         self.schedule_redraw();
+    }
+
+    /// A click on the `index`th window of the list, or beside them all.
+    pub fn switcher_click(&mut self, index: Option<usize>) {
+        if let (Some(sw), Some(index)) = (&mut self.switcher, index) {
+            sw.selected = index.min(sw.ids.len().saturating_sub(1));
+            self.switcher_commit();
+        } else {
+            self.switcher = None;
+            self.schedule_redraw();
+        }
     }
 
     /// Re-fit placed windows when a panel or an output changes.

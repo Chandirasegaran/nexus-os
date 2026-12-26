@@ -5,7 +5,7 @@
 //!
 //! The scene is words in a file, such as `asha`, `asha photo`, `bala far`.
 
-use nexus_faced::{Cameras, Found, Frame, Installed, Model, Models, Stream, face::Camera};
+use nexus_faced::{Cameras, Found, Frame, Installed, Lens, Model, Models, Stream};
 use std::{
     fs::File,
     io,
@@ -256,23 +256,28 @@ impl Stream for Pictures {
 }
 
 impl Cameras for Scenes {
-    fn kind(&self) -> Camera {
+    fn list(&self) -> Vec<Lens> {
         let words = self.words();
-        if words.contains("no-camera") {
-            Camera::None
-        } else if words.contains("webcam") {
-            Camera::Ordinary
-        } else {
-            Camera::Infrared
+        let lens = |name: &str, id: &str| Lens {
+            name: name.into(),
+            id: id.into(),
+            infrared: !id.is_empty(),
+        };
+        let mut all = Vec::new();
+        if !words.contains("no-camera") {
+            all.push(lens("Pretend camera", ""));
         }
+        if !words.contains("no-camera") && !words.contains("webcam") {
+            all.push(lens("Pretend camera", "stand-in camera"));
+            if words.contains("second") {
+                all.push(lens("Camera on the desk", "second camera"));
+            }
+        }
+        all
     }
 
-    fn id(&self) -> String {
-        "stand-in camera".into()
-    }
-
-    fn open(&self) -> io::Result<Box<dyn Stream>> {
-        if self.kind() != Camera::Infrared {
+    fn open(&self, id: &str) -> io::Result<Box<dyn Stream>> {
+        if !self.has(id) {
             return Err(io::ErrorKind::NotFound.into());
         }
         self.opened.fetch_add(1, Ordering::SeqCst);

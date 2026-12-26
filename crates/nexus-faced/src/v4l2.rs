@@ -3,7 +3,7 @@
 //! offers grey pictures and nothing else. An ordinary camera offers colour, and
 //! a made-up camera of the software kind is no piece of hardware.
 
-use crate::{Cameras, Frame, Stream, face::Camera};
+use crate::{Cameras, Frame, Lens, Stream, lamp::Lamp};
 use std::{
     ffi::{c_int, c_ulong, c_void},
     fs::{self, File, OpenOptions},
@@ -219,9 +219,23 @@ impl Default for System {
     }
 }
 
+/// The name a person knows a camera by: the device's own where it has one, since
+/// the kernel cuts its name short.
+fn name(sys: &Path, node: &str) -> String {
+    let read = |p: PathBuf| {
+        let text: String = fs::read_to_string(p).ok()?.chars().filter(|c| !c.is_control()).collect();
+        Some(text.trim().chars().take(60).collect::<String>()).filter(|t| !t.is_empty())
+    };
+    let device = fs::canonicalize(sys.join(node).join("device")).ok();
+    device
+        .and_then(|d| read(d.parent()?.join("product")))
+        .or_else(|| read(sys.join(node).join("name")))
+        .unwrap_or_else(|| "Camera".into())
+}
+
 impl System {
-    /// The infrared camera and its identity, else what there is.
-    fn find(&self) -> (Camera, Option<(PathBuf, String)>) {
+    /// Every camera that gives pictures, with its device file.
+    fn find(&self) -> Vec<(PathBuf, Lens)> {
         let mut nodes: Vec<(u32, String)> = fs::read_dir(&self.dev)
             .into_iter()
             .flatten()
@@ -232,35 +246,38 @@ impl System {
             })
             .collect();
         nodes.sort();
-        let mut kind = Camera::None;
+        let mut all: Vec<(PathBuf, Lens)> = Vec::new();
         for (_, node) in nodes {
             let path = self.dev.join(&node);
-            match look_at(&path) {
-                Ok(Sees::Infrared(true)) => {
-                    if let Some(id) = identity(&self.sys, &node) {
-                        return (Camera::Infrared, Some((path, id)));
-                    }
-                }
-                Ok(Sees::Colour) => kind = Camera::Ordinary,
-                _ => {}
+            let (id, infrared) = match look_at(&path) {
+                Ok(Sees::Infrared(true)) => match identity(&self.sys, &node) {
+                    Some(id) => (id, true),
+                    None => continue,
+                },
+                Ok(Sees::Colour) => (String::new(), false),
+                _ => continue,
+            };
+            // Two that nothing tells apart: the first is the one meant.
+            if infrared && all.iter().any(|(_, l)| l.id == id) {
+                continue;
             }
+            all.push((path, Lens { name: name(&self.sys, &node), id, infrared }));
         }
-        (kind, None)
+        all
     }
 }
 
 impl Cameras for System {
-    fn kind(&self) -> Camera {
-        self.find().0
+    fn list(&self) -> Vec<Lens> {
+        self.find().into_iter().map(|f| f.1).collect()
     }
 
-    fn id(&self) -> String {
-        self.find().1.map(|f| f.1).unwrap_or_default()
-    }
-
-    fn open(&self) -> io::Result<Box<dyn Stream>> {
-        let (path, _) = self.find().1.ok_or(io::ErrorKind::NotFound)?;
-        Ok(Box::new(Capture::start(&path)?))
+    fn open(&self, id: &str) -> io::Result<Box<dyn Stream>> {
+        let mut all = self.find().into_iter();
+        let (path, _) = all.find(|(_, l)| l.infrared && l.id == id).ok_or(io::ErrorKind::NotFound)?;
+        let node = path.file_name().unwrap_or_default();
+        let device = fs::canonicalize(self.sys.join(node).join("device"))?;
+        Ok(Box::new(Capture::start(&path, &device)?))
     }
 }
 
@@ -275,6 +292,7 @@ struct Capture {
     width: usize,
     height: usize,
     stride: usize,
+    lamp: Option<Lamp>,
 }
 
 impl Drop for Capture {
@@ -286,12 +304,15 @@ impl Drop for Capture {
                 libc::munmap(b.at, b.length);
             }
         }
+        if let Some(lamp) = &mut self.lamp {
+            lamp.restore(&self.file);
+        }
         // Closing the file stops the stream and the camera's light.
     }
 }
 
 impl Capture {
-    fn start(path: &Path) -> io::Result<Self> {
+    fn start(path: &Path, device: &Path) -> io::Result<Self> {
         let file = open(path)?;
         let mut format: Format = zeroed();
         format.kind = CAPTURE;
@@ -307,7 +328,8 @@ impl Capture {
         let mut request: RequestBuffers = zeroed();
         (request.count, request.kind, request.memory) = (4, CAPTURE, MMAP);
         ioctl(&file, REQBUFS, &mut request)?;
-        let mut capture = Self { file, buffers: Vec::new(), width, height, stride };
+        let lamp = Lamp::ask(&file, device);
+        let mut capture = Self { file, buffers: Vec::new(), width, height, stride, lamp };
         for index in 0..request.count.min(8) {
             let mut buffer = capture.buffer(index);
             ioctl(&capture.file, QUERYBUF, &mut buffer)?;
@@ -433,13 +455,17 @@ mod tests {
         for made_up in ["video2", "video3", "video4"] {
             assert_eq!(of(made_up), None, "{made_up}");
         }
+        // Named as the person knows it, not as the kernel cuts it short.
+        fs::write(root.join("devices/usb1/1-1/product"), "Integrated Camera\n").unwrap();
+        assert_eq!(name(&class, "video0"), "Integrated Camera");
+        assert_eq!(name(&class, "video1"), "IR camera");
         fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn no_camera_is_no_camera() {
         let none = System { dev: "/nonexistent".into(), sys: "/nonexistent".into() };
-        assert_eq!(none.kind(), Camera::None);
-        assert!(Cameras::open(&none).is_err());
+        assert_eq!(none.kind(), crate::face::Camera::None);
+        assert!(Cameras::open(&none, "").is_err());
     }
 }

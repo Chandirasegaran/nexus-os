@@ -74,9 +74,10 @@ wait_for "$XDG_RUNTIME_DIR/device" 'ca|Chrome|.'
 device=$(cat "$XDG_RUNTIME_DIR/device")
 
 windows_count() { msg windows | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["windows"]))'; }
-# share NAME: cast, pick the screen, see it arrive, stop.
+# share NAME [pieces]: cast, pick the screen, see it arrive, stop.
 share() {
-    rm -f "$out/chromecast"/{log,live.ts}
+    rm -f "$out/chromecast"/{log,live.ts,stream.mkv}
+    printf %s "${2:-}" >"$out/chromecast/mode"
     cast Screen "$device" >/dev/null
     expect "$1: the picker" 2 windows_count
     sleep 1.5
@@ -90,6 +91,22 @@ share() {
     done
     [[ $(state) == casting ]] || fail "$1: never cast: $(cast Status)"
     echo "$1: casting after about $((SECONDS - begun)) s" >>"$out/times"
+    # A moving pointer changes the picture all the time: it must go on.
+    local begun=$SECONDS x=100
+    while ((SECONDS - begun < 8)); do
+        x=$((x % 1100 + 7))
+        move "$x" $((200 + x % 300))
+        sleep 0.02
+        [[ $(state) == casting ]] || fail "$1: a moving pointer ended it: $(cast Status) $(tail -n 5 "$out/castd.log")"
+    done
+    if [[ ${2:-} != pieces ]]; then
+        grep -q '^stream$' "$out/chromecast/log" || fail "$1: $(cat "$out/chromecast/log")"
+        cast Stop >/dev/null
+        expect "$1: stopped" idle state
+        cp "$out/chromecast/stream.mkv" "$out/$1.mkv"
+        red_in "$1" "$1.mkv" matroskademux
+        return
+    fi
     grep -q '^picture and sound$' "$out/chromecast/log" || fail "$1: $(cat "$out/chromecast/log")"
     # Some way in, on a still screen, the pieces are still whole and on time.
     sleep 8
@@ -111,14 +128,17 @@ NX_PY_END
     cast Stop >/dev/null
     expect "$1: stopped" idle state
     cp "$out/chromecast/live.ts" "$out/$1.ts"
-    timeout 30 gst-launch-1.0 -q filesrc location="$out/$1.ts" ! tsdemux ! h264parse ! avdec_h264 ! \
+    red_in "$1" "$1.ts" tsdemux
+}
+red_in() { # NAME FILE DEMUXER
+    timeout 30 gst-launch-1.0 -q filesrc location="$out/$2" ! "$3" ! h264parse ! avdec_h264 ! \
         videoconvert ! pngenc snapshot=true ! filesink location="$out/$1.png" || fail "$1: does not decode"
     (($(convert "$out/$1.png" -fill black +opaque '#f00' -fuzz 25% -fill white -opaque '#f00' \
         -format '%[fx:int(mean*1000)]' info:) > 20)) || fail "$1: the screen is not in the picture"
     pass "$1: the screen arrives, $(tail -n 1 "$out/times")"
 }
 
-share no-sound-output
+share no-sound-output pieces
 grep -q 'no sound to listen to' "$out/castd.log" || fail "expected no sound output here"
 # Without real-time rights: on a computer that gives them to every sound
 # program (Pop!_OS), the kernel kills it at the limit the portal's rights bring.
@@ -128,7 +148,8 @@ sed 's/libpipewire-module-rt/libpipewire-module-none/' /usr/share/pipewire/pipew
 pipewire-pulse >"$out/pulse.log" 2>&1 &
 sleep 1.5
 pactl load-module module-null-sink >/dev/null
-share silent-sound-output
+share silent-sound-output pieces
+share endless
 (($(grep -c 'no sound to listen to' "$out/castd.log") == 1)) || fail "the silent output was not used"
 grep -q 'encoder x264enc, 1280x720' "$out/castd.log" || fail "the journal lacks the encoder"
 ! grep -qE 'http://|[0-9a-f]{32}' "$out/castd.log" || fail "the journal holds the secret address"

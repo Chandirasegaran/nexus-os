@@ -80,13 +80,20 @@ timeout 30 gst-launch-1.0 -q filesrc location="$out/chromecast/sound.ts" ! tsdem
 (($(stat -c %s "$XDG_RUNTIME_DIR/sound.raw") > 100000)) || fail "no sound in the speaker's stream"
 pass "a speaker gets the sound"
 red "$out/chromecast/live.ts" "$out/chromecast.png" || fail "no red picture in the Chromecast stream"
-pass "the live stream holds the picture"
+pass "the live stream in pieces holds the picture"
+stream="$out/chromecast/stream.mkv"
+timeout 30 gst-launch-1.0 -q filesrc location="$stream" ! matroskademux name=d \
+    d. ! queue ! aacparse ! avdec_aac ! fakesink async=false sync=false d. ! queue ! h264parse ! avdec_h264 ! \
+    videoconvert ! pngenc snapshot=true ! filesink location="$out/stream.png" || fail "the endless file does not decode"
+(($(convert "$out/stream.png" -fuzz 25% -fill black +opaque '#f00' -fill white -opaque '#f00' \
+    -format '%[fx:int(mean*1000)]' info:) > 900)) || fail "no red picture in the endless file"
+pass "the endless file holds the picture"
 red "$out/miracast/miracast.ts" "$out/miracast.png" || fail "no red picture over RTP"
 pass "Miracast delivers the picture"
 
 # The journal has what a fault on a real television needs, and no secret path.
 for line in 'encoder x264enc, 1280x720' 'the player: PLAYING' 'the player: IDLE ERROR' 'the player: BUFFERING' \
-    'the device fetched: .*piece' 'the device fetched: .*playlist'; do
+    'the device fetched: .*piece' 'the device fetched: .*playlist' 'the device fetched: .*stream' 'trying application/vnd'; do
     grep -q "$line" "$out/castd.log" || fail "the journal lacks: $line"
 done
 ! grep -qE 'http://|[0-9a-f]{32}' "$out/castd.log" || fail "the journal holds the secret address"

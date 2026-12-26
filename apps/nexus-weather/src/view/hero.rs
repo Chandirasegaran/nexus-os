@@ -3,12 +3,15 @@
 use super::Look;
 use crate::{
     app::Msg,
-    draw::{color, icon, sky::Sky},
+    draw::{
+        color, icon,
+        sky::{Picture, Sky},
+    },
     look, units,
 };
 use iced::{
     Alignment, Element, Length, Padding,
-    widget::{Space, canvas, column, container, row, stack, text},
+    widget::{Space, column, container, row, stack, text},
 };
 use nexus_app::Kind;
 use nexus_forecast::{degrees, words};
@@ -17,11 +20,9 @@ pub fn view<'a>(look: Look<'a>, places_button: bool) -> Element<'a, Msg> {
     let (ui, app) = (look.ui, look.app);
     let tall = (look.height * 0.44).clamp(208.0, 320.0).floor();
     let sky = Element::new(Sky {
-        from: app.from,
         to: app.to,
         since: app.changed,
         still: look.still,
-        focused: look.focused,
         floor: ui.surface(),
         scale: app.scale,
         height: tall,
@@ -57,7 +58,41 @@ pub fn view<'a>(look: Look<'a>, places_button: bool) -> Element<'a, Msg> {
         bottom: 40.0,
         left: 24.0,
     });
-    stack![sky, container(words).height(tall)].into()
+    let mut layers = stack![sky];
+    // Beside the words where there is room, else before them.
+    if wide(look) {
+        let picture = picture(look, (tall * 0.74).round());
+        layers = layers.push(
+            container(picture)
+                .align_right(Length::Fill)
+                .center_y(tall)
+                .padding(Padding {
+                    top: 24.0,
+                    right: (look.width * 0.08).round(),
+                    ..Padding::ZERO
+                }),
+        );
+    }
+    layers.push(container(words).height(tall)).into()
+}
+
+fn wide(look: Look<'_>) -> bool {
+    look.width >= 620.0
+}
+
+fn picture<'a>(look: Look<'a>, side: f32) -> Option<Element<'a, Msg>> {
+    let app = look.app;
+    let f = app.forecast()?;
+    let hour = app.hour.and_then(|i| f.hours.get(i));
+    let picture = Picture {
+        kind: icon::kind(hour.map_or(f.code, |h| h.code)),
+        day: hour.map_or(f.day, |h| h.day),
+        still: look.still,
+        focused: look.focused,
+        scale: app.scale,
+        side,
+    };
+    Some(picture.into())
 }
 
 /// The large temperature and what goes with it.
@@ -70,18 +105,6 @@ fn reading<'a>(look: Look<'a>) -> Element<'a, Msg> {
     let far = app.settings.fahrenheit;
     let hour = app.hour.and_then(|i| f.hours.get(i));
     let code = hour.map_or(f.code, |h| h.code);
-    let drawing = canvas(icon::Icon {
-        code,
-        day: hour.map_or(f.day, |h| h.day),
-        inks: icon::Inks {
-            sun: color(look::SUN, 1.0),
-            moon: color(look::MOON, 1.0),
-            cloud: color(look::INK, 0.92),
-            water: color(look::RAIN, 1.0),
-        },
-    })
-    .width(72)
-    .height(72);
     let detail = match (hour, f.days.first()) {
         (Some(h), _) => format!(
             "At {}, {:.0}% chance of rain",
@@ -99,8 +122,9 @@ fn reading<'a>(look: Look<'a>) -> Element<'a, Msg> {
     let here = nexus_forecast::now();
     let clock = format!("Local time {}", units::clock(here, f.offset));
     let temperature = hour.map_or(f.temperature, |h| h.temperature);
+    let small = if wide(look) { None } else { picture(look, 84.0) };
     row![
-        drawing,
+        small,
         text(degrees(temperature, far)).size(52).color(ink),
         column![
             text(words(code)).size(16).color(ink),

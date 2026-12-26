@@ -21,6 +21,26 @@ pub struct Moved {
     pub scale: Option<f64>,
 }
 
+/// Where the name of a window shown at `rect` goes, under it.
+pub fn name_rect(rect: Rectangle<f64, Logical>) -> Rect {
+    let w = rect.size.w.clamp(120.0, 340.0);
+    Rectangle::new(
+        (
+            (rect.loc.x + (rect.size.w - w) / 2.0).round() as i32,
+            (rect.loc.y + rect.size.h).round() as i32 + 6,
+        )
+            .into(),
+        (w.round() as i32, layout::OVERVIEW_NAME - 8).into(),
+    )
+}
+
+/// The window and its name: a click on either picks it.
+pub fn with_name(rect: Rectangle<f64, Logical>) -> Rectangle<f64, Logical> {
+    let (mut size, name) = (rect.size, name_rect(rect));
+    size.h = f64::from(name.loc.y + name.size.h) - rect.loc.y;
+    Rectangle::new(rect.loc, size)
+}
+
 /// Each window of the active workspace with its cell in the grid.
 pub fn grid(state: &Nexus, screen: &Screen) -> Vec<(u64, Cell)> {
     let name = screen.name();

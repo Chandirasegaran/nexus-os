@@ -2,7 +2,7 @@
 //! lamp on and off, and only accept what [`frame::live`] accepts.
 
 use crate::{
-    Cameras, Frame, Model, Stream,
+    Frame, Model, Stream,
     face::{Event, Hint, Verdict},
     frame,
 };
@@ -28,8 +28,14 @@ impl Default for Limits {
     }
 }
 
-/// Darker than this with the lamp on: nothing can be judged.
+/// Where not even the brightest tenth is lighter than this with the lamp on,
+/// nothing can be judged.
 const DARK: f32 = 25.0;
+/// Between two pictures of a pair, a lamp that works changes at least this much
+/// in the brightest tenth.
+const BLINKS: f32 = 8.0;
+/// Pairs without any change before the lamp is said to be off.
+const STILL: u32 = 12;
 /// Pairs that must be accepted, one after the other.
 const NEEDED: u32 = 2;
 /// Pairs with a face that is not accepted before the answer is no.
@@ -70,14 +76,14 @@ pub struct Outcome {
 
 /// Look for the face kept as `looks`. `gone` says that nobody waits any more.
 pub fn attempt(
-    cameras: &dyn Cameras,
+    stream: std::io::Result<Box<dyn Stream>>,
     model: &dyn Model,
     looks: &[Vec<f32>],
     limits: Limits,
     gone: &dyn Fn() -> bool,
 ) -> Outcome {
     let end = |verdict, judged| Outcome { verdict, judged };
-    let Ok(mut stream) = cameras.open() else {
+    let Ok(mut stream) = stream else {
         return end(Verdict::Camera, false);
     };
     let start = Instant::now();
@@ -87,7 +93,7 @@ pub fn attempt(
             return end(Verdict::Camera, refused > 0);
         };
         pairs += 1;
-        if lit.mean() < DARK {
+        if lit.bright() < DARK {
             dark += 1;
             right = 0;
             continue;
@@ -149,6 +155,51 @@ fn preview(frame: &Frame) -> Event {
     }
 }
 
+/// Show what a camera sees and say whether it will do, until `tell` returns
+/// false or `limit` is over. Nothing is learned.
+pub fn show(
+    stream: std::io::Result<Box<dyn Stream>>,
+    model: &dyn Model,
+    limit: Duration,
+    tell: &mut dyn FnMut(Event) -> bool,
+) -> Result<(), &'static str> {
+    let mut stream = stream.map_err(|_| "camera")?;
+    let start = Instant::now();
+    let mut shown: Option<Instant> = None;
+    let mut still = 0;
+    let mut said = None;
+    while start.elapsed() < limit {
+        let (lit, unlit) = pair(stream.as_mut()).map_err(|_| "camera")?;
+        still = if lit.bright() - unlit.bright() < BLINKS { still + 1 } else { 0 };
+        if shown.is_none_or(|t| t.elapsed() >= Duration::from_millis(90)) {
+            shown = Some(Instant::now());
+            if !tell(preview(&lit)) {
+                return Ok(());
+            }
+        }
+        let hint = if still >= STILL {
+            Hint::NoLamp
+        } else if lit.bright() < DARK {
+            Hint::Dark
+        } else {
+            match model.detect(&lit)[..] {
+                [] => Hint::Straight,
+                [f] if f.width < lit.width as f32 * SMALL => Hint::Closer,
+                [f] if f.width > lit.width as f32 * LARGE => Hint::Back,
+                [_] => Hint::Ready,
+                _ => Hint::OnePerson,
+            }
+        };
+        if said != Some(hint) {
+            said = Some(hint);
+            if !tell(Event::Hint(hint)) {
+                return Ok(());
+            }
+        }
+    }
+    Err("time")
+}
+
 fn turned(wanted: Hint, yaw: f32) -> bool {
     match wanted {
         Hint::Left => (8.0..35.0).contains(&yaw),
@@ -161,13 +212,13 @@ fn turned(wanted: Hint, yaw: f32) -> bool {
 /// belong to. `tell` returns false when nobody listens: then it ends with
 /// nothing. The looks come back only when all were taken.
 pub fn enrol(
-    cameras: &dyn Cameras,
+    stream: std::io::Result<Box<dyn Stream>>,
     model: &dyn Model,
     before: &[Vec<f32>],
     limits: Limits,
     tell: &mut dyn FnMut(Event) -> bool,
 ) -> Result<Vec<Vec<f32>>, &'static str> {
-    let mut stream = cameras.open().map_err(|_| "camera")?;
+    let mut stream = stream.map_err(|_| "camera")?;
     let start = Instant::now();
     let total: usize = PLAN.iter().map(|p| p.1).sum();
     let mut looks: Vec<Vec<f32>> = Vec::with_capacity(total);
@@ -196,7 +247,7 @@ pub fn enrol(
         }
         let faces = model.detect(&lit);
         let found = match faces[..] {
-            _ if lit.mean() < DARK => Err(Hint::Dark),
+            _ if lit.bright() < DARK => Err(Hint::Dark),
             [] => Err(Hint::Straight),
             [f] if f.width < lit.width as f32 * SMALL => Err(Hint::Closer),
             [f] if f.width > lit.width as f32 * LARGE => Err(Hint::Back),
