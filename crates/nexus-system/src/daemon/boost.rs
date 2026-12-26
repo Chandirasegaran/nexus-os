@@ -18,6 +18,43 @@ use crate::{
     network::{NM, NM_PATH},
 };
 
+/// Whether the kernel picks a line by addresses only (0, as it comes) or by
+/// ports too (1), which spreads connections to one server.
+const HASH: &str = "/proc/sys/net/ipv4/fib_multipath_hash_policy";
+/// The value found before ours, so that it comes back also after a crash.
+const FOUND: &str = "/run/nexus-system/hash-policy";
+
+/// Ours while new connections are shared, otherwise what was found. Without
+/// it Boost still shares, by server only, so a failure is told and no more.
+fn hash_by_connection(wanted: bool) {
+    let done = if wanted {
+        std::fs::read_to_string(HASH).and_then(|found| {
+            if found.trim() == "1" {
+                return Ok(());
+            }
+            // The first value found stays the one to give back.
+            if !std::path::Path::new(FOUND).exists() {
+                std::fs::write(FOUND, found.trim())?;
+            }
+            std::fs::write(HASH, "1")
+        })
+    } else {
+        match std::fs::read_to_string(FOUND) {
+            // Changed by somebody else meanwhile: theirs stays.
+            Ok(found) => std::fs::read_to_string(HASH)
+                .and_then(|now| match (now.trim(), found.trim().parse::<u8>()) {
+                    ("1", Ok(found)) => std::fs::write(HASH, found.to_string()),
+                    _ => Ok(()),
+                })
+                .and_then(|()| std::fs::remove_file(FOUND)),
+            Err(_) => Ok(()),
+        }
+    };
+    if let Err(e) = done {
+        eprintln!("nexus-system-helper: {HASH}: {e}");
+    }
+}
+
 /// How often the connections are looked at while Boost has rules loaded.
 pub const TICK: Duration = Duration::from_secs(3);
 /// NetworkManager looks for the internet every five minutes by itself: too
@@ -54,6 +91,7 @@ pub fn apply(plan: &Plan) -> Result<(), String> {
     for route in &plan.routes {
         ip(&format!("route replace {route}"))?;
     }
+    hash_by_connection(plan.spreads());
     let listing = ip("rule show")?;
     let there: Vec<(u32, &str)> = boost::rules(&listing)
         .filter(|r| boost::ours(r.0))
@@ -75,6 +113,7 @@ pub fn apply(plan: &Plan) -> Result<(), String> {
 /// ends.
 pub fn clean() -> Result<(), String> {
     let _ = std::fs::remove_file(MARK);
+    hash_by_connection(false);
     let listing = match ip("rule show") {
         Ok(listing) => listing,
         // Without `ip` nothing of ours was ever added.
@@ -118,6 +157,10 @@ fn steered(reading: &Reading) -> Result<bool, String> {
 #[derive(Debug)]
 pub struct Active {
     plan: Plan,
+    /// The connections switched off, as the caller says.
+    off: Vec<String>,
+    /// Those shared between, as last written to [`MARK`].
+    used: Vec<String>,
     /// Set once switched off: the rest goes then.
     until: Option<Instant>,
     checked: Instant,
@@ -125,22 +168,43 @@ pub struct Active {
 }
 
 impl Active {
-    fn wanted(reading: &Reading, spreading: bool) -> Plan {
-        let links: Vec<(u32, &boost::Link)> = reading
-            .links
+    fn wanted(reading: &Reading, spread: &[&boost::Line]) -> Plan {
+        let links: Vec<(u32, &boost::Line)> = reading
+            .lines
             .iter()
-            .filter_map(|l| Some((index_of(&l.name)?, l)))
+            .filter_map(|l| Some((index_of(&l.interface)?, l)))
             .collect();
-        let spread = if spreading {
-            reading.spread()
+        boost::plan(&links, spread)
+    }
+
+    /// The connections to share between right now.
+    fn spread<'a>(&self, reading: &'a Reading) -> Vec<&'a boost::Line> {
+        if self.on() {
+            boost::shared(&reading.lines, &self.off)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Tell the desktop what is really in use: nothing under two.
+    fn mark(&mut self, spread: &[&boost::Line]) -> Result<(), String> {
+        let used: Vec<String> = if spread.len() >= 2 {
+            spread.iter().map(|l| l.uuid.clone()).collect()
         } else {
             Vec::new()
         };
-        boost::plan(&links, &spread)
+        std::fs::write(MARK, used.join("\n")).map_err(|e| e.to_string())?;
+        self.used = used;
+        Ok(())
+    }
+
+    /// What the desktop is told, to see whether it changed.
+    pub fn shown(&self) -> Option<Vec<String>> {
+        self.on().then(|| self.used.clone())
     }
 
     /// Switch on. On any trouble nothing of ours is left behind.
-    pub async fn start(conn: &Connection) -> Result<Self, String> {
+    pub async fn start(conn: &Connection, off: Vec<String>) -> Result<Self, String> {
         let reading = reading(conn).await.ok_or("NetworkManager does not answer")?;
         if reading.vpn || steered(&reading)? {
             return Err("Network boost stays off while a VPN is on".into());
@@ -148,19 +212,27 @@ impl Active {
         if !reading.available() {
             return Err("Network boost needs two connections with internet".into());
         }
-        let plan = Self::wanted(&reading, true);
-        let done = apply(&plan)
-            .and_then(|()| std::fs::write(MARK, "").map_err(|e| e.to_string()));
-        if let Err(e) = done {
-            let _ = clean();
-            return Err(e);
-        }
-        Ok(Self {
-            plan,
+        let mut active = Self {
+            plan: Plan::default(),
+            off,
+            used: Vec::new(),
             until: None,
             checked: Instant::now(),
             next: Instant::now() + TICK,
-        })
+        };
+        let spread = active.spread(&reading);
+        active.plan = Self::wanted(&reading, &spread);
+        if let Err(e) = apply(&active.plan).and_then(|()| active.mark(&spread)) {
+            let _ = clean();
+            return Err(e);
+        }
+        Ok(active)
+    }
+
+    /// Another choice while on. `false` as for [`Active::tick`].
+    pub async fn choose(&mut self, conn: &Connection, off: Vec<String>) -> bool {
+        self.off = off;
+        self.tick(conn).await
     }
 
     pub fn on(&self) -> bool {
@@ -174,6 +246,8 @@ impl Active {
         if self.until.is_none() {
             self.until = Some(Instant::now() + DRAIN);
             self.next = Instant::now();
+            // At once: connections already open keep their lines by rule.
+            hash_by_connection(false);
         }
     }
 
@@ -205,19 +279,26 @@ impl Active {
         if self.until.is_some_and(|t| Instant::now() >= t) {
             return self.gone();
         }
-        let plan = Self::wanted(&reading, self.on());
+        let spread = self.spread(&reading);
+        let plan = Self::wanted(&reading, &spread);
         if plan.rules.is_empty() {
             return self.gone();
         }
         // Applied each time it differs; the kernel may also have dropped a
         // route with its interface, so a table found empty counts too.
-        let lost = self.on() && ip(&format!("route show table {}", boost::TABLE)).is_ok_and(|t| t.trim().is_empty());
+        let lost = plan.spreads() && ip(&format!("route show table {}", boost::TABLE)).is_ok_and(|t| t.trim().is_empty());
         if plan != self.plan || lost {
             if let Err(e) = apply(&plan) {
                 eprintln!("nexus-system-helper: {e}");
                 return self.gone();
             }
             self.plan = plan;
+        }
+        if self.on()
+            && let Err(e) = self.mark(&spread)
+        {
+            eprintln!("nexus-system-helper: {e}");
+            return self.gone();
         }
         true
     }

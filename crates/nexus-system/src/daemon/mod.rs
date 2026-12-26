@@ -670,23 +670,30 @@ impl System {
         Ok(())
     }
 
-    /// Network boost on or off (docs/network-boost.md).
+    /// Network boost on or off (docs/network-boost.md). `off` names the
+    /// connections to leave out, by NetworkManager's UUID.
     async fn set_boost(
         &self,
         on: bool,
+        off: Vec<String>,
         #[zbus(header)] header: Header<'_>,
         #[zbus(connection)] conn: &Connection,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> Result<(), Error> {
         let _busy = self.busy();
         allowed(conn, &header, BOOST).await?;
+        let off = crate::boost::choice(off).map_err(|e| Error::InvalidArgs(e.into()))?;
         let mut active = self.0.boost.lock().await;
         if !on {
             if let Some(active) = active.as_mut() {
                 active.stop();
             }
-        } else if !active.as_ref().is_some_and(boost::Active::on) {
-            *active = Some(boost::Active::start(conn).await.map_err(failed)?);
+        } else if let Some(running) = active.as_mut().filter(|a| a.on()) {
+            if !running.choose(conn, off).await {
+                *active = None;
+            }
+        } else {
+            *active = Some(boost::Active::start(conn, off).await.map_err(failed)?);
         }
         let _ = Self::boost_changed(&emitter).await;
         Ok(())
@@ -1000,9 +1007,9 @@ async fn run() -> zbus::Result<()> {
             Wake::Time => {
                 let mut active = shared.boost.lock().await;
                 if let Some(state) = active.as_mut().filter(|b| b.next <= Instant::now()) {
-                    let was = state.on();
+                    let was = state.shown();
                     let stays = state.tick(&conn).await;
-                    let now = stays && state.on();
+                    let now = stays.then(|| state.shown()).flatten();
                     if !stays {
                         *active = None;
                     }

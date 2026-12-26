@@ -22,7 +22,9 @@ use nexus_config::Percent;
 use nexus_motion::Spring;
 use nexus_motion::motion;
 use nexus_system::{
-    Secret, audio, bluetooth, hotspot, keyboard, media,
+    Secret, audio, bluetooth,
+    boost::{self, Why},
+    hotspot, keyboard, media,
     network::{self, Failure, Link, Network, Security},
     power::{self, Charge},
 };
@@ -435,14 +437,15 @@ impl Quick {
         if boost.available || boost.on {
             let state = match (&boost.note, boost.on) {
                 (Some(_), false) => "Could not turn on".into(),
-                (_, true) => format!("{} connections", boost.lines.len()),
+                (_, true) if boost.used.is_empty() => "None in use".into(),
+                (_, true) => format!("{} connections", boost.used.len()),
                 _ => "Off".into(),
             };
             tiles.push(Tile {
                 id: "boost",
                 state,
                 on: boost.on,
-                press: toggle(send(Cmd::Network(network::Command::Boost { on: !boost.on }))),
+                press: toggle(Effect::Boost(!boost.on)),
                 page: Some(Page::Boost),
             });
         }
@@ -1334,9 +1337,10 @@ impl Quick {
             Page::Boost => {
                 let boost = &sys.network.boost;
                 if boost.available || boost.on {
-                    head = head.push(toggle(
+                    head = head.push(ui.toggle(
                         boost.on,
-                        Cmd::Network(network::Command::Boost { on: !boost.on }),
+                        Some(Message::Do(Effect::Boost(!boost.on))),
+                        false,
                     ));
                 }
             }
@@ -2060,43 +2064,61 @@ impl Quick {
         page.into()
     }
 
-    /// What Boost does and does not do, and the connections it uses.
+    /// What Boost does and does not do, and a switch for each connection.
     fn boost<'a>(&'a self, data: &'a Data, ui: Ui) -> Element<'a, Message> {
         let boost = &data.sys.network.boost;
+        let off = &data.settings.boost.off;
         let mut page = column![
             self.note(
                 ui,
-                "Downloads from different websites can use different connections, \
-                 so together they can finish sooner."
+                "Several downloads at once can use different connections, so together \
+                 they can finish sooner. A single download does not get faster."
             ),
             self.note(
                 ui,
-                "A single download does not get faster. If the lines differ much in \
-                 speed, it may be no faster at all, or slower."
+                "Some banks and sign-ins may sign you out. Turn Boost off for those."
             ),
         ]
         .spacing(10);
-        let n = &data.sys.network;
-        let names: Vec<&str> = boost
-            .lines
-            .iter()
-            .map(|line| {
-                if n.wifi_device.as_ref() == Some(line) {
-                    "Wi-Fi"
-                } else if n.wired.iter().any(|d| d.name == *line) {
-                    "Ethernet"
-                } else {
-                    "Phone or modem"
-                }
-            })
-            .collect();
-        if boost.available || boost.on {
-            let what = if boost.on { "Using" } else { "Can use" };
-            page = page.push(self.note(ui, format!("{what}: {}", names.join(", "))));
+        for line in &boost.lines {
+            let why = match line.why() {
+                Some(Why::SignIn) => Some("Needs you to sign in".to_owned()),
+                Some(Why::NoInternet) => Some("No internet".into()),
+                Some(Why::NoRoute) => Some("Cannot be shared".into()),
+                None => boost::twin(&boost.lines, off, line)
+                    .map(|t| format!("Same router as {}, so no gain", t.title)),
+            };
+            let mut words = column![one_line(line.title.as_str(), 14)].width(Length::Fill);
+            // Only where the name alone does not tell them apart.
+            if boost.lines.iter().filter(|l| l.title == line.title).count() > 1 {
+                words = words.push(ui.muted(line.interface.as_str()).size(11));
+            }
+            if line.metered && line.why().is_none() {
+                words = words.push(ui.muted("May use up mobile data").size(12));
+            }
+            if let Some(why) = why {
+                words = words.push(ui.muted(why).size(12));
+            }
+            let mut shown = row![words].spacing(8).align_y(Alignment::Center);
+            // No switch for what could not be used anyway.
+            if line.why().is_none() {
+                let used = !off.contains(&line.uuid);
+                let change = Effect::BoostUse(line.uuid.clone(), !used);
+                shown = shown.push(ui.toggle(used, Some(Message::Do(change)), false));
+            }
+            page = page.push(shown);
         }
-        if !boost.available && !boost.on {
+        let usable = boost.lines.iter().filter(|l| l.why().is_none());
+        let chosen = usable.filter(|l| !off.contains(&l.uuid)).count();
+        if !boost.available {
             page = page.push(self.note(ui, "It needs two connections with internet."));
+        } else if chosen < 2 {
+            page = page.push(self.note(ui, "Choose at least two connections"));
         }
+        page = page.push(self.note(
+            ui,
+            "A connection switched off here stays connected and is only left out of Boost.",
+        ));
         if let Some(note) = &boost.note {
             page = page.push(self.note(ui, note.clone()));
         }

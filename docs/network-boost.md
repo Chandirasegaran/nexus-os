@@ -129,3 +129,20 @@ builds and tests there. During this work that happened without the author of the
 change having expected it: a build and its test then ran on different machines
 and the test found no program. Check where a run happens (`(on the laptop)` in
 its output) before relying on files it leaves behind.
+
+## Three equal lines
+
+`tools/dev/boost-three.sh` makes three virtual Ethernet lines of 10 Mbit/s each,
+closed off from any real network, and switches them on one by one while forty
+downloads keep going. Measured on 26 December 2026 on kernel 7.3, over ten
+seconds each:
+
+| Switched on | Together |
+|---|---|
+| Boost off | 10.0 Mbit/s |
+| Line 1 | 10.0 Mbit/s |
+| Lines 1 and 2 | 20.0 Mbit/s |
+| Lines 1, 2 and 3 | 30.0 Mbit/s |
+| One single file, all three on | 9.6 Mbit/s |
+
+Few downloads gain less: each goes over one line, and which one is chance.
