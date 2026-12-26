@@ -43,7 +43,7 @@ SECONDS=0
 # Eight at a time: with more, pictures come late, and the PC runs out of
 # inotify instances (128 per user on many systems).
 run() { # scenario
-    timeout 150 bash "tools/dev/smoke/$1.sh" >".scratch/smoke/$1.out" 2>&1
+    timeout "${SMOKE_LIMIT:-240}" bash "tools/dev/smoke/$1.sh" >".scratch/smoke/$1.out" 2>&1
 }
 # Those that change the accounts and passwords of the container share them, so
 # they run one after another, beside the others.

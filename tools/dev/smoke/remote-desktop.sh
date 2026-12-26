@@ -23,6 +23,8 @@ switch_on
 [[ $(stat -c '%a %U' /var/lib/nexus/remote/0) == "600 root" ]] || fail "the account can be read"
 grep -qF "$rdp_password" /var/lib/nexus/remote/0 && fail "the password itself is kept"
 [[ $(stat -c %a "$XDG_CONFIG_HOME/nexusos/remote/key.pem") == 600 ]] || fail "the key can be read"
+# The helper opens it once the program listens.
+for _ in $(seq 50); do [[ $(rule) -ge 1 ]] && break; sleep 0.1; done
 [[ $(rule) -ge 1 ]] || fail "no firewall rule: $(cat /tmp/remote-nft)"
 pass "on: port open, rule for the private network, key and account protected"
 
