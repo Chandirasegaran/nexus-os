@@ -10,6 +10,8 @@ use iced::{Alignment, Border, Element, Length};
 use nexus_app::{Cx, Kind, Ui, search};
 use nexus_fs::archive::Overwrite;
 use nexus_ui::glyph;
+use nexus_ui::icons::Picture;
+use shell_core::{filetype, icons::IconId};
 
 const SPARE: usize = 6;
 
@@ -379,11 +381,7 @@ fn row_columns<'a>(
     show_crc: bool,
     show_date: bool,
 ) -> Element<'a, Msg> {
-    let icon = glyph::line(
-        row_glyph(r),
-        16.0,
-        if r.dir { ui.accent() } else { ui.mute() },
-    );
+    let icon = Picture::themed(row_icon(r), ui.dark).view(18.0, 1.0);
     let display = if r.dir {
         format!("{}/", r.name)
     } else {
@@ -438,21 +436,11 @@ fn row_columns<'a>(
     .into()
 }
 
-fn row_glyph(r: &Row) -> &'static str {
+fn row_icon(r: &Row) -> IconId {
     if r.dir {
-        return glyph::FOLDER;
+        return IconId::Folder;
     }
-    let ext = r
-        .path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
-    match ext.as_str() {
-        "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" => glyph::IMAGE,
-        "mp3" | "wav" | "ogg" | "flac" => glyph::AUDIO,
-        _ => glyph::TEXT,
-    }
+    filetype::of_name(&r.name).icon
 }
 
 fn centered_note<'a>(ui: Ui, words: impl text::IntoFragment<'a>) -> Element<'a, Msg> {

@@ -126,8 +126,12 @@ fn count(paths: &[PathBuf], alive: &Weak<()>) -> Option<Counted> {
 fn kind_of(path: &Path) -> (String, Option<String>, bool) {
     let dir = path.symlink_metadata().is_ok_and(|m| m.is_dir());
     let ending = nexus_fs::entry::stat(path).map_or_else(String::new, |e| e.ending());
+    let words = match dir {
+        true => "Folder".into(),
+        false => crate::thumbs::kind(path).words,
+    };
     (
-        types::of(&ending, dir).0,
+        words,
         types::mime(&ending, dir).filter(|_| !dir),
         dir,
     )
@@ -545,7 +549,7 @@ mod tests {
         assert_eq!(count(&both, &alive), None);
 
         let p = gather(&[dir.join("p.png")]);
-        assert_eq!(p.rows[0], ("Type", "Picture (image/png)".to_owned()));
+        assert_eq!(p.rows[0], ("Type", "PNG picture (image/png)".to_owned()));
         assert!(p.rows.iter().all(|r| r.0 != "Kind"));
         let c = count(&p.paths, &Arc::downgrade(&p.alive)).unwrap();
         assert_eq!(c.look, Some(("Dimensions", "7 x 4".to_owned())));

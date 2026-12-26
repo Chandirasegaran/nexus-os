@@ -4,7 +4,7 @@
       <stop offset="0%" stop-color="#f8fafc"/><stop offset="100%" stop-color="#cbd5e1"/>
     </linearGradient>
   </defs>
-  <path d="M7 5a2.5 2.5 0 0 1 2.5-2.5H19l6 6V27a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 7 27V5Z" fill="url(#dc)"/>
+  <path d="M7 5a2.5 2.5 0 0 1 2.5-2.5H19l6 6V27a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 7 27V5Z" fill="url(#dc)" stroke="#8794a8" stroke-width="1"/>
   <path d="M19 2.5V8a1.5 1.5 0 0 0 1.5 1.5H25l-6-7Z" fill="#94a3b8"/>
   <rect x="10.5" y="13.5" width="11" height="2.2" rx="1.1" fill="#0284c7"/>
   <rect x="10.5" y="18" width="11" height="2" rx="1" fill="#64748b" opacity=".7"/>

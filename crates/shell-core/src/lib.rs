@@ -2,6 +2,7 @@
 
 pub mod calc;
 pub mod config;
+pub mod filetype;
 pub mod icons;
 pub mod security;
 pub mod theme;

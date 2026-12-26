@@ -60,13 +60,56 @@ smoothly. Folder changes from outside appear by themselves (inotify).
   `.desktop` files outside the system folders are shown as files and ask, with
   the real command. AppImage goes to the app manager.
 
+## Pictures for kinds of files
+
+One table, `crates/shell-core/src/filetype.rs`, gives the words of the Type
+column and the picture. Files, the file chooser, search and Recent in Start and
+the archive window all use it. The drawings are our own, in
+`assets/icons/files`: the shape and the sign say the type, not the colour alone
+(a package is a box, a disc image a disc, a font its letters).
+
+- The name decides: whole names (`Makefile`, `SHA256SUMS`), then the longest
+  ending first (`tar.gz`), then the system's shared MIME list.
+- The first bytes decide when the name says nothing, or when a clear picture or
+  PDF is named as something else (a JPEG named `.txt`). They are read only for
+  files on screen that may have a preview or whose name says nothing, on the
+  preview thread; in List view and search the name alone decides.
+- A link whose target is gone shows as a broken link.
+- There are no desktop icons in NexusOS, so there is nothing to show there.
+
 ## Search and preview
 
 Search in this folder and below while typing, by name, then content on demand;
-filters for type, date, size. Runs in the background and can be stopped. Previews
-on Space: pictures, text, PDF first page, sound, video, folders. Thumbnails use
-the shared cache and are made by a separate process with limits (memory, time, no
-network, read-only file access), because broken files are common attack ways.
+filters for type, date, size. Runs in the background and can be stopped.
+
+Previews in the icon views, tiles, details and the file chooser's grid. List
+view has small fixed icons and no previews.
+
+| Files | Preview | Made by |
+|---|---|---|
+| png, jpg, gif, webp, bmp, tiff | the picture | our helper |
+| svg | the drawing | resvg |
+| heic, heif, avif | the picture | `heif-dec` |
+| camera raw | the JPEG the camera put inside; the raw data is not developed | our helper |
+| pdf | first page, with a PDF mark | `pdftoppm` |
+| film | a frame, with a film mark | `ffmpegthumbnailer` |
+| music | the cover in the file, with a note mark | lofty |
+| epub | the cover, with a book mark | our helper |
+| fonts (ttf, otf, ttc) | "Aa" in the font | resvg |
+| text, Markdown, scripts, code, data, settings, logs, csv | the first lines | resvg |
+
+No preview, only the picture of the kind: keys and certificates, office
+documents, other e-books and drawings, woff fonts, archives, and AppImages (the
+only way to get an AppImage's icon with what we ship is to run the program, and
+browsing a folder must not do that).
+
+Previews use the shared cache and are made by a separate process (bubblewrap, no
+network, read-only file access, limits on memory and time), because broken files
+are a common way of attack. Without the fence only plain pictures are read.
+Films and songs of any size get one; other files up to 200 MB. Nothing is made
+on its own for files on network places (gvfs); Space still shows one.
+
+On Space: the picture above, or for text the text itself, or the facts.
 
 ## Disks and network
 
@@ -99,3 +142,10 @@ Alt+Enter for properties.
 - 100,000 files: first rows in 0.3 s, memory under 150 MB, scrolling at the
   screen's rate. Start under 0.4 s, empty window under 80 MB, no frames idle.
 - Smoke run with real clicks, keys and drag and drop, pictures dark and light.
+- A table of names to pictures and words (`filetype.rs`); no two kinds with the
+  same drawing; every drawing renders and is small. With `NEXUS_OVERVIEW=file`
+  the test writes all of them at 16, 32 and 96 px on light and dark.
+- `tools/dev/smoke/files.sh` opens a folder of every kind and one of everything
+  with a preview. The test image has no `pdftoppm`, `ffmpegthumbnailer`,
+  `heif-dec` or working bubblewrap: stand-ins draw those three, and the fence is
+  not tried there. Real PDF, film and HEIC previews need a real computer.

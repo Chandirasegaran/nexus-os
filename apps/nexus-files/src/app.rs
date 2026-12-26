@@ -397,7 +397,7 @@ impl Files {
         for i in geo.within(t.scroll, t.scroll + height).take(150) {
             if let Some(item) = t.item(i)
                 && !item.entry.is_dir()
-                && thumbs::can(&item.entry.ending())
+                && thumbs::can(&item.entry.name.to_string_lossy())
                 && !gvfs(&item.path)
             {
                 self.thumbs.want(&item.path, item.entry.mtime, &tx);
@@ -1033,6 +1033,11 @@ impl Files {
                 ])
             })
             .collect();
+        let pictured: Vec<String> = (0..t.len())
+            .filter_map(|i| t.item(i))
+            .filter(|i| self.thumbs.get(&i.path, i.entry.mtime).is_some())
+            .map(crate::tab::Item::shown)
+            .collect();
         let side: Vec<Value> = crate::sidebar::points(&self.rows, self.side_at);
         json!({
             "place": self.crumbs_debug(),
@@ -1050,6 +1055,7 @@ impl Files {
             "search": self.search_text,
             "details": self.prefs.details,
             "points": points,
+            "pictured": pictured,
             "side": side,
             "view": [self.view_at.x, self.view_at.y, self.view_at.width, self.view_at.height],
             "sheet": self.sheets.first().map(Sheet::debug),

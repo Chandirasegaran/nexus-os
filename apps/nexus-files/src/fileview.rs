@@ -6,6 +6,7 @@ use crate::draw::{self, Renderer};
 use crate::geometry::{HEADER, Mode, PAD};
 use crate::tab::{Sort, Tab};
 use crate::thumbs::Thumbs;
+use shell_core::icons::IconId;
 use crate::types;
 use iced::advanced::widget::{Tree, tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, renderer};
@@ -196,14 +197,22 @@ impl<M> FileView<'_, M> {
             ..ui.mute()
         };
         let (icon_size, _) = mode.cell(self.zoom);
-        let (words, mut icon) = types::of(&e.ending(), e.is_dir());
+        let (mut words, mut icon) = types::of(e);
         if e.is_dir() {
             icon = types::folder(&item.path);
+        } else if let Some(k) = self.thumbs.kind(&item.path, e.mtime) {
+            (words, icon) = (k.words.clone(), k.icon);
+        }
+        if e.link && e.kind == nexus_fs::Kind::Other {
+            (words, icon) = ("Broken link".into(), IconId::Link);
         }
         let name = item.shown();
         let pictured = |r: &mut Renderer, box_: Rectangle| {
             match self.thumbs.get(&item.path, e.mtime) {
-                Some((handle, size)) => draw::picture(r, handle, size, box_, alpha, clip),
+                Some((handle, size)) => {
+                    draw::picture(r, handle, size, box_, alpha, clip);
+                    draw::mark(r, icon, ui.dark, box_, alpha, clip);
+                }
                 None => draw::icon(r, icon, ui.dark, box_, alpha, clip),
             }
             if e.link {

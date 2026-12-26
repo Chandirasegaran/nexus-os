@@ -334,7 +334,10 @@ impl<M> FileView<'_, M> {
         };
         let ink = ui.ink().scale_alpha(alpha);
         let mute = ui.mute().scale_alpha(alpha);
-        let (_, icon_id) = filter::type_of(&item.entry.ending(), item.entry.is_dir());
+        let icon_id = self
+                .thumbs
+                .kind(&item.path, item.entry.mtime)
+                .map_or_else(|| filter::type_of(&item.entry).1, |k| k.icon);
         match self.view_mode {
             ViewMode::Grid => self.draw_grid_item(r, item, icon_id, at, ink, alpha, clip),
             ViewMode::List => self.draw_list_item(r, item, icon_id, at, ink, mute, alpha, clip),
@@ -402,7 +405,10 @@ impl<M> FileView<'_, M> {
                     );
                 }
                 "Type" => {
-                    let kind = filter::type_of(&item.entry.ending(), item.entry.is_dir()).0;
+                    let kind = self
+                        .thumbs
+                        .kind(&item.path, item.entry.mtime)
+                        .map_or_else(|| filter::type_of(&item.entry).0, |k| k.words.clone());
                     draw::line(r, &kind, cell, 12.0, mute, text::Alignment::Left, clip);
                 }
                 "Folder" => {
@@ -435,7 +441,10 @@ impl<M> FileView<'_, M> {
         clip: Rectangle,
     ) {
         match self.thumbs.get(&item.path, item.entry.mtime) {
-            Some((handle, size)) => draw::picture(r, handle, size, box_, alpha, clip),
+            Some((handle, size)) => {
+                draw::picture(r, handle, size, box_, alpha, clip);
+                draw::mark(r, icon_id, self.ui.dark, box_, alpha, clip);
+            }
             None => draw::icon(r, icon_id, self.ui.dark, box_, alpha, clip),
         }
         if item.entry.link {

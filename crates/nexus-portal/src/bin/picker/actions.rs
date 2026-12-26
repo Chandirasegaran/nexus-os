@@ -139,7 +139,9 @@ impl PickerApp {
         for idx in 0..self.model.len() {
             if let Some(item) = self.model.item(idx)
                 && !item.entry.is_dir()
-                && crate::thumbs::can(&item.entry.ending())
+                && crate::thumbs::can(&item.entry.name.to_string_lossy())
+                // Not from a network place: it may be slow.
+                && !item.path.components().any(|c| c.as_os_str() == "gvfs")
             {
                 self.thumbs.want(&item.path, item.entry.mtime, tx);
             }

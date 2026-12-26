@@ -46,7 +46,11 @@ fn facts(path: &Path) -> Vec<String> {
     let Some(e) = nexus_fs::entry::stat(path) else {
         return vec!["It is no longer there".into()];
     };
-    let mut out = vec![types::of(&e.ending(), e.is_dir()).0];
+    let words = match e.is_dir() {
+        true => "Folder".into(),
+        false => thumbs::kind(path).words,
+    };
+    let mut out = vec![words];
     if e.is_dir() {
         let mut names = Vec::new();
         let _ = nexus_fs::list(path, &AtomicBool::new(false), |b| {
@@ -68,7 +72,10 @@ fn look(path: &Path) -> Content {
         return Content::Facts(vec!["It is no longer there".into()]);
     };
     if e.kind == nexus_fs::Kind::File {
-        if thumbs::can(&e.ending())
+        // Text is shown as text, to be read; a picture of its start is for the grid.
+        let text = thumbs::reads_as_text(thumbs::kind(path).icon);
+        if !text
+            && thumbs::can(&e.name.to_string_lossy())
             && let Some((handle, _)) = thumbs::make(path, e.mtime, thumbs::LARGE)
         {
             return Content::Picture(handle);
