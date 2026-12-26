@@ -1,10 +1,10 @@
 //! The one kind of window over a page: a question, sometimes with fields.
 
-use crate::pages::{self, Fx, Msg, State, Then};
+use crate::pages::{self, Fx, Msg, State, Then, accounts::FaceStep};
 use iced::{
     Element, Length, Task,
     keyboard::{Key, key::Named},
-    widget::{Space, column, operation, row, text},
+    widget::{Space, canvas, column, operation, row, text},
 };
 use nexus_app::KeyPress;
 use nexus_ui::{Kind, Ui, bold};
@@ -125,6 +125,8 @@ pub enum Sheet {
     },
     /// A finger being saved: what the reader asks now.
     Finger(String),
+    /// Setting up face unlock.
+    Face(FaceStep),
     /// Waiting for new shortcut keys: what they are for.
     Record(String),
 }
@@ -137,6 +139,8 @@ impl Sheet {
                 Self::Keep(_) => Act::Keep(false),
                 Self::Form(_) => Act::Ok,
                 Self::Picture { .. } | Self::Finger(_) | Self::Record(_) => Act::Cancel,
+                Self::Face(FaceStep::Welcome | FaceStep::Done(_)) => Act::Ok,
+                Self::Face(_) => Act::Cancel,
             })),
             Key::Named(Named::Tab) => Some(Msg::Task(press.modifiers.shift())),
             Key::Character(ref c) if matches!(self, Self::Keep(_)) && c.as_str() == "k" => {
@@ -192,6 +196,12 @@ impl Sheet {
                 }
                 None
             }
+            (Self::Face(step), Act::Ok) => pages::accounts::face_ok(state, &step, fx),
+            (Self::Face(_), Act::Cancel) => {
+                // Shuts the connection: the camera stops and nothing is kept.
+                state.face = None;
+                None
+            }
             (Self::Record(_), Act::Cancel | Act::Ok) => {
                 pages::shortcuts::stop(state);
                 None
@@ -209,6 +219,7 @@ impl Sheet {
             Self::Form(f) => (f.title.clone(), f.body.clone()),
             Self::Picture { title, body, .. } => (title.clone(), body.clone()),
             Self::Finger(words) => ("Add a fingerprint".to_owned(), words.clone()),
+            Self::Face(step) => face_words(step),
             Self::Record(what) => (
                 "Press the new keys".to_owned(),
                 format!("{what} Esc cancels; waits 10 seconds."),
@@ -256,6 +267,28 @@ impl Sheet {
                     .push(ui.button(f.ok, Kind::Solid, Some(Msg::Sheet(Act::Ok)), false));
             }
             Self::Picture { .. } => {}
+            Self::Face(step) => {
+                if let FaceStep::Looking { picture, percent, hint } = step {
+                    content = content.push(looking(ui, picture.clone(), *percent));
+                    content = content.push(
+                        iced::widget::container(text(hint.text()).size(15).color(ui.ink()))
+                            .center_x(Length::Fill),
+                    );
+                }
+                if let FaceStep::Done(Some(said)) = step {
+                    content = content.push(text(*said).size(13).color(ui.ink()));
+                }
+                let (left, main) = match step {
+                    FaceStep::Welcome => ("Cancel", Some("Get started")),
+                    FaceStep::Done(_) => ("Done", Some("Try it now")),
+                    FaceStep::Failed(_) => ("Close", None),
+                    _ => ("Cancel", None),
+                };
+                buttons = buttons.push(ui.button(left, Kind::Plain, Some(Msg::Sheet(Act::Cancel)), false));
+                if let Some(main) = main {
+                    buttons = buttons.push(ui.button(main, Kind::Solid, Some(Msg::Sheet(Act::Ok)), false));
+                }
+            }
             Self::Finger(_) | Self::Record(_) => {
                 buttons = buttons.push(ui.button(
                     "Cancel",
@@ -284,6 +317,20 @@ impl Sheet {
             Self::Keep(left) => serde_json::json!({ "kind": "keep", "left": left }),
             Self::Picture { title, .. } => serde_json::json!({ "kind": "picture", "title": title }),
             Self::Finger(words) => serde_json::json!({ "kind": "finger", "words": words }),
+            // Never the picture itself.
+            Self::Face(step) => {
+                let (title, body) = face_words(step);
+                let mut said = serde_json::json!({ "kind": "face", "title": title, "words": body });
+                if let FaceStep::Looking { picture, percent, hint } = step {
+                    said["percent"] = (*percent).into();
+                    said["hint"] = hint.text().into();
+                    said["picture"] = picture.is_some().into();
+                }
+                if let FaceStep::Done(tried) = step {
+                    said["tried"] = (*tried).into();
+                }
+                said
+            }
             Self::Record(what) => serde_json::json!({ "kind": "record", "words": what }),
             Self::Form(f) => serde_json::json!({
                 "kind": "form",
@@ -297,6 +344,86 @@ impl Sheet {
             }),
         }
     }
+}
+
+fn face_words(step: &FaceStep) -> (String, String) {
+    let (title, body) = match step {
+        FaceStep::Password => ("Face unlock", "Give your password in the password window."),
+        FaceStep::Welcome => (
+            "Set up face unlock",
+            "The infrared camera learns your face, so that you can unlock by looking at the screen. \
+             Pictures are never saved, and everything stays on this computer. It takes about ten seconds.",
+        ),
+        FaceStep::Looking { .. } => ("Learning your face", ""),
+        FaceStep::Done(_) => ("All set", "Your password and PIN keep working."),
+        FaceStep::Failed(why) => ("Face unlock was not set up", *why),
+    };
+    (title.to_owned(), body.to_owned())
+}
+
+/// Diameter of the live picture, and the room for the ring around it.
+const LIVE: f32 = 240.0;
+const RING: f32 = 268.0;
+
+/// The ring around the picture, filled as far as it has learned.
+struct Ring {
+    percent: u8,
+    track: iced::Color,
+    fill: iced::Color,
+}
+
+impl<M> canvas::Program<M> for Ring {
+    type State = ();
+
+    fn draw(
+        &self,
+        _: &(),
+        renderer: &iced::Renderer,
+        _: &iced::Theme,
+        bounds: iced::Rectangle,
+        _: iced::mouse::Cursor,
+    ) -> Vec<canvas::Geometry> {
+        let mut frame = canvas::Frame::new(renderer, bounds.size());
+        // So that the whole field is repainted, width of the line included.
+        frame.fill_rectangle(iced::Point::ORIGIN, frame.size(), iced::Color::TRANSPARENT);
+        let centre = frame.center();
+        let radius = RING / 2.0 - 5.0;
+        let stroke = |color| {
+            canvas::Stroke::default()
+                .with_width(6.0)
+                .with_color(color)
+                .with_line_cap(canvas::LineCap::Round)
+        };
+        frame.stroke(&canvas::Path::circle(centre, radius), stroke(self.track));
+        if self.percent > 0 {
+            let top = -std::f32::consts::FRAC_PI_2;
+            let ring = canvas::Path::new(|p| {
+                p.arc(canvas::path::Arc {
+                    center: centre,
+                    radius,
+                    start_angle: iced::Radians(top),
+                    end_angle: iced::Radians(top + std::f32::consts::TAU * f32::from(self.percent) / 100.0),
+                });
+            });
+            frame.stroke(&ring, stroke(self.fill));
+        }
+        vec![frame.into_geometry()]
+    }
+}
+
+fn looking<'a>(ui: Ui, picture: Option<iced::widget::image::Handle>, percent: u8) -> Element<'a, Msg> {
+    let ring = canvas::Canvas::new(Ring { percent, track: ui.mute().scale_alpha(0.3), fill: ui.accent() })
+        .width(RING)
+        .height(RING);
+    let mut layers = iced::widget::stack![ring];
+    if let Some(picture) = picture {
+        layers = layers.push(
+            iced::widget::container(iced::widget::image(picture).width(LIVE).height(LIVE))
+                .center_x(RING)
+                .center_y(RING),
+        );
+    }
+    iced::widget::container(layers).center_x(Length::Fill).into()
 }
 
 /// Tab inside a sheet.

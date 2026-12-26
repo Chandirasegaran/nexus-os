@@ -94,6 +94,13 @@ fn entry(passwd: &str, name: &str) -> Option<u32> {
     })
 }
 
+/// Wait for "go", a few minutes at most.
+fn go(mut stream: &UnixStream) -> bool {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(300)));
+    let mut said = [0; 3];
+    stream.read_exact(&mut said).is_ok() && said == *b"go\n"
+}
+
 /// Whether the asker has hung up.
 pub fn hung_up(stream: &UnixStream) -> bool {
     let mut p = libc::pollfd {
@@ -112,6 +119,7 @@ fn say(mut stream: &UnixStream, line: &str) -> bool {
 
 fn tell(mut stream: &UnixStream, event: &Event) -> bool {
     match event {
+        Event::Allowed => say(stream, "allowed"),
         Event::Hint(h) => say(stream, &format!("hint {}", h.word())),
         Event::Progress(p) => say(stream, &format!("progress {p}")),
         Event::Picture { width, height, pixels } => {
@@ -239,6 +247,11 @@ impl Service {
         // The password first, so that nobody at an open computer adds a face.
         if !self.authority.allows(stream, uid, ENROL, &|| hung_up(stream)) {
             return Err("password");
+        }
+        // Allowed for this connection alone; nothing is looked at until the
+        // person at it says so.
+        if !tell(stream, &Event::Allowed) || !go(stream) {
+            return Err("cancelled");
         }
         let _camera = self.camera.try_lock().map_err(|_| "busy")?;
         let old = self.record(uid, name);

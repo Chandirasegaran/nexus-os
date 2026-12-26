@@ -5,6 +5,7 @@ pub mod engine;
 pub mod frame;
 pub mod server;
 pub mod store;
+pub mod system;
 pub mod v4l2;
 
 pub use frame::Frame;

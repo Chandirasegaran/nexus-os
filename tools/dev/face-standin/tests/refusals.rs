@@ -112,10 +112,12 @@ impl Test {
     /// Learn whoever the scene shows, turning the head as asked.
     fn enrol(&self, person: &str, add: bool) -> (Vec<Hint>, Event) {
         self.scene(person);
-        let mut events = Events::new(face::enrol(&self.socket, &self.me, add).unwrap());
+        let stream = face::enrol(&self.socket, &self.me, add).unwrap();
+        let mut events = Events::new(stream.try_clone().unwrap());
         let mut hints = Vec::new();
         loop {
             match events.next_event().expect("the service stopped") {
+                Event::Allowed => face::go(&stream).unwrap(),
                 Event::Hint(h) => {
                     hints.push(h);
                     match h {
@@ -238,10 +240,32 @@ fn without_the_password_nothing_is_learned_or_allowed() {
 }
 
 #[test]
+fn the_camera_stays_shut_until_the_person_is_ready() {
+    let t = Test::new("ready");
+    for said in [None, Some(&b"no\n"[..])] {
+        let mut stream = face::enrol(&t.socket, &t.me, false).unwrap();
+        let mut events = Events::new(stream.try_clone().unwrap());
+        assert_eq!(events.next_event(), Some(Event::Allowed));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!t.dir.join("camera").exists());
+        match said {
+            Some(words) => {
+                std::io::Write::write_all(&mut stream, words).unwrap();
+                assert_eq!(events.next_event(), Some(Event::Failed("cancelled".into())));
+            }
+            None => stream.shutdown(std::net::Shutdown::Both).unwrap(),
+        }
+    }
+    assert_eq!(t.kept(), 0);
+}
+
+#[test]
 fn giving_up_keeps_nothing() {
     let t = Test::new("cancel");
     let stream = face::enrol(&t.socket, &t.me, false).unwrap();
     let mut events = Events::new(stream.try_clone().unwrap());
+    assert_eq!(events.next_event(), Some(Event::Allowed));
+    face::go(&stream).unwrap();
     loop {
         if matches!(events.next_event(), Some(Event::Progress(p)) if p > 0) {
             break;
@@ -281,8 +305,11 @@ fn a_missing_or_dead_service_is_never_a_yes() {
 #[test]
 fn somebody_else_cannot_be_added_and_others_are_out_of_reach() {
     let t = Test::enrolled("add");
-    let mut events = Events::new(face::enrol(&t.socket, &t.me, true).unwrap());
+    let stream = face::enrol(&t.socket, &t.me, true).unwrap();
+    let mut events = Events::new(stream.try_clone().unwrap());
+    assert_eq!(events.next_event(), Some(Event::Allowed));
     t.scene("bala");
+    face::go(&stream).unwrap();
     let said = loop {
         match events.next_event().expect("the service stopped") {
             Event::Hint(Hint::Changed) => break true,
@@ -336,7 +363,9 @@ fn the_hints_say_what_is_wrong() {
         t.scene(scene);
         let stream = face::enrol(&t.socket, &t.me, false).unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        let mut events = Events::new(stream);
+        let mut events = Events::new(stream.try_clone().unwrap());
+        assert_eq!(events.next_event(), Some(Event::Allowed));
+        face::go(&stream).unwrap();
         loop {
             match events.next_event().expect("no hint") {
                 Event::Hint(h) => {

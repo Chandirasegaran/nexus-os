@@ -126,6 +126,8 @@ impl Hint {
 /// in the set-up window.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Event {
+    /// The password was right: the camera waits for [`go`].
+    Allowed,
     Hint(Hint),
     /// Percent.
     Progress(u8),
@@ -139,6 +141,7 @@ pub enum Event {
 impl std::fmt::Debug for Event {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Allowed => f.write_str("Allowed"),
             Self::Hint(h) => write!(f, "Hint({h:?})"),
             Self::Progress(p) => write!(f, "Progress({p})"),
             // Never the picture itself, not even in a debug line.
@@ -256,6 +259,7 @@ impl Events {
                 self.0.read_exact(&mut pixels).ok()?;
                 Event::Picture { width, height, pixels }
             }
+            ("allowed", None) => Event::Allowed,
             ("done", None) => Event::Done,
             ("failed", Some(why)) => Event::Failed(why.to_owned()),
             _ => return None,
@@ -264,10 +268,15 @@ impl Events {
 }
 
 /// Start learning a face; `add` keeps what is there ("Improve recognition").
-/// The password window is shown by the service first. Shut the returned stream
-/// down to give up: then nothing is kept.
+/// The service shows the password window, says [`Event::Allowed`] and waits for
+/// [`go`]. Shut the stream down to give up: then nothing is kept.
 pub fn enrol(socket: &Path, user: &str, add: bool) -> io::Result<UnixStream> {
     send(socket, &["enrol", user, if add { "add" } else { "new" }])
+}
+
+/// The person is ready: open the camera. Only this connection was allowed.
+pub fn go(mut stream: &UnixStream) -> io::Result<()> {
+    stream.write_all(b"go\n")
 }
 
 #[cfg(test)]

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>NexusOS</vendor>
+  <action id="org.nexusos.face.enroll">
+    <description>Set up face unlock</description>
+    <message>Your password is needed to set up face unlock</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.owner">unix-user:_nexus-face</annotate>
+  </action>
+  <action id="org.nexusos.face.admin">
+    <description>Allow face unlock for administrator actions</description>
+    <message>Your password is needed to allow face unlock for administrator actions</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.owner">unix-user:_nexus-face</annotate>
+  </action>
+</policyconfig>

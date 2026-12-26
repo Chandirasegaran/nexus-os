@@ -1368,6 +1368,7 @@ mod searched {
             ("bluetooth", "bluetooth"),
             ("pin", "pin"),
             ("fingerprint", "finger"),
+            ("face unlock", "face"),
             ("night light", "night-light"),
             ("mouse speed", "mouse-speed"),
             ("hdr", "hdr"),
