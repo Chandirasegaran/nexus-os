@@ -26,7 +26,7 @@ wait_for "$out/player.log" ready
 
 mkdir -p "$XDG_CONFIG_HOME/nexus" "$HOME/.cache/nexus"
 export XDG_CACHE_HOME="$HOME/.cache"
-printf '[weather.city]\nname = "Testville"\nlatitude = 13.0\nlongitude = 80.2\n%s' "$late_repeat" >"$XDG_CONFIG_HOME/nexus/settings.toml"
+printf '[weather.city]\nname = "Testville"\nlatitude = 13.0\nlongitude = 80.2\n' >"$XDG_CONFIG_HOME/nexus/settings.toml"
 printf '{"places":[{"city":"Testville","latitude":13.0,"longitude":80.2,"at":%s,"temperature":28.2,"feels":30,"code":3,"day":true,"humidity":60,"wind":8,"from":90,"rain":0,"cloud":90,"offset":0,"hours":[],"days":[]}]}' "$(date +%s)" >"$XDG_CACHE_HOME/nexus/weather.json"
 
 lock() { msg action lock >/dev/null; expect "lock" true stat_of locked; sleep "${1:-2.5}"; }
@@ -149,7 +149,7 @@ pass "less motion: the password step is there at once"
 # The on-screen keyboard: a password with a capital and a sign, by mouse only.
 osk_pw='Nx-lock!7'
 echo "root:$osk_pw" | chpasswd
-printf '[lock]\nkeyboard = true\n%s' "$late_repeat" >"$XDG_CONFIG_HOME/nexus/settings.toml"
+printf '[lock]\nkeyboard = true\n' >"$XDG_CONFIG_HOME/nexus/settings.toml"
 start_comp osk NEXUS_LOCKER="$bin/nexus-lock" NEXUS_XWAYLAND=0
 lock
 tap() { move "$1" "$2"; xdotool click 1; sleep 0.25; }

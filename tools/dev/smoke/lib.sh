@@ -43,13 +43,6 @@ wait_for() {
     fail "timed out waiting for '$2' in $1"
 }
 
-# For scenarios that type a password on the lock screen. The lock program repeats
-# a held key itself, and while it draws its first pictures on a busy machine it
-# can read a release after the repeat delay: one tap then types twice. So the
-# delay is set to the longest there is. Put this in the settings file.
-late_repeat=$'[keyboard]\nrepeat_delay = 2000\n'
-tap_only() { mkdir -p "$XDG_CONFIG_HOME/nexus"; printf %s "$late_repeat" >"$XDG_CONFIG_HOME/nexus/settings.toml"; }
-
 comp_pid=""
 log=""
 start_comp() { # extra env...

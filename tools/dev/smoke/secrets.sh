@@ -38,7 +38,6 @@ expect "the PAM helper is not dumpable" 0 owner "$pid"
 exec 8>&-
 pass "lock, password window, greeter and PAM helper: not dumpable, no core files"
 
-tap_only
 start_comp "" NEXUS_LOCKER="$bin/nexus-lock" NEXUS_XWAYLAND=0
 pw=nx-lock-test
 echo "root:$pw" | chpasswd

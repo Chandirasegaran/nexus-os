@@ -43,7 +43,6 @@ echo "root:$long" | chpasswd || fail "cannot set a password of 511 bytes"
 echo "root:$pw" | chpasswd
 pass "PAM: right, wrong, empty, too long, expired, locked and 511 bytes"
 
-tap_only
 start_comp "" NEXUS_LOCKER="$bin/nexus-lock" NEXUS_XWAYLAND=0
 open_foot 1 -o colors.background=ff00ff --maximized
 move 640 400

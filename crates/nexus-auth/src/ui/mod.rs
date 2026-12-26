@@ -91,10 +91,14 @@ pub enum Act {
 #[derive(Debug, Clone)]
 pub enum Message {
     Key {
+        /// Where on the keyboard, to tell a repeat from a second tap.
+        code: Physical,
         key: Key,
         modifiers: Modifiers,
         text: Option<String>,
     },
+    /// A key was let go; `None`: all of them.
+    KeyUp(Option<Physical>),
     Eye,
     Act(Act),
     /// A button of the mouse or a finger went down or up outside any button.
@@ -142,6 +146,8 @@ pub struct Screen {
     by_password: bool,
     /// The check began with the PIN's last character, not with Enter.
     by_itself: bool,
+    /// The keys held down.
+    down: Vec<Physical>,
     /// PAM is being asked.
     pub checking: bool,
     /// Enter was pressed while the answer before was still checked or waited
@@ -202,6 +208,7 @@ impl Screen {
             pin: false,
             by_password: false,
             by_itself: false,
+            down: Vec::new(),
             checking: false,
             ahead: false,
             note: None,
@@ -378,13 +385,23 @@ impl Screen {
             Message::Eye => self.revealed = !self.revealed,
             Message::Act(act) => return self.act(act),
             Message::Key {
+                code,
                 key,
                 modifiers,
                 text,
             } => {
+                let held = self.down.contains(&code);
+                if held && !may_repeat(&key) {
+                    return None;
+                }
+                if !held {
+                    self.down.push(code);
+                }
                 self.stirred();
                 return self.key(key, modifiers, text.as_deref());
             }
+            Message::KeyUp(Some(code)) => self.down.retain(|d| *d != code),
+            Message::KeyUp(None) => self.down.clear(),
             Message::Pressed => {
                 self.stirred();
                 self.pressed = true;
@@ -1392,6 +1409,19 @@ pub fn events(event: iced::Event, status: iced::event::Status) -> Option<Message
     }
 }
 
+/// A held key repeats only where that is of use. The toolkit repeats by its own
+/// clock without saying so, and on a busy computer it may read the release of a
+/// short tap too late: a letter would come twice, and a right password or PIN
+/// be refused. So a key that comes again before it was let go counts once.
+fn may_repeat(key: &Key) -> bool {
+    matches!(
+        key,
+        Key::Named(
+            Named::Backspace | Named::Tab | Named::ArrowLeft | Named::ArrowRight | Named::ArrowUp | Named::ArrowDown
+        )
+    )
+}
+
 /// Key presses, as [`Message::Key`].
 pub fn keys(event: iced::Event) -> Option<Message> {
     match event {
@@ -1402,6 +1432,7 @@ pub fn keys(event: iced::Event) -> Option<Message> {
             text,
             ..
         }) => Some(Message::Key {
+            code: physical_key,
             // Shift+Tab arrives under another name; it is still Tab.
             key: if physical_key == Physical::Code(Code::Tab) {
                 Key::Named(Named::Tab)
@@ -1411,6 +1442,11 @@ pub fn keys(event: iced::Event) -> Option<Message> {
             modifiers,
             text: text.map(|t| t.to_string()),
         }),
+        iced::Event::Keyboard(iced::keyboard::Event::KeyReleased { physical_key, .. }) => {
+            Some(Message::KeyUp(Some(physical_key)))
+        }
+        // Releases are not told to a window without the keyboard.
+        iced::Event::Window(iced::window::Event::Unfocused) => Some(Message::KeyUp(None)),
         _ => None,
     }
 }
@@ -1424,11 +1460,14 @@ mod tests {
     }
 
     fn press(s: &mut Screen, named: Option<Named>, typed: &str) -> Option<Act> {
-        s.update(Message::Key {
+        let act = s.update(Message::Key {
+            code: Physical::Code(Code::KeyA),
             key: named.map_or_else(|| Key::Character(typed.into()), Key::Named),
             modifiers: Modifiers::default(),
             text: named.is_none().then(|| typed.to_owned()),
-        })
+        });
+        s.update(Message::KeyUp(None));
+        act
     }
 
     #[test]
@@ -1485,6 +1524,35 @@ mod tests {
         assert!(s.revealed);
         press(&mut s, None, "a");
         assert_eq!(s.focus, Some(0), "typing goes back to the field");
+    }
+
+    #[test]
+    fn a_letter_read_twice_by_a_busy_computer_counts_once() {
+        let mut s = screen();
+        let two = Physical::Code(Code::Digit2);
+        let down = |key: Key, code, text: &str| Message::Key {
+            code,
+            key,
+            modifiers: Modifiers::default(),
+            text: Some(text.into()),
+        };
+        let tap = || down(Key::Character("2".into()), two, "2");
+        s.update(tap());
+        s.update(tap());
+        assert_eq!(s.secret.as_str(), "2", "again without a release: the toolkit's repeat");
+        s.update(Message::KeyUp(Some(two)));
+        s.update(tap());
+        assert_eq!(s.secret.as_str(), "22", "typed twice");
+        // A release that went elsewhere does not leave the key dead.
+        s.update(Message::KeyUp(None));
+        s.update(tap());
+        assert_eq!(s.secret.as_str(), "222");
+        // Held Backspace goes on.
+        let back = Physical::Code(Code::Backspace);
+        for _ in 0..3 {
+            s.update(down(Key::Named(Named::Backspace), back, ""));
+        }
+        assert!(s.secret.is_empty());
     }
 
     #[test]
