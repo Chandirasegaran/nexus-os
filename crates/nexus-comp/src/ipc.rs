@@ -306,6 +306,10 @@ impl Nexus {
                     // covers whatever screens there are.
                     | Request::ConfigureOutputs { .. }
                     | Request::ReloadConfig
+                    // None of these shows or does anything of the desktop.
+                    | Request::Remote
+                    | Request::RemoteStart
+                    | Request::RemoteDisconnect
             )
         {
             return Reply::Error {
@@ -357,6 +361,17 @@ impl Nexus {
                 }
             }
             Request::Subscribe => Reply::Ok,
+            Request::Remote => Reply::Remote {
+                from: self.remote_from(),
+            },
+            Request::RemoteStart => {
+                self.start_remote();
+                Reply::Ok
+            }
+            Request::RemoteDisconnect => {
+                self.remote_disconnect();
+                Reply::Ok
+            }
             Request::Screens { on } => {
                 crate::backend::drm::set_screens(self, on);
                 Reply::Ok

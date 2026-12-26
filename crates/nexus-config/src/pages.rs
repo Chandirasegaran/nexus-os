@@ -37,6 +37,7 @@ pub const PAGES: &[Page] = &[
     page("windows", "Windows and workspaces", "system", "Snapping, gaps, hot corners"),
     page("shortcuts", "Keyboard shortcuts", "system", "See and search every shortcut"),
     page("boot", "Boot menu", "system", "What starts, in which order, after how long"),
+    page("remote", "Remote desktop", "system", "Let other computers connect to this one"),
     page("about", "About", "system", "This computer, hardware, versions"),
     page("developer", "Developer", "system", "Who makes NexusOS"),
     page("bluetooth", "Bluetooth", "devices", "Earphones, keyboards, phones"),
@@ -197,6 +198,30 @@ pub const ENTRIES: &[Entry] = &[
         "cast-how",
         "Cast to a TV or speaker",
         "cast casting chromecast tv television miracast dlna wireless display mirror",
+    ),
+    e(
+        "remote",
+        "remote-on",
+        "Let others connect to this computer",
+        "remote desktop rdp access from another computer phone screen sharing",
+    ),
+    e(
+        "remote",
+        "remote-account",
+        "Name and password",
+        "remote desktop rdp sign in user password for connecting",
+    ),
+    e(
+        "remote",
+        "remote-generate",
+        "Password made for you",
+        "remote desktop rdp generate random password",
+    ),
+    e(
+        "remote",
+        "remote-vpn",
+        "Over the internet",
+        "remote desktop vpn router port forwarding",
     ),
     e(
         "mouse",

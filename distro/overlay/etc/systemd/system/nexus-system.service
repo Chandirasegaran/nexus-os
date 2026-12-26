@@ -10,7 +10,7 @@ BusName=org.nexusos.System1
 ExecStart=/usr/libexec/nexus-system-helper
 # However it ended, killed included: no rule of ours stays.
 ExecStopPost=/usr/libexec/nexus-system-helper clean
-StateDirectory=nexus/privacy nexus/power
+StateDirectory=nexus/privacy nexus/power nexus/remote
 StateDirectoryMode=0755
 RuntimeDirectory=nexus-system
 RuntimeDirectoryPreserve=yes

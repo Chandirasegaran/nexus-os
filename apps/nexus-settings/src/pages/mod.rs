@@ -16,6 +16,7 @@ pub mod personalize;
 pub mod power;
 pub mod printers;
 pub mod privacy;
+pub mod remote;
 pub mod shortcuts;
 pub mod sound;
 mod system;
@@ -87,6 +88,7 @@ pub enum Msg {
     About(Box<about::About>, Option<String>),
     Audio(Update<audio::State, audio::Event>),
     Casting(casting::Seen),
+    Remote(Box<remote::Seen>, Option<String>),
     Update(update::Event),
     Boot(Box<boot::Seen>),
     Thumb(PathBuf, iced::widget::image::Handle),
@@ -128,6 +130,7 @@ pub enum Then {
     BootWords,
     BootRestart(String),
     BootRestore,
+    RemoteAccount,
 }
 
 /// What a page asks of the window.
@@ -166,6 +169,7 @@ pub struct State {
     pub devices: devices::State,
     pub printers: printers::State,
     pub casting: casting::State,
+    pub remote: remote::State,
     pub update: update::State,
     pub time: Option<time::Time>,
     pub boot: boot::State,
@@ -200,6 +204,7 @@ impl State {
             devices: devices::State::default(),
             printers: printers::State::default(),
             casting: casting::State::default(),
+            remote: remote::State::default(),
             update: update::State::new(),
             time: None,
             boot: boot::State::default(),
@@ -388,6 +393,7 @@ pub fn module(page: &str) -> &'static str {
         "bluetooth" | "mouse" | "keyboard" => "devices",
         "printers" => "printers",
         "casting" => "casting",
+        "remote" => "remote",
         "wifi" | "ethernet" | "hotspot" | "vpn" | "proxy" => "network",
         "colours" | "background" | "taskbar" | "motion" => "personalize",
         "account" | "signin" => "accounts",
@@ -444,6 +450,7 @@ pub fn groups(state: &State, page: &str) -> Vec<Group> {
         "devices" => devices::groups(state),
         "printers" => printers::groups(state),
         "casting" => casting::groups(state),
+        "remote" => remote::groups(state),
         "power" => power::groups(state),
         "time" => time::groups(state),
         "privacy" => privacy::groups(state),
@@ -503,6 +510,7 @@ pub fn enter(state: &mut State, at: &'static str, fx: &mut Fx) {
             "devices" => devices::enter(state, fx, at == "bluetooth"),
             "printers" => printers::enter(state, fx),
             "casting" => casting::enter(state, fx),
+            "remote" => remote::enter(state, fx),
             "power" => power::enter(state, fx),
             "time" => time::enter(fx),
             "privacy" => privacy::enter(state, fx),
@@ -542,6 +550,7 @@ pub fn act(state: &mut State, page: &str, id: &str, value: Value, fx: &mut Fx) {
         "network" => network::act(state, id, value, fx),
         "devices" => devices::act(state, id, value, fx),
         "printers" => printers::act(state, id, value, fx),
+        "remote" => remote::act(state, id, value, fx),
         "power" => power::act(state, id, value, fx),
         "time" => time::act(state, id, value, fx),
         "privacy" => privacy::act(state, id, value, fx),
@@ -573,6 +582,10 @@ pub fn message(state: &mut State, msg: Msg, fx: &mut Fx) {
         Msg::Power(_) => {}
         Msg::Audio(update) => sound::update(state, update),
         Msg::Casting(seen) => casting::update(state, seen),
+        Msg::Remote(seen, said) => {
+            remote::update(state, *seen);
+            fx.toast = said;
+        }
         Msg::Update(event) => update::event(state, event, fx),
         Msg::Boot(seen) => boot::update(state, *seen, fx),
         Msg::Thumb(path, handle) => {
@@ -665,6 +678,7 @@ pub fn submit(
         Then::BootName(_) | Then::BootWords | Then::BootRestart(_) | Then::BootRestore => {
             boot::submit(state, then, values, fx)
         }
+        Then::RemoteAccount => remote::submit(values, fx),
     }
 }
 

@@ -189,7 +189,8 @@ impl SeatHandler for Nexus {
 impl TabletSeatHandler for Nexus {}
 
 impl SelectionHandler for Nexus {
-    type SelectionUserData = ();
+    /// The text, when the selection came from another computer.
+    type SelectionUserData = Option<std::sync::Arc<str>>;
 
     fn selection_allowed(&mut self, client: &ClientId) -> bool {
         self.clipboard_open_to(client)
@@ -201,8 +202,14 @@ impl SelectionHandler for Nexus {
         source: Option<SelectionSource>,
         _: Seat<Self>,
     ) {
+        let types = source.map(|s| s.mime_types());
+        if matches!(ty, SelectionTarget::Clipboard)
+            && let Some(types) = &types
+        {
+            self.remote_copied(types.clone());
+        }
         if let Some(xwm) = self.xwm.as_mut()
-            && let Err(err) = xwm.new_selection(ty, source.map(|s| s.mime_types()))
+            && let Err(err) = xwm.new_selection(ty, types)
         {
             tracing::debug!("cannot offer the selection to X11: {err}");
         }
@@ -214,8 +221,11 @@ impl SelectionHandler for Nexus {
         mime_type: String,
         fd: OwnedFd,
         _: Seat<Self>,
-        _: &(),
+        text: &Self::SelectionUserData,
     ) {
+        if let Some(text) = text {
+            return crate::remote::give(text.clone(), fd);
+        }
         if let Some(xwm) = self.xwm.as_mut()
             && let Err(err) = xwm.send_selection(ty, mime_type, fd, self.handle.clone())
         {

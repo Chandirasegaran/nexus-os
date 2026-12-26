@@ -441,7 +441,7 @@ fn kill(id: u32) {
 
 /// Wait for the child to end, and say whether it ended well. A stopped one
 /// would leave a screen nobody can use, so it is killed.
-fn wait_or_kill(id: u32) -> bool {
+pub(crate) fn wait_or_kill(id: u32) -> bool {
     use rustix::process::{Pid, WaitOptions, waitpid};
     let Some(pid) = Pid::from_raw(id as i32) else {
         return false;

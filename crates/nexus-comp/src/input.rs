@@ -99,9 +99,7 @@ impl Nexus {
                 let Some(pointer) = self.seat.get_pointer() else {
                     return;
                 };
-                self.win_tap.cancel();
-                self.ctrl_twice.cancel();
-                self.end_spotlight();
+                self.before_scroll();
                 let source = event.source();
                 let factor = scroll_factor(source, self.config.touchpad.scroll_speed);
                 let mut frame = AxisFrame::new(event.time_msec()).source(source);
@@ -414,7 +412,10 @@ impl Nexus {
                 let console = handle.modified_sym().raw();
                 if pressed && (XF86_VT_1..XF86_VT_1 + 12).contains(&console) {
                     state.suppressed_keys.insert(code.raw());
-                    crate::backend::drm::change_vt(state, (console - XF86_VT_1 + 1) as i32);
+                    // Not from another computer: it would see nothing afterwards.
+                    if !state.remote_typing {
+                        crate::backend::drm::change_vt(state, (console - XF86_VT_1 + 1) as i32);
+                    }
                     return FilterResult::Intercept(None);
                 }
                 let sym = handle
@@ -450,6 +451,26 @@ impl Nexus {
             self.projecting = false;
             self.ipc.action("project-screen-release");
         }
+    }
+
+    fn before_scroll(&mut self) {
+        self.win_tap.cancel();
+        self.ctrl_twice.cancel();
+        self.end_spotlight();
+    }
+
+    /// Wheel steps in 120ths of a notch, as the remote desktop gives them.
+    pub(crate) fn wheel(&mut self, axis: Axis, source: AxisSource, v120: f64, time: u32) {
+        let Some(pointer) = self.seat.get_pointer() else {
+            return;
+        };
+        self.before_scroll();
+        let frame = AxisFrame::new(time)
+            .source(source)
+            .value(axis, v120 * 15.0 / 120.0)
+            .v120(axis, v120 as i32);
+        pointer.axis(self, frame);
+        pointer.frame(self);
     }
 
     /// Do `action` again and again while key `raw` stays down.

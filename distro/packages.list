@@ -195,6 +195,8 @@ apparmor
 unattended-upgrades
 polkitd
 pkexec
+# nexus-remoted makes this computer's certificate with it.
+openssl
 
 # --- desktop services and fonts
 xdg-desktop-portal

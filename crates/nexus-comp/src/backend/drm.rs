@@ -13,6 +13,7 @@ use crate::{
     hdr,
     monitors::Role,
     render::{self, Element},
+    remote,
     screencopy,
     state::Nexus,
 };
@@ -117,7 +118,7 @@ pub struct Drm {
     heads: Vec<Head>,
     /// Every connected monitor, lit or not.
     pub monitors: Vec<crate::monitors::Info>,
-    active: bool,
+    pub(super) active: bool,
     screens_off: bool,
     lid_closed: bool,
     /// The first picture is on a screen, and the boot splash may leave.
@@ -954,6 +955,10 @@ pub fn redraw(state: &mut Nexus) {
     with(state, |state, drm| {
         let now = state.now();
         state.frame_done(now);
+        // Also with the screens dark, so that another computer sees them.
+        if drm.active {
+            remote::run(state, &mut drm.renderer);
+        }
         if !drm.active || drm.screens_off {
             report_lock(state, drm);
             return;

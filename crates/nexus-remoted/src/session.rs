@@ -1,0 +1,182 @@
+//! What IronRDP asks of a desktop: its picture, and somewhere for keys, the
+//! pointer and the wheel. It asks only once somebody has signed in.
+
+use std::{
+    num::{NonZeroU16, NonZeroUsize},
+    sync::{Arc, Mutex, PoisonError},
+};
+
+use ironrdp_pdu::input::fast_path::SynchronizeFlags;
+use ironrdp_server::{
+    BitmapUpdate, DesktopSize, DisplayContext, DisplayUpdate, KeyboardEvent, MouseButton,
+    MouseEvent, PixelFormat, RdpServerDisplay, RdpServerDisplayUpdates, RdpServerInputHandler,
+    ServerResult,
+};
+use nexus_ipc::remote::Act;
+use tokio::sync::{mpsc, watch};
+
+use crate::{
+    keys,
+    link::{Acts, Picture, Viewer},
+};
+
+/// Who is connected, as the window manager is to show it.
+pub type Peer = Arc<Mutex<String>>;
+
+pub struct Screen {
+    pub size: watch::Receiver<(u16, u16)>,
+    pub viewer: Viewer,
+    pub acts: Acts,
+    pub peer: Peer,
+}
+
+#[async_trait::async_trait]
+impl RdpServerDisplay for Screen {
+    async fn size(&mut self) -> DesktopSize {
+        let (width, height) = *self.size.borrow();
+        DesktopSize { width, height }
+    }
+
+    async fn updates(
+        &mut self,
+        _: DisplayContext,
+    ) -> ServerResult<Box<dyn RdpServerDisplayUpdates>> {
+        let (send, receive) = mpsc::unbounded_channel();
+        *self.viewer.lock().unwrap_or_else(PoisonError::into_inner) = Some(send);
+        // Signed in: the window manager sends the whole picture from here on.
+        let from = self.peer.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        self.acts.send(Act::Connected { from });
+        Ok(Box::new(Updates {
+            receive,
+            acts: self.acts.clone(),
+            started: false,
+        }))
+    }
+
+    async fn offers_display_control(&mut self) -> bool {
+        // The picture is the screen as it is; the other side scales it.
+        false
+    }
+}
+
+struct Updates {
+    receive: mpsc::UnboundedReceiver<Picture>,
+    acts: Acts,
+    started: bool,
+}
+
+#[async_trait::async_trait]
+impl RdpServerDisplayUpdates for Updates {
+    async fn next_update(&mut self) -> ServerResult<Option<DisplayUpdate>> {
+        // The pointer is in the picture.
+        if !std::mem::replace(&mut self.started, true) {
+            return Ok(Some(DisplayUpdate::HidePointer));
+        }
+        loop {
+            // Receiving is safe to give up halfway, as the server asks.
+            let Some(picture) = self.receive.recv().await else {
+                return std::future::pending().await;
+            };
+            match picture {
+                // Asked for the next: what came before is on its way.
+                Picture::End => self.acts.send(Act::Seen),
+                Picture::Resize(width, height) => {
+                    return Ok(Some(DisplayUpdate::Resize(DesktopSize { width, height })));
+                }
+                Picture::Tile { x, y, w, h, rgba } => {
+                    let (Some(width), Some(height), Some(stride)) = (
+                        NonZeroU16::new(w),
+                        NonZeroU16::new(h),
+                        NonZeroUsize::new(usize::from(w) * 4),
+                    ) else {
+                        continue;
+                    };
+                    return Ok(Some(DisplayUpdate::Bitmap(BitmapUpdate {
+                        x,
+                        y,
+                        width,
+                        height,
+                        format: PixelFormat::RgbA32,
+                        data: rgba.into(),
+                        stride,
+                    })));
+                }
+            }
+        }
+    }
+}
+
+pub struct Input(pub Acts);
+
+impl RdpServerInputHandler for Input {
+    fn keyboard(&mut self, event: KeyboardEvent) {
+        let act = match event {
+            KeyboardEvent::Pressed {
+                code,
+                extended,
+                extended1: false,
+            } => keys::code(code, extended).map(|code| Act::Key { code, down: true }),
+            KeyboardEvent::Released {
+                code,
+                extended,
+                extended1: false,
+            } => keys::code(code, extended).map(|code| Act::Key { code, down: false }),
+            // Pause, which nothing here needs.
+            KeyboardEvent::Pressed { .. } | KeyboardEvent::Released { .. } => None,
+            KeyboardEvent::UnicodePressed(unit) => {
+                char::from_u32(unit.into()).map(|ch| Act::Char { ch, down: true })
+            }
+            KeyboardEvent::UnicodeReleased(_) => None,
+            KeyboardEvent::Synchronize(flags) => Some(Act::Locks {
+                caps: flags.contains(SynchronizeFlags::CAPS_LOCK),
+                num: flags.contains(SynchronizeFlags::NUM_LOCK),
+            }),
+        };
+        if let Some(act) = act {
+            self.0.send(act);
+        }
+    }
+
+    fn mouse(&mut self, event: MouseEvent) {
+        let at = |x: u16, y: u16| Act::Move {
+            x: x.into(),
+            y: y.into(),
+        };
+        match event {
+            MouseEvent::Move { x, y } => self.0.send(at(x, y)),
+            MouseEvent::Button {
+                x,
+                y,
+                button,
+                pressed,
+            } => {
+                self.0.send(at(x, y));
+                // The kernel's BTN_LEFT and its neighbours.
+                let button = match button {
+                    MouseButton::Left => 0x110,
+                    MouseButton::Right => 0x111,
+                    MouseButton::Middle => 0x112,
+                    MouseButton::X1 => 0x113,
+                    MouseButton::X2 => 0x114,
+                    _ => return,
+                };
+                self.0.send(Act::Button {
+                    button,
+                    down: pressed,
+                });
+            }
+            // RDP counts up and away as positive; here down is.
+            MouseEvent::VerticalScroll { value } => self.0.send(Act::Wheel {
+                x: 0,
+                y: -i32::from(value),
+            }),
+            MouseEvent::HorizontalScroll { value } => self.0.send(Act::Wheel {
+                x: value.into(),
+                y: 0,
+            }),
+            MouseEvent::Scroll { x, y } => self.0.send(Act::Wheel { x, y: -y }),
+            // Relative movement is for games, which are not shared this way.
+            _ => {}
+        }
+    }
+}

@@ -142,6 +142,19 @@ impl Service {
                     store.check(uid, pin)
                 }
             }
+            // Whether a password about to be set elsewhere is the PIN. Only for
+            // long ones: a short PIN cannot be found out this way, and guessing
+            // one of ten characters or more through argon2 leads nowhere. So
+            // it needs no password and counts no try.
+            ("same", Some(word), None) => {
+                if std::str::from_utf8(word).is_ok_and(|w| w.chars().count() >= 10)
+                    && store.is_pin(uid, word)
+                {
+                    Reply::Ok
+                } else {
+                    Reply::No
+                }
+            }
             // Everything that changes something takes the password.
             ("used" | "set" | "remove" | "at-start" | "auto", Some(password), extra) => {
                 drop(store);
