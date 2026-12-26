@@ -51,7 +51,7 @@ const OUTPUTS: [&str; 12] = [
     "kps_8", "kps_16", "kps_32",
 ];
 /// Below this a face is not one; boxes that overlap more than this are one.
-/// OpenCV's usual values, not tried on infrared pictures.
+/// Unchecked: from memory of OpenCV's examples, and not tried on any picture.
 const SCORE: f32 = 0.9;
 const OVERLAP: f32 = 0.3;
 /// SFace's aligned picture, and where its five points belong in it: right eye,
@@ -64,8 +64,8 @@ const PLACES: [(f32, f32); 5] = [
     (41.5493, 92.3655),
     (70.7299, 92.2041),
 ];
-/// OpenCV's published cosine threshold for SFace, on colour pictures. Infrared
-/// pictures must be measured before release.
+/// Unchecked: from memory, OpenCV's cosine threshold for SFace on colour
+/// pictures. Infrared pictures must be measured before release.
 const THRESHOLD: f32 = 0.363;
 
 #[derive(Debug, Clone, Copy)]
