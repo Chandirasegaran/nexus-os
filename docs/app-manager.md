@@ -7,7 +7,8 @@ privileged Debian package operations as `root`.
 
 ## Tests
 
-`tools/dev/smoke/appd.sh` and `apps.sh` (containers); `tools/iso/apps_test.py`
+`tools/dev/smoke/appd.sh`, `apps.sh`, `apps-jobs.sh` (the window with the real
+service: progress, the queue, Cancel) and `apps-icons.sh` (containers); `tools/iso/apps_test.py`
 (an installed machine in QEMU: power cut, full disk, both ways of undo).
 
 ## Architecture
