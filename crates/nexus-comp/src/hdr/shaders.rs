@@ -193,13 +193,7 @@ pub fn encode_uniforms(sdr: f32, grey: Option<[f32; 3]>) -> Vec<Uniform<'static>
 
 /// `grey` and `shade` for the programs that work on linear light.
 fn linear_grey(grey: Option<[f32; 3]>) -> [Uniform<'static>; 2] {
-    let [r, g, b] = grey.unwrap_or([1.0; 3]).map(|v| {
-        if v <= 0.04045 {
-            v / 12.92
-        } else {
-            ((v + 0.055) / 1.055).powf(2.4)
-        }
-    });
+    let [r, g, b] = grey.unwrap_or([1.0; 3]).map(color::sdr_decode);
     [
         Uniform::new("grey", if grey.is_some() { 1.0f32 } else { 0.0 }),
         Uniform::new("shade", (r, g, b)),
