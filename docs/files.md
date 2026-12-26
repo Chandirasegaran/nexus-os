@@ -98,10 +98,20 @@ view has small fixed icons and no previews.
 | fonts (ttf, otf, ttc) | "Aa" in the font | resvg |
 | text, Markdown, scripts, code, data, settings, logs, csv | the first lines | resvg |
 
-No preview, only the picture of the kind: keys and certificates, office
-documents, other e-books and drawings, woff fonts, archives, and AppImages (the
-only way to get an AppImage's icon with what we ship is to run the program, and
-browsing a folder must not do that).
+These show only the picture of their kind:
+
+- Keys and certificates: their contents must not end up in the thumbnail cache.
+- AppImage: with what we ship, getting its icon means running the program, and
+  browsing a folder must not do that.
+- Office documents and OpenDocument drawings: not done yet. Many carry a small
+  picture of themselves inside the file, which could be shown as epub covers are.
+- cbz and fb2 books: not done yet, though the file holds the pictures. mobi,
+  azw3, cbr and djvu: we have no reader for them.
+- woff and woff2 fonts: they are packed, and the font reader takes ttf, otf and
+  ttc only.
+- Archives, programs and disc images: there is no picture to show.
+- List view, for every kind: it is the compact view. Its icons do not grow with
+  the zoom; use Details, tiles or an icon view to see previews.
 
 Previews use the shared cache and are made by a separate process (bubblewrap, no
 network, read-only file access, limits on memory and time), because broken files
