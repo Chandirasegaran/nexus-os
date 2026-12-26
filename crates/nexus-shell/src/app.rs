@@ -502,7 +502,11 @@ fn start_program(words: &[String]) {
 fn wtype(words: Vec<String>) {
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(200));
-        let done = std::process::Command::new("wtype").args(words).status();
+        // It reads its words by the locale, and an emoji is none in "C".
+        let done = std::process::Command::new("wtype")
+            .env("LC_ALL", "C.UTF-8")
+            .args(words)
+            .status();
         if !done.is_ok_and(|s| s.success()) {
             ext::send(Ext::Say {
                 title: "Cannot type into the app".into(),
