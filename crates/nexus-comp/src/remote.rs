@@ -606,6 +606,8 @@ fn draw(
                 transform: state.screens[index].output.current_transform(),
                 sdr: sdr as f32,
                 clear: WALLPAPER.to_f32().into(),
+                // As for every capture: the grey evening is for this screen only.
+                grey: None,
             };
             vec![hdr::for_screenshot(state, renderer, &mut None, look, build)?]
         }

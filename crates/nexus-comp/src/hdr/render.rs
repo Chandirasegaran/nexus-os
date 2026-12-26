@@ -651,7 +651,7 @@ mod tests {
                     let want = if name == "plain" {
                         f32::from(p[0]) * tint[c]
                     } else {
-                        let light = color::srgb_decode;
+                        let light = color::sdr_decode;
                         let lit = light(f32::from(p[0]) / 255.0) * light(tint[c]);
                         color::tone_map([lit; 3], 1.0)[0] * 255.0
                     };
