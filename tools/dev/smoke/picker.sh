@@ -150,6 +150,12 @@ pass "OpenFile dark, grid, Ctrl+H, jump, choices and non-UTF-8 percent-encoded U
 req2=$(python3 -c 'import json; print(json.dumps({"method":"OpenFile","title":"Again"}))')
 ask open2 "$req2"
 is "reopens last folder" "$t" 'a["dir"]'
+# No filter this time, so the picture is listed: the grid shows its preview.
+key ctrl+1
+sleep 0.8
+is "previews in the chooser" true '"photo.png" in a["pictured"]'
+shot chooser-previews
+key ctrl+2
 key Escape
 wait "$client_pid" || true
 wait_closed
