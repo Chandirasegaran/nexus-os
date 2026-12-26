@@ -10,6 +10,8 @@ for f in nexus-lock nexus-authd; do install -m 644 "$root/distro/overlay/etc/pam
 export USER=root
 rm -rf /var/lib/nexus-authd-test /run/nexus-authd-test
 daemon() {
+    # A socket left by a service that is gone would pass for this one's.
+    rm -f /run/nexus-authd.sock
     "$bin/nexus-authd" --socket /run/nexus-authd.sock --state /var/lib/nexus-authd-test --run /run/nexus-authd-test >>"$out/authd.log" 2>&1 &
     authd=$!
     expect "the service" yes sh -c 'test -S /run/nexus-authd.sock && echo yes'

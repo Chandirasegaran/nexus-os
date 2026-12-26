@@ -17,6 +17,8 @@ mkdir -p /tmp/pin-bin && cp "$bin/nexus-lock" /tmp/pin-bin/ && chmod -R 755 /tmp
 state=/var/lib/nexus-authd-test run=/run/nexus-authd-test
 rm -rf "$state" "$run"
 daemon() {
+    # A socket left by a service that is gone would pass for this one's.
+    rm -f /run/nexus-authd.sock
     "$bin/nexus-authd" --socket /run/nexus-authd.sock --state "$state" --run "$run" >>"$out/authd.log" 2>&1 &
     authd=$!
     expect "the service" yes sh -c 'test -S /run/nexus-authd.sock && echo yes'
