@@ -1,6 +1,7 @@
 //! Background tasks, dialogs, keyboard actions and sheet flows.
 
 use crate::app::{Apps, Msg, Sheet};
+use crate::form::Form;
 use crate::worker::off_or;
 use iced::{
     Task,
@@ -49,6 +50,13 @@ impl Apps {
                 Some(m) => m,
                 None => return Task::none(),
             },
+            // As in Files, where F2 changes a name.
+            Some(Named::F2) if self.page == 0 && self.sheet.is_none() => {
+                match self.visible().get(self.selected) {
+                    Some(&i) => Msg::Edit(i),
+                    None => return Task::none(),
+                }
+            }
             Some(Named::Delete) if self.page == 0 && self.sheet.is_none() => {
                 match self.visible().get(self.selected) {
                     Some(&i) => Msg::Uninstall(i),
@@ -233,14 +241,18 @@ impl Apps {
                 let name = info.package.clone();
                 self.start_job(what, name)
             }
-            Some(Sheet::User(staged, chosen)) => {
-                let staged = staged.clone();
-                let chosen = *chosen;
+            // A wrong field keeps the form up.
+            Some(Sheet::User(form)) if !form.wrong.any() => {
+                let (staged, choices) = (form.staged.clone(), form.choices.clone());
                 let home = self.home.clone();
-                self.sheet = Some(Sheet::Placing(staged.record.name.clone()));
+                if staged.editing {
+                    self.sheet = Some(Sheet::Placing(choices.name.clone()));
+                    return off_or(Msg::Nothing, move || home.save(&staged, &choices), Msg::Saved);
+                }
+                self.sheet = Some(Sheet::Placing(choices.name.clone()));
                 off_or(
                     Msg::Nothing,
-                    move || home.install(&staged, chosen),
+                    move || home.install(&staged, &choices),
                     Msg::UserInstalled,
                 )
             }
@@ -251,6 +263,32 @@ impl Apps {
             },
             _ => Task::none(),
         }
+    }
+}
+
+impl Apps {
+    /// Open the form for an installed archive or AppImage.
+    pub fn edit(&mut self, i: usize) -> Task<Msg> {
+        let Some(row) = self.rows.as_ref().and_then(|r| r.get(i)) else {
+            return Task::none();
+        };
+        let Source::User { id, .. } = &row.source else {
+            return Task::none();
+        };
+        let (id, name, home) = (id.clone(), row.name.clone(), self.home.clone());
+        self.drop_sheet();
+        self.ring = None;
+        self.sheet_seq += 1;
+        let seq = self.sheet_seq;
+        self.sheet = Some(Sheet::Reading(name.clone()));
+        off_or(
+            Msg::Nothing,
+            move || match home.edit(&id) {
+                Ok(staged) => Sheet::User(Box::new(Form::new(&home, Box::new(staged)))),
+                Err(e) => Sheet::Text(name, e, None),
+            },
+            move |sheet| Msg::Sheet(seq, sheet),
+        )
     }
 }
 
@@ -272,12 +310,8 @@ pub fn sheet_controls(app: &Apps, sheet: &Sheet) -> Vec<Msg> {
                 }
             }
         }
-        Sheet::User(staged, _) => {
-            if staged.unsure {
-                all.splice(0..0, (0..staged.programs.len()).map(Msg::Choose));
-            }
-            all.push(Msg::Confirm);
-        }
+        // The form has a keyboard of its own.
+        Sheet::User(_) => all.clear(),
         Sheet::Text(_, _, Some(name)) => all.push(Msg::Find(name.clone())),
         _ => {}
     }
@@ -330,13 +364,19 @@ pub fn inspect_deb_task(seq: u64, path: PathBuf, name: String) -> Task<Msg> {
 pub fn inspect_user_task(seq: u64, home: Home, path: PathBuf, name: String) -> Task<Msg> {
     off_or(
         Msg::Nothing,
-        move || home.look(&path, true),
+        // The pictures are decoded here too.
+        move || {
+            home.look(&path, true).map(|looked| match looked {
+                Looked::App(staged) => Ok(Form::new(&home, staged)),
+                Looked::Source(to) => Err(to),
+            })
+        },
         move |r| {
             Msg::Sheet(
                 seq,
                 match r {
-                    Ok(Looked::App(staged)) => Sheet::User(staged, 0),
-                    Ok(Looked::Source(to)) => {
+                    Ok(Ok(form)) => Sheet::User(Box::new(form)),
+                    Ok(Err(to)) => {
                         // Best-effort folder opening for extracted source archive.
                         let _ = Command::new("xdg-open").arg(&to).spawn();
                         Sheet::Text(

@@ -3,6 +3,7 @@
 
 pub mod jobs;
 pub mod model;
+pub mod scan;
 pub mod store;
 pub mod system;
 pub mod unpack;

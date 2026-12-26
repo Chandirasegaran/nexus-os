@@ -112,9 +112,14 @@ fn app_row<'a>(
     }
     right = match job {
         Some(j) => right.push(ui.button("Show", Kind::Plain, Some(Msg::Show(j.id)), false)),
-        None => right
-            .push(ui.button("Open", Kind::Plain, Some(Msg::Open(i)), false))
-            .push(ui.button("Uninstall", Kind::Plain, Some(Msg::Uninstall(i)), false)),
+        None => {
+            right = right.push(ui.button("Open", Kind::Plain, Some(Msg::Open(i)), false));
+            // Only what was installed here can be changed.
+            if matches!(row_data.source, Source::User { .. }) {
+                right = right.push(ui.button("Edit", Kind::Plain, Some(Msg::Edit(i)), false));
+            }
+            right.push(ui.button("Uninstall", Kind::Plain, Some(Msg::Uninstall(i)), false))
+        }
     };
     let selected = at == app.selected;
     let focused = selected && app.ring.is_none();

@@ -8,7 +8,9 @@ privileged Debian package operations as `root`.
 ## Tests
 
 `tools/dev/smoke/appd.sh`, `apps.sh`, `apps-jobs.sh` (the window with the real
-service: progress, the queue, Cancel) and `apps-icons.sh` (containers); `tools/iso/apps_test.py`
+service: progress, the queue, Cancel), `apps-icons.sh`, `apps-form.sh` (the
+install form and Edit) and `apps-form-small.sh` (the same in a 640 by 480
+window) (containers); `tools/iso/apps_test.py`
 (an installed machine in QEMU: power cut, full disk, both ways of undo).
 
 ## Architecture
@@ -92,7 +94,7 @@ service: progress, the queue, Cancel) and `apps-icons.sh` (containers); `tools/i
   - State & bounded workers (`app.rs`, `actions.rs`, `worker.rs`): all disk,
     D-Bus and PNG/SVG icon decoding runs off the window thread with bounded
     queues and generation counters dropping stale results.
-  - Views (`view.rs`, `view/{installed,updates,store,sheet}.rs`): uses `nexus-ui`
+  - Views (`view.rs`, `view/{installed,updates,store,sheet,form}.rs`): uses `nexus-ui`
     and `nexus-app` tokens, spacing steps `{4, 8, 12, 16, 24, 32}`, keyboard
     navigation, and modal sheets.
 - **AppImage & archives (`user.rs`, `unpack.rs`):** installed per-user in
@@ -108,27 +110,61 @@ service: progress, the queue, Cancel) and `apps-icons.sh` (containers); `tools/i
   `nexus-apps --uninstall <id>`, and Files opens `.deb`, `.AppImage`, `.rpm`,
   and supported archives with `org.nexusos.Apps.desktop`.
 
-## Names, icons and windows of programs installed from a file
+## The form for an archive or AppImage
 
-What an AppImage or archive brings is looked over (`unpack::icon_in`, eight
-folders deep): the `Icon=` of its own menu entry, `.DirIcon`, `share/icons`,
-then square pictures named like the app, `icon` or `logo` (Flutter's
-`flutter_assets`, Electron's `resources`), the largest up to 512. Variants for
-a tray or one colour, and pictures of plug-ins, come last. The one chosen is
-copied to `files/.nexus-icon.png` or `.svg`; with none, that file is a coloured
-tile with the first letter (`shell_core::tile`, also what the shell and the
-title bar show for any program without an icon). The name is the menu entry's,
-else the file name's words.
+Opening one unpacks it, reads it and shows a form, confirmed once: the icon,
+name, version, program, menu group and terminal command, all changeable; then
+size, that it is for this person only, and what it replaces. **Edit** on the
+Installed page (or F2) opens the same form for an installed one without
+unpacking again. Nothing here installs for all users.
+
+Tab goes through the icons, "Choose a picture", the fields, the groups, Cancel
+and Install; arrows change the choice within a group; Enter installs, Escape
+cancels. A wrong field says why beside it and Install stays off.
+
+### What is read (`scan.rs`)
+
+Files only, in this order, the first answer for each detail winning:
+`product-info.json` (JetBrains, Android Studio), `application.ini` (Mozilla),
+the program's `.desktop` entry, `resources/app/package.json` or the one inside
+`resources/app.asar` (Electron), AppStream files, a version file. After the
+files comes the version in the file's name. Only when there is none is the
+program run with `--version`, inside `bubblewrap` (no network, home or
+display, 5 s); without `bubblewrap` it is not run, and an AppImage is never run
+for it.
+
+Pictures: the one a file above names, the menu entry's `Icon=`, `.DirIcon`,
+`share/icons`, `pixmaps`, then pictures named like the app, `icon` or `logo`,
+also inside `app.asar`; PNG, SVG and ICO (ICNS is not read). Up to six are
+offered. With none the letter tile is shown, and the form says so.
+
+All of it is untrusted: texts lose control and direction characters and are cut
+at 80, pictures are decoded with size limits (SVG that refers to other files is
+refused), an asar header is limited to 8 MB and its paths are only compared,
+never opened, and nothing is followed out of the package.
+
+### What is written
+
+The chosen picture is copied to `files/.nexus-icon.png` or `.svg`; the ones to
+choose from stay in `files/.nexus-pick/`. The terminal command is a small
+script in `~/.local/bin` (on the session's `PATH`, `nexus-session/src/env.rs`)
+with a line `# Made by NexusOS Apps: <id>`. A name is letters, digits, `.`, `_`
+and `-`, at most 40, not starting with `-` or `.`; a name already on `PATH`, or
+a file without our line, is never taken. Uninstall moves the command to the
+Trash with the app. An upgrade keeps name, group, command, program and a
+picture the person chose.
+
+## Windows of programs installed from a file
 
 The window manager gives the windows of such a program the id of its menu
 entry, `nexus-app-<id>`, by the path of the process
 (`nexus_launcher::installed_by_apps`), so name, icon and pinning are right even
 when the program calls itself something else. `StartupWMClass` is written when
-the program's own entry says it.
+the package's own files say it.
 
 Programs installed before are looked at again once, at sign-in
 (`nexus-apps --repair`, an autostart entry) and when Apps opens
-(`Record::looked`). An icon inside an Electron `app.asar` is not read.
+(`Record::looked`); that repair does not read inside `app.asar`.
 
 ## The line of jobs
 

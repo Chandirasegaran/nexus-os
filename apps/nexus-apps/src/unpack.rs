@@ -310,11 +310,16 @@ pub fn menu_of(seen: &[(PathBuf, PathBuf)], program: &Path) -> Option<DesktopEnt
 }
 
 /// The largest picture the window reads.
-const MOST_ICON: u64 = 2 << 20;
+pub(crate) const MOST_ICON: u64 = 2 << 20;
+/// How deep a program may hide its icon.
+pub(crate) const ICON_DEPTH: usize = 8;
+/// The widest picture that is opened.
+const MOST_SIDE: u32 = 4096;
 
-/// "png" or "svg" and the side in pixels, by what is in the file. `None` for
-/// anything else, and for a picture that is far from square.
-fn picture(path: &Path) -> Option<(&'static str, u32)> {
+/// "png", "svg" or "ico" and the side in pixels, by what is in the file. `None`
+/// for anything else, for a picture that is far from square or too large, and
+/// for a drawing that reaches for other files.
+pub(crate) fn picture(path: &Path) -> Option<(&'static str, u32)> {
     let meta = fs::metadata(path).ok()?;
     if !meta.is_file() || meta.len() >= MOST_ICON {
         return None;
@@ -326,16 +331,70 @@ fn picture(path: &Path) -> Option<(&'static str, u32)> {
         let side = |at: usize| Some(u32::from_be_bytes(head.get(at..at + 4)?.try_into().ok()?));
         let (w, h) = (side(16)?, side(20)?);
         let square = w > 0 && u64::from(w.abs_diff(h)) * 10 <= u64::from(w);
-        return square.then_some(("png", w));
+        return (square && w <= MOST_SIDE && h <= MOST_SIDE).then_some(("png", w));
+    }
+    if head.starts_with(b"\0\0\x01\0") {
+        // Its first picture's width; 0 stands for 256.
+        let w = *head.get(6)?;
+        return Some(("ico", if w == 0 { 256 } else { u32::from(w) }));
     }
     let text = String::from_utf8_lossy(head);
     let start = text.trim_start_matches('\u{feff}').trim_start();
-    (start.starts_with("<svg") || (start.starts_with("<?xml") && path.extension()? == "svg"))
-        .then_some(("svg", 512))
+    let svg = start.starts_with("<svg")
+        || (start.starts_with("<?xml") && path.extension()? == "svg");
+    (svg && self_contained(path)).then_some(("svg", 512))
+}
+
+/// An SVG that brings everything it draws: no picture by address, and no
+/// entities of its own.
+fn self_contained(path: &Path) -> bool {
+    let Ok(bytes) = fs::read(path) else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    !["<image", "<!ENTITY", "feImage", "@import"]
+        .iter()
+        .any(|w| text.contains(w))
+}
+
+/// The picture as the menus take it: PNG or SVG. An `.ico` becomes a PNG, and
+/// a PNG is opened within limits to see that it is one.
+pub(crate) fn ready_picture(path: &Path) -> Option<(Vec<u8>, &'static str)> {
+    let kind = picture(path)?.0;
+    let bytes = fs::read(path).ok()?;
+    if kind == "svg" {
+        return Some((bytes, "svg"));
+    }
+    decoded(bytes).map(|png| (png, "png"))
+}
+
+/// Any raster picture we read, as a PNG of at most 512 pixels.
+pub(crate) fn decoded(bytes: Vec<u8>) -> Option<Vec<u8>> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MOST_SIDE);
+    limits.max_image_height = Some(MOST_SIDE);
+    limits.max_alloc = Some(128 << 20);
+    reader.limits(limits);
+    let png = reader.format() == Some(image::ImageFormat::Png);
+    let picture = reader.decode().ok()?;
+    if png && picture.width() <= 512 && picture.height() <= 512 {
+        return Some(bytes);
+    }
+    let small = if picture.width() > 512 || picture.height() > 512 {
+        picture.thumbnail(512, 512)
+    } else {
+        picture
+    };
+    let mut out = std::io::Cursor::new(Vec::new());
+    small.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(out.into_inner())
 }
 
 /// "logo-512@2x" is "logo".
-fn bare(stem: &str) -> String {
+pub(crate) fn bare(stem: &str) -> String {
     let mut s = slug(stem);
     while let Some((head, tail)) = s.rsplit_once('-') {
         let size = tail.trim_end_matches("px").trim_end_matches('x');
@@ -348,7 +407,7 @@ fn bare(stem: &str) -> String {
 }
 
 /// How much a file looks like the app's icon; 0 for not at all.
-fn icon_score(rel: &Path, names: &[String], menu_icon: &str) -> i32 {
+pub(crate) fn icon_score(rel: &Path, names: &[String], menu_icon: &str) -> i32 {
     let Some(stem) = rel.file_stem().map(|s| s.to_string_lossy()) else {
         return 0;
     };
@@ -389,35 +448,53 @@ fn icon_score(rel: &Path, names: &[String], menu_icon: &str) -> i32 {
     score
 }
 
-/// The best icon among the files of an unpacked program, and its kind. `seen`
+/// A picture that could be the program's icon.
+pub(crate) struct Icon {
+    pub score: i32,
+    pub side: u32,
+    pub path: PathBuf,
+    /// Its name without size, to tell copies of one picture.
+    pub stem: String,
+}
+
+/// By score, then the largest up to 512; beyond that only for want of another.
+pub(crate) fn best_first(all: &mut [Icon]) {
+    let size = |i: &Icon| if i.side > 512 { 255 } else { i.side };
+    all.sort_by(|a, b| (b.score, size(b)).cmp(&(a.score, size(a))).then_with(|| a.path.cmp(&b.path)));
+}
+
+/// The pictures among the files of an unpacked program, the best first. `seen`
 /// is `walk(root, ..)`; `menu_icon` is the `Icon=` of its own menu entry and
 /// `names` what the program is called.
-pub fn icon_in(
+pub(crate) fn icons_in(
     root: &Path,
     seen: &[(PathBuf, PathBuf)],
     names: &[String],
     menu_icon: &str,
-) -> Option<(PathBuf, &'static str)> {
+) -> Vec<Icon> {
     let names: Vec<String> = names.iter().map(|n| slug(n)).collect();
     // `.DirIcon` of an AppDir is often a link; followed inside the folder only.
     let dir_icon = fs::canonicalize(root.join(".DirIcon"))
         .ok()
         .filter(|real| fs::canonicalize(root).is_ok_and(|r| real.starts_with(r)))
-        .map(|real| (90, real));
-    seen.iter()
+        .map(|real| (90, real, String::new()));
+    let mut all: Vec<Icon> = seen
+        .iter()
+        // Our own copies are not the program's.
+        .filter(|(rel, _)| !rel.to_string_lossy().contains(".nexus-"))
         .filter_map(|(rel, full)| {
             let score = icon_score(rel, &names, menu_icon);
-            (score > 0).then(|| (score, full.clone()))
+            let stem = bare(&rel.file_stem()?.to_string_lossy());
+            (score > 0).then(|| (score, full.clone(), stem))
         })
         .chain(dir_icon)
-        .filter_map(|(score, full)| {
-            let (kind, side) = picture(&full)?;
-            // The largest up to 512; beyond that only for want of another.
-            let side = if side > 512 { 255 } else { side };
-            Some(((score, side), full, kind))
+        .filter_map(|(score, path, stem)| {
+            let (_, side) = picture(&path)?;
+            Some(Icon { score, side, path, stem })
         })
-        .max_by(|a, b| a.0.cmp(&b.0).then_with(|| b.1.cmp(&a.1)))
-        .map(|(_, full, kind)| (full, kind))
+        .collect();
+    best_first(&mut all);
+    all
 }
 
 pub fn size_kb(dir: &Path) -> u64 {
@@ -497,7 +574,11 @@ pub fn title(name: &str) -> String {
 
 /// One line, short, and nothing that ends it.
 pub fn clean(text: &str) -> String {
-    text.chars().filter(|c| !c.is_control()).take(80).collect()
+    let marks = |c: char| matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}');
+    text.chars()
+        .filter(|c| !c.is_control() && !marks(*c))
+        .take(80)
+        .collect()
 }
 
 /// An argument of an `Exec=` line.

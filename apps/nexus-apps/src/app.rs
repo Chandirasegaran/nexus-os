@@ -4,6 +4,7 @@ use crate::actions::{
     ask_undo, group_count, inspect_deb_task, inspect_user_task, sheet_controls, show_install_plan,
     unsupported_sheet, updates_controls,
 };
+use crate::form::{Form, FormMsg};
 use crate::view;
 use crate::worker::{IconDone, IconKey, IconReq, IconWorker, off_or};
 use iced::{
@@ -21,7 +22,7 @@ use nexus_apps::{
     model::{self, PAGES, Row, Source, Updates},
     store,
     unpack::{self, FileKind},
-    user::{Home, Staged},
+    user::Home,
     worker_jobs,
 };
 use nexus_ui::icons::Picture;
@@ -35,7 +36,8 @@ pub enum Sheet {
     Reading(String),
     /// What the file holds, the verb for its button and where it is.
     Deb(Box<DebInfo>, &'static str, PathBuf),
-    User(Box<Staged>, usize),
+    /// An archive or AppImage, being filled in.
+    User(Box<Form>),
     /// Being put in place: nothing left to press.
     Placing(String),
     /// How far a job is.
@@ -82,9 +84,12 @@ pub enum Msg {
     /// The moving bar takes a step.
     Tick,
     Sheet(u64, Sheet),
-    Choose(usize),
+    Form(FormMsg),
+    /// Change an installed app.
+    Edit(usize),
     Confirm,
     UserInstalled(Result<nexus_apps::user::Record, String>),
+    Saved(Result<nexus_apps::user::Record, String>),
     Cancel,
     Find(String),
     SeenRepair,
@@ -120,7 +125,7 @@ pub struct Apps {
     updates_seq: u64,
     store_seq: u64,
     icon_seq: u64,
-    sheet_seq: u64,
+    pub sheet_seq: u64,
     pending_file: Option<PathBuf>,
     wanted: Option<String>,
     pub home: Home,
@@ -237,6 +242,15 @@ impl Apps {
                     dark,
                 },
             );
+        }
+    }
+
+    /// Read the pictures again.
+    fn forget_icons(&mut self) {
+        self.icon_seq += 1;
+        self.app_icons.clear();
+        if let Some(w) = &mut self.icon_worker {
+            w.clear();
         }
     }
 
@@ -373,9 +387,9 @@ impl Apps {
 
     pub fn drop_sheet(&mut self) {
         match self.sheet.take() {
-            Some(Sheet::User(staged, _)) => {
+            Some(Sheet::User(form)) => {
                 let home = self.home.clone();
-                std::thread::spawn(move || home.discard(&staged));
+                std::thread::spawn(move || home.discard(&form.staged));
             }
             // The work goes on; it says so with a notification at the end.
             Some(Sheet::Job(_)) => {
@@ -441,9 +455,11 @@ impl Apps {
             | Msg::PollStatus
             | Msg::Icon(_) => self.handle_loaded(message, cx),
             Msg::Sheet(..)
-            | Msg::Choose(_)
+            | Msg::Form(_)
+            | Msg::Edit(_)
             | Msg::Confirm
             | Msg::UserInstalled(_)
+            | Msg::Saved(_)
             | Msg::Cancel
             | Msg::Find(_) => self.handle_sheet_msg(message, cx),
             Msg::Page(_)
@@ -472,7 +488,10 @@ impl Apps {
             | Msg::Details
             | Msg::Tick
             | Msg::SeenRepair => self.handle_job_msg(message, cx),
-            Msg::Key(k) => self.typed(k, cx),
+            Msg::Key(k) => match self.form_key(&k) {
+                Some(task) => task,
+                None => self.typed(k, cx),
+            },
             Msg::Nothing => Task::none(),
         }
     }
@@ -569,28 +588,33 @@ impl Apps {
             Msg::Sheet(seq, sheet) if seq == self.sheet_seq => {
                 if matches!(self.sheet, Some(Sheet::Reading(_))) {
                     self.sheet = Some(sheet);
-                } else if let Sheet::User(staged, _) = sheet {
+                } else if let Sheet::User(form) = sheet {
                     let home = self.home.clone();
-                    std::thread::spawn(move || home.discard(&staged));
+                    std::thread::spawn(move || home.discard(&form.staged));
                 }
             }
-            Msg::Sheet(_, Sheet::User(staged, _)) => {
+            Msg::Sheet(_, Sheet::User(form)) => {
                 let home = self.home.clone();
-                std::thread::spawn(move || home.discard(&staged));
+                std::thread::spawn(move || home.discard(&form.staged));
             }
-            Msg::Choose(i) => {
-                if let Some(Sheet::User(_, chosen)) = &mut self.sheet {
-                    *chosen = i;
-                }
-            }
+            Msg::Form(m) => return self.form_msg(m, cx),
+            Msg::Edit(i) => return self.edit(i),
             Msg::Confirm => return self.confirm_sheet(),
             Msg::UserInstalled(Ok(r)) => {
                 cx.toast(format!("{} is installed", r.name));
                 self.sheet = None;
                 self.ring = None;
+                self.forget_icons();
                 return self.load();
             }
-            Msg::UserInstalled(Err(e)) => {
+            Msg::Saved(Ok(r)) => {
+                cx.toast(format!("{} is changed", r.name));
+                self.sheet = None;
+                self.ring = None;
+                self.forget_icons();
+                return self.load();
+            }
+            Msg::UserInstalled(Err(e)) | Msg::Saved(Err(e)) => {
                 if matches!(self.sheet, Some(Sheet::Placing(_))) {
                     self.sheet = None;
                 }
@@ -790,11 +814,7 @@ impl App for Apps {
     }
 
     fn settings_changed(&mut self, cx: &mut Cx<Msg>) -> Task<Msg> {
-        self.icon_seq += 1;
-        self.app_icons.clear();
-        if let Some(w) = &mut self.icon_worker {
-            w.clear();
-        }
+        self.forget_icons();
         self.request_app_icons(cx.ui.dark);
         if self.page == 2 {
             self.request_store_icons();
@@ -875,7 +895,20 @@ impl App for Apps {
                         "error": match &j.state { State::Failed(e) => Some(e), _ => None },
                     })
                 }),
-                Some(Sheet::User(s, _)) => json!({ "app": s.record.name, "version": s.record.version }),
+                Some(Sheet::User(f)) => json!({
+                    "app": f.choices.name,
+                    "version": f.choices.version,
+                    "program": f.staged.programs.get(f.choices.program),
+                    "programs": f.staged.programs.len(),
+                    "category": f.choices.category,
+                    "command": f.choices.command,
+                    "icons": f.pictures.len(),
+                    "icon": f.choices.icon,
+                    "name_wrong": f.wrong.name,
+                    "command_wrong": f.wrong.command,
+                    "replaces": f.staged.replaces,
+                    "verb": f.verb(),
+                }),
                 Some(Sheet::Text(t, w, _)) => json!({ "title": t, "words": w }),
             },
         })

@@ -1,5 +1,6 @@
 //! Shared view building blocks and top-level page dispatch.
 
+pub mod form;
 pub mod installed;
 pub mod sheet;
 pub mod store;
@@ -242,7 +243,7 @@ impl Apps {
 pub fn same(a: &Msg, b: &Msg) -> bool {
     match (a, b) {
         (Msg::BySize(x), Msg::BySize(y)) => x == y,
-        (Msg::Group(x), Msg::Group(y)) | (Msg::Choose(x), Msg::Choose(y)) => x == y,
+        (Msg::Group(x), Msg::Group(y)) => x == y,
         (Msg::Run(x, ..), Msg::Run(y, ..)) => x == y,
         (Msg::Show(x), Msg::Show(y)) => x == y,
         _ => std::mem::discriminant(a) == std::mem::discriminant(b),
