@@ -99,6 +99,8 @@ n=$(drawn_in 2)
 pass "frames in 2 s: $n"
 for _ in $(seq 2); do key Down; done; sleep 1
 n=$(drawn_in 2)
+# On a busy PC it rests, and looks again every five seconds.
+for _ in $(seq 8); do ((n >= 4)) && break; sleep 4; n=$(drawn_in 2); done
 ((n >= 4 && n <= 40)) || fail "rain does not move, or too fast: $n"
 pass "rain: frames in 2 s: $n"
 echo "first frame $(stats first_draw_ms) ms, $(stats pss_kb) kB" | tee "$out/numbers.out"

@@ -7,8 +7,9 @@
 //! the firmware still starts what it started), and shrinking a partition entry
 //! after its file system. `ntfsresize` while it moves data: a file keeps its
 //! content, because its writes are kept in order (`sys::in_order`), but the
-//! volume may need Windows' own disk check. NOT harmless: `resize2fs` while it
-//! moves data. Both need the charger, and the plan says so.
+//! volume may need Windows' own disk check. `resize2fs` stores the moved data
+//! before it changes the inodes, but a cut may leave a file system that needs
+//! `e2fsck`. Both need the charger, and the plan says so.
 //!
 //! ext4 is used for `/` unless the user chose another file system by hand: it
 //! is Debian's default and the most robust choice after a power cut.

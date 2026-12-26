@@ -13,11 +13,11 @@ if ! python3 -c 'import dbusmock' 2>/dev/null || ! command -v zbarimg pipewire w
 fi
 source "$(dirname "$0")/shell-quick.bash"
 
-[[ ! -e /usr/sbin/ip ]] || cp -a /usr/sbin/ip "$XDG_RUNTIME_DIR/ip.real"
+[[ ! -e /usr/sbin/ip ]] || cp -a /usr/sbin/ip /usr/sbin/ip.real
 install -m 755 "$root/tools/dev/smoke/boost-ip.py" /usr/sbin/ip
 rm -rf /tmp/boost-ip.json /run/nexus-system
 mkdir -p /run/nexus-system
-trap 'kill $(jobs -p) 2>/dev/null || true; [[ ! -e "$XDG_RUNTIME_DIR/ip.real" ]] || cp -a "$XDG_RUNTIME_DIR/ip.real" /usr/sbin/ip' EXIT
+trap 'kill $(jobs -p) 2>/dev/null || true; [[ ! -e /usr/sbin/ip.real ]] || mv -f /usr/sbin/ip.real /usr/sbin/ip' EXIT
 
 boost() { python3 -B "$root/tools/dev/smoke/boost-mocks.py" "$@"; }
 fake polkitd

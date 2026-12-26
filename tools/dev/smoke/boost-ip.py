@@ -2,7 +2,12 @@
 # Stands in for /usr/sbin/ip in the test container: keeps the rules and tables it
 # is told about and prints them as iproute2 does. No kernel is touched.
 import json
+import os
 import sys
+
+# Other tests of the same container ask for addresses meanwhile: the real one answers.
+if "addr" in sys.argv:
+    os.execv("/usr/sbin/ip.real", ["ip", *sys.argv[1:]])
 
 STATE = "/tmp/boost-ip.json"
 try:

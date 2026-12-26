@@ -83,8 +83,10 @@ of steps at the side. Nothing is written before the last question.
   install stops before the first write. After a cut Windows checks its disk once.
   `tools/dev/ntfs-order.sh` tries the worst cut at every record: 25 of 31 cost a
   file its content before, none now. It adds about 2 ms for each moved file.
-- Not harmless: `resize2fs` while it moves data. Whether its own flushing is
-  enough has not been looked at; the cuts of `powercut-linux` cost nothing.
+- `resize2fs` 1.47.2 (its source read): it copies all blocks to free ones, has
+  the disk store them (`fsync`), and only then changes the inodes. A cut may
+  leave a file system that needs `e2fsck`, and the installer says so. The cuts
+  of `powercut-linux` cost no file.
 - Secrets go through stdin only, never in a file, log or command line.
 
 ## Live desktop

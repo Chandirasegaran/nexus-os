@@ -16,7 +16,8 @@ It is painted on the CPU (`src/draw/sky.rs`), so it has to be cheap:
 - It moves only while the window has the keyboard, so not when it is covered,
   minimised or hidden. Reduce motion and battery saver keep it still.
 - It aims at 4 % of one core: a PC that needs longer for a picture gets fewer,
-  and below about two a second the sky stands still.
+  and below about two a second the sky stands still. It looks again every five
+  seconds, so it moves by itself once the PC is less busy.
 
 Measured on a fast PC (i5-14400), 640 px wide test window: 0.3 % of a core for
 a clear sky, 1 % with clouds, 4.4 % with rain. Before: 87 to 96 %. Not measured

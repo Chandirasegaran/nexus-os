@@ -38,6 +38,8 @@ use tiny_skia::{
 const BUDGET: f32 = 0.04;
 /// A PC that would need longer than this between frames gets a still sky.
 const SLOWEST: f32 = 0.6;
+/// A sky that stands still because the PC was busy looks again after this long.
+const AGAIN: f32 = 5.0;
 /// The side of the repeating picture of rain or snow.
 const TILE: u32 = 320;
 /// Sprites of rain are drawn over the words, so they are weaker than the sky.
@@ -135,12 +137,14 @@ impl State {
         self.time += dt.min(0.25);
         if let (Some(a), Some(b)) = (before, self.spent) {
             let sample = ((b - a) as f32).clamp(0.0, 0.1);
-            self.cost += (sample - self.cost) * 0.15;
+            // After a long rest only the new measure counts: the PC may be idle now.
+            let weight = if dt >= AGAIN * 0.9 { 1.0 } else { 0.15 };
+            self.cost += (sample - self.cost) * weight;
         }
         if sky.since.elapsed() < FADE {
             return Some(1.0 / 20.0);
         }
-        wait(pace(&sky.to)?, self.cost)
+        Some(wait(pace(&sky.to)?, self.cost).unwrap_or(AGAIN))
     }
 }
 
@@ -621,6 +625,33 @@ mod tests {
         // 8 ms a frame: 4 % of a core is five frames a second.
         assert!(wait(rain, 0.008).is_some_and(|s| (s - 0.2).abs() < 0.001));
         assert_eq!(wait(rain, 0.05), None);
+    }
+
+    #[test]
+    fn a_sky_stopped_by_a_busy_pc_moves_again_by_itself() {
+        let rain = Look {
+            rain: 1.0,
+            ..Look::default()
+        };
+        let sky = Sky {
+            from: rain,
+            to: rain,
+            since: Instant::now() - Duration::from_secs(60),
+            still: false,
+            focused: true,
+            floor: Color::BLACK,
+            scale: 1.0,
+            height: 100.0,
+        };
+        let start = Instant::now();
+        let mut state = State::default();
+        state.frame(&sky, 10, start);
+        state.frame(&sky, 10, start);
+        state.cost = 0.09;
+        let after = state.frame(&sky, 10, start).expect("it looks again");
+        assert_eq!(after, AGAIN);
+        let later = start + Duration::from_secs_f32(AGAIN);
+        assert!(state.frame(&sky, 10, later).is_some_and(|s| s < SLOWEST));
     }
 
     #[test]
