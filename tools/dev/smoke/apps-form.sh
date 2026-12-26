@@ -12,6 +12,7 @@ printf '[appearance]\ndark = false\n' >"$XDG_CONFIG_HOME/nexus/settings.toml"
 # bubblewrap cannot make namespaces here: a stand-in that only translates the
 # bound paths, in this throwaway container.
 if ! bwrap --unshare-all --ro-bind / / true 2>/dev/null; then
+    echo "NOTE [$name]: no real bubblewrap here, a stand-in takes its place"
     cp /usr/bin/bwrap "$XDG_RUNTIME_DIR/bwrap.real"
     trap 'cp "$XDG_RUNTIME_DIR/bwrap.real" /usr/bin/bwrap; kill $(jobs -p) 2>/dev/null || true' EXIT
     cat >/usr/bin/bwrap <<'PY'
@@ -145,6 +146,23 @@ form "two programs" 2 programs
 form "the likely one first" AcmeNotes/acme-notes program
 both filled
 pass "the form is filled in from the package"
+if [[ -n ${SMALL:-} ]]; then
+    # The wheel over the form reaches its end, and comes back. The pointer is
+    # taken away for the pictures: it lights up what it is over.
+    read -r x y w h <<<"$(msg windows | python3 -c 'import json,sys; r=json.load(sys.stdin)["windows"][-1]["rect"]; print(r["x"], r["y"], r["w"], r["h"])')"
+    wheel() { # button picture
+        move $((x + w / 2)) $((y + h / 2))
+        xdotool click --repeat 30 --delay 20 "$1"
+        move $((x + 10)) $((y + h - 10))
+        shot "$2"
+    }
+    wheel 4 top-light
+    wheel 5 scrolled-light
+    (($(differ top-light scrolled-light) > 5000)) || fail "the form does not scroll"
+    wheel 4 back-light
+    (($(differ top-light back-light) < 500)) || fail "the form does not scroll back"
+    pass "the form scrolls by the wheel at 640 by 480"
+fi
 
 # 2. Changed by keyboard: picture, name, group, a command that is taken.
 tabs 1
@@ -223,6 +241,14 @@ if [[ -x $xdp && -z ${SMALL:-} ]]; then
     gdbus wait --session --timeout 20 org.freedesktop.portal.Desktop
     portal=yes
 fi
+# The Edit button of the first row, by mouse.
+read -r x y w h <<<"$(msg windows | python3 -c 'import json,sys; r=json.load(sys.stdin)["windows"][-1]["rect"]; print(r["x"], r["y"], r["w"], r["h"])')"
+click $((x + w - 150)) $((y + 138))
+form "a click on Edit opens the form" Save verb
+pass "Edit opens by mouse"
+key Escape
+closed "Edit cancelled"
+[[ -x $run/files/AcmeNotes/acme-notes ]] || fail "cancelling Edit removed the app"
 key F2
 form "Edit opens the same form" "Acme Writer" app
 form "it saves" Save verb
