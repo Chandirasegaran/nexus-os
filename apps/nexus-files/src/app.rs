@@ -397,7 +397,7 @@ impl Files {
         for i in geo.within(t.scroll, t.scroll + height).take(150) {
             if let Some(item) = t.item(i)
                 && !item.entry.is_dir()
-                && thumbs::can(&item.entry.ending())
+                && thumbs::can(&item.entry.name.to_string_lossy())
                 && !gvfs(&item.path)
             {
                 self.thumbs.want(&item.path, item.entry.mtime, &tx);

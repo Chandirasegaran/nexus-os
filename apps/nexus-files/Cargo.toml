@@ -28,8 +28,10 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 percent-encoding = "2"
 rustix = { version = "1.1", features = ["process", "fs"] }
 md-5 = "0.10"
-# Only to say how long a sound is, in Properties.
+# The length of a sound in Properties, and its cover.
 lofty = "0.22"
+# Only for the cover of an e-book.
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 png = "0.17"
 image = { version = "0.25", default-features = false, features = [
     "png",
@@ -37,6 +39,7 @@ image = { version = "0.25", default-features = false, features = [
     "gif",
     "webp",
     "bmp",
+    "tiff",
 ] }
 zbus = "5"
 resvg = { version = "0.45", default-features = false, features = ["text", "system-fonts"] }

@@ -1,6 +1,7 @@
 //! What a query finds: apps, a sum, a conversion, actions, settings, files,
 //! and last a command to run or a search on the web.
 
+use shell_core::{filetype, icons::IconId};
 use crate::{apps::Catalogue, effect::Effect, index::Index, session::Verb};
 use nexus_config::used::Kind;
 use nexus_ui::glyph;
@@ -11,6 +12,8 @@ use std::path::Path;
 pub enum Picture {
     App(String),
     Symbol(&'static str),
+    /// The picture of a kind of file.
+    File(IconId),
     /// A picture of the file itself.
     Thumb(iced::widget::image::Handle),
 }
@@ -175,7 +178,7 @@ pub fn results(query: &str, cx: &Context) -> Vec<Hit> {
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default(),
                 detail,
-                picture: Picture::Symbol(file_glyph(&f.path, f.dir)),
+                picture: Picture::File(file_icon(&f.path, f.dir)),
                 used: Some((Kind::File, f.path.to_string_lossy().into_owned())),
                 effect: Effect::OpenPath(f.path),
             }
@@ -209,19 +212,11 @@ pub fn results(query: &str, cx: &Context) -> Vec<Hit> {
     out
 }
 
-pub fn file_glyph(path: &Path, dir: bool) -> &'static str {
+pub fn file_icon(path: &Path, dir: bool) -> IconId {
     if dir {
-        return glyph::FOLDER;
+        return IconId::Folder;
     }
-    let ext = path
-        .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
-    match ext.as_str() {
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" => glyph::IMAGE,
-        "mp3" | "flac" | "ogg" | "opus" | "wav" | "m4a" => glyph::AUDIO,
-        _ => glyph::TEXT,
-    }
+    filetype::of_name(&path.file_name().unwrap_or_default().to_string_lossy()).icon
 }
 
 #[cfg(test)]

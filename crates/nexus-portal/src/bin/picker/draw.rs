@@ -241,6 +241,20 @@ pub fn symbol(r: &mut Renderer, path: &'static str, at: Rectangle, color: Color,
     r.draw_svg(s, at, clip);
 }
 
+/// A small sign of the type on a preview that could be taken for a picture.
+pub fn mark(r: &mut Renderer, id: IconId, dark: bool, box_: Rectangle, alpha: f32, clip: Rectangle) {
+    use IconId::{Ebook, Music, Pdf, Video};
+    if box_.width < 32.0 || !matches!(id, Video | Pdf | Music | Ebook) {
+        return;
+    }
+    let s = (box_.width / 3.0).clamp(14.0, 28.0);
+    let at = Rectangle::new(
+        Point::new(box_.x + box_.width - s, box_.y + box_.height - s),
+        Size::new(s, s),
+    );
+    icon(r, id, dark, at, alpha, clip);
+}
+
 pub fn icon(r: &mut Renderer, id: IconId, dark: bool, at: Rectangle, alpha: f32, clip: Rectangle) {
     use svg::Renderer as _;
     let handle = ICONS.with_borrow_mut(|m| {

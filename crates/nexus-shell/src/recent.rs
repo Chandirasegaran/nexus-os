@@ -4,7 +4,7 @@
 use crate::{
     app::Data,
     effect::Effect,
-    search::{Hit, Picture, file_glyph},
+    search::{Hit, Picture, file_icon},
 };
 use md5::{Digest, Md5};
 use nexus_config::used::{self, Kind, Used};
@@ -99,20 +99,7 @@ pub fn kind_of(path: &Path, dir: bool) -> String {
     if dir {
         return "Folder".into();
     }
-    let Some(ext) = path.extension().map(|e| e.to_string_lossy().to_uppercase()) else {
-        return "File".into();
-    };
-    let what = match ext.as_str() {
-        "PNG" | "JPG" | "JPEG" | "GIF" | "WEBP" | "SVG" | "BMP" => "picture",
-        "MP3" | "FLAC" | "OGG" | "OPUS" | "WAV" | "M4A" => "audio",
-        "MP4" | "MKV" | "WEBM" | "MOV" | "AVI" => "video",
-        "PDF" | "ODT" | "DOC" | "DOCX" | "TXT" | "MD" => "document",
-        "ODS" | "XLS" | "XLSX" | "CSV" => "spreadsheet",
-        "ODP" | "PPT" | "PPTX" => "presentation",
-        "ZIP" | "GZ" | "XZ" | "ZST" | "7Z" | "TAR" => "archive",
-        _ => "file",
-    };
-    format!("{ext} {what}")
+    shell_core::filetype::of_name(&path.file_name().unwrap_or_default().to_string_lossy()).words
 }
 
 /// The shared thumbnail of a picture, if some program has made one.
@@ -153,11 +140,10 @@ fn name_of(path: &Path) -> String {
 
 fn file_hit(data: &Data, path: &Path, detail: String) -> Hit {
     let dir = path.is_dir();
-    let symbol = Picture::Symbol(file_glyph(path, dir));
-    let picture = if kind_of(path, dir).ends_with("picture") {
-        thumbnail(data, path).unwrap_or(symbol)
-    } else {
-        symbol
+    let icon = Picture::File(file_icon(path, dir));
+    let picture = match dir {
+        true => icon,
+        false => thumbnail(data, path).unwrap_or(icon),
     };
     Hit {
         group: GROUP,

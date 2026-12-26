@@ -4334,6 +4334,7 @@ dependencies = [
  "serde_json",
  "shell-core",
  "zbus",
+ "zip",
 ]
 
 [[package]]
@@ -4465,6 +4466,7 @@ dependencies = [
  "iced",
  "image",
  "kamadak-exif",
+ "lofty",
  "md-5 0.10.6",
  "miniz_oxide 0.8.9",
  "nexus-app",
@@ -4480,6 +4482,7 @@ dependencies = [
  "serde_json",
  "shell-core",
  "zbus",
+ "zip",
 ]
 
 [[package]]
@@ -4490,6 +4493,7 @@ dependencies = [
  "chrono",
  "iced",
  "image",
+ "lofty",
  "md-5 0.10.6",
  "nexus-app",
  "nexus-config",
@@ -4510,6 +4514,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "zbus",
+ "zip",
 ]
 
 [[package]]

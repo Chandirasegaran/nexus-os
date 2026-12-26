@@ -307,6 +307,9 @@ impl Find {
         let chosen = at == self.chosen;
         let picture: Element<'a, Message> = match &hit.picture {
             Picture::App(id) => data.icons.get(id).view(30.0, ui.alpha),
+            Picture::File(id) => container(crate::flyouts::start::file_picture(*id, 28.0))
+                .center(30)
+                .into(),
             Picture::Symbol(path) => container(glyph::line(path, 22.0, ui.ink()))
                 .center(30)
                 .into(),

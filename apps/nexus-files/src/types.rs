@@ -39,37 +39,14 @@ pub fn folder(path: &Path) -> IconId {
         .map_or(IconId::Folder, |f| f.1)
 }
 
-pub fn of(ending: &str, is_dir: bool) -> (String, IconId) {
-    use IconId::{Archive, Code, Doc, Folder, Image, Media};
-    if is_dir {
-        return ("Folder".into(), Folder);
+/// The words and the picture of a thing in a folder, by its name. What the
+/// first bytes say comes later, with the previews (`thumbs.rs`).
+pub fn of(e: &nexus_fs::Entry) -> (String, IconId) {
+    if e.is_dir() {
+        return ("Folder".into(), IconId::Folder);
     }
-    let (words, icon) = match ending {
-        "" => ("File", Doc),
-        "pdf" => ("PDF document", Doc),
-        "doc" | "docx" | "odt" | "rtf" => ("Document", Doc),
-        "xls" | "xlsx" | "ods" | "csv" => ("Spreadsheet", Doc),
-        "ppt" | "pptx" | "odp" => ("Presentation", Doc),
-        "txt" | "md" | "log" => ("Text", Doc),
-        "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "heic" => {
-            ("Picture", Image)
-        }
-        "svg" => ("Drawing", Image),
-        "mp3" | "ogg" | "oga" | "flac" | "wav" | "m4a" | "opus" | "aac" => ("Sound", Media),
-        "mp4" | "mkv" | "webm" | "avi" | "mov" | "m4v" => ("Video", Media),
-        "zip" | "gz" | "tgz" | "bz2" | "xz" | "zst" | "7z" | "tar" | "rar" | "jar" | "tar.gz"
-        | "tar.xz" | "tar.zst" | "tar.bz2" => ("Archive", Archive),
-        "deb" => ("Software package", Archive),
-        "iso" | "img" => ("Disc image", Archive),
-        "exe" | "msi" => ("Windows program", Code),
-        "appimage" => ("AppImage program", Code),
-        "desktop" => ("Shortcut", Code),
-        "sh" | "py" | "pl" | "rb" => ("Script", Code),
-        "rs" | "c" | "h" | "cpp" | "hpp" | "java" | "js" | "ts" | "go" | "html" | "css"
-        | "json" | "toml" | "yaml" | "yml" | "xml" | "ini" | "conf" => ("Source", Code),
-        _ => return (format!("{} file", ending.to_uppercase()), Doc),
-    };
-    (words.into(), icon)
+    let t = shell_core::filetype::of_file(&e.name.to_string_lossy(), e.size, &[]);
+    (t.words, t.icon)
 }
 
 /// shared-mime-info's list of endings.
@@ -163,9 +140,6 @@ mod tests {
 
     #[test]
     fn words_and_sizes() {
-        assert_eq!(of("pdf", false).0, "PDF document");
-        assert_eq!(of("xyz", false).0, "XYZ file");
-        assert_eq!(of("v2", true).0, "Folder");
         let all = special(Path::new("/h"));
         assert!(all.contains(&(PathBuf::from("/h"), IconId::FolderHome)));
         assert_eq!(all.len(), 9);
@@ -176,5 +150,64 @@ mod tests {
             mime("desktop", false).as_deref(),
             Some("application/x-desktop")
         );
+    }
+
+    /// Every picture of a kind of file, at three sizes on both grounds, into
+    /// the file `NEXUS_OVERVIEW` names. Each must also be a good drawing.
+    #[test]
+    fn every_kind_has_a_drawing_that_renders() {
+        use resvg::{tiny_skia, usvg};
+        const COLUMNS: usize = 6;
+        const CELL: (usize, usize) = (200, 122);
+        let kinds = IconId::FILE_TYPES;
+        let rows = kinds.len().div_ceil(COLUMNS);
+        let (w, half) = (COLUMNS * CELL.0, rows * CELL.1);
+        let mut map = tiny_skia::Pixmap::new(w as u32, 2 * half as u32).unwrap();
+        let mut options = usvg::Options::default();
+        options.fontdb_mut().load_system_fonts();
+        for (dark, top, ground, ink) in [
+            (false, 0, "#f3f4f6", "#111827"),
+            (true, half, "#1f2328", "#e5e7eb"),
+        ] {
+            let mut labels = format!(
+                "<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{half}'>\
+                 <rect width='{w}' height='{half}' fill='{ground}'/>"
+            );
+            for (n, id) in kinds.iter().enumerate() {
+                let (x, y) = (n % COLUMNS * CELL.0, n / COLUMNS * CELL.1);
+                labels.push_str(&format!(
+                    "<text x='{}' y='{}' font-family='Noto Sans' font-size='13' fill='{ink}'>{}</text>",
+                    x + 10,
+                    y + 116,
+                    id.name()
+                ));
+            }
+            labels.push_str("</svg>");
+            let labels = usvg::Tree::from_data(labels.as_bytes(), &options).unwrap();
+            let at = tiny_skia::Transform::from_translate(0.0, top as f32);
+            resvg::render(&labels, at, &mut map.as_mut());
+            for (n, id) in kinds.iter().enumerate() {
+                let tree = usvg::Tree::from_data(id.svg_for(dark), &options)
+                    .unwrap_or_else(|e| panic!("{}: {e}", id.name()));
+                assert_eq!(tree.size().width(), 32.0, "{}", id.name());
+                assert!(id.svg_bytes().len() < 1500, "{}", id.name());
+                let (x, y) = (n % COLUMNS * CELL.0, top + n / COLUMNS * CELL.1);
+                for (size, dx, dy) in [(96, 8, 4), (32, 114, 36), (16, 160, 44)] {
+                    let scale = size as f32 / 32.0;
+                    let at = tiny_skia::Transform::from_row(
+                        scale,
+                        0.0,
+                        0.0,
+                        scale,
+                        (x + dx) as f32,
+                        (y + dy) as f32,
+                    );
+                    resvg::render(&tree, at, &mut map.as_mut());
+                }
+            }
+        }
+        if let Some(out) = std::env::var_os("NEXUS_OVERVIEW") {
+            map.save_png(out).unwrap();
+        }
     }
 }
