@@ -93,6 +93,7 @@ impl Test {
             camera: Default::default(),
             records: Default::default(),
             trying: Default::default(),
+            last: Default::default(),
         };
         std::thread::spawn(move || server::run(service, listener, None));
     }
@@ -180,6 +181,29 @@ fn nothing_to_see_is_no_yes_and_costs_no_try() {
     }
     t.scene("asha");
     assert_eq!(t.verify(), Verdict::Yes);
+}
+
+#[test]
+fn the_lock_screen_is_told_why_and_a_far_face_costs_no_try() {
+    let t = Test::new("why");
+    assert_eq!(t.enrol("asha", false).1, Event::Done);
+    let last = || face::last(&t.socket, &t.me);
+    assert_eq!(last(), Some(Verdict::Off), "nothing was looked at yet");
+    for (scene, verdict) in [("asha far", Verdict::Far), ("asha dark", Verdict::Dark)] {
+        t.scene(scene);
+        // More often than the three tries there are.
+        for _ in 0..4 {
+            assert_eq!(t.verify(), verdict);
+        }
+        assert_eq!(last(), Some(verdict));
+    }
+    t.scene("asha");
+    assert_eq!(t.verify(), Verdict::Yes);
+    assert_eq!(last(), Some(Verdict::Yes));
+    // SAFETY: always succeeds.
+    if unsafe { libc::getuid() } != 0 {
+        assert_eq!(face::last(&t.socket, "root"), None);
+    }
 }
 
 #[test]

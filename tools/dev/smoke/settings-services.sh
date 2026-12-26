@@ -117,7 +117,7 @@ PY
 # service, an encrypted disk to report, an HDR screen, a printer or a scanner; and
 # no shortcut was changed that could be put back. No boot menu service, second
 # screen or past update either: boot-menu.sh, arrange.sh and update.sh have those.
-absent=" news undo boot-time boot-last boot-look boot-large boot-older boot-safe boot-words boot-scan boot-restore main-screen identify hdr hdr-brightness pin-at-start pin-auto hotspot-setup arrange-move wallpaper-screen printer-paper printer-sides printer-default printer-remove scanners keys-reset arrange projection volume input input-volume meter app-volumes test system-sounds startup-sound pin finger camera-allowed microphone-allowed location-allowed hotspot charge-limit language formats firewall encryption printer-add "
+absent=" news undo boot-time boot-last boot-look boot-large boot-older boot-safe boot-words boot-scan boot-restore main-screen identify hdr hdr-brightness pin-at-start pin-auto hotspot-setup arrange-move wallpaper-screen printer-paper printer-sides printer-default printer-remove scanners keys-reset arrange projection volume input input-volume meter app-volumes test system-sounds startup-sound pin finger face face-admin camera-allowed microphone-allowed location-allowed hotspot charge-limit language formats firewall encryption printer-add "
 total=0 missing=""
 while read -r page row; do
     env WAYLAND_DISPLAY="$sock" "$settings" --page "$page" --row "$row" >>"$out/settings.log" 2>&1

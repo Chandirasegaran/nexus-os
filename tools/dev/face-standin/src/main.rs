@@ -41,6 +41,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             camera: Default::default(),
             records: Default::default(),
             trying: Default::default(),
+            last: Default::default(),
         },
         listener,
         None,

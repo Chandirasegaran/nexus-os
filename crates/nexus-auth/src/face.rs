@@ -48,6 +48,8 @@ pub enum Verdict {
     No,
     Nobody,
     Dark,
+    /// A face, too small to judge.
+    Far,
     /// The password has to be used once after start-up.
     PasswordFirst,
     /// Three failures: the password only.
@@ -59,11 +61,12 @@ pub enum Verdict {
     Busy,
 }
 
-const VERDICTS: [(Verdict, &str); 9] = [
+const VERDICTS: [(Verdict, &str); 10] = [
     (Verdict::Yes, "yes"),
     (Verdict::No, "no"),
     (Verdict::Nobody, "nobody"),
     (Verdict::Dark, "dark"),
+    (Verdict::Far, "far"),
     (Verdict::PasswordFirst, "password-first"),
     (Verdict::Locked, "locked"),
     (Verdict::Off, "off"),
@@ -214,6 +217,11 @@ pub fn verify(socket: &Path, user: &str, admin: bool) -> io::Result<Verdict> {
     let purpose = if admin { "admin" } else { "unlock" };
     let said = line(socket, &["verify", user, purpose], ATTEMPT)?;
     Verdict::parse(&said).ok_or_else(|| io::ErrorKind::InvalidData.into())
+}
+
+/// How the last look for `user` ended, for the lock screen to say why.
+pub fn last(socket: &Path, user: &str) -> Option<Verdict> {
+    Verdict::parse(&line(socket, &["last", user], QUICK).ok()?)
 }
 
 /// "Try it now", shortly after setting up.

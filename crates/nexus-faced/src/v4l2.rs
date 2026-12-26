@@ -1,7 +1,7 @@
 //! Finding the infrared camera and taking its pictures, through Linux's video
-//! interface. Infrared here means: a camera built on USB that offers grey
-//! pictures and nothing else. An ordinary camera offers colour, and a made-up
-//! camera of the software kind is not on USB.
+//! interface. Infrared here means: a camera that is a piece of hardware and
+//! offers grey pictures and nothing else. An ordinary camera offers colour, and
+//! a made-up camera of the software kind is no piece of hardware.
 
 use crate::{Cameras, Frame, Stream, face::Camera};
 use std::{
@@ -173,25 +173,35 @@ fn look_at(path: &Path) -> io::Result<Sees> {
     Ok(judge(&formats))
 }
 
-/// The USB vendor, product and name of a camera; `None` when it is not on USB.
-fn usb_identity(sys: &Path, node: &str) -> Option<String> {
+/// Which piece of hardware a camera is: the USB vendor, product and serial
+/// number, or for another bus its name and place. `None` for a camera made up
+/// by software, which hangs on no bus.
+fn identity(sys: &Path, node: &str) -> Option<String> {
     let device = fs::canonicalize(sys.join(node).join("device")).ok()?;
     let bus = fs::canonicalize(device.join("subsystem")).ok()?;
-    if bus.file_name()? != "usb" {
+    let bus = bus.file_name()?.to_str()?;
+    if device.components().any(|c| c.as_os_str() == "virtual") {
         return None;
     }
-    // The video part is one interface; the device is its parent.
-    let read = |f: &str| {
-        fs::read_to_string(device.parent()?.join(f))
-            .ok()
-            .map(|s| s.trim().to_owned())
-    };
-    Some(format!(
-        "usb {}:{} {}",
-        read("idVendor")?,
-        read("idProduct")?,
-        read("serial").unwrap_or_default()
-    ))
+    let read = |p: PathBuf| fs::read_to_string(p).ok().map(|s| s.trim().to_owned());
+    match bus {
+        // The video part is one interface; the device is its parent.
+        "usb" => {
+            let part = |f: &str| read(device.parent()?.join(f));
+            Some(format!(
+                "usb {}:{} {}",
+                part("idVendor")?,
+                part("idProduct")?,
+                part("serial").unwrap_or_default()
+            ))
+        }
+        "pci" | "platform" | "i2c" => Some(format!(
+            "{bus} {} {}",
+            read(sys.join(node).join("name"))?,
+            device.file_name()?.to_str()?
+        )),
+        _ => None,
+    }
 }
 
 /// The cameras of this computer, looked at afresh at each question.
@@ -227,7 +237,7 @@ impl System {
             let path = self.dev.join(&node);
             match look_at(&path) {
                 Ok(Sees::Infrared(true)) => {
-                    if let Some(id) = usb_identity(&self.sys, &node) {
+                    if let Some(id) = identity(&self.sys, &node) {
                         return (Camera::Infrared, Some((path, id)));
                     }
                 }
@@ -391,6 +401,39 @@ mod tests {
             assert_eq!(judge(colour), Sees::Colour);
         }
         assert_eq!(judge(&[]), Sees::Nothing);
+    }
+
+    #[test]
+    fn only_hardware_has_an_identity() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("nx-face-sys-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let class = root.join("class");
+        // A camera node `node` whose device sits at `at`, on `bus`.
+        let make = |node: &str, at: &str, bus: &str| {
+            let device = root.join(at);
+            fs::create_dir_all(&device).unwrap();
+            fs::create_dir_all(root.join("bus").join(bus)).unwrap();
+            fs::create_dir_all(class.join(node)).unwrap();
+            fs::write(class.join(node).join("name"), "IR camera\n").unwrap();
+            symlink(root.join("bus").join(bus), device.join("subsystem")).unwrap();
+            symlink(&device, class.join(node).join("device")).unwrap();
+        };
+        make("video0", "devices/usb1/1-1/1-1:1.0", "usb");
+        fs::write(root.join("devices/usb1/1-1/idVendor"), "1234\n").unwrap();
+        fs::write(root.join("devices/usb1/1-1/idProduct"), "abcd\n").unwrap();
+        make("video1", "devices/platform/soc/cam.0", "platform");
+        make("video2", "devices/virtual/loop", "platform");
+        make("video3", "devices/other/thing", "hid");
+        // As v4l2loopback: no device behind it at all.
+        fs::create_dir_all(class.join("video4")).unwrap();
+        let of = |node| identity(&class, node);
+        assert_eq!(of("video0").as_deref(), Some("usb 1234:abcd "));
+        assert_eq!(of("video1").as_deref(), Some("platform IR camera cam.0"));
+        for made_up in ["video2", "video3", "video4"] {
+            assert_eq!(of(made_up), None, "{made_up}");
+        }
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

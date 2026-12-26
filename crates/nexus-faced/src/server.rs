@@ -60,6 +60,8 @@ pub struct Service {
     /// Held over every read-and-write of a record.
     pub records: Mutex<()>,
     pub trying: Mutex<HashMap<u32, Instant>>,
+    /// How the last look for each account ended.
+    pub last: Mutex<HashMap<u32, Verdict>>,
 }
 
 /// The mark in the top bar, up while this lives.
@@ -213,10 +215,14 @@ impl Service {
         if self.store.write(uid, &record).is_err() {
             return Verdict::No;
         }
-        match outcome.verdict {
+        let verdict = match outcome.verdict {
             Verdict::No if record.fails >= TRIES => Verdict::Locked,
             other => other,
+        };
+        if let Ok(mut last) = self.last.lock() {
+            last.insert(uid, verdict);
         }
+        verdict
     }
 
     /// "Try it now": only just after setting up, and it counts nothing.
@@ -345,6 +351,11 @@ impl Service {
             ("offer", []) => {
                 let yes = self.allowed(uid, name, Purpose::Unlock).is_ok();
                 say(stream, if yes { "yes" } else { "no" });
+            }
+            // How the last look ended; "off" when there was none.
+            ("last", []) => {
+                let last = self.last.lock().ok().and_then(|l| l.get(&uid).copied());
+                say(stream, last.unwrap_or(Verdict::Off).word());
             }
             ("verify", ["unlock"]) => {
                 say(stream, self.verify(stream, uid, name, Purpose::Unlock).word());

@@ -1175,7 +1175,7 @@ impl Screen {
                 .spacing(if tight { 4 } else { 10 });
                 // A click on the face sign looks again.
                 middle = if sign.sensor == Sensor::Face {
-                    if sign.state == State::No {
+                    if matches!(sign.state, State::No | State::Blind(_)) {
                         shown = shown.push(text("Click to try again").size(12).color(soft));
                     }
                     middle.push(mouse_area(shown).on_press(Message::LookAgain))

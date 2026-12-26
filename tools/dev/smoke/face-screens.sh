@@ -55,6 +55,10 @@ looks() { grep -c . "$face/looks" 2>/dev/null || true; }
 
 [[ $(used root) == ok ]] || fail "the password was not recorded"
 printf '[appearance]\ndark = true\n' >"$conf"
+
+# The first-sign-in offer is face-offer.sh's: seen already here.
+mkdir -p "$HOME/.local/share/nexus"
+: >"$HOME/.local/share/nexus/face-offered"
 start_comp mark NEXUS_XWAYLAND=0
 start_shell NEXUS_VIDEO_DIR="$face"
 # Held at "Look straight": the camera is on, so the mark shows.

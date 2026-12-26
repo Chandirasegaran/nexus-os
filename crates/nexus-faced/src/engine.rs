@@ -81,7 +81,7 @@ pub fn attempt(
         return end(Verdict::Camera, false);
     };
     let start = Instant::now();
-    let (mut right, mut refused, mut dark, mut pairs) = (0, 0, 0, 0u32);
+    let (mut right, mut refused, mut dark, mut far, mut pairs) = (0, 0, 0, 0, 0u32);
     while start.elapsed() < limits.attempt && !gone() {
         let Ok((lit, unlit)) = pair(stream.as_mut()) else {
             return end(Verdict::Camera, refused > 0);
@@ -97,6 +97,12 @@ pub fn attempt(
             right = 0;
             continue;
         };
+        // Too small to judge: it costs no try.
+        if found.width < lit.width as f32 * SMALL {
+            far += 1;
+            right = 0;
+            continue;
+        }
         let accepted = frame::live(&lit, &unlit, &found)
             && model
                 .embed(&lit, &found)
@@ -118,6 +124,8 @@ pub fn attempt(
         end(Verdict::No, true)
     } else if dark * 2 > pairs {
         end(Verdict::Dark, false)
+    } else if far * 2 > pairs {
+        end(Verdict::Far, false)
     } else {
         end(Verdict::Nobody, false)
     }

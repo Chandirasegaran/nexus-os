@@ -207,6 +207,7 @@ pub fn face_news(s: &mut Shared, news: FaceNews, fx: &mut Fx) {
             Some(face::Verdict::Yes) => "Recognised. That is you.",
             Some(face::Verdict::Nobody) => "No face was seen.",
             Some(face::Verdict::Dark) => "Too dark.",
+            Some(face::Verdict::Far) => "Come closer.",
             _ => "Not recognised.",
         }))));
         return;

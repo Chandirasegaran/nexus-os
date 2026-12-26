@@ -53,6 +53,8 @@ enum Message {
     FaceOffered(Option<bool>),
     /// The camera answered.
     Faced(Option<Answer>),
+    /// Why the look failed.
+    FaceWhy(Option<face::Verdict>),
     /// The computer woke from sleep.
     Woke,
     /// The shell has had time to write the picture.
@@ -244,6 +246,23 @@ impl Lock {
                     });
                 } else {
                     self.screen.show_sign(sign::Sensor::Face, sign::State::No);
+                    let user = self.user.clone();
+                    return Task::perform(
+                        ui::blocking(move || face::last(Path::new(face::SOCKET), &user)),
+                        |why| Message::FaceWhy(why.flatten()),
+                    );
+                }
+            }
+            Message::FaceWhy(why) => {
+                let why = match why {
+                    Some(face::Verdict::Dark) => "Too dark",
+                    Some(face::Verdict::Far) => "Come closer",
+                    _ => return Task::none(),
+                };
+                // Only where "Not recognised" still stands.
+                let stands = |s: sign::Sign| s.sensor == sign::Sensor::Face && s.state == sign::State::No;
+                if !self.looking && self.screen.sign.is_some_and(stands) {
+                    self.screen.show_sign(sign::Sensor::Face, sign::State::Blind(why));
                 }
             }
             Message::Touched(answer) => {

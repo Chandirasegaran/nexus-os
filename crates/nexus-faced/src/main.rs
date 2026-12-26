@@ -25,6 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         camera: Default::default(),
         records: Default::default(),
         trying: Default::default(),
+        last: Default::default(),
     };
     // Longer than "Try it now" is good for.
     server::run(service, listener, Some(Duration::from_secs(180)))?;
