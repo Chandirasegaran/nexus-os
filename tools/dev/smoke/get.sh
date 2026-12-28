@@ -238,8 +238,9 @@ try:
     all = json.load(open(sys.argv[1] + "/extensions.json"))["addons"]
 except (OSError, ValueError):
     all = []
-print(*[f"active={a.get(\"active\")} version={a.get(\"version\")} signed={a.get(\"signedState\")}"
-        for a in all if a["id"].startswith("nexus-get@")] or ["not known"])' "$HOME/$1"
+mine = [a for a in all if a["id"].startswith("nexus-get@")]
+print(*["active=%s version=%s signed=%s" % (a.get("active"), a.get("version"), a.get("signedState"))
+        for a in mine] or ["not known, of %d" % len(all)])' "$HOME/$1"
 }
 # The check on GitHub shows lines that begin with FAIL, and only their start.
 why() { # profile words
