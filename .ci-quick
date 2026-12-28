@@ -1,2 +1,2 @@
-nexus-get nexus-shell shell-core nexus-system
-get boost shell-quick shell-status
+nexus-get nexus-system
+get
