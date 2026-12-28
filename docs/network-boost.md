@@ -147,8 +147,10 @@ switch to allow a VPN.
   still dead, what starts then waits until it is left out again.
 - **Only IPv4 sockets** (`/proc/net/tcp`) are counted; a program that reaches
   IPv4 servers through an IPv6 socket is not seen. QUIC and other UDP neither.
-- Two waiting addresses can belong to one dead website. With a quiet line that
-  is enough to leave it out for a minute.
+- Two waiting addresses can belong to one dead website, and a torrent program
+  often waits for many computers that are gone. With a quiet line that is enough
+  to leave it out for a minute. When this happens to every line at once, nothing
+  is shared for that time, and all goes over the usual one.
 
 ## Choices made
 
