@@ -1,0 +1,2 @@
+nexus-auth nexus-authd nexus-pam-pin nexus-pam-face nexus-lock nexus-greeter nexus-ask nexus-faced face-standin nexus-settings nexus-system nexus-session
+keyring keyring-pam pin lockpin lockpin-screens greeter fingerprint face lock
