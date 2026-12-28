@@ -104,6 +104,9 @@ pointer moving over a still window:
   off and unmarking ask nothing.
 - No logger is set up in `nexus-remoted` (IronRDP would write credentials at
   debug level), and it cannot be traced or dumped.
+  Why a signed-in session broke is one line in the journal
+  (`journalctl -b | grep 'nexus-remoted: ended'`); nothing is said there of a
+  sign-in that failed.
 
 ### What a remote person can see and do
 
