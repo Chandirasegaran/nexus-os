@@ -1,6 +1,6 @@
 //! Application windows and their popups.
 
-use crate::{focus::Focus, state::Nexus};
+use crate::{focus::Focus, layout::Rect, state::Nexus};
 use smithay::{
     backend::renderer::utils::with_renderer_surface_state,
     delegate_xdg_decoration, delegate_xdg_shell,
@@ -259,7 +259,7 @@ impl Nexus {
         }
     }
 
-    /// Keep a popup on screen.
+    /// Keep a popup on screen, and clear of the bars.
     fn place_popup(&self, popup: &PopupSurface, positioner: PositionerState) {
         let kind = PopupKind::Xdg(popup.clone());
         let window = find_popup_root_surface(&kind)
@@ -270,7 +270,8 @@ impl Nexus {
         // freeze us otherwise).
         let target = window.filter(|_| !self.screens.is_empty()).map(|i| {
             let w = &self.windows[i];
-            let mut target = self.screens[self.screen_index(&w.screen)].rect();
+            let screen = &self.screens[self.screen_index(&w.screen)];
+            let mut target = popup_room(screen.rect(), screen.work_area(), w.fullscreen);
             target.loc -= w.loc + get_popup_toplevel_coords(&kind);
             target
         });
@@ -284,5 +285,55 @@ impl Nexus {
     }
 }
 
+/// Where a window's menus may be: between the bars, which are drawn above them,
+/// unless the window fills the whole screen itself.
+fn popup_room(screen: Rect, work: Rect, fullscreen: bool) -> Rect {
+    if fullscreen { screen } else { work }
+}
+
 delegate_xdg_shell!(Nexus);
 delegate_xdg_decoration!(Nexus);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smithay::{
+        reexports::wayland_protocols::xdg::shell::server::xdg_positioner::{
+            Anchor, ConstraintAdjustment, Gravity,
+        },
+        utils::Rectangle,
+    };
+
+    fn r(x: i32, y: i32, w: i32, h: i32) -> Rect {
+        Rectangle::new((x, y).into(), (w, h).into())
+    }
+
+    /// A menu 300 high that hangs from a button at `y`, as browsers ask for one.
+    fn menu(y: i32, room: Rect) -> Rect {
+        let positioner = PositionerState {
+            rect_size: (200, 300).into(),
+            anchor_rect: r(500, y, 20, 20),
+            anchor_edges: Anchor::BottomLeft,
+            gravity: Gravity::BottomRight,
+            constraint_adjustment: ConstraintAdjustment::FlipY
+                | ConstraintAdjustment::SlideY
+                | ConstraintAdjustment::ResizeY,
+            ..Default::default()
+        };
+        positioner.get_unconstrained_geometry(room)
+    }
+
+    #[test]
+    fn a_menu_ends_above_the_task_bar() {
+        let (screen, work) = (r(0, 0, 1280, 800), r(0, 32, 1280, 708));
+        // It would fit on the screen, but not above the bar: it opens upwards.
+        let geo = menu(460, popup_room(screen, work, false));
+        assert_eq!((geo.loc.y, geo.size.h), (160, 300));
+        // Asked for from behind the bar, in a window dragged low.
+        let geo = menu(760, popup_room(screen, work, false));
+        assert_eq!(geo.loc.y + geo.size.h, 740);
+        // A window that fills the screen has no bar to keep clear of.
+        let geo = menu(460, popup_room(screen, work, true));
+        assert_eq!(geo.loc.y, 480);
+    }
+}
