@@ -10,6 +10,9 @@ const HOST = "org.nexusos.get";
 const LARGE = 50_000_000;
 // How long what was sent with a request waits for its download to show up.
 const KEPT = 300_000;
+// And how long a download waits for its answer: Firefox often tells of the
+// download first.
+const LATE = 10_000;
 const WEB = { urls: ["http://*/*", "https://*/*"], types: ["main_frame", "sub_frame", "other"] };
 const SENT = {
   cookie: "cookie",
@@ -21,6 +24,7 @@ const SENT = {
 
 const sent = new Map(); // request id -> headers of a GET that runs
 const large = new Map(); // address -> headers and size of a large answer
+const waiting = new Map(); // address -> download whose answer we have not heard of
 const jobs = new Map(); // Firefox's download id -> job
 const again = new Set(); // addresses we gave back to Firefox
 let port = null;
@@ -54,6 +58,9 @@ browser.webRequest.onHeadersReceived.addListener(
     const size = Number(value("content-length"));
     if (!(size >= LARGE) || value("content-encoding")) return;
     large.set(answer.url, { headers, size, at: Date.now() });
+    const early = waiting.get(answer.url);
+    waiting.delete(answer.url);
+    if (early && Date.now() - early.at <= LATE) consider(early.item);
     for (const [url, one] of large) {
       if (large.size <= 20 && Date.now() - one.at <= KEPT) break;
       large.delete(url);
@@ -113,8 +120,21 @@ function badge() {
 
 browser.downloads.onCreated.addListener((item) => {
   if (item.incognito || item.byExtensionId === browser.runtime.id) return;
+  if (large.has(item.url)) {
+    consider(item);
+    return;
+  }
+  waiting.delete(item.url);
+  waiting.set(item.url, { item, at: Date.now() });
+  for (const [url, one] of waiting) {
+    if (waiting.size <= 20 && Date.now() - one.at <= LATE) break;
+    waiting.delete(url);
+  }
+});
+
+// A download, and the large answer it comes from.
+function consider(item) {
   const request = large.get(item.url);
-  if (!request) return;
   large.delete(item.url);
   if (again.delete(item.url) || Date.now() - request.at > KEPT) return;
   // "Open with": Firefox opens its own copy from its temporary folder.
@@ -124,7 +144,7 @@ browser.downloads.onCreated.addListener((item) => {
   jobs.set(item.id, job);
   // Cookies leave only when Boost shares two lines now.
   if (!post({ type: "ask", id: item.id })) drop(job);
-});
+}
 
 function heard(message) {
   const job = jobs.get(message.id);
