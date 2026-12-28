@@ -189,6 +189,8 @@ on a virtual screen.
 
 ## Limits
 
+- A download that Firefox is started with, or that begins in its first seconds,
+  stays with Firefox: it does not tell add-ons about those yet.
 - Chrome and other browsers: not built.
 - Downloads by `POST`, from a page's own memory (`blob:`, `data:`), in private
   windows, or saved in a way the add-on cannot see stay with Firefox.
