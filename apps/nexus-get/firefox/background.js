@@ -233,3 +233,11 @@ browser.browserAction.onClicked.addListener(() => {
     }
   }, 5000);
 });
+
+// Test branch only.
+const nx = (...a) => { dump(`NXDBG ${a.join(" ")}\n`); };
+function dump(t) { console.error(t); }
+nx("loaded");
+browser.webRequest.onHeadersReceived.addListener((d) => nx("head", d.statusCode, d.type, d.url, "len", d.responseHeaders.filter((h) => /length|encoding/i.test(h.name)).map((h) => h.value)), WEB, ["responseHeaders"]);
+browser.downloads.onCreated.addListener((i) => nx("created", i.url, i.filename, i.totalBytes, "large", large.size, "jobs", jobs.size));
+browser.downloads.onChanged.addListener((i) => nx("changed", JSON.stringify(i)));

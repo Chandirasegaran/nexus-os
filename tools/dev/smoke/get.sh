@@ -222,15 +222,21 @@ browse() { # profile address
         "$2" >>"$out/firefox-$1.log" 2>&1 &
     ff=$!
 }
-# Firefox takes a new add-on in while it already loads its first page, which the
-# add-on then does not see. People meet that once, when it is installed: here
-# Firefox starts one time for it alone.
-install_addon() { # profile
+# In its first seconds Firefox does not tell add-ons like ours what it loads, so
+# a download that Firefox is started with stays with it. Here it runs first, and
+# the address is typed as a person does.
+open_firefox() { # profile
     browse "$1" about:blank
     for _ in $(seq 600); do [[ $(addon "$1") == *"active=True"* ]] && break; sleep 0.1; done
     [[ $(addon "$1") == *"active=True"* ]] || why "$1" "Firefox did not take the add-on"
-    sleep 4
-    quit
+    for _ in $(seq 600); do [[ $(stat_of windows) != 0 ]] && break; sleep 0.1; done
+    sleep 6
+}
+go() { # address
+    key ctrl+l
+    sleep 0.5
+    xdotool type --delay 40 "$1"
+    key Return
 }
 addon() { # profile: what Firefox says of it
     python3 -I -c 'import json, sys
@@ -248,7 +254,7 @@ why() { # profile words
     echo "FAIL [$name]: server: $(tr -d '\0' <"$out/server.log" | tr '\n' ';' | cut -c1-170)"
     echo "FAIL [$name]: files: $(ls -A "$HOME/$1-dl" | tr '\n' ' ')"
     echo "FAIL [$name]: host: $(tr '\n' ';' <"$out/host.err" | tail -c 170)"
-    grep -iE 'nexus-get|native|background.js|extension' "$out/firefox-$1.log" | tail -n 5 | cut -c1-170 | sed "s/^/FAIL [$name]: firefox: /" || true
+    grep -aE 'NXDBG|ative|background.js' "$out/firefox-$1.log" | tail -n 14 | cut -c1-170 | sed "s/^/FAIL [$name]: firefox: /" || true
     fail "$2"
 }
 quit() {
@@ -266,9 +272,9 @@ arrived() { # file: whole, under its own name, and nothing else left
 }
 
 profile take
-install_addon take
+open_firefox take
 : >"$out/server.log"
-browse take "$url/signin"
+go "$url/signin"
 for _ in $(seq 600); do (($(from_lines) > 0)) && break; sleep 0.1; done
 (($(from_lines) > 0)) || why take "Firefox did not hand the download over"
 sleep 1
@@ -281,9 +287,9 @@ quit
 pass "Firefox hands a large download with a cookie over"
 
 profile little
-install_addon little
+open_firefox little
 : >"$out/server.log"
-browse little "$url/small.iso"
+go "$url/small.iso"
 for _ in $(seq 600); do cmp -s "$HOME/www/small.iso" "$HOME/little-dl/small.iso" && break; sleep 0.1; done
 cmp "$HOME/www/small.iso" "$HOME/little-dl/small.iso" || fail "the small file did not arrive"
 (($(from_lines) == 0)) || fail "a small file was handed over"
@@ -292,9 +298,9 @@ pass "a small file stays with Firefox"
 
 rm "$hosts/org.nexusos.get.json"
 profile nohost
-install_addon nohost
+open_firefox nohost
 : >"$out/server.log"
-browse nohost "$url/big.iso"
+go "$url/big.iso"
 arrived "$HOME/nohost-dl/big.iso"
 (($(from_lines) == 0)) || fail "there is no host, yet the lines were used"
 quit
