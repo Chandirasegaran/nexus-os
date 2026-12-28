@@ -127,7 +127,8 @@ print("   first frame after", v["first_draw_ms"], "ms, PSS", v["pss_kb"]//1024, 
 for _ in $(seq 100); do p=$(st 'a["rows"][0]["percent"]' 2>/dev/null || true); ((${p:-0} >= 10)) && break; sleep 0.05; done
 shot dark-running
 [[ $(st 'a["title"]') =~ ^[0-9]+\ %\ ·\ Downloads$ ]] || fail "the title does not start with the percent: $(st 'a["title"]')"
-is "both lines" true '"Ethernet and Home" in a["rows"][0]["words"]'
+# Both stand on the loopback here, so either may be named first.
+is "both lines" true 'all(n in a["rows"][0]["words"] for n in ("Ethernet", "Home", " and "))'
 key alt+F4
 sleep 0.8
 shot dark-close-asked
