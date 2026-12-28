@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Network boost on a real kernel, in network namespaces: two lines of 50 and
-# 30 Mbit/s to a server with 20 addresses.
+# 30 Mbit/s to a server with 20 addresses. Then both at 50, a line that stops
+# answering without going down, and a metered one. It needs nft besides
+# iproute2. Takes about four minutes.
 #
 #   It needs root with CAP_SYS_ADMIN and CAP_NET_ADMIN. It has run, on 26
 #   December 2026, on kernel 7.3 in a container with a network of its own
@@ -79,15 +81,18 @@ boost lines eth0 wl0
 WIFI=bbbbbbbb-0000-0000-0000-000000000002
 # A packet that arrives with the other line's address has left by the wrong one.
 for r in 1 2; do
-    in_ r$r tc qdisc add dev c ingress
-    in_ r$r tc filter add dev c parent ffff: protocol ip prio 1 u32 match ip src 192.168.$((3 - r)).0/24 action pass
+    in_ r$r nft -f - <<NFT
+table ip nxb { chain wrong { type filter hook prerouting priority 0; ip saddr 192.168.$((3 - r)).0/24 counter; }; }
+NFT
 done
-wrong() { for r in 1 2; do in_ r$r tc -s filter show dev c ingress; done | awk '/Sent/ { n += $4 } END { print NR ? n + 0 : "no filter" }'; }
+wrong() { for r in 1 2; do in_ r$r nft list chain ip nxb wrong; done | awk '/counter/ { for (i = 1; i < NF; i++) if ($i == "packets") n += $(i + 1); seen++ } END { print seen == 2 ? n + 0 : "no filter" }'; }
 policy() { in_ client cat /proc/sys/net/ipv4/fib_multipath_hash_policy; }
 mkdir -p /run/nexus-system
-# Not through in_: $! has to be the helper itself, or a kill misses it.
+# Not through in_: $! has to be the helper itself, or a kill misses it. And
+# `ip netns exec`, which gives it the /sys of its namespace: it counts what
+# the lines receive there.
 start_helper() {
-    nsenter --net=/run/netns/nxb-client "$bin/nexus-system-helper" &
+    ip netns exec nxb-client "$bin/nexus-system-helper" &
     helper=$!
 }
 die() {
@@ -101,13 +106,21 @@ ask() { # true|false [UUIDs to leave out]
     dbus-send --system --print-reply --dest=org.nexusos.System1 /org/nexusos/System1 \
         org.nexusos.System1.SetBoost "boolean:$1" "array:string:${2:-}" >/dev/null
 }
+ask_allowing() { # UUIDs of the metered connections allowed
+    dbus-send --system --print-reply --dest=org.nexusos.System1 /org/nexusos/System1 \
+        org.nexusos.System1.SetBoostAllowing boolean:true array:string: "array:string:${1:-}" >/dev/null
+}
+# The weight of each line that takes new connections.
+weights() {
+    in_ client ip -4 route show table 21000 | awk '/nexthop/ { for (i = 1; i < NF; i++) { if ($i == "dev") d = $(i + 1); if ($i == "weight") w = $(i + 1) } printf "%s%s %s", sep, d, w; sep = ", " }'
+}
 snapshot() { policy; in_ client ip -4 rule show; in_ client ip -4 route show table all | grep -v 'table local' | sort; }
 # 20 downloads at once, each from its own address; prints Mbit/s of all together.
 speed() { # [address for all of them]
     local from start pids=() i
     start=$(date +%s.%N)
     for i in $(seq 20); do
-        in_ client curl -sf -m 120 -o /dev/null "http://${1:-203.0.113.$i}/file" &
+        in_ client curl -sf -m "${most:-120}" -o /dev/null "http://${1:-203.0.113.$i}/file" &
         pids+=($!)
     done
     for i in "${pids[@]}"; do wait "$i" || return 1; done
@@ -144,7 +157,27 @@ done
 echo "PASS: downloads from one server spread over both lines"
 # A missed figure is told and fails the run, but the rest is still tried.
 missed=0
-((after >= 64)) || { echo "FAIL: under 80% of the two lines (the plan's figure)"; missed=1; }
+((after >= 64)) || { echo "FAIL: under 80% of the two lines (the plan's figure), nothing learned yet"; missed=1; }
+
+# The lines have carried something now. Idle for a moment before each batch, so
+# that the weights printed are the ones its connections are shared by.
+for batch in 1 2 3 4 5; do
+    sleep 7
+    set_to=$(weights)
+    told=$(shares speed)
+    echo "batch $batch, weights $set_to: $told"
+    ((${told%% *} >= 64)) || { echo "FAIL: batch $batch under 80% of the two lines"; missed=1; }
+done
+
+# Both lines at 50: about equal weights.
+in_ r2 tc qdisc change dev c root tbf rate 50mbit burst 32k latency 200ms
+for batch in 1 2 3; do speed >/dev/null; sleep 1; done
+sleep 7
+set_to=$(weights)
+echo "both lines 50 Mbit/s, weights $set_to: $(shares speed)"
+awk -F'[ ,]+' '{ exit !(NF == 4 && $2 >= 12 && $4 >= 12) }' <<<"$set_to" || fail "equal lines, unequal weights: $set_to"
+echo "PASS: two equal lines get about equal weights"
+in_ r2 tc qdisc change dev c root tbf rate 30mbit burst 32k latency 200ms
 
 # One line left out by its switch: it carries nothing.
 ask true $WIFI
@@ -201,15 +234,54 @@ in_ r2 ip link set c up
 in_ client ip route replace default via 192.168.2.1 dev wl0 metric 600
 boost set wifi State 100
 
-# No internet: refused. Metered: used, as the person may switch it off.
+# A line stops answering while it stays up: its router passes nothing on, and
+# NetworkManager still says all is well. Line 2 first, then line 1, which has
+# the usual default route.
+silent() { # router line-that-stays line-that-is-silent
+    ask false
+    ask true
+    speed >/dev/null || fail "downloads failed before line $3 was silenced"
+    in_ "$1" nft add chain ip nxb silent '{ type filter hook forward priority 0; policy drop; }'
+    # Somebody uses the computer meanwhile: these are what shows the silence.
+    (most=25 speed >/dev/null 2>&1) &
+    running=$!
+    sleep 15
+    # With one line left `ip` prints it as a plain route, without a weight.
+    echo "line $3 silent for 15 s, table 21000: $(in_ client ip -4 route show table 21000)"
+    told=$(most=30 shares speed) || fail "new downloads failed with line $3 silent"
+    [[ -n $(cat "$work/out") ]] || fail "new downloads failed with line $3 silent"
+    echo "with line $3 silent: $told"
+    [[ $(in_ client ip -4 route show table 21000) == *"dev $2 "* && $(in_ client ip -4 route show table 21000) != *nexthop* ]] ||
+        fail "the silent line still takes new ones: $(in_ client ip -4 route show table 21000)"
+    in_ client ip -4 rule show | grep -q "from 192.168.$3.50 lookup" || fail "the silent line lost its rule"
+    wait $running || true
+    in_ "$1" nft delete chain ip nxb silent
+}
+silent r2 eth0 2
+echo "PASS: with line 2 silent, new downloads all went over line 1"
+silent r1 wl0 1
+echo "PASS: with line 1 silent, new downloads all went over line 2"
+[[ $(wrong) == 0 ]] || fail "$(wrong) packets left by the wrong line"
+ask false
+
+# No internet: refused. Metered: left out until the person allows it.
 boost set wifi Ip4Connectivity 3
 ask true 2>/dev/null && fail "used a line without internet"
 boost set wifi Ip4Connectivity 4
 boost set wifi Metered 1
-ask true || fail "a metered line was refused"
+ask true || fail "Boost did not go on with a metered line there"
+told=$(shares speed 203.0.113.1)
+[[ $told == *" 0 MB on line 2" ]] || fail "a metered line was used unasked: $told"
+ask_allowing $WIFI
+told=$(shares speed 203.0.113.1)
+echo "metered line allowed: $told"
+[[ $told != *" 0 MB on line 2" ]] || fail "an allowed metered line was not used"
+ask true
+told=$(shares speed 203.0.113.1)
+[[ $told == *" 0 MB on line 2" ]] || fail "the old method used a metered line: $told"
 ask false
 boost set wifi Metered 2
-echo "PASS: a line without internet is refused, a metered one is used"
+echo "PASS: a line without internet is refused, a metered one is used only when allowed"
 
 # The helper killed while on: clean puts everything back.
 ask true
