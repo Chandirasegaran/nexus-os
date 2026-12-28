@@ -576,6 +576,36 @@ fn nobody_else_and_no_picture_is_learned_from_further_away() {
     }
 }
 
+#[test]
+fn the_numbers_are_for_root_alone_and_count_nothing() {
+    use std::io::Read;
+    let t = Test::enrolled("measure");
+    let service = t.service(Given::new());
+    let ask = |peer: u32, name: &str| {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        let reading = std::thread::spawn(move || {
+            let mut said = String::new();
+            (&ours).read_to_string(&mut said).unwrap();
+            said
+        });
+        service.answer(&theirs, peer, &["measure", name]);
+        drop(theirs);
+        reading.join().unwrap()
+    };
+    // An account asking about itself.
+    assert_eq!(ask(65534, "nobody"), "denied\n");
+    let file = std::fs::read_dir(t.dir.join("state")).unwrap().next().unwrap().unwrap().path();
+    let before = std::fs::read(&file).unwrap();
+    let said = ask(0, &t.me);
+    assert_eq!(said.lines().count(), 10, "{said}");
+    for word in ["face 120 of 320", "added ", "near ", "depth ", "likeness ", "live true"] {
+        assert!(said.contains(word), "{word}: {said}");
+    }
+    assert!(!said.contains(&t.me), "a name: {said}");
+    assert_eq!(std::fs::read(&file).unwrap(), before, "measuring changed the face data");
+    assert!(!t.dir.join("camera").exists());
+}
+
 /// The stand-in must not be able to reach a user.
 #[test]
 fn the_stand_in_is_not_shipped() {

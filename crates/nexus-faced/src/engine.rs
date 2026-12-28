@@ -161,6 +161,45 @@ pub fn attempt(
     }
 }
 
+/// Pairs of pictures one measurement looks at.
+const MEASURED: u32 = 10;
+
+/// The numbers an attempt goes by, for the owner to check the limits against:
+/// a line for each pair of pictures, in words. No picture, no name. Nothing is
+/// decided and nothing is counted. `tell` returns false when nobody listens.
+pub fn measure(
+    stream: std::io::Result<Box<dyn Stream>>,
+    model: &dyn Model,
+    looks: &[Vec<f32>],
+    tell: &mut dyn FnMut(&str) -> bool,
+) -> Result<(), &'static str> {
+    let mut stream = stream.map_err(|_| "camera")?;
+    for _ in 0..MEASURED {
+        let (lit, unlit) = pair(stream.as_mut()).map_err(|_| "camera")?;
+        let faces = model.detect(&lit);
+        let mut line = format!(
+            "faces {}, brightest {:.0} (dark below {DARK})",
+            faces.len(),
+            lit.bright()
+        );
+        if let [found] = faces[..] {
+            line += &format!(", face {:.0} of {} wide (least {LEAST})", found.width, lit.width);
+            if let Some(light) = frame::Light::of(&lit, &unlit, &found) {
+                line += &format!(", {}, live {}", light.numbers(), light.live());
+            }
+            if let Some(look) = model.embed(&lit, &found) {
+                let best = looks.iter().map(|l| likeness(l, &look)).fold(-1.0, f32::max);
+                line += &format!(", likeness {best:.2} (least {})", model.threshold());
+            }
+        }
+        if !tell(&line) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Ok(())
+}
+
 /// The part of the picture the set-up window shows: the middle square, small.
 fn preview(frame: &Frame) -> Event {
     let side = frame.width.min(frame.height);
