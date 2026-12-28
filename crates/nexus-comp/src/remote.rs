@@ -26,12 +26,17 @@ use smithay::{
         renderer::{
             Bind, ExportMem, Offscreen,
             damage::OutputDamageTracker,
+            element::{
+                Element as _, Id,
+                utils::{Relocate, RelocateRenderElement},
+            },
             gles::{GlesRenderer, GlesTexture},
+            utils::CommitCounter,
         },
     },
     input::keyboard::{Keycode, xkb},
     reexports::calloop::channel,
-    utils::{Physical, Rectangle, Size, Transform},
+    utils::{Physical, Point, Rectangle, Scale, Size, Transform},
     wayland::selection::{
         SelectionTarget,
         data_device::{request_data_device_client_selection, set_data_device_selection},
@@ -68,12 +73,24 @@ pub struct Remote {
     failures: u32,
 }
 
+/// What a pointer picture is made of: when this is the same, so is the picture.
+type Shape = Vec<(Id, CommitCounter, Size<i32, Physical>)>;
+
 /// The running `nexus-remoted`.
 struct Link {
     id: u32,
     out: mpsc::Sender<Vec<u8>>,
     /// Who is signed in from another computer.
     from: Option<String>,
+    /// The widest pointer their program takes; 0 draws it into the picture.
+    pointer: u32,
+    /// What they were last told of the pointer's shape.
+    shape: Option<Shape>,
+    /// Where they put the pointer, or where it was when they came.
+    at: Option<Point<i32, Physical>>,
+    /// It was moved from there by this computer's own mouse or pad: then it is
+    /// drawn into the picture, as not every program moves its pointer when told.
+    moved_here: bool,
     picture: Option<Picture>,
     size: (u32, u32),
     /// A picture is on its way and not yet passed on.
@@ -250,6 +267,10 @@ impl Nexus {
             id,
             out,
             from: None,
+            pointer: 0,
+            shape: None,
+            at: None,
+            moved_here: false,
             picture: None,
             size: (0, 0),
             waiting: false,
@@ -271,6 +292,40 @@ impl Nexus {
         let output = &self.screens.get(index)?.output;
         let size = output.current_transform().transform_size(output.current_mode()?.size);
         Some((index, size))
+    }
+
+    /// The pointer on the screen `index`, in the picture's pixels.
+    fn remote_pointer_at(&self, index: usize) -> Option<Point<i32, Physical>> {
+        let screen = &self.screens[index];
+        let scale = screen.output.current_scale().fractional_scale();
+        let at = self.pointer_location().to_i32_round::<i32>() - screen.rect().loc;
+        screen
+            .rect()
+            .contains(self.pointer_location().to_i32_round())
+            .then(|| at.to_f64().to_physical(scale).to_i32_round())
+    }
+
+    /// Whether the pointer was moved here since they last moved it.
+    fn remote_watch_pointer(&mut self) {
+        let Some(here) = self
+            .remote_screen()
+            .and_then(|(index, _)| self.remote_pointer_at(index))
+        else {
+            return;
+        };
+        if let Some(link) = &mut self.remote.link
+            && *link.at.get_or_insert(here) != here
+        {
+            link.moved_here = true;
+        }
+    }
+
+    /// Whether the pointer goes to them as a shape of its own, not in the picture.
+    fn remote_pointer_apart(&self) -> bool {
+        self.remote
+            .link
+            .as_ref()
+            .is_some_and(|l| l.pointer > 0 && !l.moved_here)
     }
 
     /// Say how large the picture is, when that changed.
@@ -386,11 +441,15 @@ impl Nexus {
 
     fn remote_act(&mut self, act: Act) {
         match act {
-            Act::Connected { from } => {
+            Act::Connected { from, pointer } => {
                 let from: String = from.chars().filter(|c| !c.is_control()).take(64).collect();
                 tracing::info!(%from, "remote connection");
                 if let Some(link) = &mut self.remote.link {
                     link.from = Some(from);
+                    link.pointer = pointer;
+                    link.shape = None;
+                    link.at = None;
+                    link.moved_here = false;
                     link.picture = None;
                     link.waiting = false;
                 }
@@ -446,6 +505,12 @@ impl Nexus {
                     f64::from(rect.loc.y) + (f64::from(y) / scale).min(f64::from(rect.size.h - 1)),
                 );
                 self.pointer_to(at.into(), u64::from(time));
+                if let Some(now) = self.remote_pointer_at(index)
+                    && let Some(link) = &mut self.remote.link
+                {
+                    link.at = Some(now);
+                    link.moved_here = false;
+                }
             }
             Act::Button { button, down } if (0x110..=0x114).contains(&button) => {
                 let Some(link) = &mut self.remote.link else {
@@ -528,6 +593,7 @@ pub fn run(state: &mut Nexus, renderer: &mut GlesRenderer) {
         return;
     }
     state.remote_size();
+    state.remote_watch_pointer();
     let shows = (state.locked, !state.locked && state.guard.secure.is_some());
     // Behind the password window nothing is held down, and no old text waits.
     if state.guarded()
@@ -549,7 +615,11 @@ pub fn run(state: &mut Nexus, renderer: &mut GlesRenderer) {
     }
     let picture = link.picture.take();
     match draw(state, renderer, picture, shows) {
-        Ok((picture, messages)) => {
+        Ok((picture, mut messages)) => {
+            match pointer(state, renderer, shows.1) {
+                Ok(news) => messages.extend(news),
+                Err(err) => tracing::warn!("cannot draw the pointer for the other computer: {err}"),
+            }
             if let Some(link) = &mut state.remote.link {
                 link.picture = Some(picture);
                 if !messages.is_empty() {
@@ -563,6 +633,116 @@ pub fn run(state: &mut Nexus, renderer: &mut GlesRenderer) {
         }
         Err(err) => tracing::warn!("cannot draw for the other computer: {err}"),
     }
+}
+
+/// The pointer's shape for them, when it changed. None while the pointer is in
+/// the picture, behind the password window (`hidden`) or on another screen.
+fn pointer(
+    state: &mut Nexus,
+    renderer: &mut GlesRenderer,
+    hidden: bool,
+) -> Result<Option<Vec<u8>>, Box<dyn std::error::Error>> {
+    let (index, _) = state.remote_screen().ok_or("no screen")?;
+    let Some(most) = state.remote.link.as_ref().map(|l| l.pointer).filter(|p| *p > 0) else {
+        return Ok(None);
+    };
+    let show = !hidden && state.remote_pointer_apart() && state.remote_pointer_at(index).is_some();
+    let now = state.now();
+    let (elements, hot) = render::pointer_apart(state, renderer, now, index, false);
+    let scale = Scale::from(state.screens[index].output.current_scale().fractional_scale());
+    let elements = if show { elements } else { Vec::new() };
+    let shape: Shape = elements
+        .iter()
+        .map(|e| (e.id().clone(), e.current_commit(), e.geometry(scale).size))
+        .collect();
+    let Some(link) = &mut state.remote.link else {
+        return Ok(None);
+    };
+    if link.shape.as_ref() == Some(&shape) {
+        return Ok(None);
+    }
+    link.shape = Some(shape);
+    let hidden_shape = line(&Show::Pointer { w: 0, h: 0, x: 0, y: 0 });
+    let Some(area) = elements
+        .iter()
+        .map(|e| e.geometry(scale))
+        .reduce(|a, b| a.merge(b))
+        .filter(|a| a.size.w > 0 && a.size.h > 0 && a.size.w <= 1024 && a.size.h <= 1024)
+    else {
+        return Ok(Some(hidden_shape));
+    };
+    let moved: Vec<_> = elements
+        .into_iter()
+        .map(|e| RelocateRenderElement::from_element(e, (-area.loc.x, -area.loc.y), Relocate::Relative))
+        .collect();
+    let mut texture: GlesTexture =
+        renderer.create_buffer(Fourcc::Abgr8888, (area.size.w, area.size.h).into())?;
+    let mut target = renderer.bind(&mut texture)?;
+    OutputDamageTracker::new(area.size, scale, Transform::Normal).render_output(
+        renderer,
+        &mut target,
+        0,
+        &moved,
+        [0.0, 0.0, 0.0, 0.0],
+    )?;
+    let mapping = renderer.copy_framebuffer(
+        &target,
+        Rectangle::from_size((area.size.w, area.size.h).into()),
+        Fourcc::Abgr8888,
+    )?;
+    let bytes = area.size.w as usize * area.size.h as usize * 4;
+    let drawn = renderer.map_texture(&mapping)?.get(..bytes).ok_or("short read")?;
+    let spot = hot - area.loc;
+    let Some(fit) = fit_pointer(drawn, area.size.w, area.size.h, (spot.x, spot.y), most as i32)
+    else {
+        return Ok(Some(hidden_shape));
+    };
+    let mut message = line(&Show::Pointer {
+        w: fit.w as u32,
+        h: fit.h as u32,
+        x: fit.hot.0 as u32,
+        y: fit.hot.1 as u32,
+    });
+    message.extend_from_slice(&fit.rgba);
+    Ok(Some(message))
+}
+
+struct Fitted {
+    w: i32,
+    h: i32,
+    hot: (i32, i32),
+    rgba: Vec<u8>,
+}
+
+/// A shape without its clear border, no wider or higher than `most`, still
+/// with its hot spot. `None` when nothing of it shows.
+fn fit_pointer(rgba: &[u8], w: i32, h: i32, hot: (i32, i32), most: i32) -> Option<Fitted> {
+    let shows = |x: i32, y: i32| rgba[(y * w + x) as usize * 4 + 3] != 0;
+    let left = (0..w).find(|&x| (0..h).any(|y| shows(x, y)))?;
+    let right = (0..w).rev().find(|&x| (0..h).any(|y| shows(x, y)))?;
+    let top = (0..h).find(|&y| (0..w).any(|x| shows(x, y)))?;
+    let bottom = (0..h).rev().find(|&y| (0..w).any(|x| shows(x, y)))?;
+    // The hot spot belongs to the shape, also where it is clear.
+    let hot = (hot.0.clamp(0, w - 1), hot.1.clamp(0, h - 1));
+    let span = |from: i32, to: i32, spot: i32| {
+        let (from, to) = (from.min(spot), to.max(spot));
+        let size = (to - from + 1).min(most);
+        // What has to go is cut off the far end, as far as the hot spot lets.
+        (from.max(spot - size + 1), size)
+    };
+    let (x, width) = span(left, right, hot.0);
+    let (y, height) = span(top, bottom, hot.1);
+    let mut out = Vec::with_capacity((width * height * 4) as usize);
+    for row in y..y + height {
+        let start = (row * w + x) as usize * 4;
+        out.extend_from_slice(&rgba[start..start + width as usize * 4]);
+    }
+    Some(Fitted {
+        w: width,
+        h: height,
+        hot: (hot.0 - x, hot.1 - y),
+        rgba: out,
+    })
 }
 
 type Drawn = (Picture, Vec<Vec<u8>>);
@@ -588,9 +768,16 @@ fn draw(
         }
     };
     let now = state.now();
+    let apart = state.remote_pointer_apart();
     let build = |state: &mut Nexus, renderer: &mut GlesRenderer| {
         render::without_marks(state, |state| {
-            render::elements(state, renderer, now, Some(index), true)
+            let mut all = if apart {
+                render::pointer_apart(state, renderer, now, index, true).0
+            } else {
+                Vec::new()
+            };
+            all.extend(render::elements(state, renderer, now, Some(index), !apart));
+            all
         })
     };
     let linear = state
@@ -651,4 +838,40 @@ fn draw(
     }
     drop(target);
     Ok((picture, messages))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `w` x `h` clear, with the pixels named by `drawn` opaque.
+    fn shape(w: i32, h: i32, drawn: &[(i32, i32)]) -> Vec<u8> {
+        let mut rgba = vec![0; (w * h * 4) as usize];
+        for &(x, y) in drawn {
+            rgba[(y * w + x) as usize * 4 + 3] = 255;
+        }
+        rgba
+    }
+
+    #[test]
+    fn a_pointer_loses_its_clear_border_and_keeps_its_hot_spot() {
+        let fit = fit_pointer(&shape(8, 8, &[(2, 3), (4, 5)]), 8, 8, (2, 3), 96).unwrap();
+        assert_eq!((fit.w, fit.h, fit.hot, fit.rgba.len()), (3, 3, (0, 0), 36));
+        assert_eq!((fit.rgba[3], fit.rgba[35]), (255, 255));
+        // A hot spot outside what is drawn widens the shape to it.
+        let fit = fit_pointer(&shape(8, 8, &[(4, 4)]), 8, 8, (1, 4), 96).unwrap();
+        assert_eq!((fit.w, fit.hot), (4, (0, 0)));
+        assert!(fit_pointer(&shape(8, 8, &[]), 8, 8, (0, 0), 96).is_none());
+    }
+
+    #[test]
+    fn a_pointer_too_large_for_them_is_cut_around_its_hot_spot() {
+        let all: Vec<_> = (0..64).flat_map(|y| (0..64).map(move |x| (x, y))).collect();
+        let drawn = shape(64, 64, &all);
+        for hot in [(0, 0), (32, 40), (63, 63)] {
+            let fit = fit_pointer(&drawn, 64, 64, hot, 32).unwrap();
+            assert_eq!((fit.w, fit.h, fit.rgba.len()), (32, 32, 32 * 32 * 4), "{hot:?}");
+            assert!((0..32).contains(&fit.hot.0) && (0..32).contains(&fit.hot.1), "{hot:?}");
+        }
+    }
 }

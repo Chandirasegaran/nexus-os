@@ -45,6 +45,41 @@ wait_for "$log" 'remote connection'
 sleep 3
 remoted=$(pgrep -P "$comp_pid" -f '^/usr/libexec/nexus-remoted')
 
+# The pointer travels apart from the picture: over there it is a pointer of
+# their own, with our shape, and the picture under it is bare.
+shape() { DISPLAY=$viewer python3 -I "$root/tools/dev/smoke/remote-cursor.py"; }
+bare() { # x y: nothing but the terminal's colour around there in their picture
+    DISPLAY=$viewer import -window root "$out/under.png"
+    [[ $(convert "$out/under.png" -crop "80x80+$(($1 - 40))+$(($2 - 40))" +repage \
+        -format %c histogram:info:- | grep -c .) == 1 ]]
+}
+# Over the terminal, then over the bar at the top.
+DISPLAY=$viewer xdotool mousemove $((width / 2)) $((height / 2))
+sleep 2
+bare $((width / 2)) $((height / 2)) || fail "the pointer is in the picture (under.png)"
+over_text=$(shape)
+DISPLAY=$viewer xdotool mousemove $((width / 2)) 10
+sleep 2
+over_bar=$(shape)
+[[ $over_text != "$over_bar" ]] || fail "their pointer keeps one shape: $over_text"
+pass "their pointer has our shapes, and is not in the picture"
+
+# Moved with this computer's own mouse: it is drawn into their picture where it
+# is, and theirs is hidden. When they move again, as before.
+DISPLAY=$viewer xdotool mousemove $((width / 4)) $((height / 4))
+sleep 1
+before=$(shape)
+xdotool mousemove $((width * 3 / 4)) $((height * 2 / 3))
+sleep 2
+! bare $((width * 3 / 4)) $((height * 2 / 3)) || fail "moved here, they do not see it (under.png)"
+[[ $(shape) != "$before" ]] || fail "moved here, they keep a second pointer"
+DISPLAY=$viewer xdotool mousemove $((width / 2)) $((height / 3))
+sleep 2
+bare $((width * 3 / 4)) $((height * 2 / 3)) || fail "moved there again, the old one stays (under.png)"
+bare $((width / 2)) $((height / 3)) || fail "moved there again, it is still in the picture (under.png)"
+[[ $(shape) == "$before" ]] || fail "moved there again, their pointer did not come back"
+pass "moved here it shows in their picture, moved there it is theirs again"
+
 # A long copy over there, as a log file is: more than is pasted here. It must
 # not cost the connection (it did: ironrdp-svc ends it for a long message).
 if command -v xclip >/dev/null; then
