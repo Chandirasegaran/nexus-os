@@ -1,2 +1,2 @@
-nexus-comp nexus-remote nexus-remoted nexus-system nexus-settings nexus-ask
+nexus-comp nexus-remote nexus-remoted nexus-system nexus-settings nexus-ask nexus-lock nexus-authd nexus-pam-pin nexus-session nexus-greeter nexus-snip
 remote-desktop remote-desktop-refusals
