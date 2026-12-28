@@ -323,6 +323,15 @@ fn one_line<'a>(content: impl text::IntoFragment<'a>, size: u32) -> Element<'a, 
         .into()
 }
 
+/// Whether our Firefox add-on is installed: only a package built with the
+/// signed file has it (docs/downloads.md).
+fn firefox_takes_part() -> bool {
+    static HERE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HERE.get_or_init(|| {
+        std::path::Path::new("/usr/share/nexus/firefox/nexus-get@nexusos.org.xpi").exists()
+    })
+}
+
 struct Tile {
     id: &'static str,
     state: String,
@@ -443,6 +452,9 @@ impl Quick {
                 (_, true) if boost.used.is_empty() && chosen < 2 => "Choose two".into(),
                 (_, true) if boost.used.is_empty() => "None in use".into(),
                 (_, true) => format!("{} connections", boost.used.len()),
+                // The limit, where it is switched on: without our Firefox
+                // add-on one download stays on one connection.
+                _ if !firefox_takes_part() => "Off · many files".into(),
                 _ => "Off".into(),
             };
             tiles.push(Tile {
@@ -2079,8 +2091,14 @@ impl Quick {
         let mut page = column![
             self.note(
                 ui,
-                "Several downloads at once can use different connections, so together \
-                 they can finish sooner. A single download does not get faster."
+                if firefox_takes_part() {
+                    "Several downloads at once can use different connections, so together \
+                     they can finish sooner. A large download in Firefox can use them all, \
+                     if the website allows it. Other single downloads do not get faster."
+                } else {
+                    "Several downloads at once can use different connections, so together \
+                     they can finish sooner. A single download does not get faster."
+                }
             ),
             self.note(
                 ui,
