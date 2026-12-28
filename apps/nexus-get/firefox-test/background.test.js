@@ -9,6 +9,17 @@ const vm = require("node:vm");
 
 const SOURCE = fs.readFileSync(path.join(__dirname, "../firefox/background.js"), "utf8");
 const URL = "http://files.example/big.iso";
+// Firefox tells of a download before or after the answer it comes from: seen in
+// Firefox ESR, it was before. Every test runs in both orders.
+let early = true;
+function both(name, run) {
+  for (const order of [true, false]) {
+    test(`${name} (${order ? "download" : "answer"} first)`, async () => {
+      early = order;
+      await run();
+    });
+  }
+}
 const settle = () => new Promise((done) => setImmediate(done));
 
 function event() {
@@ -66,13 +77,15 @@ function firefox({ host = true } = {}) {
         { name: "X-Other", value: "no" },
       ],
     });
+    // Told first, its size is not known yet.
+    const item = { id, url, filename, totalBytes: early ? -1 : size, incognito, state: "in_progress" };
+    downloads.set(id, item);
+    if (early) browser.downloads.onCreated.fire(item);
     browser.webRequest.onHeadersReceived.fire({
       requestId, url, statusCode: status,
       responseHeaders: [{ name: "Content-Length", value: String(size) }],
     });
-    const item = { id, url, filename, totalBytes: size, incognito, state: "in_progress" };
-    downloads.set(id, item);
-    browser.downloads.onCreated.fire(item);
+    if (!early) browser.downloads.onCreated.fire(item);
     await settle();
     return item;
   };
@@ -93,7 +106,7 @@ async function handedOver(f) {
   await f.say({ type: "started", id: 1 });
 }
 
-test("a large file is handed over, then Firefox's own is stopped", async () => {
+both("a large file is handed over, then Firefox's own is stopped", async () => {
   const f = firefox();
   await f.get();
   assert.deepStrictEqual(f.posted.map((m) => m.type), ["ask"]);
@@ -118,7 +131,7 @@ test("a large file is handed over, then Firefox's own is stopped", async () => {
   assert.strictEqual(f.did.at(-1), "disconnect");
 });
 
-test("left to Firefox: small, POST, private, open with, not 200", async () => {
+both("left to Firefox: small, POST, private, open with, not 200", async () => {
   for (const what of [
     { size: 49_000_000 },
     { method: "POST" },
@@ -133,7 +146,7 @@ test("left to Firefox: small, POST, private, open with, not 200", async () => {
   }
 });
 
-test("Boost off, or refused: Firefox goes on", async () => {
+both("Boost off, or refused: Firefox goes on", async () => {
   let f = firefox();
   await f.get();
   await f.say({ type: "answer", id: 1, boost: false });
@@ -146,14 +159,14 @@ test("Boost off, or refused: Firefox goes on", async () => {
   assert.deepStrictEqual(f.did, ["disconnect"]);
 });
 
-test("no host: Firefox goes on", async () => {
+both("no host: Firefox goes on", async () => {
   const f = firefox({ host: false });
   await f.get();
   await settle();
   assert.deepStrictEqual(f.did, []);
 });
 
-test("finished or cancelled before nexus-get began: ours is dropped", async () => {
+both("finished or cancelled before nexus-get began: ours is dropped", async () => {
   for (const change of [{ state: "complete" }, { state: "interrupted", error: "USER_CANCELED" }]) {
     const f = firefox();
     const item = await f.get();
@@ -165,7 +178,7 @@ test("finished or cancelled before nexus-get began: ours is dropped", async () =
   }
 });
 
-test("a failure or a host that dies gives the download back to Firefox", async () => {
+both("a failure or a host that dies gives the download back to Firefox", async () => {
   for (const end of [(f) => f.say({ type: "failed", id: 1 }), (f) => f.die()]) {
     const f = firefox();
     await handedOver(f);
@@ -180,7 +193,7 @@ test("a failure or a host that dies gives the download back to Firefox", async (
   }
 });
 
-test("cancelled by the person in our window: not started again", async () => {
+both("cancelled by the person in our window: not started again", async () => {
   const f = firefox();
   await handedOver(f);
   await f.say({ type: "cancelled", id: 1 });
