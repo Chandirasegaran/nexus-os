@@ -7,5 +7,5 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     zbar-tools \
     xdg-desktop-portal gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good libspa-0.2-bluetooth \
     libpam-fprintd fprintd \
-    freerdp3-x11 xclip \
+    xclip \
  && rm -rf /var/lib/apt/lists/*
