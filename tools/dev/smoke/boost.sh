@@ -2,6 +2,8 @@
 # Network boost: the tile, its page and the real root helper, against a fake
 # NetworkManager, polkit and `ip`. What the kernel then does with the rules is
 # not tested here (tools/dev/boost-netns.sh does that, with the needed rights).
+# It shares /run/nexus-system with get.sh, so the two run one after another:
+# accounts
 source "$(dirname "$0")/lib.sh"
 if [[ ! -f /.dockerenv || $(id -u) != 0 ]]; then
     echo "SKIP [$name]: it replaces /usr/sbin/ip, which only a throwaway container allows"
