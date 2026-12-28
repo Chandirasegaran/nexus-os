@@ -210,6 +210,9 @@ user_pref("browser.download.dir", "$HOME/$1-dl");
 user_pref("browser.download.useDownloadDir", true);
 user_pref("browser.download.always_ask_before_handling_new_types", false);
 user_pref("network.proxy.type", 0);
+user_pref("browser.dom.window.dump.enabled", true);
+user_pref("devtools.console.stdout.chrome", true);
+user_pref("devtools.console.stdout.content", true);
 JS
     mkdir -p "$HOME/$1-dl"
 }
@@ -218,6 +221,34 @@ browse() { # profile address
     env WAYLAND_DISPLAY="$sock" MOZ_ENABLE_WAYLAND=1 firefox-esr --no-remote --profile "$HOME/$1" \
         "$2" >>"$out/firefox-$1.log" 2>&1 &
     ff=$!
+}
+# Firefox takes a new add-on in while it already loads its first page, which the
+# add-on then does not see. People meet that once, when it is installed: here
+# Firefox starts one time for it alone.
+install_addon() { # profile
+    browse "$1" about:blank
+    for _ in $(seq 600); do [[ $(addon "$1") == *"active=True"* ]] && break; sleep 0.1; done
+    [[ $(addon "$1") == *"active=True"* ]] || why "$1" "Firefox did not take the add-on"
+    sleep 4
+    quit
+}
+addon() { # profile: what Firefox says of it
+    python3 -I -c 'import json, sys
+try:
+    all = json.load(open(sys.argv[1] + "/extensions.json"))["addons"]
+except (OSError, ValueError):
+    all = []
+print(*[f"active={a.get(\"active\")} version={a.get(\"version\")} signed={a.get(\"signedState\")}"
+        for a in all if a["id"].startswith("nexus-get@")] or ["not known"])' "$HOME/$1"
+}
+# The check on GitHub shows lines that begin with FAIL, and only their start.
+why() { # profile words
+    echo "FAIL [$name]: add-on: $(addon "$1")"
+    echo "FAIL [$name]: server: $(tr -d '\0' <"$out/server.log" | tr '\n' ';' | cut -c1-170)"
+    echo "FAIL [$name]: files: $(ls -A "$HOME/$1-dl" | tr '\n' ' ')"
+    echo "FAIL [$name]: host: $(tr '\n' ';' <"$out/host.err" | tail -c 170)"
+    grep -iE 'nexus-get|native|background.js|extension' "$out/firefox-$1.log" | tail -n 5 | cut -c1-170 | sed "s/^/FAIL [$name]: firefox: /" || true
+    fail "$2"
 }
 quit() {
     kill $ff 2>/dev/null || true
@@ -234,10 +265,11 @@ arrived() { # file: whole, under its own name, and nothing else left
 }
 
 profile take
+install_addon take
 : >"$out/server.log"
 browse take "$url/signin"
 for _ in $(seq 600); do (($(from_lines) > 0)) && break; sleep 0.1; done
-(($(from_lines) > 0)) || fail "Firefox did not hand the download over: $(cat "$out/server.log")"
+(($(from_lines) > 0)) || why take "Firefox did not hand the download over"
 sleep 1
 shot firefox-handed-over
 arrived "$HOME/take-dl/big.iso"
@@ -248,6 +280,7 @@ quit
 pass "Firefox hands a large download with a cookie over"
 
 profile little
+install_addon little
 : >"$out/server.log"
 browse little "$url/small.iso"
 for _ in $(seq 600); do cmp -s "$HOME/www/small.iso" "$HOME/little-dl/small.iso" && break; sleep 0.1; done
@@ -258,6 +291,7 @@ pass "a small file stays with Firefox"
 
 rm "$hosts/org.nexusos.get.json"
 profile nohost
+install_addon nohost
 : >"$out/server.log"
 browse nohost "$url/big.iso"
 arrived "$HOME/nohost-dl/big.iso"
