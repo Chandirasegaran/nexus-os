@@ -53,6 +53,7 @@ Each needs root in a container that is thrown away; the head of the script says 
 | Script | Run it after a change to |
 |---|---|
 | `tools/dev/boost-netns.sh`, `boost-three.sh` | network boost: two unequal lines, or three of 10 Mbit/s, on a real kernel |
+| `tools/dev/get-netns.sh` | `nexus-get`: one file over two unequal lines, one pulled or silent in the middle |
 | `tools/dev/ntfs-order.sh` | `nexus-write-order` or making Windows smaller: a power cut at every write |
 | `tools/dev/rdp-remoted.sh` | remote desktop, with its root helper |
 | `tools/models/test.sh` | the models of face unlock |
@@ -85,6 +86,7 @@ tools/iso/build-desktop.sh --bins ../build/bins --deb ../build/out/nexusos-VERSI
 ```
 
 - The version comes from `Cargo.toml`. `docs/releases/VERSION.md` is packed too, so finish the notes before the package.
+- `NEXUS_FIREFOX_ADDON=/path/signed.xpi` gives Firefox our download add-on. Without it nothing of the add-on is installed (`docs/downloads.md`).
 - Without `NEXUS_FACE_MODELS` the build works, but face unlock is not shown. `tools/models/face.sh` checks size and checksum of both models.
 
 It takes no root and no `--privileged`. The file must stay under 2 GB, the limit of a GitHub release. `NEXUS_CPUS` limits the processors, and `NEXUS_ISO_VOLUME` keeps two builds apart.
