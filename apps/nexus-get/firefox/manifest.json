@@ -1,0 +1,30 @@
+{
+  "manifest_version": 2,
+  "name": "NexusOS downloads",
+  "version": "1.0",
+  "description": "Large downloads use every network that Network boost shares.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "nexus-get@nexusos.org",
+      "strict_min_version": "128.0",
+      "data_collection_permissions": {
+        "required": ["authenticationInfo", "browsingActivity"]
+      }
+    }
+  },
+  "permissions": [
+    "downloads",
+    "cookies",
+    "nativeMessaging",
+    "webRequest",
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": { "scripts": ["background.js"] },
+  "browser_action": {
+    "default_icon": "icon.svg",
+    "default_title": "Downloads",
+    "default_area": "navbar"
+  },
+  "incognito": "not_allowed"
+}

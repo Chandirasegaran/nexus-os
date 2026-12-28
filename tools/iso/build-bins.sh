@@ -5,13 +5,14 @@ set -euo pipefail
 out="$(realpath -m "${1:?where to}")"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 programs=(
-  admin-helper appd apps ask authd calc castd comp drivers edit faced files greeter installer lock msg music
+  admin-helper appd apps ask authd calc castd comp drivers edit faced files get greeter installer lock msg music
   archive calendar clock photos portal portal-chooser portal-files portal-print remind remote remoted session settings setup shell snip splash system-helper tasks terminal tray-watcher update weather weather-service
 )
 rm -rf "$out.new"
 mkdir -p "$out.new"
 # First, so that a wrong file stops the build before the hour of compiling.
 "$root/tools/models/face.sh" "$out.new/face"
+"$root/tools/addon/firefox.sh" "$out.new/firefox"
 docker run --rm --init --cpus "${NEXUS_CPUS:-8}" --memory 6g \
   -v "$root:/src:ro" -v nexusos-registry:/opt/cargo/registry \
   -v "${NEXUS_TARGET_VOLUME:-nexusos-target}:/target" -v "$out.new:/out" \
