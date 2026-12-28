@@ -499,3 +499,23 @@ fn a_line_that_goes_hands_over_its_part() {
     let last = server.log().last().unwrap().from;
     assert_eq!(last, std::net::IpAddr::from([127, 0, 0, 1]));
 }
+
+#[test]
+fn a_server_the_lines_cannot_reach() {
+    // As one with only IPv6, or one in the same home: the usual way works.
+    let (server, folder) = (Server::new(SIZE), Folder::new("unreachable"));
+    server.fault(|a| {
+        if [A, B].map(std::net::IpAddr::from).contains(&a.from) {
+            Fault::Hangup
+        } else {
+            Fault::None
+        }
+    });
+    // For a browser it is refused before the browser gives its own up.
+    let mut request = folder.request(&server, "/big.iso");
+    request.only_parts = true;
+    let status = start(request, two()).wait();
+    assert_eq!(status.state, State::Refused(Trouble::NoAnswer));
+    assert!(folder.names().is_empty());
+    whole(&server, &folder, folder.request(&server, "/big.iso"), two());
+}

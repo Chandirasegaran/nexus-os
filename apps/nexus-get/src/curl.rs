@@ -63,11 +63,13 @@ impl Headers {
         ]
     }
 
-    /// Without what proves who the person is: for another server.
+    /// Without what proves who the person is, or says where they were: for
+    /// another server.
     pub fn for_strangers(&self) -> Self {
         Self {
             cookie: None,
             authorization: None,
+            referer: None,
             ..self.clone()
         }
     }

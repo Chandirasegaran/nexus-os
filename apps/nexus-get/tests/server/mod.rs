@@ -41,6 +41,8 @@ pub enum Fault {
     Stall(usize),
     /// No answer at all.
     Silent,
+    /// Close at once.
+    Hangup,
     /// The whole file, as if no range had been asked for.
     Whole,
     /// A part from another place than asked for.
@@ -187,6 +189,7 @@ fn answer(mut stream: TcpStream, site: &Mutex<Site>) {
             std::thread::sleep(Duration::from_secs(60));
             return;
         }
+        Fault::Hangup => return,
         Fault::Status(code) => {
             let _ = head(&mut stream, &format!("{code} No"), empty);
             return;

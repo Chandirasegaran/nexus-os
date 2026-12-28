@@ -553,6 +553,8 @@ struct Transfer {
     next_id: u64,
     paused: bool,
     released: bool,
+    /// No line ever got through, so it goes the usual way only.
+    unreachable: bool,
     /// The last time a byte came.
     heard: Instant,
     seen_done: u64,
@@ -611,11 +613,14 @@ impl Engine {
         curl::check_url(&self.request.url).map_err(|_| Trouble::Address)?;
         let mut trouble = Trouble::NoAnswer;
         for attempt in 0..4 {
-            // The usual way first, then each line by itself.
+            // The usual way first, then each line by itself. One that is only
+            // wanted in parts must be reached by the lines from the start.
             let lines = (self.lines)();
             let route = match attempt {
-                0 => None,
-                n => lines.get((n - 1) % lines.len().max(1)).map(|l| l.address),
+                0 if !self.request.only_parts => None,
+                n => lines
+                    .get((n + lines.len() - 1) % lines.len().max(1))
+                    .map(|l| l.address),
             };
             let (request, options, tx) = (
                 self.request.clone(),
@@ -724,6 +729,7 @@ impl Engine {
             next_id: 0,
             paused: false,
             released: !self.request.hold,
+            unreachable: false,
             heard: Instant::now(),
             seen_done: 0,
             restarts: 0,
@@ -764,6 +770,7 @@ impl Engine {
                     });
                 }
                 Ok(Msg::Resume) if t.paused => {
+                    t.unreachable = false;
                     t.paused = false;
                     t.heard = Instant::now();
                     t.health.clear();
@@ -908,7 +915,7 @@ impl Engine {
     /// The lines this moment: several parts beside each other over each of
     /// Boost's, or one request the usual way.
     fn routes(&self, t: &Transfer) -> (Vec<Route>, usize) {
-        if t.lines.len() >= 2 {
+        if t.lines.len() >= 2 && !t.unreachable {
             let lines = t.lines.iter().map(|l| Some(l.address)).collect();
             (lines, self.options.per_line)
         } else {
@@ -1006,7 +1013,8 @@ impl Engine {
         }
         match outcome {
             Outcome::Complete => {
-                t.health.entry(route).or_default().fails = 0;
+                let health = t.health.entry(route).or_default();
+                (health.fails, health.refusals) = (0, 0);
                 t.plain_done = plain;
                 None
             }
@@ -1130,6 +1138,13 @@ impl Engine {
     /// Give work to every line that has room: a free part, or half of the one
     /// that will take longest, or all of a much slower one's.
     fn assign(&mut self, t: &mut Transfer) -> Option<State> {
+        // A server only the usual way reaches: one with IPv6 alone, or one
+        // at home. Waiting for the lines would not help.
+        if !t.unreachable && t.lines.len() >= 2 {
+            let brought = lock(&self.work).brought.keys().any(Option::is_some);
+            let failed = |l: &Line| t.health.get(&Some(l.address)).is_some_and(|h| h.fails >= 2);
+            t.unreachable = !brought && t.lines.iter().all(failed);
+        }
         let (routes, per_line) = self.routes(t);
         if routes
             .iter()
