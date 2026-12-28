@@ -22,7 +22,12 @@ install_modules() {
     install -m 644 "$built/libpam_nexus_pin.so" $to/pam_nexus_keyring.so
     install -m 644 "$built/libpam_nexus_face.so" $to/pam_nexus_face.so
 }
+# The login screen of a later scenario shows every account there is, so those
+# made here go again.
+made=()
+remove_accounts() { local u; for u in "${made[@]}"; do userdel -rf "$u" 2>/dev/null || true; done; }
+trap 'kill $(jobs -p) 2>/dev/null || true; remove_accounts' EXIT
 account() { # name uid
-    id "$1" >/dev/null 2>&1 || useradd -u "$2" -m "$1"
+    id "$1" >/dev/null 2>&1 || { useradd -u "$2" -m "$1"; made+=("$1"); }
     printf '%s:%s\n' "$1" "$pw" | chpasswd
 }

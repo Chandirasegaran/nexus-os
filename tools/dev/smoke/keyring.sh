@@ -62,7 +62,7 @@ wait_for "$out/watch.log" watching
 state=/var/lib/nexus-authd-key run=/run/nexus-authd-key
 rm -rf "$state" "$run"
 # The service is strace's child, which outlives a killed strace.
-trap 'pkill -KILL -x nexus-authd || true; kill $(jobs -p) 2>/dev/null || true' EXIT
+trap 'pkill -KILL -x nexus-authd || true; kill $(jobs -p) 2>/dev/null || true; remove_accounts' EXIT
 daemon() {
     rm -f /run/nexus-authd.sock
     # Under strace for every argument and environment of what it starts, and
