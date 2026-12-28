@@ -181,9 +181,11 @@ on a virtual screen.
   decisions against a stand-in for Firefox. No check runs it by itself.
 - `tools/dev/smoke/get.sh`: the window (dark and light), the host and the
   hand-over, then the add-on in Firefox ESR.
-- **Not tried: the add-on in any Firefox.** Where this was built there was none,
-  so that part of `get.sh` has never run. Also never tried: release Firefox with
-  the signed file, the policy, the package's `postinst`.
+- The add-on in Firefox ESR, on GitHub, 29 December 2026: a 60 MB file behind a
+  sign-in cookie came over both lines and was the same as the server's, a small
+  file stayed with Firefox, and without the host Firefox downloaded it itself.
+- **Never tried:** release Firefox with the signed file, the policy that installs
+  it, the package's `postinst`.
 - Not tried: two real lines, delay and loss, HTTP/2 and HTTPS servers, a proxy,
   a real sign-in site, a full disk in the middle, sleep, NTFS or FAT folders.
 
