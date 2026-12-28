@@ -13,7 +13,8 @@ use futures_lite::FutureExt;
 use zbus::Connection;
 
 use crate::{
-    boost::{self, MARK, Plan, Reading},
+    boost::{self, Choice, MARK, Plan, Reading},
+    boost_speed::{self, Meter, Sample},
     dbus,
     network::{NM, NM_PATH},
 };
@@ -57,9 +58,6 @@ fn hash_by_connection(wanted: bool) {
 
 /// How often the connections are looked at while Boost has rules loaded.
 pub const TICK: Duration = Duration::from_secs(3);
-/// NetworkManager looks for the internet every five minutes by itself: too
-/// slow for a line that new connections are sent to.
-const CHECK: Duration = Duration::from_secs(15);
 /// How long, after switching off, a download on the second line may go on.
 const DRAIN: Duration = Duration::from_secs(600);
 
@@ -145,6 +143,14 @@ pub async fn reading(conn: &Connection) -> Option<Reading> {
     Some(boost::read(&objects))
 }
 
+/// The connections now; `None` with a VPN or anything unknown, where all of
+/// ours goes at once, whatever is running.
+async fn look(conn: &Connection) -> Option<Reading> {
+    reading(conn)
+        .await
+        .filter(|r| !r.vpn && matches!(steered(r), Ok(false)))
+}
+
 fn steered(reading: &Reading) -> Result<bool, String> {
     Ok(boost::steered(
         &ip("rule show")?,
@@ -153,12 +159,36 @@ fn steered(reading: &Reading) -> Result<bool, String> {
     ))
 }
 
+/// Have NetworkManager look for the internet on every connection. It checks
+/// each one through its own interface; we open no internet socket.
+async fn check(conn: &Connection) {
+    // It answers when its checks are done; they go on without us.
+    let ask = async {
+        let _ = conn
+            .call_method(Some(NM), NM_PATH, Some(NM), "CheckConnectivity", &())
+            .await;
+    };
+    ask.or(async {
+        Timer::after(Duration::from_secs(2)).await;
+    })
+    .await;
+}
+
+/// The kernel's count of bytes received. The name has been checked by
+/// [`boost::read`].
+fn received(interface: &str) -> Option<u64> {
+    let path = format!("/sys/class/net/{interface}/statistics/rx_bytes");
+    std::fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
 /// Boost while it has rules loaded.
 #[derive(Debug)]
 pub struct Active {
     plan: Plan,
-    /// The connections switched off, as the caller says.
-    off: Vec<String>,
+    /// What the caller says is switched off, and which metered ones are not.
+    choice: Choice,
+    /// How fast each line is, and whether it still answers.
+    meter: Meter,
     /// Those shared between, as last written to [`MARK`].
     used: Vec<String>,
     /// Set once switched off: the rest goes then.
@@ -168,22 +198,62 @@ pub struct Active {
 }
 
 impl Active {
-    fn wanted(reading: &Reading, spread: &[&boost::Line]) -> Plan {
+    fn wanted(&mut self, reading: &Reading, spread: &[&boost::Line]) -> Plan {
+        let weighted: Vec<(&boost::Line, u32)> = spread
+            .iter()
+            .copied()
+            .zip(self.meter.weights(spread))
+            .collect();
+        // A chosen line left out for its silence: the others take over even
+        // when only one is left.
+        let around = self.on()
+            && boost::shared(&reading.lines, &self.choice)
+                .iter()
+                .any(|l| self.meter.silent(&l.uuid));
         let links: Vec<(u32, &boost::Line)> = reading
             .lines
             .iter()
             .filter_map(|l| Some((index_of(&l.interface)?, l)))
             .collect();
-        boost::plan(&links, spread)
+        boost::plan(&links, &weighted, around)
+    }
+
+    /// Read the counters, and the connections that wait for an answer.
+    /// `true` when NetworkManager should be asked at once.
+    fn measure(&mut self, reading: &Reading) -> bool {
+        let samples: Vec<Sample> = reading
+            .lines
+            .iter()
+            .filter_map(|l| {
+                Some(Sample {
+                    uuid: &l.uuid,
+                    index: index_of(&l.interface)?,
+                    address: l.route?.address,
+                    received: received(&l.interface)?,
+                })
+            })
+            .collect();
+        let table = std::fs::read_to_string("/proc/net/tcp").unwrap_or_default();
+        self.meter
+            .sample(&samples, &boost_speed::stuck(&table), Instant::now())
     }
 
     /// The connections to share between right now.
     fn spread<'a>(&self, reading: &'a Reading) -> Vec<&'a boost::Line> {
-        if self.on() {
-            boost::shared(&reading.lines, &self.off)
-        } else {
-            Vec::new()
+        if !self.on() {
+            return Vec::new();
         }
+        // A silent one is left out before the router is counted once, so that
+        // its twin can stand in.
+        let mut choice = self.choice.clone();
+        choice.off.extend(
+            reading
+                .lines
+                .iter()
+                .filter(|l| self.meter.silent(&l.uuid))
+                .map(|l| l.uuid.clone()),
+        );
+        boost::shared(&reading.lines, &choice)
     }
 
     /// Tell the desktop what is really in use: nothing under two.
@@ -204,7 +274,7 @@ impl Active {
     }
 
     /// Switch on. On any trouble nothing of ours is left behind.
-    pub async fn start(conn: &Connection, off: Vec<String>) -> Result<Self, String> {
+    pub async fn start(conn: &Connection, choice: Choice) -> Result<Self, String> {
         let reading = reading(conn).await.ok_or("NetworkManager does not answer")?;
         if reading.vpn || steered(&reading)? {
             return Err("Network boost stays off while a VPN is on".into());
@@ -214,14 +284,17 @@ impl Active {
         }
         let mut active = Self {
             plan: Plan::default(),
-            off,
+            choice,
+            meter: Meter::default(),
             used: Vec::new(),
             until: None,
             checked: Instant::now(),
             next: Instant::now() + TICK,
         };
+        // The first look, to count from.
+        active.measure(&reading);
         let spread = active.spread(&reading);
-        active.plan = Self::wanted(&reading, &spread);
+        active.plan = active.wanted(&reading, &spread);
         if let Err(e) = apply(&active.plan).and_then(|()| active.mark(&spread)) {
             let _ = clean();
             return Err(e);
@@ -230,8 +303,8 @@ impl Active {
     }
 
     /// Another choice while on. `false` as for [`Active::tick`].
-    pub async fn choose(&mut self, conn: &Connection, off: Vec<String>) -> bool {
-        self.off = off;
+    pub async fn choose(&mut self, conn: &Connection, choice: Choice) -> bool {
+        self.choice = choice;
         self.tick(conn).await
     }
 
@@ -254,25 +327,25 @@ impl Active {
     /// Look again. `false` once nothing of ours is left and `self` can go.
     pub async fn tick(&mut self, conn: &Connection) -> bool {
         self.next = Instant::now() + TICK;
-        if self.on() && self.checked.elapsed() >= CHECK {
-            self.checked = Instant::now();
-            // It answers when its checks are done; they go on without us.
-            let ask = async {
-                let _ = conn
-                    .call_method(Some(NM), NM_PATH, Some(NM), "CheckConnectivity", &())
-                    .await;
-            };
-            ask.or(async {
-                Timer::after(Duration::from_secs(2)).await;
-            })
-            .await;
-        }
-        let reading = reading(conn).await;
-        // A VPN or anything unknown: out at once, whatever is running.
-        let reading = match reading {
-            Some(r) if !r.vpn && matches!(steered(&r), Ok(false)) => r,
-            _ => return self.gone(),
+        let Some(mut reading) = look(conn).await else {
+            return self.gone();
         };
+        if self.on() {
+            let mut ask = self.measure(&reading);
+            let spread = self.spread(&reading);
+            if self.checked.elapsed() >= boost_speed::check_interval(&spread) {
+                self.checked = Instant::now();
+                // Not needed while every line shows by itself that it works.
+                ask |= !self.meter.all_received(&spread);
+            }
+            if ask {
+                check(conn).await;
+                let Some(after) = look(conn).await else {
+                    return self.gone();
+                };
+                reading = after;
+            }
+        }
         if self.on() && !reading.available() {
             self.stop();
         }
@@ -280,7 +353,7 @@ impl Active {
             return self.gone();
         }
         let spread = self.spread(&reading);
-        let plan = Self::wanted(&reading, &spread);
+        let plan = self.wanted(&reading, &spread);
         if plan.rules.is_empty() {
             return self.gone();
         }

@@ -50,10 +50,12 @@ pub enum Action {
     ChargeLimit {
         percent: u8,
     },
-    /// Network boost on or off, leaving out the connections with these UUIDs.
+    /// Network boost on or off, leaving out the connections with these UUIDs,
+    /// and using the metered ones only if named in `metered`.
     Boost {
         on: bool,
         off: Vec<String>,
+        metered: Vec<String>,
     },
     /// Let `peer` (an address, or "private") reach `port` here, until
     /// [`Action::ClosePortFor`] or until this program leaves the bus.
@@ -263,6 +265,10 @@ pub async fn ask(action: &Action) -> Result<(), String> {
                 Body::Choice(on, off) => {
                     conn.call_method(to.0, to.1, to.2, to.3, &(on, off)).await
                 }
+                Body::Allowing(on, off, metered) => {
+                    conn.call_method(to.0, to.1, to.2, to.3, &(on, off, metered))
+                        .await
+                }
                 Body::Port(peer, protocol, port) => {
                     conn.call_method(to.0, to.1, to.2, to.3, &(peer, protocol, port))
                         .await
@@ -288,7 +294,14 @@ pub async fn ask(action: &Action) -> Result<(), String> {
         Action::Unblock { mac } => call("Unblock")(Body::Mac(*mac)).await,
         Action::ChargeLimit { percent } => call("SetChargeLimit")(Body::Byte(*percent)).await,
         Action::KeyboardAuto { on } => call("SetKeyboardAuto")(Body::Flag(*on)).await,
-        Action::Boost { on, off } => call("SetBoost")(Body::Choice(*on, off.clone())).await,
+        // Switching off also works with a helper from before an update, which
+        // stays for as long as it has rules loaded.
+        Action::Boost { on: false, off, .. } => {
+            call("SetBoost")(Body::Choice(false, off.clone())).await
+        }
+        Action::Boost { on, off, metered } => {
+            call("SetBoostAllowing")(Body::Allowing(*on, off.clone(), metered.clone())).await
+        }
         Action::MuteLight { light, muted } => {
             let method = match light {
                 crate::lights::Light::Microphone => "SetMicrophoneLight",
@@ -318,6 +331,7 @@ enum Body {
     Byte(u8),
     Flag(bool),
     Choice(bool, Vec<String>),
+    Allowing(bool, Vec<String>, Vec<String>),
     Port(String, String, u16),
 }
 
