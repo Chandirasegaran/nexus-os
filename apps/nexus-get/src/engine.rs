@@ -622,11 +622,8 @@ impl Engine {
                     .get((n + lines.len() - 1) % lines.len().max(1))
                     .map(|l| l.address),
             };
-            let (request, options, tx) = (
-                self.request.clone(),
-                self.options.clone(),
-                self.tx.clone(),
-            );
+            let (request, options, tx) =
+                (self.request.clone(), self.options.clone(), self.tx.clone());
             // Beside us, so that cancelling does not wait for a slow server.
             std::thread::spawn(move || {
                 let _ = tx.send(Msg::Probed(Box::new(probe(&request, &options, route))));
@@ -656,7 +653,10 @@ impl Engine {
     }
 
     /// Decide how, and make the `.part` file.
-    fn prepare(&mut self, mut probe: Probe) -> Result<(Transfer, PathBuf, Option<Running>), Trouble> {
+    fn prepare(
+        &mut self,
+        mut probe: Probe,
+    ) -> Result<(Transfer, PathBuf, Option<Running>), Trouble> {
         let head = probe.head.clone();
         if head.encoded {
             return Err(Trouble::Changed);
@@ -690,7 +690,11 @@ impl Engine {
             .request
             .name
             .clone()
-            .or_else(|| head.disposition.as_deref().and_then(names::from_disposition))
+            .or_else(|| {
+                head.disposition
+                    .as_deref()
+                    .and_then(names::from_disposition)
+            })
             .or_else(|| names::from_url(&probe.url));
         let name = names::sanitize(&name.unwrap_or_default());
         if let Some(total) = total

@@ -208,7 +208,10 @@ mod tests {
             assert_eq!(sanitize(given), kept, "{given:?}");
         }
         let long = sanitize(&format!("{}.tar.gz", "é".repeat(300)));
-        assert!(long.len() <= LONGEST && long.ends_with("é.tar.gz"), "{long}");
+        assert!(
+            long.len() <= LONGEST && long.ends_with("é.tar.gz"),
+            "{long}"
+        );
         assert!(sanitize(&"x".repeat(5000)).len() <= LONGEST);
         assert!(sanitize(&format!("a.{}", "y".repeat(500))).len() <= LONGEST);
     }
@@ -234,11 +237,20 @@ mod tests {
             Some("€.iso")
         );
         assert_eq!(name("attachment"), None);
-        assert_eq!(name("attachment; filename=\"unfinished"), Some("unfinished".into()));
-        assert_eq!(from_url("http://a/b/c%20d.iso?x=/y").as_deref(), Some("c d.iso"));
+        assert_eq!(
+            name("attachment; filename=\"unfinished"),
+            Some("unfinished".into())
+        );
+        assert_eq!(
+            from_url("http://a/b/c%20d.iso?x=/y").as_deref(),
+            Some("c d.iso")
+        );
         assert_eq!(from_url("http://a/"), None);
         assert_eq!(from_url("http://a"), None);
-        assert_eq!(sanitize(&from_url("http://a/%2e%2e%2f%2e%2e%2fx").unwrap()), "x");
+        assert_eq!(
+            sanitize(&from_url("http://a/%2e%2e%2f%2e%2e%2fx").unwrap()),
+            "x"
+        );
     }
 
     #[test]
@@ -253,7 +265,10 @@ mod tests {
         assert_eq!(first, folder.join("a.iso.part"));
         assert_eq!(second, folder.join("a (1).iso.part"));
         std::fs::write(&first, "new").unwrap();
-        assert_eq!(finish(&first, &folder, "a.iso").unwrap(), folder.join("a (2).iso"));
+        assert_eq!(
+            finish(&first, &folder, "a.iso").unwrap(),
+            folder.join("a (2).iso")
+        );
         assert_eq!(std::fs::read(folder.join("a.iso")).unwrap(), b"old");
         assert!(!first.exists());
         std::fs::remove_dir_all(folder).unwrap();

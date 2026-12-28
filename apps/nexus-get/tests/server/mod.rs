@@ -181,7 +181,10 @@ fn answer(mut stream: TcpStream, site: &Mutex<Site>) {
     };
     let total = claim.unwrap_or(data.len() as u64);
     let head = |stream: &mut TcpStream, status: &str, extra: &str| {
-        write!(stream, "HTTP/1.1 {status}\r\nConnection: close\r\n{extra}\r\n")
+        write!(
+            stream,
+            "HTTP/1.1 {status}\r\nConnection: close\r\n{extra}\r\n"
+        )
     };
     let empty = "Content-Length: 0\r\n";
     match &fault {
@@ -195,7 +198,11 @@ fn answer(mut stream: TcpStream, site: &Mutex<Site>) {
             return;
         }
         Fault::Redirect(to) => {
-            let _ = head(&mut stream, "302 Found", &format!("Location: {to}\r\n{empty}"));
+            let _ = head(
+                &mut stream,
+                "302 Found",
+                &format!("Location: {to}\r\n{empty}"),
+            );
             return;
         }
         _ => {}
@@ -216,7 +223,11 @@ fn answer(mut stream: TcpStream, site: &Mutex<Site>) {
         Some((first, last)) => {
             let last = last.min(total - 1);
             let shift = u64::from(fault == Fault::Shifted && !asked.is_probe());
-            extra += &format!("Content-Range: bytes {}-{}/{total}\r\n", first + shift, last + shift);
+            extra += &format!(
+                "Content-Range: bytes {}-{}/{total}\r\n",
+                first + shift,
+                last + shift
+            );
             ("206 Partial Content", first + shift, last + shift + 1)
         }
         None => ("200 OK", 0, total),

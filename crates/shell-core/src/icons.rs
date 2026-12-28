@@ -474,7 +474,7 @@ mod tests {
 
     #[test]
     fn all_icons_are_valid_lightweight_svgs() {
-        assert_eq!(IconId::ALL.len(), 78);
+        assert_eq!(IconId::ALL.len(), 79);
         let drawn: std::collections::HashSet<_> = IconId::FILE_TYPES
             .iter()
             .map(|i| i.svg_bytes())

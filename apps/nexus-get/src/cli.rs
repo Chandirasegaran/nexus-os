@@ -41,9 +41,10 @@ fn parse(args: &[String]) -> Option<Request> {
 }
 
 fn line(status: &Status) -> String {
-    let percent = status
-        .percent()
-        .map_or_else(|| format!("{} MB", status.done / 1_000_000), |p| format!("{p} %"));
+    let percent = status.percent().map_or_else(
+        || format!("{} MB", status.done / 1_000_000),
+        |p| format!("{p} %"),
+    );
     format!(
         "{percent}  {:.1} MB/s  {}",
         status.speed as f64 / 1e6,
@@ -66,7 +67,12 @@ pub fn run(args: &[String]) -> ExitCode {
         return ExitCode::from(if help { 0 } else { 2 });
     };
     watch_for_interrupt();
-    let download = Download::start(request, Options::default(), nexus_get::lines::system(), |_| {});
+    let download = Download::start(
+        request,
+        Options::default(),
+        nexus_get::lines::system(),
+        |_| {},
+    );
     let terminal = std::io::stderr().is_terminal();
     let mut tenth = 0;
     loop {

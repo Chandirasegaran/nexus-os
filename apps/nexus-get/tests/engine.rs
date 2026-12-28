@@ -121,7 +121,11 @@ fn parts_over_both_lines() {
     let status = whole(&server, &folder, folder.request(&server, "/big.iso"), two());
     assert_eq!(folder.names(), ["big.iso"]);
     assert_eq!(status.total, Some(SIZE as u64));
-    assert!(from(&server, A) >= 2 && from(&server, B) >= 2, "{:?}", server.log());
+    assert!(
+        from(&server, A) >= 2 && from(&server, B) >= 2,
+        "{:?}",
+        server.log()
+    );
     for asked in server.log().iter().filter(|a| !a.is_probe()) {
         assert_eq!(asked.if_range.as_deref(), Some("\"one\""));
     }
@@ -159,7 +163,10 @@ fn a_server_that_lies_about_parts() {
             _ => Fault::None,
         });
         whole(&server, &folder, folder.request(&server, "/big.iso"), two());
-        assert!(server.log().iter().any(|a| a.range.is_none()), "{name}: no plain request");
+        assert!(
+            server.log().iter().any(|a| a.range.is_none()),
+            "{name}: no plain request"
+        );
     }
 }
 
@@ -185,7 +192,13 @@ fn a_file_that_changes_midway_is_not_mixed() {
 #[test]
 fn short_answers_are_asked_again_for_the_rest() {
     let (server, folder) = (Server::new(SIZE), Folder::new("short"));
-    server.fault(|a| if a.is_probe() { Fault::None } else { Fault::Cut(150_000) });
+    server.fault(|a| {
+        if a.is_probe() {
+            Fault::None
+        } else {
+            Fault::Cut(150_000)
+        }
+    });
     whole(&server, &folder, folder.request(&server, "/big.iso"), two());
     assert!(server.log().len() > SIZE / 150_000);
 }
@@ -209,7 +222,11 @@ fn a_cookie_stays_with_its_server() {
     };
     whole(&server, &folder, signed("/here"), two());
     for asked in server.log() {
-        assert_eq!(asked.cookie.as_deref(), Some("who=me; quote=\"a\\b\""), "{asked:?}");
+        assert_eq!(
+            asked.cookie.as_deref(),
+            Some("who=me; quote=\"a\\b\""),
+            "{asked:?}"
+        );
         assert!(asked.authorization.is_some());
     }
     server.set(|s| s.log.clear());
@@ -335,7 +352,13 @@ fn both_lines_die_and_come_back() {
 #[test]
 fn a_dead_server_ends_it_and_leaves_nothing() {
     let (server, folder) = (Server::new(SIZE), Folder::new("dead"));
-    server.fault(|a| if a.is_probe() { Fault::None } else { Fault::Silent });
+    server.fault(|a| {
+        if a.is_probe() {
+            Fault::None
+        } else {
+            Fault::Silent
+        }
+    });
     let started = Instant::now();
     let status = start(folder.request(&server, "/big.iso"), two()).wait();
     assert_eq!(status.state, State::Failed(Trouble::NoAnswer));
@@ -348,7 +371,13 @@ fn a_dead_server_ends_it_and_leaves_nothing() {
 #[test]
 fn a_server_that_refuses_parts_is_left_alone() {
     let (server, folder) = (Server::new(SIZE), Folder::new("refuses"));
-    server.fault(|a| if a.is_probe() { Fault::None } else { Fault::Status(503) });
+    server.fault(|a| {
+        if a.is_probe() {
+            Fault::None
+        } else {
+            Fault::Status(503)
+        }
+    });
     let status = start(folder.request(&server, "/big.iso"), two()).wait();
     assert_eq!(status.state, State::Failed(Trouble::Http(503)));
     assert!(server.log().len() < 30, "{} requests", server.log().len());
@@ -376,7 +405,10 @@ fn pause_and_go_on() {
         .filter_map(|a| a.range)
         .map(|r| r.1 - r.0 + 1)
         .sum();
-    assert!(later <= SIZE as u64 - done + 64 * 1024, "started over: {later}");
+    assert!(
+        later <= SIZE as u64 - done + 64 * 1024,
+        "started over: {later}"
+    );
 }
 
 #[test]
@@ -467,13 +499,21 @@ fn the_faster_line_carries_more() {
     let (server, folder) = (Server::new(SIZE), Folder::new("faster"));
     server.set(|s| {
         s.pace = Box::new(|a| {
-            Duration::from_millis(if a.from == std::net::IpAddr::from(A) { 4 } else { 80 })
+            Duration::from_millis(if a.from == std::net::IpAddr::from(A) {
+                4
+            } else {
+                80
+            })
         });
     });
     let started = Instant::now();
     whole(&server, &folder, folder.request(&server, "/big.iso"), two());
     // Half over the slow line alone would take 2.4 s.
-    assert!(started.elapsed() < Duration::from_millis(2000), "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() < Duration::from_millis(2000),
+        "{:?}",
+        started.elapsed()
+    );
 }
 
 #[test]

@@ -45,7 +45,9 @@ fn overall(rows: &[Row]) -> Option<u8> {
         .iter()
         .filter(|r| !r.status.state.is_over())
         .filter_map(|r| Some((r.status.done, r.status.total?)))
-        .fold((0, 0), |a, b| (a.0 + u128::from(b.0), a.1 + u128::from(b.1)));
+        .fold((0, 0), |a, b| {
+            (a.0 + u128::from(b.0), a.1 + u128::from(b.1))
+        });
     (total > 0).then(|| (done.min(total) * 100 / total) as u8)
 }
 
@@ -69,7 +71,9 @@ fn joined(names: &[String]) -> String {
 /// What a row says below its bar.
 fn words(row: &Row) -> String {
     let s = &row.status;
-    let percent = s.percent().map_or_else(|| size(s.done), |p| format!("{p} %"));
+    let percent = s
+        .percent()
+        .map_or_else(|| size(s.done), |p| format!("{p} %"));
     match s.state {
         State::Starting => "Starting".into(),
         State::Running => {
@@ -113,24 +117,27 @@ impl Get {
         .align_y(Alignment::Center);
         if s.state.is_over() {
             head = head.push(
-                ui.icon_button(ui.symbol(glyph::CLOSE, 16.0), Some(Msg::Remove(id)), false, false)
-                    .width(28)
-                    .height(28),
+                ui.icon_button(
+                    ui.symbol(glyph::CLOSE, 16.0),
+                    Some(Msg::Remove(id)),
+                    false,
+                    false,
+                )
+                .width(28)
+                .height(28),
             );
         }
         let mut all = column![head].spacing(8);
         if !s.state.is_over() {
             let part = f32::from(s.percent().unwrap_or(0));
             let (track, bar) = (ui.line(), ui.accent());
-            all = all.push(
-                progress_bar(0.0..=100.0, part)
-                    .girth(6)
-                    .style(move |_| progress_bar::Style {
-                        background: track.into(),
-                        bar: bar.into(),
-                        border: iced::border::rounded(3),
-                    }),
-            );
+            all = all.push(progress_bar(0.0..=100.0, part).girth(6).style(move |_| {
+                progress_bar::Style {
+                    background: track.into(),
+                    bar: bar.into(),
+                    border: iced::border::rounded(3),
+                }
+            }));
         }
         all = all.push(ui.muted(words(row)).size(13));
         let mut buttons = row![].spacing(8);

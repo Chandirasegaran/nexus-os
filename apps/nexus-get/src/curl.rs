@@ -89,9 +89,7 @@ pub enum Bad {
 pub fn check_url(url: &str) -> Result<(), Bad> {
     let lower = url.to_ascii_lowercase();
     let http = lower.starts_with("http://") || lower.starts_with("https://");
-    let odd = url
-        .bytes()
-        .any(|b| b <= b' ' || b == 0x7f || b == b'\\');
+    let odd = url.bytes().any(|b| b <= b' ' || b == 0x7f || b == b'\\');
     if !http || odd || url.len() > LONGEST_URL || origin(url).is_none() {
         return Err(Bad::Address);
     }
@@ -397,7 +395,11 @@ mod tests {
 
     #[test]
     fn only_plain_web_addresses() {
-        for good in ["http://a.example/x", "HTTPS://u:p@a.example:8443/x?y=1", "http://[::1]:80/"] {
+        for good in [
+            "http://a.example/x",
+            "HTTPS://u:p@a.example:8443/x?y=1",
+            "http://[::1]:80/",
+        ] {
             assert_eq!(check_url(good), Ok(()), "{good}");
         }
         for bad in [
@@ -434,13 +436,23 @@ mod tests {
              ETag: \"v1\"\r\nLast-Modified: then",
         )
         .unwrap();
-        assert_eq!((head.status, head.length, head.range), (206, Some(5), Some((5, 9, 100))));
+        assert_eq!(
+            (head.status, head.length, head.range),
+            (206, Some(5), Some((5, 9, 100)))
+        );
         assert_eq!(head.validator(), Some("\"v1\""));
         assert!(!head.encoded);
-        let weak = Head::parse("HTTP/1.1 200 OK\r\nETag: W/\"v\"\r\nContent-Encoding: gzip").unwrap();
+        let weak =
+            Head::parse("HTTP/1.1 200 OK\r\nETag: W/\"v\"\r\nContent-Encoding: gzip").unwrap();
         assert_eq!(weak.validator(), None);
         assert!(weak.encoded);
-        for bad in ["bytes */100", "bytes 9-5/100", "bytes 5-100/100", "bytes 0-1/*", "5-9/100"] {
+        for bad in [
+            "bytes */100",
+            "bytes 9-5/100",
+            "bytes 5-100/100",
+            "bytes 0-1/*",
+            "5-9/100",
+        ] {
             assert_eq!(content_range(bad), None, "{bad}");
         }
         assert_eq!(format!("{:?}", Headers::default()), "Headers(***)");
