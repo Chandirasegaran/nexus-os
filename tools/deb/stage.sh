@@ -23,6 +23,9 @@ for f in "$bins"/nexus-*; do
   esac
 done
 put "$bins/libpam_nexus_pin.so" usr/lib/x86_64-linux-gnu/security/pam_nexus_pin.so
+# The same module once more for the `keyring` line, under a name that older
+# packages lack: after a downgrade that line is then skipped.
+put "$bins/libpam_nexus_pin.so" usr/lib/x86_64-linux-gnu/security/pam_nexus_keyring.so
 put "$bins/libpam_nexus_face.so" usr/lib/x86_64-linux-gnu/security/pam_nexus_face.so
 # Face unlock's models and their licences, when the build has them
 # (tools/models/face.sh). Without them there is no folder and no face unlock.

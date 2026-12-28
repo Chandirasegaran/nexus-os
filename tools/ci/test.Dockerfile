@@ -8,3 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     xdg-desktop-portal gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good libspa-0.2-bluetooth \
     libpam-fprintd fprintd \
  && rm -rf /var/lib/apt/lists/*
+# The keyring after a sign-in by PIN or face (smoke/keyring*.sh).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gnome-keyring libpam-gnome-keyring strace \
+ && rm -rf /var/lib/apt/lists/*

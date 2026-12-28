@@ -39,6 +39,9 @@ postinst|echo "$unit" >>"$had"|install
 postinst|touch "$lib/settled"|configure
 postinst|rm -f "$lib/takeover"|configure
 postinst|rm -f "$lib/takeover"|install
+postinst|' "$1" >"$1.nx-tmp" |configure
+postinst|mv -T "$1.nx-tmp" "$1"|configure
+postinst|mv -T "$1.nx-tmp" "$1"|install
 CASES
   exit $failed
 fi
@@ -66,6 +69,12 @@ echo '# mine' >>"$changed"
 echo '# mine, behind a link' >/root/my-apps && ln -sfn /root/my-apps "$linked"
 cp "/tmp/new$same" "$same"
 echo nexus-comp >/usr/bin/nexus-comp
+# The login screen's PAM file as 0.1.2 left it.
+mkdir -p /etc/pam.d
+printf '%s\n' 'auth    requisite    pam_nologin.so' \
+  'auth    [success=done default=ignore]    pam_nexus_face.so mark' \
+  'auth    [success=done default=ignore]    pam_nexus_pin.so' \
+  '@include login' 'auth    optional    pam_nexus_pin.so reset' '# mine' >/etc/pam.d/greetd
 
 if [[ $script != none ]]; then
   [[ $line == END ]] && echo 'kill -9 $PPID $$' >>"$src/tools/deb/$script"
@@ -117,6 +126,16 @@ left="$(find /var/lib/nexusos /etc -name kept -o -name takeover -o -name '*.nx-*
 left="$(grep -vx "$linked.dpkg-new" <<<"$left" || true)"
 [[ -z $left ]] || die "left behind: $left"
 [[ -e /var/lib/nexusos/settled ]] || die "no settled mark"
+want='auth    requisite    pam_nologin.so
+auth    [success=1 default=ignore]    pam_nexus_face.so mark
+auth    [success=ignore default=3]    pam_nexus_pin.so
+auth    [success=ignore default=1]    pam_nexus_keyring.so keyring
+auth    optional    pam_gnome_keyring.so
+auth    sufficient    pam_permit.so
+@include login
+auth    optional    pam_nexus_pin.so reset
+# mine'
+[[ $(cat /etc/pam.d/greetd) == "$want" ]] || die "the login screen's PAM file: $(cat /etc/pam.d/greetd)"
 for u in nexus-charge.service $(cat "$src/tools/deb/units-0.1.0"); do
   grep -qx "$u" /var/lib/nexusos/enabled-units || die "not recorded: $u"
 done
