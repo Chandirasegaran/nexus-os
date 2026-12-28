@@ -106,6 +106,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_face_kept_by_an_earlier_version_is_still_read() {
+        let dir = std::env::temp_dir().join(format!("nx-faced-old-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let old = "1\nasha\nusb 30c9:00c2\nyunet-2023mar sface-2021dec\n1\n2\n77\n0.6 -0.8\n0 1\nend\n";
+        fs::write(dir.join("1000"), old).unwrap();
+        let record = Store(dir.clone()).read(1000).expect("set up again");
+        assert_eq!((record.name.as_str(), record.model.as_str()), ("asha", "yunet-2023mar sface-2021dec"));
+        assert_eq!((record.admin, record.fails, record.stamp), (true, 2, 77));
+        assert_eq!(record.looks, [vec![0.6, -0.8], vec![0.0, 1.0]]);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_damaged_file_is_no_face() {
         let dir = std::env::temp_dir().join(format!("nx-faced-store-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();

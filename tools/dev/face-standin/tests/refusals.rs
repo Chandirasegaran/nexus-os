@@ -84,9 +84,14 @@ impl Test {
     fn serve(&self, given: Given) {
         let _ = std::fs::remove_file(&self.socket);
         let listener = UnixListener::bind(&self.socket).unwrap();
+        let service = self.service(given);
+        std::thread::spawn(move || server::run(service, listener, None));
+    }
+
+    fn service(&self, given: Given) -> Service {
         let mut cameras = Scenes::new(self.dir.join("scene"));
         cameras.pace = Duration::from_millis(2);
-        let service = Service {
+        Service {
             store: Store(self.dir.join("state")),
             marker: self.dir.join("camera"),
             passwd: "/etc/passwd".into(),
@@ -98,13 +103,20 @@ impl Test {
                 attempt: Duration::from_millis(600),
                 enrol: Duration::from_secs(8),
                 gap: Duration::from_millis(5),
+                lean: Duration::from_millis(500),
             },
             camera: Default::default(),
             records: Default::default(),
             trying: Default::default(),
             last: Default::default(),
-        };
-        std::thread::spawn(move || server::run(service, listener, None));
+        }
+    }
+
+    /// Looks kept for the one account that has any.
+    fn looks(&self) -> usize {
+        let file = std::fs::read_dir(self.dir.join("state")).unwrap().next().unwrap().unwrap();
+        // A version, six facts, a line for each look and the end.
+        std::fs::read_to_string(file.path()).unwrap().lines().count() - 8
     }
 
     fn scene(&self, words: &str) {
@@ -121,6 +133,11 @@ impl Test {
 
     /// Learn whoever the scene shows, turning the head as asked.
     fn enrol(&self, person: &str, add: bool) -> (Vec<Hint>, Event) {
+        self.enrol_then(person, add, &format!("{person} back"))
+    }
+
+    /// The same, with `back` in view once asked to lean back.
+    fn enrol_then(&self, person: &str, add: bool, back: &str) -> (Vec<Hint>, Event) {
         self.scene(person);
         let stream = face::enrol(&self.socket, &self.me, add).unwrap();
         let mut events = Events::new(stream.try_clone().unwrap());
@@ -133,6 +150,7 @@ impl Test {
                     match h {
                         Hint::Left => self.scene(&format!("{person} left")),
                         Hint::Right => self.scene(&format!("{person} right")),
+                        Hint::LeanBack => self.scene(back),
                         _ => {}
                     }
                 }
@@ -353,6 +371,7 @@ fn a_camera_is_chosen_and_tried_first() {
         match events.next_event().expect("the service stopped") {
             Event::Hint(Hint::Left) => t.scene("asha second left"),
             Event::Hint(Hint::Right) => t.scene("asha second right"),
+            Event::Hint(Hint::LeanBack) => t.scene("asha second back"),
             Event::Done => break,
             Event::Failed(why) => panic!("{why}"),
             _ => {}
@@ -498,6 +517,63 @@ fn the_hints_say_what_is_wrong() {
         std::thread::sleep(Duration::from_millis(100));
     }
     assert_eq!(t.kept(), 0);
+}
+
+#[test]
+fn a_new_face_is_learned_close_and_leaning_back() {
+    let t = Test::new("lean");
+    let (hints, end) = t.enrol("asha", false);
+    assert_eq!(end, Event::Done, "{hints:?}");
+    assert!(hints.contains(&Hint::LeanBack) && !hints.contains(&Hint::NearOnly), "{hints:?}");
+    assert_eq!(t.looks(), 12);
+    for scene in ["asha", "asha back"] {
+        t.scene(scene);
+        assert_eq!(t.verify(), Verdict::Yes, "{scene}");
+    }
+    // Looks added later are taken where the person sits, without leaning.
+    let (hints, end) = t.enrol("asha", true);
+    assert_eq!(end, Event::Done);
+    assert!(!hints.contains(&Hint::LeanBack), "{hints:?}");
+    assert_eq!(t.looks(), 21);
+    // Never more than the most that are kept.
+    for _ in 0..3 {
+        assert_eq!(t.enrol("asha", true).1, Event::Done);
+    }
+    assert_eq!(t.looks(), nexus_faced::store::LOOKS);
+}
+
+#[test]
+fn who_cannot_lean_back_is_still_set_up() {
+    let t = Test::new("nolean");
+    let (hints, end) = t.enrol_then("asha", false, "asha");
+    assert_eq!(end, Event::Done, "{hints:?}");
+    let asked = hints.iter().position(|h| *h == Hint::LeanBack).expect("not asked");
+    assert!(hints[asked..].contains(&Hint::NearOnly), "{hints:?}");
+    assert_eq!(t.looks(), 9);
+    t.scene("asha");
+    assert_eq!(t.verify(), Verdict::Yes);
+    // Who sits about as far as a face is judged is not asked at all.
+    let (hints, end) = t.enrol("asha back", false);
+    assert_eq!(end, Event::Done, "{hints:?}");
+    assert!(!hints.contains(&Hint::LeanBack) && !hints.contains(&Hint::NearOnly), "{hints:?}");
+    assert_eq!(t.looks(), 9);
+}
+
+#[test]
+fn nobody_else_and_no_picture_is_learned_from_further_away() {
+    for (i, back) in ["bala back", "asha back photo", "asha back screen", "asha bala", "asha far", ""]
+        .into_iter()
+        .enumerate()
+    {
+        let t = Test::new(&format!("other-{i}"));
+        let (hints, end) = t.enrol_then("asha", false, back);
+        assert_eq!(end, Event::Done, "{back}: {hints:?}");
+        assert!(hints.contains(&Hint::NearOnly), "{back}: {hints:?}");
+        assert_eq!(t.looks(), 9, "{back}");
+        assert_eq!(hints.contains(&Hint::Changed), back == "bala back", "{back}: {hints:?}");
+        t.scene("bala back");
+        assert_eq!(t.verify(), Verdict::No, "{back}");
+    }
 }
 
 /// The stand-in must not be able to reach a user.

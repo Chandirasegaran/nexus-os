@@ -142,6 +142,10 @@ for look in dark light; do
     expect "turn right" "Turn your head a little to the right" face_hint
     shot "$look-d-right"
     scene asha right
+    expect "lean back" "Lean back a little" face_hint
+    sleep 0.3
+    shot "$look-i-lean-back"
+    scene asha back
     expect "all set" "All set" st '(a["sheet"] or {}).get("title")'
     scene asha
     sleep 0.4

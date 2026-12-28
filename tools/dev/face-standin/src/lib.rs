@@ -42,6 +42,8 @@ pub struct Scene {
     pub dark: bool,
     pub far: bool,
     pub near: bool,
+    /// Leaning back: smaller, and still near enough to be judged.
+    pub back: bool,
     pub yaw: f32,
 }
 
@@ -55,6 +57,7 @@ impl Scene {
                 "dark" => s.dark = true,
                 "far" => s.far = true,
                 "near" => s.near = true,
+                "back" => s.back = true,
                 "left" => s.yaw = 15.0,
                 "right" => s.yaw = -15.0,
                 name => {
@@ -68,8 +71,20 @@ impl Scene {
         s
     }
 
+    fn side(&self) -> f32 {
+        if self.far {
+            50.0
+        } else if self.near {
+            230.0
+        } else if self.back {
+            80.0
+        } else {
+            120.0
+        }
+    }
+
     fn boxes(&self) -> Vec<(usize, f32, f32, f32)> {
-        let side = if self.far { 50.0 } else if self.near { 230.0 } else { 120.0 };
+        let side = self.side();
         let both = self.people[1].is_some();
         self.people
             .iter()
@@ -121,7 +136,7 @@ impl Scene {
         // What the stand-in model cannot see in such pictures, told in one place.
         pixels[0] = (128.0 + self.yaw) as u8;
         pixels[1] = u8::from(self.people[0].is_some()) + u8::from(self.people[1].is_some());
-        pixels[2] = if self.far { 50 } else if self.near { 230 } else { 120 };
+        pixels[2] = self.side() as u8;
         Frame { width: WIDTH, height: HEIGHT, pixels }
     }
 }
