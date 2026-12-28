@@ -5,6 +5,10 @@
 //! bottom right corner resizes it, its bottom left corner starts a drag with a
 //! cyan icon. It follows the size it is given.
 //!
+//! `probe shadow` - the same window with a clear shadow around it, as browsers
+//! have. A right click opens a green menu there, printed as `menu x y w h`.
+//! `probe fixed` - that window, of one size only.
+//!
 //! `probe activate` - two windows. A click in the first asks for the second to
 //! be activated, with a token made from that click. Without a click, sending
 //! the process SIGUSR1 is not needed: `probe activate-unasked` asks without one.
@@ -46,7 +50,7 @@ use wayland_protocols::{
             xdg_activation_token_v1::{self, XdgActivationTokenV1},
             xdg_activation_v1::XdgActivationV1,
         },
-        shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base},
+        shell::client::{xdg_popup, xdg_positioner, xdg_surface, xdg_toplevel, xdg_wm_base},
     },
 };
 
@@ -54,9 +58,16 @@ const BODY: u32 = 0xff20_60c0;
 const STRIP: u32 = 0xff10_3060;
 const POINTER: u32 = 0xffff_00ff;
 const ICON: u32 = 0xff00_ffff;
+const MENU: u32 = 0xff00_c000;
+/// The clear border of the `shadow` and `fixed` windows.
+const SHADOW: i32 = 20;
+const MENU_SIZE: (i32, i32) = (160, 300);
+/// The menu's place among the `xdg_surface`s.
+const MENU_SLOT: usize = usize::MAX;
 
 struct Win {
     surface: wl_surface::WlSurface,
+    xdg: xdg_surface::XdgSurface,
     top: xdg_toplevel::XdgToplevel,
     size: (i32, i32),
     wanted: (i32, i32),
@@ -79,6 +90,15 @@ struct State {
     buffers: u32,
     /// In `shape` mode, the serial of the last time the pointer came in.
     entered: Option<Arc<AtomicU32>>,
+    wm: xdg_wm_base::XdgWmBase,
+    /// How far the shadow reaches around the first window.
+    shadow: i32,
+    menu: Option<(
+        wl_surface::WlSurface,
+        xdg_surface::XdgSurface,
+        xdg_popup::XdgPopup,
+    )>,
+    menu_size: (i32, i32),
 }
 
 impl State {
@@ -88,6 +108,7 @@ impl State {
         w: i32,
         h: i32,
         colour: u32,
+        clear: i32,
     ) -> wl_buffer::WlBuffer {
         self.buffers += 1;
         let dir = std::env::var("XDG_RUNTIME_DIR").expect("XDG_RUNTIME_DIR");
@@ -102,12 +123,14 @@ impl State {
         let mut pixels = Vec::with_capacity((w * h * 4) as usize);
         for y in 0..h {
             // A darker strip on top of the big window, where a title bar is.
-            let c = if colour == BODY && y < 30 {
+            let c = if colour == BODY && y < clear + 30 {
                 STRIP
             } else {
                 colour
             };
-            for _ in 0..w {
+            for x in 0..w {
+                let outside = x < clear || y < clear || x >= w - clear || y >= h - clear;
+                let c = if outside { 0 } else { c };
                 pixels.extend_from_slice(&c.to_le_bytes());
             }
         }
@@ -126,10 +149,50 @@ impl State {
         (w, h): (i32, i32),
         colour: u32,
     ) {
-        let buffer = self.buffer(qh, w, h, colour);
+        let buffer = self.buffer(qh, w, h, colour, 0);
         surface.attach(Some(&buffer), 0, 0);
         surface.damage_buffer(0, 0, w, h);
         surface.commit();
+    }
+
+    /// A window at its size, with its shadow around it.
+    fn paint_window(&mut self, qh: &QueueHandle<Self>, index: usize) {
+        let Some(win) = self.windows.get(index) else {
+            return;
+        };
+        let (surface, xdg, (w, h)) = (win.surface.clone(), win.xdg.clone(), win.size);
+        let s = self.shadow;
+        if s > 0 {
+            xdg.set_window_geometry(s, s, w, h);
+        }
+        let buffer = self.buffer(qh, w + 2 * s, h + 2 * s, BODY, s);
+        surface.attach(Some(&buffer), 0, 0);
+        surface.damage_buffer(0, 0, w + 2 * s, h + 2 * s);
+        surface.commit();
+    }
+
+    /// A menu hanging from `(x, y)` of the first window.
+    fn open_menu(&mut self, qh: &QueueHandle<Self>, (x, y): (i32, i32), serial: u32) {
+        let Some(parent) = self.windows.first().map(|w| w.xdg.clone()) else {
+            return;
+        };
+        let positioner = self.wm.create_positioner(qh, ());
+        positioner.set_size(MENU_SIZE.0, MENU_SIZE.1);
+        positioner.set_anchor_rect(x, y, 1, 1);
+        positioner.set_anchor(xdg_positioner::Anchor::BottomLeft);
+        positioner.set_gravity(xdg_positioner::Gravity::BottomRight);
+        positioner.set_constraint_adjustment(
+            xdg_positioner::ConstraintAdjustment::FlipY
+                | xdg_positioner::ConstraintAdjustment::SlideY
+                | xdg_positioner::ConstraintAdjustment::ResizeY,
+        );
+        let surface = self.compositor.create_surface(qh, ());
+        let xdg = self.wm.get_xdg_surface(&surface, qh, MENU_SLOT);
+        let popup = xdg.get_popup(Some(&parent), &positioner, qh, ());
+        popup.grab(&self.seat, serial);
+        positioner.destroy();
+        surface.commit();
+        self.menu = Some((surface, xdg, popup));
     }
 }
 
@@ -171,13 +234,20 @@ impl Dispatch<xdg_surface::XdgSurface, usize> for State {
     ) {
         if let xdg_surface::Event::Configure { serial } = event {
             xdg.ack_configure(serial);
+            if *index == MENU_SLOT {
+                if let Some((surface, ..)) = &state.menu {
+                    let surface = surface.clone();
+                    state.paint(qh, &surface, state.menu_size, MENU);
+                }
+                return;
+            }
             let Some(win) = state.windows.get_mut(*index) else {
                 return;
             };
             if win.size != win.wanted {
                 win.size = win.wanted;
-                let (surface, size) = (win.surface.clone(), win.size);
-                state.paint(qh, &surface, size, BODY);
+                let size = win.size;
+                state.paint_window(qh, *index);
                 println!("size {} {} {}", index, size.0, size.1);
             } else {
                 win.surface.commit();
@@ -202,6 +272,37 @@ impl Dispatch<xdg_toplevel::XdgToplevel, usize> for State {
                 }
             }
             xdg_toplevel::Event::Close => std::process::exit(0),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<xdg_popup::XdgPopup, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &xdg_popup::XdgPopup,
+        event: xdg_popup::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            xdg_popup::Event::Configure {
+                x,
+                y,
+                width,
+                height,
+            } => {
+                state.menu_size = (width, height);
+                println!("menu {x} {y} {width} {height}");
+            }
+            xdg_popup::Event::PopupDone => {
+                if let Some((surface, xdg, popup)) = state.menu.take() {
+                    popup.destroy();
+                    xdg.destroy();
+                    surface.destroy();
+                }
+            }
             _ => {}
         }
     }
@@ -268,7 +369,8 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                 surface_y,
             } => {
                 if let Some(i) = state.windows.iter().position(|w| w.surface == surface) {
-                    state.at = (i, surface_x, surface_y);
+                    let s = f64::from(state.shadow);
+                    state.at = (i, surface_x - s, surface_y - s);
                     if let Some(entered) = &state.entered {
                         entered.store(serial, Ordering::SeqCst);
                     } else {
@@ -283,9 +385,13 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                 surface_x,
                 surface_y,
                 ..
-            } => (state.at.1, state.at.2) = (surface_x, surface_y),
+            } => {
+                let s = f64::from(state.shadow);
+                (state.at.1, state.at.2) = (surface_x - s, surface_y - s);
+            }
             wl_pointer::Event::Button {
                 serial,
+                button,
                 state: WEnum::Value(wl_pointer::ButtonState::Pressed),
                 ..
             } => {
@@ -300,6 +406,8 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                     token.set_serial(serial, &state.seat);
                     token.set_surface(&win.surface);
                     token.commit();
+                } else if button == 0x111 && state.shadow > 0 {
+                    state.open_menu(qh, (x as i32, y as i32), serial);
                 } else if y < 30.0 {
                     win.top._move(&state.seat, serial);
                 } else if x > w - 30.0 && y > h - 30.0 {
@@ -374,6 +482,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for State {
     ]);
 }
 
+delegate_noop!(State: ignore xdg_positioner::XdgPositioner);
 delegate_noop!(State: ignore wl_compositor::WlCompositor);
 delegate_noop!(State: ignore wl_shm::WlShm);
 delegate_noop!(State: ignore wl_shm_pool::WlShmPool);
@@ -412,6 +521,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         activate: mode.starts_with("activate"),
         buffers: 0,
         entered: None,
+        wm: wm.clone(),
+        shadow: if mode == "shadow" || mode == "fixed" {
+            SHADOW
+        } else {
+            0
+        },
+        menu: None,
+        menu_size: MENU_SIZE,
     };
     if mode == "shape" {
         let manager: WpCursorShapeManagerV1 = globals.bind(&qh, 1..=1, ())?;
@@ -446,10 +563,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let top = xdg.get_toplevel(&qh, slot);
             top.set_app_id(format!("probe{slot}"));
             top.set_title(format!("probe {slot}"));
+            if mode == "fixed" {
+                top.set_min_size(300, 200);
+                top.set_max_size(300, 200);
+            }
             surface.commit();
             while state.windows.len() <= slot {
                 state.windows.push(Win {
                     surface: surface.clone(),
+                    xdg: xdg.clone(),
                     top: top.clone(),
                     size: (0, 0),
                     wanted: (300, 200),
@@ -457,6 +579,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             state.windows[slot] = Win {
                 surface,
+                xdg,
                 top,
                 size: (0, 0),
                 wanted: (300, 200),
