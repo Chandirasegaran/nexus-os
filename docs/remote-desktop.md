@@ -37,8 +37,50 @@ router.
 - The primary screen is drawn once more, off screen, while somebody is
   connected. Only changed parts are read back and sent, and the next picture
   waits until the last was passed on. Nothing changes, nothing is sent.
+- The pointer is not part of that picture (see below).
 - Exit 0 means switched off. After anything else it is started again, with a
   growing wait.
+
+## The pointer
+
+The other program draws the pointer itself. `nexus-comp` renders its shape
+alone, and sends it when it changes; moving it over there then changes nothing
+in the picture. A drag icon stays in the picture.
+
+- Moved with **this** computer's mouse or pad, it is drawn into the picture and
+  theirs is hidden, until they move again. Their pointer is not sent to the new
+  place: FreeRDP ignores that unless started with `+grab-mouse`.
+- Behind the password window it is hidden. While locked it is the lock screen's.
+- A program that takes no pointer shapes gets the pointer in the picture, as
+  before. A shape larger than theirs may be is cut around its hot spot.
+
+## How a picture arrives
+
+As RemoteFX where the other program has it (FreeRDP does), else as compressed
+bitmaps (RDP 6.0). IronRDP cuts a change into pieces that fit the smaller of
+8 MB and what the client takes, counted **before** compression: a whole screen
+of 2880x1800 is 20 MB, so it comes in three strips, and 1920x1080 in two. The
+other program may show them one after another.
+
+Not built, so that a slow phone can still show a picture building up, and
+blocks while scrolling:
+
+- A larger limit (`with_max_request_size(32 << 20)`) gave FreeRDP the whole
+  first picture in one piece in a test. IronRDP says that too large a value
+  makes Windows' own client refuse the connection, and that is not tried.
+- Frame markers: IronRDP 0.15 does not send them (it would need a patch), and
+  whether clients wait for the end of a frame is not tried.
+- The graphics pipeline (`egfx`), which has real frames: much more work.
+
+Measured on a virtual 2880x1800 screen, software rendering, FreeRDP 3.33,
+pointer moving over a still window:
+
+| | Pointer in the picture | Pointer apart |
+|---|---|---|
+| Sent while moving | 93 KB/s | about 0 |
+| `nexus-remoted`, one core | 3.6 % | 1.0 % |
+| `nexus-comp`, one core | 9.7 % | 5.5 % to 6.6 % |
+| First picture, after sign-in | 0.25 s, 3 strips | the same |
 
 ## Security
 
@@ -106,6 +148,12 @@ do not wipe every copy.
   layout has them. Win keys and the wheel work.
 - The picture has this screen's size; the other program scales it.
 
+Text longer than 128 KiB copied over there is not taken. The message that
+carries it still has to fit: IronRDP ends the whole connection for one over the
+channel's limit, so that is 32 MiB. Before it was 256 KiB, and a long copy (a
+log file) dropped the connection, again after each reconnect. A copy of more
+than about 16 million characters still does.
+
 ## The server library
 
 `ironrdp-server` 0.15.0, MIT OR Apache-2.0, from Devolutions, the same release
@@ -128,6 +176,17 @@ servers. It pulls `reqwest` (for Kerberos, which we do not use) into the build.
 
 ## Tests
 
+`remote-desktop-mouse.sh`: a 2880x1800 screen (`NEXUS_REMOTE_SIZE`,
+`NEXUS_SCALE`), FreeRDP, a long copy, the pointer's shape, and a minute of
+pointer movement with typing and the wheel on one connection.
+
+A report of 0.1.2 on a laptop (Remmina drops as soon as the pointer moves over
+the picture) was **not** reproduced by movement: FreeRDP 2.11, 3.5 and 3.33 and
+Remmina 1.4.43 stayed connected with the code of 0.1.2 and since, at several
+sizes and scales, in a virtual machine with software rendering. The long copy
+above is the one drop that was found. Not tried: the real laptop, an Intel GPU
+on the DRM backend, a real network.
+
 `tools/dev/smoke/remote-desktop.sh` and `remote-desktop-refusals.sh`: the real
 window manager, server and root helper, with our client and FreeRDP; polkit,
 NetworkManager and nft are stand-ins. `tools/iso/login_test.py remote` does it
@@ -141,4 +200,4 @@ SMOKE_CRATES="nexus-remoted nexus-remote nexus-system nexus-lock nexus-settings"
 
 Not tried: Settings with the real password window (the real `polkitd` takes no
 agent in a container, which has no login session), a real computer and network, Windows, Android, iPhone and Mac clients, the password window during a session,
-another session in front, several screens, HDR, a screen with scaling.
+another session in front, several screens, HDR, a screen with scaling on real hardware.

@@ -45,6 +45,18 @@ wait_for "$log" 'remote connection'
 sleep 3
 remoted=$(pgrep -P "$comp_pid" -f '^/usr/libexec/nexus-remoted')
 
+# A long copy over there, as a log file is: more than is pasted here. It must
+# not cost the connection (it did: ironrdp-svc ends it for a long message).
+if command -v xclip >/dev/null; then
+    head -c 300000 /dev/zero | tr '\0' a |
+        DISPLAY=$viewer xclip -selection clipboard -i >/dev/null 2>&1
+    sleep 3
+    kill -0 "$free" 2>/dev/null || fail "a long copy ended the connection: $(tail -n 8 "$out/free.log")"
+    ! grep -q 'remote connection ended' "$log" || fail "a long copy ended the connection"
+else
+    echo "NOTE [$name]: no xclip, the long copy is not tried"
+fi
+
 # The pointer travels apart from the picture: over there it is a pointer of
 # their own, with our shape, and the picture under it is bare.
 shape() { DISPLAY=$viewer python3 -I "$root/tools/dev/smoke/remote-cursor.py"; }
@@ -79,18 +91,6 @@ bare $((width * 3 / 4)) $((height * 2 / 3)) || fail "moved there again, the old 
 bare $((width / 2)) $((height / 3)) || fail "moved there again, it is still in the picture (under.png)"
 [[ $(shape) == "$before" ]] || fail "moved there again, their pointer did not come back"
 pass "moved here it shows in their picture, moved there it is theirs again"
-
-# A long copy over there, as a log file is: more than is pasted here. It must
-# not cost the connection (it did: ironrdp-svc ends it for a long message).
-if command -v xclip >/dev/null; then
-    head -c 300000 /dev/zero | tr '\0' a |
-        DISPLAY=$viewer xclip -selection clipboard -i >/dev/null 2>&1
-    sleep 3
-    kill -0 "$free" 2>/dev/null || fail "a long copy ended the connection: $(tail -n 8 "$out/free.log")"
-    ! grep -q 'remote connection ended' "$log" || fail "a long copy ended the connection"
-else
-    echo "NOTE [$name]: no xclip, the long copy is not tried"
-fi
 
 # As a mouse does it, a hundred and more times a second, over the whole screen
 # and along its edges, with a click, keys and the wheel now and then.
