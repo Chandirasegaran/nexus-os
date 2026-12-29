@@ -1,6 +1,7 @@
 # Updating and upgrading NexusOS
 
-Plan of 25 December 2026. Not built yet, except where "today" is said.
+Plan of 25 December 2026. Built since: step 1 as one package with our signed
+source, and the Update page. Not built: steps 2 to 4 and "Repair or upgrade".
 
 ## Today
 
@@ -8,9 +9,8 @@ Plan of 25 December 2026. Not built yet, except where "today" is said.
   (`config/security/50unattended-upgrades-nexus`).
 - The app manager updates packages, keeps an undo of the last update and puts
   "Undo the last update" in the boot menu when there is one.
-- **Gap:** our own programs are plain files on the image, not packages. An
-  installed system cannot get a newer NexusOS. This has to close before people
-  depend on a release: step 1.
+- NexusOS itself comes as the package `nexusos` from our signed source, since
+  0.1.1. Only 0.1.0 has no source and is updated once by hand.
 
 ## Three kinds of change
 
@@ -123,8 +123,9 @@ again. A release that fails one is not published.
 
 One package, `nexusos`, holds all of our own files (`tools/deb/`), and the ISO
 installs that same package. Installing it by hand over an installed 0.1.0 was
-tried in a virtual machine: it starts, signs in, keeps changed settings. Not
-built: the signed source and its key, the split into several packages.
+tried in a virtual machine: it starts, signs in, keeps changed settings. Since
+0.1.1 the signed source, its two keys (`distro/keys`), the channels and the
+slow start are in use. Not built: the split into several packages.
 
 ## Releases, from 0.1.1
 

@@ -155,9 +155,8 @@ installed.
 DLNA television and Miracast screen (`crates/nexus-castd/examples/pretend.rs`)
 and a pretend Avahi, checks that the file arrives whole, that the live stream
 and the RTP stream decode to the right colour, and that nothing of ours listens
-afterwards. It needs the GStreamer of the image `nexusos-feature-test`
-(`NEXUS_IMAGE=nexusos-feature-test build/run.sh test ...`); in another image it
-is skipped.
+afterwards. It needs the GStreamer packages of `tools/ci/test.Dockerfile`; without
+them it is skipped.
 
 The pretend Chromecast takes a live stream only as the documents describe it:
 the fields of LOAD, CORS, the playlist, each piece starting with a keyframe, the

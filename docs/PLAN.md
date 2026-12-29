@@ -8,11 +8,13 @@ A Debian-based system that boots with one continuous animation into our own desk
 
 "From scratch" here means our own window manager, shell, apps, motion system and boot animation. The Linux kernel, graphics drivers, NetworkManager, PipeWire and systemd come from Debian. Rewriting those would take years and make the system less secure.
 
-## Where the code stands
+This is the plan and the reasons behind it. What is built is in [TODO.md](../TODO.md); how each part works is in its own document ([list](README.md)).
 
-The 62 tests outside `nexus-desktop-gui` pass. They cover logic, not a working desktop. `TODO.md` marks everything as done, but these parts are missing:
+## Where the code stood on 23 December
 
-| Part | Today | Consequence |
+Before any of this was built. Kept because it explains the decisions; none of these gaps is open today.
+
+| Part | Then | Consequence |
 |---|---|---|
 | Window manager | Uses labwc, an existing C compositor | We cannot build our own window animations, overview or gestures on it |
 | `nexus-taskbar`, `nexus-greeter`, `nexus-session` | Print one line and exit | Choosing "NexusOS" at a login screen would end the session at once |
@@ -603,7 +605,7 @@ Order: Terminal, Settings, Files, Text editor, Task manager, Calculator, Photos,
 ### Phase 5: install and update
 
 - `.deb` packages and a signed repository.
-- ISO with Plymouth, greetd and the real session, replacing the labwc demo.
+- ISO with `nexus-splash`, greetd and the real session, replacing the labwc demo.
 - `nexus-installer`, our own in Rust, as easy as Windows setup: language, Wi-Fi, where to install, your account, install, restart.
 - "Install beside Windows" is one choice. It shrinks the Windows partition, keeps the Windows boot files, and adds both systems to the boot menu. It stops if BitLocker is on, Windows is hibernated, or the disk has errors.
 - The installer shows every disk change in plain words and writes nothing until the user confirms. Tests use virtual disks only.
@@ -630,6 +632,8 @@ Order: Terminal, Settings, Files, Text editor, Task manager, Calculator, Photos,
 | "Done" without working | Mark work done only after its phase check passes on a running system |
 
 ## First pieces of work
+
+All six are done.
 
 1. Correct `TODO.md`, the README and the kernel manifest so they match reality.
 2. Add the Debian 13 build container and use it in CI.

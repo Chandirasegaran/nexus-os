@@ -33,12 +33,17 @@ The window manager, the task bar, the login, the installer and most of the apps 
 - **Desktop:** task bar, Start, search, snapping, workspaces, quick settings, notifications, dark and light mode
 - **Shortcuts:** clipboard history (Win+V), emoji (Win+.), snipping and screen recording (Win+Shift+S), screens (Win+P). You can change them in Settings
 - **Own apps:** Files, Terminal, Settings, Text Editor, Photos, Music, Calendar, Clock, Weather, Calculator, Task Manager and Archive. Firefox, VLC and GParted are included
+- **Apps from anywhere:** install a `.deb`, an AppImage or an archive from one window, with undo for updates
 - **Sign in:** password, PIN, or a fingerprint reader that Linux supports
+- **Digital wellbeing:** time in each app, limits, focus and breaks
+- **Updates:** NexusOS, Debian and Firefox from Settings > Update
 - **Installer:** beside Windows or another Linux, on a whole disk, encrypted, or on partitions you choose
 
 These are new, and were tried only with test servers, pretend devices and virtual screens:
 
-- **Remote desktop:** connect to a Windows PC or another computer that offers RDP
+- **Face unlock:** with an infrared camera. Not yet measured with real faces
+- **Remote desktop:** connect to a Windows PC or another computer that offers RDP, or into this one
+- **Network boost:** several connections share the downloads
 - **Casting (Win+K):** the screen to a Chromecast, sound to Cast speakers, files to a DLNA television
 - **HDR:** 10-bit colour, off until you turn it on in Settings > Display
 
@@ -74,10 +79,14 @@ The first run builds the container, which takes a few minutes. [CLAUDE.md](CLAUD
 | `tools/` | Build container, desktop tests, ISO build and its tests |
 | `docs/` | Designs and decisions, starting with the [build plan](docs/PLAN.md) |
 
+## Help build it
+
+Start with [CONTRIBUTING.md](CONTRIBUTING.md). Issues marked [`help wanted`](https://github.com/Chandirasegaran/nexus-os/labels/help%20wanted) are a good place to begin. Testing on your own computer and telling what happened helps as much as code.
+
 ## Author
 
 Made by **[Chandirasegaran](https://github.com/Chandirasegaran)**.
 
 ## License
 
-The NexusOS code is MIT. Fonts, icons and other people's code keep their own licenses, listed in [THIRD_PARTY.md](THIRD_PARTY.md).
+The NexusOS code is under the [MIT license](LICENSE). Fonts, icons and other people's code keep their own licenses, listed in [THIRD_PARTY.md](THIRD_PARTY.md).

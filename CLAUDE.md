@@ -2,17 +2,20 @@
 
 A desktop operating system on Debian 13: our own window manager, shell, login, apps and installer, all in Rust. People use it as their daily computer, so stable and light come first.
 
-For building, testing, adding an app, making the ISO or releasing, use the skill `nexusos-dev` (`.claude/skills/nexusos-dev/SKILL.md`).
+This file is for everybody who works here, person or AI agent. How a change gets from an idea to `main` is in `CONTRIBUTING.md`. For building, testing, adding an app, making the ISO or releasing, use the skill `nexusos-dev` (`.claude/skills/nexusos-dev/SKILL.md`).
 
 ## Read first
 
 - `docs/PLAN.md`: every decision, with its reason, and the resource limits
-- `TODO.md`: what is done, what is open
+- `TODO.md`: what is done, what is open. What to do next is in the GitHub issues, with a priority and a status
+- `docs/README.md`: which document is about what
 - `docs/<part>.md`: how a part works, such as `files.md`, `installer.md`, `login-lock.md`, `system-helper.md`. Read it before you change that part, and change it together with the code
 - `prototypes/desktop/`: how the desktop should look and behave. A drawing only, nothing of it ships
 
 ## Rules that never bend
 
+- **The person's work comes first.** NexusOS never closes a program by itself, and never deletes, moves or overwrites a person's files: not when memory runs out, not when the disk is full, not from Trash or Downloads. It warns early and lets the person decide. A program is closed the normal way, so that it can ask to save. What removes something says what, and asks first.
+- **Never lock anybody out.** The password always works. A fault in PIN, face, fingerprint or keyring never stops a sign-in, and never lets the wrong one in.
 - **Native only.** No web view, Electron, HTML or JavaScript in any interface. `tools/dev/check-native.sh` checks it.
 - **The shell draws on the CPU.** `iced_wgpu` or `wgpu` must not reach `nexus-shell`; it grew from 13 to 138 MB once.
 - **Stay inside the limits** in `docs/PLAN.md` ("Native only"): memory, time to open, and no pictures drawn while nothing changes.
@@ -48,7 +51,7 @@ For building, testing, adding an app, making the ISO or releasing, use the skill
 | `config/`, `assets/` | Login and security settings; icons, sounds, wallpapers, boot theme |
 | `tools/dev/`, `tools/iso/`, `tools/ci/` | Containers and desktop tests; ISO and QEMU tests; GitHub check |
 
-`nexus-taskbar`, `nexus-control-center` and `nexus-accessories` are leftovers of the first version. Nothing uses them; do not build on them.
+`nexus-notifications` holds the rules of the notification list, used by the shell. `nexus-taskbar`, `nexus-control-center` and `nexus-accessories` are leftovers of the first version. Nothing uses them; do not build on them.
 
 ## Code that needs extra care
 
@@ -64,7 +67,9 @@ Do not reformat whole files in `nexus-auth`, `nexus-greeter` or `nexus-lock`.
 
 ## Habits
 
-- `main` is the only long-lived branch. Work on a branch `wip/<topic>`, and join it when the full check is green.
+- `main` is the only long-lived branch. Work on a branch `wip/<topic>`, one topic each, and open a pull request when the full check is green. The owner merges.
+- Say what is true. "Tested" names the test and where it ran; "not tested" is a part of every pull request and document. A skipped test is not a passed one, and nothing is called safe or faster without a measurement.
+- Change a document in the same pull request as the code it describes.
 - Commit named files, not `git add -A`: tests and vendored crates leave files behind.
 - Messages say what a person notices: `fix(files): keep the scroll position after a rename`.
 - Clippy runs with warnings as errors. A bug fix comes with a test that failed before.
