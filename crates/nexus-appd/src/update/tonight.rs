@@ -164,7 +164,11 @@ impl Work {
             self.check(false)?;
         }
         let offer = offer::offer().map_err(crate::Error::Message)?;
-        let undone = self.undone();
+        let mut undone = self.undone();
+        // Somebody went back from this version: not again by itself.
+        if let Some(left) = self.restore_left() {
+            undone.push((super::PACKAGE.to_owned(), left));
+        }
         let what = decide(
             Now {
                 hour,

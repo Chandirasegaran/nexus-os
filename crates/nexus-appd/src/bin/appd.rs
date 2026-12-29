@@ -3,6 +3,7 @@
 //!   repair | undo [--boot] | boot-good | status | plan JOB
 //!   run JOB [--without-undo] | refresh | inspect FILE
 //!   check | download | tonight | schedule | choices JSON | offer
+//!   after-going-back | restore-make | restore-go N back|forward | restore-remove N
 
 use nexus_appd::{service, work};
 use std::process::ExitCode;
@@ -65,6 +66,26 @@ fn run(args: &[&str]) -> Result<(), String> {
         ["choices", json] => {
             let c = serde_json::from_str(json).map_err(|_| "not choices".to_owned())?;
             w.set_choices(&c).map_err(|e| e.to_string())
+        }
+        ["restore-make"] => w.restore_make(&mut say).map_err(|e| e.to_string()),
+        ["restore-go", id, way @ ("back" | "forward")] => {
+            let id = nexus_restore::parse_id(id).ok_or("that is no restore point")?;
+            w.restore_go(id, *way == "back").map_err(|e| e.to_string())
+        }
+        ["restore-remove", id] => {
+            let id = nexus_restore::parse_id(id).ok_or("that is no restore point")?;
+            w.restore_remove(id).map_err(|e| e.to_string())
+        }
+        // The first start after going back or forward (nexus-restore-first).
+        ["after-going-back"] => {
+            if w.after_going_back().map_err(|e| e.to_string())? {
+                println!("Starting once more, with this system's kernel.");
+                std::process::Command::new("/usr/bin/systemctl")
+                    .args(["--no-block", "reboot"])
+                    .status()
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok(())
         }
         ["boot-good"] => w.boot_good().map_err(|e| e.to_string()),
         ["status"] => print(&w.status()),

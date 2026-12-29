@@ -7,6 +7,7 @@ pub mod apt;
 mod deb;
 pub mod protect;
 mod recover;
+pub mod restore;
 pub mod service;
 pub mod undo;
 pub mod update;
@@ -225,6 +226,8 @@ pub struct Status {
     pub restart_needed: bool,
     /// Newest first.
     pub undo: Vec<undo::Info>,
+    #[serde(default)]
+    pub restore: restore::Overview,
 }
 
 /// The `Inst` and `Remv` lines of `apt-get -s`.

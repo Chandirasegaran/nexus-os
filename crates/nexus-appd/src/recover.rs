@@ -193,6 +193,7 @@ impl Work {
     /// The running kernel booted well: it is never removed.
     pub fn boot_good(&self) -> Result<()> {
         self.prepare()?;
+        self.restore_good();
         let release = running_kernel();
         if !release
             .bytes()

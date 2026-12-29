@@ -6,7 +6,7 @@ out="$(realpath -m "${1:?where to}")"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 programs=(
   admin-helper appd apps ask authd backup calc castd comp disks drivers edit faced files get greeter installer lock msg music
-  archive calendar clock photos portal portal-chooser portal-files portal-print remind remote remoted session settings setup shell snip splash system-helper tasks terminal tray-watcher update weather weather-service
+  archive calendar clock photos portal portal-chooser portal-files portal-print remind remote remoted restore session settings setup shell snip splash system-helper tasks terminal tray-watcher update weather weather-service
 )
 rm -rf "$out.new"
 mkdir -p "$out.new"

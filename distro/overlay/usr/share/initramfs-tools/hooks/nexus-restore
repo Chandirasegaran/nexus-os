@@ -1,0 +1,11 @@
+#!/bin/sh
+# The program that goes back to a restore point, in the start-up file: it has to
+# work when the system on the disk does not start (docs/upgrades.md, "Step 3").
+set -e
+case "$1" in
+	prereqs) echo; exit 0 ;;
+esac
+
+[ -x /usr/libexec/nexus-restore ] || exit 0
+. /usr/share/initramfs-tools/hook-functions
+copy_exec /usr/libexec/nexus-restore /usr/libexec

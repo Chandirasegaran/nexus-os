@@ -323,7 +323,7 @@ fn back_and_forward() {
     assert_eq!(fs::metadata(root.store()).unwrap().mode() & 0o777, 0o700);
     assert_eq!(
         fs::read_to_string(root.boot_point(1).join("title")).unwrap(),
-        "Go back to NexusOS 0.1.1 (29 December)\n"
+        "Go back to NexusOS 0.1.1 (29 December)\n6.12.1-amd64\n"
     );
     flip::verify(&root, 1, &mut quiet).unwrap();
 

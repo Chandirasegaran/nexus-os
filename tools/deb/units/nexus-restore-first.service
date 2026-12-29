@@ -1,0 +1,17 @@
+# The first start after going back to a restore point, or forward again: the
+# kernel files in /boot are put right and the boot menu made. Like
+# nexus-update-repair.service it lives in /usr/lib with the package's own link.
+[Unit]
+Description=Finish going back to an earlier system
+ConditionPathExists=/var/lib/nexus/restore/went
+ConditionKernelCommandLine=!nexus.undo=1
+After=local-fs.target
+Before=nexus-appd-repair.service nexus-update-repair.service greetd.service nexus-boot-good.service
+
+[Service]
+Type=oneshot
+# Stopping must not cut it off.
+KillMode=mixed
+TimeoutStopSec=15min
+ExecStart=/usr/libexec/nexus-appd after-going-back
+TimeoutStartSec=infinity

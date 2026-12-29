@@ -1,0 +1,46 @@
+#!/bin/sh
+# "Go back to NexusOS ..." in the boot menu, one entry for each restore point
+# that can be gone back to (nexus-appd writes /boot/nexus-restore/N/title: the
+# title, then the kernel). Each starts the kept kernel and start-up file.
+set -e
+. /usr/share/grub/grub-mkconfig_lib
+
+store=/boot/nexus-restore
+[ -d "$store" ] || exit 0
+if [ -n "${GRUB_DEVICE_UUID:-}" ]; then
+  rootdev="UUID=$GRUB_DEVICE_UUID"
+else
+  rootdev=$GRUB_DEVICE
+fi
+boot=$(make_system_path_relative_to_its_root /boot)
+# The person's kernel words, without the boot screen: what happens is shown.
+words=
+for word in ${GRUB_CMDLINE_LINUX:-} ${GRUB_CMDLINE_LINUX_DEFAULT:-}; do
+  case $word in
+    splash | quiet) ;;
+    *) words="$words $word" ;;
+  esac
+done
+
+for dir in "$store"/*; do
+  id=${dir##*/}
+  case $id in
+    '' | *[!0-9]*) continue ;;
+  esac
+  [ -s "$dir/title" ] || continue
+  { read -r title && read -r release; } <"$dir/title" || continue
+  case $title in
+    *[!A-Za-z0-9\ .+~:_\(\)-]*) continue ;;
+  esac
+  case $release in
+    '' | *[!A-Za-z0-9.+~:_-]*) continue ;;
+  esac
+  [ -e "$dir/boot/vmlinuz-$release" ] && [ -e "$dir/boot/initrd.img-$release" ] || continue
+  cat <<CFG
+menuentry '$title' --class nexus --id nexus-restore-$id {
+$(prepare_grub_to_access_device "${GRUB_DEVICE_BOOT}" | sed 's/^/  /')
+  linux $boot/nexus-restore/$id/boot/vmlinuz-$release root=$rootdev ro$words noresume nexus.restore=$id
+  initrd $boot/nexus-restore/$id/boot/initrd.img-$release
+}
+CFG
+done

@@ -104,7 +104,13 @@ pub(crate) fn ensure_items(root: &Root) -> Result<()> {
 
 /// The title in the boot menu, while going back is offered.
 pub(crate) fn write_title(root: &Root, m: &Manifest) -> Result<()> {
-    let title = format!("Go back to NexusOS {} ({})\n", m.version, date(m.when));
+    // The title, then the kernel: a point may hold more than one.
+    let title = format!(
+        "Go back to NexusOS {} ({})\n{}\n",
+        m.version,
+        date(m.when),
+        m.kernel
+    );
     write_atomic(&root.boot_point(m.id).join("title"), title.as_bytes())
 }
 
