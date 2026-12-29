@@ -23,7 +23,8 @@ opens it (use `sudo` there).
 | `FirewallDown()` | removes those rules | `hotspot` | yes |
 | `Block(mac)`, `Unblock(mac)` | cuts a joined device off | `hotspot` | yes |
 | `OpenPortFor(peer, protocol, port)`, `ClosePortFor(…)` | lets `peer` reach a port here | `open-port` | yes; only NexusOS's own programs |
-| `SetBoost(on)` | Network boost ([network-boost.md](network-boost.md)) | `boost` | yes |
+| `SetBoost(on, off)` | Network boost ([network-boost.md](network-boost.md)); `off` names connections to leave out. Metered ones are never used | `boost` | yes |
+| `SetBoostAllowing(on, off, metered)` | the same; `metered` names the metered connections that may be used | `boost` | yes |
 | `RemoteState()`, `RemoteOff()`, `RemoteNetwork(uuid, false)` | reads or takes back [remote access](remote-desktop.md) | `remote-off` | yes |
 | `RemoteAllow(name, hash, uuid)`, `RemoteSet(name, hash)`, `RemoteOn()`, `RemoteNetwork(uuid, true)` | switches remote access on, marks a network private | `remote-access` | your password |
 | `RemoteAccount()`, `RemoteOpen()` | gives the name and hash; opens port 3389 while the caller is there | `remote-off` | yes; only `nexus-remoted` |
@@ -34,6 +35,8 @@ opens it (use `sudo` there).
 ## Checks
 
 - Arguments are numbers: interface indices, six bytes, a percentage, a switch.
+  Network boost's lists are at most 32 UUIDs each, checked for their form and
+  only compared with NetworkManager's, never put into a command.
   Interface names come from the kernel and are refused if they could mean
   anything inside an nft rule. Commands are run by full path with an empty
   environment.

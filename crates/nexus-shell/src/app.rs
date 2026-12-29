@@ -1583,22 +1583,21 @@ impl Shell {
                 sys::send(Cmd::Network(network::Command::Boost {
                     on,
                     off: self.data.settings.boost.off.clone(),
+                    metered: self.data.settings.boost.metered.clone(),
                 }));
                 Do::none()
             }
             Effect::BoostUse(uuid, used) => {
                 let mut s = self.data.settings.clone();
-                s.boost.off.retain(|u| *u != uuid);
-                if !used {
-                    s.boost.off.push(uuid);
-                    // The oldest goes first; the helper takes no more.
-                    let extra = s.boost.off.len().saturating_sub(boost::MOST);
-                    s.boost.off.drain(..extra);
-                }
+                let lines = &self.data.sys.network.boost.lines;
+                let metered = lines.iter().any(|l| l.uuid == uuid && l.metered);
+                // The helper takes no more than `MOST` of either.
+                s.boost.switch(&uuid, used, metered, boost::MOST);
                 if self.data.sys.network.boost.on {
                     sys::send(Cmd::Network(network::Command::Boost {
                         on: true,
                         off: s.boost.off.clone(),
+                        metered: s.boost.metered.clone(),
                     }));
                 }
                 self.change(s)

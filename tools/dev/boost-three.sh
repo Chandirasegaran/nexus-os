@@ -68,15 +68,18 @@ m.AddWiFiDevice("eth1", "eth1", 100)
 PY
 mock polkit yes
 mock lines eth0 eth1
+# The third line is a metered phone: allowed below, or it would be left out.
 mock phone
 SECOND=bbbbbbbb-0000-0000-0000-000000000002
 THIRD=cccccccc-0000-0000-0000-000000000003
 mkdir -p /run/nexus-system
-nsenter --net=/run/netns/nxb-client "$bin/nexus-system-helper" &
+# `ip netns exec` gives it the /sys of its namespace: it counts what the lines
+# receive there.
+ip netns exec nxb-client "$bin/nexus-system-helper" &
 sleep 1
 ask() { # true|false [UUIDs to leave out, with commas]
     dbus-send --system --print-reply --dest=org.nexusos.System1 /org/nexusos/System1 \
-        org.nexusos.System1.SetBoost "boolean:$1" "array:string:${2:-}" >/dev/null
+        org.nexusos.System1.SetBoostAllowing "boolean:$1" "array:string:${2:-}" "array:string:$THIRD" >/dev/null
 }
 sent() { in_ "r$1" tc -s qdisc show dev c | awk '/Sent/ { print $2; exit }'; }
 

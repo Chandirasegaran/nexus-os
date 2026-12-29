@@ -29,7 +29,7 @@ pub const MARK: &str = "/run/nexus-system/boost";
 
 /// Never shared out: they go the way they went before (private networks,
 /// link-local, carrier NAT, multicast).
-const LOCAL: [&str; 6] = [
+pub(crate) const LOCAL: [&str; 6] = [
     "10.0.0.0/8",
     "172.16.0.0/12",
     "192.168.0.0/16",
@@ -71,6 +71,9 @@ pub struct Line {
     pub title: String,
     /// May cost money: said or guessed by NetworkManager.
     pub metered: bool,
+    /// Most likely a phone or a mobile network: checked less often, to
+    /// spare its data and battery.
+    pub phone: bool,
     /// NetworkManager's `Ip4Connectivity`: 2 a sign-in page, 4 the internet.
     pub connectivity: u32,
     pub route: Option<Route>,
@@ -93,29 +96,46 @@ impl Line {
     }
 }
 
-/// The connections new traffic is shared between: those with internet that are
-/// not switched `off`. Two at one router count once, as that gains nothing.
-/// Fewer than two means nothing is shared.
-pub fn shared<'a>(lines: &'a [Line], off: &[String]) -> Vec<&'a Line> {
+/// What the person chose, by NetworkManager's UUIDs.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Choice {
+    /// Switched off.
+    pub off: Vec<String>,
+    /// Metered connections that may be used all the same. Any other metered
+    /// one is left out.
+    pub metered: Vec<String>,
+}
+
+impl Choice {
+    pub fn takes(&self, line: &Line) -> bool {
+        !self.off.contains(&line.uuid) && (!line.metered || self.metered.contains(&line.uuid))
+    }
+}
+
+/// Those with internet; two at one router count once, as that gains nothing.
+fn distinct<'a>(lines: impl Iterator<Item = &'a Line>) -> Vec<&'a Line> {
     let mut out: Vec<&Line> = Vec::new();
     for line in lines {
-        if line.why().is_none()
-            && !off.contains(&line.uuid)
-            && !out.iter().any(|o| o.same_router(line))
-        {
+        if line.why().is_none() && !out.iter().any(|o| o.same_router(line)) {
             out.push(line);
         }
     }
     out
 }
 
+/// The connections new traffic is shared between: those with internet that the
+/// choice takes. Fewer than two means nothing is shared.
+pub fn shared<'a>(lines: &'a [Line], choice: &Choice) -> Vec<&'a Line> {
+    distinct(lines.iter().filter(|l| choice.takes(l)))
+}
+
 /// The row that stands for `line` when it is chosen but shares a router with
 /// one listed before it.
-pub fn twin<'a>(lines: &'a [Line], off: &[String], line: &Line) -> Option<&'a Line> {
-    if off.contains(&line.uuid) {
+pub fn twin<'a>(lines: &'a [Line], choice: &Choice, line: &Line) -> Option<&'a Line> {
+    if !choice.takes(line) {
         return None;
     }
-    shared(lines, off)
+    shared(lines, choice)
         .into_iter()
         .find(|o| o.uuid != line.uuid && o.same_router(line))
 }
@@ -150,9 +170,10 @@ pub struct Reading {
 }
 
 impl Reading {
-    /// Whether there is anything to choose between.
+    /// Whether there is anything to choose between. Metered connections
+    /// count, so that the person can switch one on.
     pub fn available(&self) -> bool {
-        !self.vpn && shared(&self.lines, &[]).len() >= 2
+        !self.vpn && distinct(self.lines.iter()).len() >= 2
     }
 }
 
@@ -210,12 +231,14 @@ pub fn read(objects: &Objects) -> Reading {
                     gateway,
                 })
             });
+        // 1 and 3 are metered, said or guessed.
+        let metered = matches!(get::<u32>(device, "Metered"), Some(1 | 3));
         reading.lines.push(Line {
             title: title(objects, interfaces, device, id),
             uuid,
             interface: name,
-            // 1 and 3 are metered, said or guessed.
-            metered: matches!(get::<u32>(device, "Metered"), Some(1 | 3)),
+            metered,
+            phone: metered || phone(device, route),
             connectivity: get(device, "Ip4Connectivity").unwrap_or(0),
             route,
         });
@@ -241,18 +264,33 @@ fn title(
             .filter(|s| !s.is_empty());
         return ssid.map_or(connection, |s| String::from_utf8_lossy(&s).into_owned());
     }
-    let driver: String = get(device, "Driver").unwrap_or_default();
-    // Phones on a cable, and some USB network adapters.
-    let usb = matches!(
-        driver.as_str(),
-        "rndis_host" | "cdc_ether" | "cdc_ncm" | "ipheth"
-    );
+    let usb = usb_network(device);
     match kind {
         1 if !usb => "Ethernet".into(),
         // NetworkManager's own name for a plugged in cable says nothing.
         1 if connection.starts_with("Wired connection") => "USB connection".into(),
         _ => connection,
     }
+}
+
+/// Phones on a cable, and some USB network adapters.
+fn usb_network(device: &Props) -> bool {
+    let driver: String = get(device, "Driver").unwrap_or_default();
+    matches!(
+        driver.as_str(),
+        "rndis_host" | "cdc_ether" | "cdc_ncm" | "ipheth"
+    )
+}
+
+/// A phone on a cable, Bluetooth, a modem, or the addresses an iPhone's
+/// hotspot gives out (172.20.10.0/28), over Wi-Fi too.
+fn phone(device: &Props, route: Option<Route>) -> bool {
+    let kind: u32 = get(device, "DeviceType").unwrap_or(0);
+    let iphone = route.is_some_and(|r| {
+        r.prefix == 28
+            && u32::from(r.address) & 0xffff_fff0 == u32::from(Ipv4Addr::new(172, 20, 10, 0))
+    });
+    matches!(kind, 5 | 8) || (kind == 1 && usb_network(device)) || iphone
 }
 
 fn first_address(config: &Props) -> Option<(Ipv4Addr, u32)> {
@@ -281,9 +319,12 @@ impl Plan {
 }
 
 /// `links` are connections with their interface index. New connections are
-/// shared between those in `spread`; with fewer than two nothing is shared,
-/// and only the connections already running keep their way.
-pub fn plan(links: &[(u32, &Line)], spread: &[&Line]) -> Plan {
+/// shared between those in `spread`, each by its weight; with fewer than two
+/// nothing is shared, and only the connections already running keep their way.
+/// With `around`, a line is left out because it stopped answering: then even a
+/// single one takes the new connections, as the main table's default may be
+/// the silent line.
+pub fn plan(links: &[(u32, &Line)], spread: &[(&Line, u32)], around: bool) -> Plan {
     let mut plan = Plan::default();
     let links: Vec<(u32, &Line, Route)> = links
         .iter()
@@ -311,11 +352,16 @@ pub fn plan(links: &[(u32, &Line)], spread: &[&Line]) -> Plan {
         plan.rules
             .push((PRIORITY + 2, format!("from all to {net} lookup main")));
     }
-    if spread.len() >= 2 {
+    if spread.len() >= 2 || (around && !spread.is_empty()) {
         let hops: String = spread
             .iter()
-            .filter_map(|l| Some((l, l.route?)))
-            .map(|(l, r)| format!(" nexthop via {} dev {} onlink", r.gateway, l.interface))
+            .filter_map(|(l, weight)| Some((l, l.route?, weight)))
+            .map(|(l, r, weight)| {
+                format!(
+                    " nexthop via {} dev {} weight {weight} onlink",
+                    r.gateway, l.interface
+                )
+            })
             .collect();
         plan.routes.push(format!("default table {TABLE}{hops}"));
         // Only what this computer itself starts: not the hotspot's devices,
@@ -370,6 +416,7 @@ mod tests {
             interface: name.into(),
             title: name.into(),
             metered: false,
+            phone: false,
             connectivity: 4,
             route: Some(Route {
                 address: Ipv4Addr::new(192, 168, third, 50),
@@ -383,9 +430,20 @@ mod tests {
         vec![line(A, "eth0", 1), line(B, "wlan0", 2), line(C, "usb0", 3)]
     }
 
+    fn choose(off: &[&str], metered: &[&str]) -> Choice {
+        let owned = |u: &[&str]| u.iter().map(|u| (*u).to_owned()).collect();
+        Choice {
+            off: owned(off),
+            metered: owned(metered),
+        }
+    }
+
     fn names(lines: &[Line], off: &[&str]) -> Vec<String> {
-        let off: Vec<String> = off.iter().map(|u| (*u).to_owned()).collect();
-        shared(lines, &off)
+        chosen(lines, &choose(off, &[]))
+    }
+
+    fn chosen(lines: &[Line], choice: &Choice) -> Vec<String> {
+        shared(lines, choice)
             .iter()
             .map(|l| l.interface.clone())
             .collect()
@@ -405,10 +463,36 @@ mod tests {
     }
 
     #[test]
-    fn a_metered_line_counts_and_one_without_internet_says_why() {
+    fn a_metered_line_is_left_out_until_allowed() {
         let mut lines = three();
-        lines[2].metered = true;
         assert_eq!(names(&lines, &[]).len(), 3);
+        // Becomes metered while in use: out, unless the person allowed it.
+        lines[2].metered = true;
+        assert_eq!(names(&lines, &[]), ["eth0", "wlan0"]);
+        assert_eq!(chosen(&lines, &choose(&[], &[C])), ["eth0", "wlan0", "usb0"]);
+        assert_eq!(chosen(&lines, &choose(&[C], &[C])), ["eth0", "wlan0"], "off wins");
+        assert_eq!(chosen(&lines, &choose(&[], &[A])), ["eth0", "wlan0"], "another's");
+        // Ethernet and a metered phone: there is something to choose.
+        let two = Reading {
+            lines: vec![lines[0].clone(), lines[2].clone()],
+            ..Reading::default()
+        };
+        assert!(two.available());
+        assert_eq!(names(&two.lines, &[]), ["eth0"]);
+    }
+
+    #[test]
+    fn a_metered_line_does_not_hide_its_twin() {
+        let mut lines = [line(A, "eth0", 1), line(B, "wlan0", 1)];
+        lines[0].metered = true;
+        assert_eq!(names(&lines, &[]), ["wlan0"]);
+        assert!(twin(&lines, &Choice::default(), &lines[0]).is_none());
+        assert!(twin(&lines, &Choice::default(), &lines[1]).is_none());
+    }
+
+    #[test]
+    fn one_without_internet_says_why() {
+        let mut lines = three();
         lines[0].connectivity = 2;
         lines[1].connectivity = 3;
         assert_eq!(lines[0].why(), Some(Why::SignIn));
@@ -423,8 +507,9 @@ mod tests {
         let lines = [line(A, "eth0", 1), line(B, "wlan0", 1)];
         assert_eq!(names(&lines, &[]), ["eth0"]);
         assert_eq!(names(&lines, &[A]), ["wlan0"], "the other stands in");
-        assert_eq!(twin(&lines, &[], &lines[1]).map(|l| l.uuid.as_str()), Some(A));
-        assert!(twin(&lines, &[], &lines[0]).is_none());
+        let all = Choice::default();
+        assert_eq!(twin(&lines, &all, &lines[1]).map(|l| l.uuid.as_str()), Some(A));
+        assert!(twin(&lines, &all, &lines[0]).is_none());
     }
 
     #[test]
@@ -531,6 +616,8 @@ mod tests {
             ]
         );
         assert!(reading.available());
+        let phones: Vec<bool> = reading.lines.iter().map(|l| l.phone).collect();
+        assert_eq!(phones, [false, false, true, true]);
 
         add(
             &mut objects,
@@ -542,16 +629,42 @@ mod tests {
     }
 
     #[test]
+    fn phones_are_told_from_other_lines() {
+        let mut objects = Objects::new();
+        // A USB driver, Bluetooth and a modem, none of them said to be metered;
+        // a metered Wi-Fi; a plain one.
+        device(&mut objects, 1, 1, "cdc_ncm", "a", 2);
+        device(&mut objects, 2, 5, "", "b", 2);
+        device(&mut objects, 3, 8, "qmi_wwan", "c", 2);
+        device(&mut objects, 4, 2, "iwlwifi", "d", 1);
+        device(&mut objects, 5, 2, "iwlwifi", "e", 2);
+        let phones: Vec<bool> = read(&objects).lines.iter().map(|l| l.phone).collect();
+        assert_eq!(phones, [true, true, true, true, false]);
+
+        let route = |address: [u8; 4], prefix| {
+            Some(Route {
+                address: address.into(),
+                prefix,
+                gateway: Ipv4Addr::new(172, 20, 10, 1),
+            })
+        };
+        let wifi = HashMap::from([("DeviceType".to_owned(), OwnedValue::from(2u32))]);
+        assert!(phone(&wifi, route([172, 20, 10, 2], 28)), "an iPhone's hotspot");
+        assert!(!phone(&wifi, route([172, 20, 10, 2], 24)));
+        assert!(!phone(&wifi, route([172, 20, 10, 18], 28)));
+    }
+
+    #[test]
     fn the_plan_shares_only_new_traffic_of_this_computer() {
         let (a, b) = (line(A, "eth0", 1), line(B, "wlan0", 2));
-        let full = plan(&[(2, &a), (3, &b)], &[&a, &b]);
+        let full = plan(&[(2, &a), (3, &b)], &[(&a, 16), (&b, 10)], false);
         assert_eq!(
             full.routes,
             [
                 "default via 192.168.1.1 dev eth0 onlink table 22002",
                 "default via 192.168.2.1 dev wlan0 onlink table 22003",
-                "default table 21000 nexthop via 192.168.1.1 dev eth0 onlink \
-                 nexthop via 192.168.2.1 dev wlan0 onlink",
+                "default table 21000 nexthop via 192.168.1.1 dev eth0 weight 16 onlink \
+                 nexthop via 192.168.2.1 dev wlan0 weight 10 onlink",
             ]
         );
         assert!(full.rules.contains(&(30001, "from 192.168.2.50 lookup 22003".into())));
@@ -563,12 +676,21 @@ mod tests {
 
         // Switched off, or one line chosen: what runs keeps its way, nothing
         // new is shared.
-        for spread in [vec![], vec![&a]] {
-            let after = plan(&[(2, &a), (3, &b)], &spread);
+        for spread in [vec![], vec![(&a, 16)]] {
+            let after = plan(&[(2, &a), (3, &b)], &spread, false);
             assert!(after.rules.iter().all(|r| r.0 != 30003));
             assert!(after.rules.iter().any(|r| r.0 == 30001));
         }
-        assert_eq!(plan(&[], &[]), Plan::default());
+        // The other line stopped answering: this one takes the new ones, and
+        // the silent one keeps its own table and rule.
+        let around = plan(&[(2, &a), (3, &b)], &[(&b, 16)], true);
+        assert!(around.spreads());
+        assert!(around.routes.contains(
+            &"default table 21000 nexthop via 192.168.2.1 dev wlan0 weight 16 onlink".into()
+        ));
+        assert!(around.rules.contains(&(30001, "from 192.168.1.50 lookup 22002".into())));
+        assert!(!plan(&[(2, &a), (3, &b)], &[], true).spreads(), "both silent");
+        assert_eq!(plan(&[], &[], false), Plan::default());
     }
 
     #[test]
