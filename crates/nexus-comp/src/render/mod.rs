@@ -784,6 +784,34 @@ pub fn warm(state: &mut Nexus, out: &mut Vec<Element>, size: smithay::utils::Siz
     out.insert(0, Element::Flat(Part::Night(tint)));
 }
 
+/// For a picture whose pointer travels apart from it (remote desktop): the drag
+/// icon, which stays in the picture, or else the pointer's shape alone, and
+/// where its hot spot is on the screen `index`, in that screen's pixels.
+pub fn pointer_apart(
+    state: &mut Nexus,
+    renderer: &mut GlesRenderer,
+    now: Duration,
+    index: usize,
+    drag: bool,
+) -> (Vec<Element>, Point<i32, Physical>) {
+    let output = &state.screens[index].output;
+    let pass = Pass {
+        now,
+        s: output.current_scale().fractional_scale(),
+        origin: output.current_location(),
+        shaders: state.gfx.shaders(renderer),
+        linear: state.gfx.linear.then(|| state.hdr.decode()),
+    };
+    let at = pass.phys(state.pointer_location().to_i32_round());
+    let mut out = Vec::new();
+    if drag {
+        out = drag_icon(state, renderer, &pass);
+    } else {
+        pointer_shape(state, renderer, &pass, &mut out);
+    }
+    (out, at)
+}
+
 /// Elements for the whole space, or for one screen when `only` is set.
 pub fn elements(
     state: &mut Nexus,
@@ -1768,7 +1796,16 @@ fn cursor_elements(
     pass: &Pass,
     out: &mut Vec<Element>,
 ) {
+    for e in drag_icon(state, renderer, pass).into_iter().rev() {
+        out.insert(0, e);
+    }
+    pointer_shape(state, renderer, pass, out);
+}
+
+/// What is being dragged, under the pointer.
+fn drag_icon(state: &mut Nexus, renderer: &mut GlesRenderer, pass: &Pass) -> Vec<Element> {
     let pos = state.pointer_location();
+    let mut out = Vec::new();
     if let Some(icon) = state
         .dnd_icon
         .clone()
@@ -1776,9 +1813,19 @@ fn cursor_elements(
     {
         let at: Point<i32, Logical> = pos.to_i32_round();
         for e in surface_tree(renderer, &icon, pass.phys(at), pass.s, 1.0) {
-            out.insert(0, Element::Flat(Part::Surface(e)));
+            out.push(Element::Flat(Part::Surface(e)));
         }
     }
+    out
+}
+
+fn pointer_shape(
+    state: &mut Nexus,
+    renderer: &mut GlesRenderer,
+    pass: &Pass,
+    out: &mut Vec<Element>,
+) {
+    let pos = state.pointer_location();
     match state.cursor.current() {
         CursorImageStatus::Hidden => {}
         CursorImageStatus::Surface(surface) if smithay::utils::IsAlive::alive(&surface) => {

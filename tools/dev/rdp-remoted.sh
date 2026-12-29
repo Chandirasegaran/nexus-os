@@ -80,9 +80,9 @@ drive() { local n=$1; shift; echo "$*" >&"${drive_fd[$n]}"; }
 # The fingerprint Settings shows.
 fingerprint() { cat "$XDG_CONFIG_HOME/nexusos/remote/fingerprint"; }
 # FreeRDP on a display of its own.
-free_display() {
+free_display() { # [width x height]
     exec 8>"$XDG_RUNTIME_DIR/viewerfd"
-    Xvfb -noreset -displayfd 8 -screen 0 1280x800x24 >"$out/xvfb2.log" 2>&1 &
+    Xvfb -noreset -displayfd 8 -screen 0 "${1:-1280x800}x24" >"$out/xvfb2.log" 2>&1 &
     for _ in $(seq 100); do [[ -s $XDG_RUNTIME_DIR/viewerfd ]] && break; sleep 0.1; done
     viewer=":$(head -n 1 "$XDG_RUNTIME_DIR/viewerfd")"
 }

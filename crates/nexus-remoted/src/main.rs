@@ -31,7 +31,8 @@ use futures_lite::StreamExt;
 use ironrdp_pdu::rdp::server_error_info::{ErrorInfo, ProtocolIndependentCode};
 use ironrdp_server::{
     ConnectionHandler, ConnectionPolicy, ConnectionSource, Credentials, IncomingConnection,
-    PostConnectionAction, RdpServer, ServerError, ServerEvent, TransportTls,
+    PostConnectionAction, RdpServer, ServerError, ServerErrorKind, ServerEvent,
+    TransportTls,
 };
 use nexus_ipc::remote::{Act, Show};
 use nexus_system::{ports, remote};
@@ -44,6 +45,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     guard::{Failure, Guard},
+    link::Viewer,
     session::Peer,
 };
 
@@ -57,6 +59,8 @@ struct Door {
     guard: Guard,
     peer: Peer,
     news: mpsc::UnboundedSender<News>,
+    /// There once somebody has signed in.
+    viewer: Viewer,
 }
 
 /// Whether `peer` can only be close by, or this computer itself.
@@ -94,12 +98,26 @@ impl ConnectionHandler for Door {
     fn on_disconnected(
         &mut self,
         _: SocketAddr,
-        _: Duration,
-        _: Option<&ServerError>,
+        lasted: Duration,
+        error: Option<&ServerError>,
     ) -> PostConnectionAction {
+        let seen = self.viewer.lock().unwrap_or_else(PoisonError::into_inner).is_some();
+        if let Some(why) = error.filter(|_| seen).and_then(why) {
+            eprintln!("nexus-remoted: ended after {} s: {why}", lasted.as_secs());
+        }
         let _ = self.news.send(News::Left);
         PostConnectionAction::Continue
     }
+}
+
+/// What broke a session, for the journal. Nothing of a sign-in that failed: only
+/// there do names and passwords pass, and wrong ones are told elsewhere.
+fn why(error: &ServerError) -> Option<String> {
+    if matches!(error.kind(), ServerErrorKind::Connector(_)) {
+        return None;
+    }
+    let text = error.report().to_string();
+    Some(text.chars().filter(|c| !c.is_control()).take(400).collect())
 }
 
 /// The listening socket. A computer that vanished without a word is dropped
@@ -238,6 +256,7 @@ async fn serve() -> Result<u8, Box<dyn Error>> {
             guard,
             peer: peer.clone(),
             news: told,
+            viewer: viewer.clone(),
         })))
         .with_connection_policy(ConnectionPolicy::Reject)
         .with_negotiation_timeout(Duration::from_secs(20))
@@ -340,6 +359,15 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_journal_hears_why_a_session_broke_but_nothing_of_a_sign_in() {
+        use ironrdp_server::ServerErrorExt as _;
+        let broke = ServerError::reason("read a message", "it was\ntoo long");
+        let said = why(&broke).unwrap();
+        assert!(said.contains("read a message") && said.contains("it wastoo long"), "{said}");
+        assert!(why(&ServerError::reason("x", "y".repeat(9000))).unwrap().len() <= 400);
+    }
 
     #[test]
     fn only_close_by_addresses_are_listened_to() {

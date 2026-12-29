@@ -9,8 +9,8 @@ use std::{
 use ironrdp_pdu::input::fast_path::SynchronizeFlags;
 use ironrdp_server::{
     BitmapUpdate, DesktopSize, DisplayContext, DisplayUpdate, KeyboardEvent, MouseButton,
-    MouseEvent, PixelFormat, RdpServerDisplay, RdpServerDisplayUpdates, RdpServerInputHandler,
-    ServerResult,
+    MouseEvent, PixelFormat, RGBAPointer, RdpServerDisplay, RdpServerDisplayUpdates,
+    RdpServerInputHandler, ServerResult,
 };
 use nexus_ipc::remote::Act;
 use tokio::sync::{mpsc, watch};
@@ -39,17 +39,23 @@ impl RdpServerDisplay for Screen {
 
     async fn updates(
         &mut self,
-        _: DisplayContext,
+        context: DisplayContext,
     ) -> ServerResult<Box<dyn RdpServerDisplayUpdates>> {
         let (send, receive) = mpsc::unbounded_channel();
         *self.viewer.lock().unwrap_or_else(PoisonError::into_inner) = Some(send);
         // Signed in: the window manager sends the whole picture from here on.
         let from = self.peer.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        self.acts.send(Act::Connected { from });
+        // Without a pointer cache the shape would be dropped on the way, and
+        // they would see no pointer at all.
+        let pointer = match context.pointer_cache_size {
+            0 => 0,
+            _ => context.max_pointer_size.into(),
+        };
+        self.acts.send(Act::Connected { from, pointer });
         Ok(Box::new(Updates {
             receive,
             acts: self.acts.clone(),
-            started: false,
+            started: pointer != 0,
         }))
     }
 
@@ -68,7 +74,7 @@ struct Updates {
 #[async_trait::async_trait]
 impl RdpServerDisplayUpdates for Updates {
     async fn next_update(&mut self) -> ServerResult<Option<DisplayUpdate>> {
-        // The pointer is in the picture.
+        // The pointer is in the picture: theirs would be a second one.
         if !std::mem::replace(&mut self.started, true) {
             return Ok(Some(DisplayUpdate::HidePointer));
         }
@@ -80,6 +86,24 @@ impl RdpServerDisplayUpdates for Updates {
             match picture {
                 // Asked for the next: what came before is on its way.
                 Picture::End => self.acts.send(Act::Seen),
+                Picture::PointerHidden => return Ok(Some(DisplayUpdate::HidePointer)),
+                Picture::Pointer {
+                    width,
+                    height,
+                    hot_x,
+                    hot_y,
+                    mut rgba,
+                } => {
+                    wire_pointer(&mut rgba, usize::from(width) * 4);
+                    return Ok(Some(DisplayUpdate::RGBAPointer(RGBAPointer {
+                        cache_index: 0,
+                        width,
+                        height,
+                        hot_x,
+                        hot_y,
+                        data: rgba,
+                    })));
+                }
                 Picture::Resize(width, height) => {
                     return Ok(Some(DisplayUpdate::Resize(DesktopSize { width, height })));
                 }
@@ -103,6 +127,25 @@ impl RdpServerDisplayUpdates for Updates {
                 }
             }
         }
+    }
+}
+
+/// A pointer shape as RDP carries it: rows from the bottom up, BGRA, colour not
+/// multiplied by the alpha.
+fn wire_pointer(rgba: &mut [u8], stride: usize) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+        let alpha = u16::from(pixel[3]);
+        if alpha > 0 && alpha < 255 {
+            for colour in &mut pixel[..3] {
+                *colour = ((u16::from(*colour) * 255 + alpha / 2) / alpha).min(255) as u8;
+            }
+        }
+    }
+    let rows = rgba.len() / stride;
+    for row in 0..rows / 2 {
+        let (upper, lower) = rgba.split_at_mut((rows - 1 - row) * stride);
+        upper[row * stride..(row + 1) * stride].swap_with_slice(&mut lower[..stride]);
     }
 }
 
@@ -178,5 +221,22 @@ impl RdpServerInputHandler for Input {
             // Relative movement is for games, which are not shared this way.
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pointer_goes_bottom_up_in_bgra_and_unmultiplied() {
+        // Two rows of one pixel: opaque red above, half clear white below.
+        let mut shape = vec![255, 0, 0, 255, 128, 128, 128, 128];
+        wire_pointer(&mut shape, 4);
+        assert_eq!(shape, [255, 255, 255, 128, 0, 0, 255, 255]);
+        // Three rows: the middle one stays where it is.
+        let mut shape = vec![1, 0, 0, 255, 2, 0, 0, 255, 3, 0, 0, 255];
+        wire_pointer(&mut shape, 4);
+        assert_eq!([shape[2], shape[6], shape[10]], [3, 2, 1]);
     }
 }
