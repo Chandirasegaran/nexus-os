@@ -53,8 +53,8 @@ keyboard do there what they do in the bar. The program in front is always
 in the bar, and a window behind the arrow minimises into the arrow. With
 room for all, the bar looks as before. The layout is unit-tested for 0 to
 60 programs at laptop widths, each bar size and side, with and without
-names, clock and tray; the list itself has not been seen in a screenshot
-test yet.
+names, clock and tray; `tools/dev/smoke/taskbar-full.sh` opens the list on
+the real desktop. The list has no unread marks, previews or dragging.
 
 ## Tested
 

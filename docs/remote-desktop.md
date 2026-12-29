@@ -106,8 +106,8 @@ do not wipe every copy.
   layout has them. Win keys and the wheel work.
 - The picture has this screen's size; the other program scales it. Changing
   this screen's scale while somebody is connected draws the whole picture
-  again at the new scale, as it does for a shared screen or window. Not yet
-  tried in a real call at 125 %.
+  again at the new scale, as it does for a shared screen or window
+  (`tools/dev/smoke/share-scale.sh`). Not yet tried in a real call at 125 %.
 
 ## The server library
 
