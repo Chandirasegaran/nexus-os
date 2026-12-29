@@ -194,6 +194,26 @@ fn a_file_that_changes_midway_is_not_mixed() {
 }
 
 #[test]
+fn a_file_that_changes_midway_is_not_taken_for_the_one_asked_for() {
+    let (server, folder) = (Server::new(SIZE), Folder::new("other"));
+    server.set(|s| s.pace = Box::new(|_| Duration::from_millis(15)));
+    let mut request = folder.request(&server, "/big.iso");
+    request.expect_size = Some(SIZE as u64);
+    let download = start(request, two());
+    until("parts under way", || download.status().done > 200_000);
+    // Signed out meanwhile: a small page in place of the file.
+    server.set(|s| {
+        s.data = Arc::new(server::bytes(3000, 99));
+        s.etag = "\"page\"".into();
+    });
+    download.pause();
+    until("paused", || download.status().state == State::Paused);
+    download.resume();
+    assert_eq!(download.wait().state, State::Failed(Trouble::OtherFile));
+    assert_eq!(std::fs::read_dir(&folder.0).unwrap().count(), 0);
+}
+
+#[test]
 fn short_answers_are_asked_again_for_the_rest() {
     let (server, folder) = (Server::new(SIZE), Folder::new("short"));
     server.fault(|a| {
