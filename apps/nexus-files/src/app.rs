@@ -523,6 +523,8 @@ fn start_place(args: &[String], home: &Path) -> (Vec<Place>, Vec<std::ffi::OsStr
             "--properties" => (selecting, properties) = (true, true),
             "trash:///" | "trash:" => places.push(Place::Trash),
             "recent:///" => places.push(Place::Recent),
+            // The Disks page, for the notice of a failing disk.
+            "--disks" => places.push(Place::Computer),
             a if a.starts_with('-') => {}
             a => {
                 let path = crate::uri::path(a.as_bytes()).unwrap_or_else(|| PathBuf::from(a));
@@ -1057,6 +1059,7 @@ impl Files {
             "points": points,
             "pictured": pictured,
             "side": side,
+            "health": crate::computer::health_lines(&self.rows),
             "view": [self.view_at.x, self.view_at.y, self.view_at.width, self.view_at.height],
             "sheet": self.sheets.first().map(Sheet::debug),
             "jobs": self.jobs.len(),

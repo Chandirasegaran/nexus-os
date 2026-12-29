@@ -13,6 +13,7 @@ nexus-ipc = { path = "../../crates/nexus-ipc" }
 nexus-ui = { path = "../../crates/nexus-ui" }
 nexus-fs = { path = "../../crates/nexus-fs" }
 nexus-exchange = { path = "../../crates/nexus-exchange" }
+nexus-disks = { path = "../../crates/nexus-disks" }
 nexus-launcher = { path = "../../crates/nexus-launcher" }
 iced = { version = "0.14", default-features = false, features = [
     "tiny-skia",

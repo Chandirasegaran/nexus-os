@@ -255,6 +255,14 @@ HDR needs three parts that Smithay 0.7.1 does not have: the Wayland colour manag
 
 Laptop battery, power modes, lid and keys belong to phase 2. Two graphics chips and docking belong to phase 4. **Check before release:** at least one Intel laptop, one AMD laptop, one laptop with two graphics chips and one desktop with two monitors. Laptop battery life is compared with Debian GNOME on the same machine.
 
+## Disk warnings
+
+A dying disk and a full disk are told in time (docs/disk-warnings.md).
+
+- **Never delete for the person.** A full disk is warned about early; we open a place where they look and decide. No file, Trash or Downloads is emptied by itself or by one click; what removes something shows it and asks first.
+- **Health from UDisks2,** which already reads it: no smartmontools and no new root code. Only the disk's own verdict is a warning, never an odd raw value or the temperature.
+- **No resident program:** a user timer runs `nexus-disks`, which ends when there is nothing to say.
+
 ## Casting
 
 Win+K, or Cast in quick settings, lists every screen and speaker nearby. One click starts, and the same place stops it.

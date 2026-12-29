@@ -6,17 +6,26 @@ use crate::app::{Files, Msg};
 use crate::sidebar::{Row, SideEvent};
 use crate::types;
 use iced::widget::{Space, column, container, mouse_area, row, text};
-use iced::{Alignment, Element, Length};
+use iced::{Alignment, Color, Element, Length};
 use nexus_ui::{Kind, Ui};
 
 const WIDE: f32 = 268.0;
 const BAR: f32 = WIDE - 28.0;
+const FAILING_ON_DARK: Color = Color::from_rgb8(0xDE, 0x6F, 0x52);
+const FAILING_ON_LIGHT: Color = Color::from_rgb8(0xB0, 0x3A, 0x22);
 
 /// The rows that are disks, with their places in the list.
 pub fn cards(rows: &[Row]) -> impl Iterator<Item = (usize, &Row)> {
     rows.iter()
         .enumerate()
         .filter(|(_, r)| r.disk.is_some() || r.system)
+}
+
+/// For the tests: the health line under each card that has one.
+pub fn health_lines(rows: &[Row]) -> Vec<(String, String)> {
+    cards(rows)
+        .filter_map(|(_, r)| Some((r.label.clone(), r.health?.words())))
+        .collect()
 }
 
 /// What is said below the name, and how full the bar is.
@@ -80,7 +89,20 @@ fn card<'a>(ui: Ui, i: usize, r: &'a Row) -> Element<'a, Msg> {
             false,
         ));
     }
-    let body = column![head, bar(ui, used), ui.muted(words).size(12)].spacing(8);
+    let mut body = column![head, bar(ui, used), ui.muted(words).size(12)].spacing(8);
+    if let Some(health) = r.health {
+        let line = if health.failing {
+            let red = if ui.dark {
+                FAILING_ON_DARK
+            } else {
+                FAILING_ON_LIGHT
+            };
+            ui.text(health.words()).color(ui.color_of(red))
+        } else {
+            ui.muted(health.words())
+        };
+        body = body.push(line.size(12));
+    }
     let card = ui.well(container(body).padding(14).width(WIDE), 12.0);
     mouse_area(card)
         .on_press(Msg::Side(SideEvent::Click(i)))
@@ -122,8 +144,10 @@ mod tests {
             removable: false,
             phone: false,
             system,
+            health: None,
         };
         let drives = Drives {
+            system: None,
             disks: vec![disk("STICK", false), disk("EFI", true)],
             network: Vec::new(),
         };
