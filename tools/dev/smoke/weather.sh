@@ -94,13 +94,15 @@ key Down # the third sky again: rain or snow
 for _ in 1 2 3 4; do key Up; done
 sleep 1
 n=$(drawn_in 2)
-((n <= 40)) || fail "frames in two seconds while shown: $n"
+# 20 a second are drawn. Asking for the count takes time too, so that one or two
+# more than 40 fall between the two answers.
+((n <= 42)) || fail "frames in two seconds while shown: $n"
 pass "frames in 2 s: $n"
 for _ in $(seq 2); do key Down; done; sleep 1
 n=$(drawn_in 2)
 # On a busy PC it rests, and looks again every five seconds.
 for _ in $(seq 8); do ((n >= 4)) && break; sleep 4; n=$(drawn_in 2); done
-((n >= 4 && n <= 40)) || fail "rain does not move, or too fast: $n"
+((n >= 4 && n <= 42)) || fail "rain does not move, or too fast: $n"
 pass "rain: frames in 2 s: $n"
 echo "first frame $(stats first_draw_ms) ms, $(stats pss_kb) kB" | tee "$out/numbers.out"
 msg minimize 1; sleep 1.5
