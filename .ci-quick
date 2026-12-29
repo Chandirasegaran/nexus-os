@@ -1,0 +1,2 @@
+nexus-memory nexus-ipc nexus-comp nexus-shell nexus-session nexus-lock nexus-tasks nexus-system nexus-config
+low-memory stopped shell-status shell-quick
