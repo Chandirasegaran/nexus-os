@@ -83,6 +83,8 @@ If none fits, nothing is paused.
 - The window manager sends a stopped program no pointer, wheel or keys
   (`crates/nexus-comp/src/stopped.rs`). Without that, moving the mouse over its
   window closed its connection, and it could not be used after going on.
+  The shell is left out of this: nobody pauses it, and a click meant for it
+  must not be lost when it stands still for a moment.
 
 **What pausing can still do:**
 
