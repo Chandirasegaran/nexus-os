@@ -6,7 +6,8 @@
 #                            and everybody who chose the channel "Test"
 #   release.sh test VERSION DIR
 #                            publish DIR/nexusos-VERSION.deb, a version like
-#                            0.1.1.1, to the channel "Test" alone, without an ISO
+#                            0.1.1.1, to the channel "Test" alone; an ISO beside
+#                            it goes to GitHub too, as a pre-release
 #   release.sh promote N     give it to N % of the computers (50, then 100)
 #   release.sh stop          nobody more gets it
 #   release.sh refresh       sign the same list again; it expires after 30 days
@@ -38,7 +39,7 @@ if [[ ${1:-} == --try ]]; then
     mkdir -p "$try/server" "$try/github"
     shift 2
 fi
-[[ $# -gt 0 ]] || { sed -n '2,19p' "$0"; exit 2; }
+[[ $# -gt 0 ]] || { sed -n '2,20p' "$0"; exit 2; }
 
 now="$home/published" # the lists that are out, with what was stopped
 suites=(apt-index-test apt-index)
@@ -238,17 +239,19 @@ publish() {
     say "NexusOS $v is out for 10 % of the computers. Later: release.sh promote 50, then 100"
 }
 
-# A small version for people who test: only the package, only the channel "Test".
+# A small version for people who test: only the channel "Test", and the ISO only
+# where there is one.
 # The list of all other computers is not touched. A later release takes its place.
 publish_test() {
-    local v="$1" dir deb notes was suite there=false
+    local v="$1" dir deb iso notes was suite there=false
     [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "a test version is like 0.1.1.1"
     dir="$(realpath "${2:?the folder with the package}")"
-    deb="$dir/nexusos-$v.deb" notes="$root/docs/releases/$v.md"
+    deb="$dir/nexusos-$v.deb" iso="$dir/nexusos-$v-amd64.iso" notes="$root/docs/releases/$v.md"
     suites=(apt-index-test)
 
     say "looking at everything first"
     [[ -f $deb ]] || die "$deb is needed"
+    [[ ! -f $iso ]] || (($(stat -c %s "$iso") < 2147483648)) || die "the ISO is over 2 GB, the limit of GitHub"
     [[ $(dpkg-deb -f "$deb" Package) == nexusos && $(dpkg-deb -f "$deb" Version) == "$v" ]] ||
         die "$deb is not nexusos $v"
     [[ -f $notes && $(head -1 "$notes") == "# NexusOS $v" ]] || die "$notes must begin with '# NexusOS $v'"
@@ -274,19 +277,27 @@ publish_test() {
     fi
 
     say "signing"
-    mkdir "$work/debs"
+    mkdir "$work/debs" "$work/files"
     cp "$deb" "$work/debs/"
     sign 100 --news "$work/news.md" "$work/debs"
+    ln -s "$deb" "$work/files/"
+    if [[ -f $iso ]]; then
+        ln -s "$iso" "$work/files/"
+        (cd "$work/files" && sha256sum ./*.deb ./*.iso | sed 's|\./||' >SHA256SUMS)
+        gpg --homedir "$home/gnupg" --yes --local-user "$(key)" --armor --detach-sign \
+            --output "$work/files/SHA256SUMS.asc" "$work/files/SHA256SUMS" || die "not signed; nothing was sent"
+    fi
 
     say "uploading v$v"
     if $there; then
         echo "on GitHub already; the package there is compared with ours"
     elif [[ -n $try ]]; then
         mkdir -p "$hub/v$v"
-        cp "$deb" "$hub/v$v/"
+        cp -L "$work/files"/* "$hub/v$v/"
     else
         gh release create "v$v" -R "$repo" --prerelease --latest=false --target "$(git -C "$root" rev-parse HEAD)" \
-            --title "NexusOS $v (test)" --notes "Only for trying updates, on the channel Test." "$deb" >/dev/null
+            --title "NexusOS $v (test)" --notes-file <(echo "A test version, on the channel Test only."; tail -n +2 "$notes") \
+            "$work/files"/* >/dev/null
     fi
     same "$hub" "v$v/nexusos-$v.deb" "$deb" || die "GitHub gives another package than ours; no computer was told"
 
@@ -328,5 +339,5 @@ case "$1" in
         ;;
     test) publish_test "${2:?a version}" "${3:-}" ;;
     [0-9]*) publish "$1" "${2:-}" ;;
-    *) sed -n '2,19p' "$0"; exit 2 ;;
+    *) sed -n '2,20p' "$0"; exit 2 ;;
 esac
