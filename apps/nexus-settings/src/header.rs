@@ -18,6 +18,8 @@ pub enum Head {
     Computer,
     Look,
     Battery,
+    /// How the backup stands, in large words.
+    Backup,
     /// A picture of the boot menu with this many lines.
     Boot(u8),
 }
@@ -26,6 +28,7 @@ impl Head {
     pub fn of(at: &str, state: &State) -> Self {
         match at {
             "home" => Self::Computer,
+            "backup" if state.backup.browse.is_none() => Self::Backup,
             "personalize" | "colours" | "background" | "taskbar" => Self::Look,
             "power" if !state.history.is_empty() => Self::Battery,
             "boot" => match pages::boot::preview(state).map(|p| p.lines.len()) {
@@ -43,6 +46,7 @@ impl Head {
             Self::Computer => 112.0,
             Self::Look => 232.0,
             Self::Battery => 196.0,
+            Self::Backup => 96.0,
             Self::Boot(lines) => 70.0 + f32::from(lines) * 22.0 + 16.0,
         }
     }
@@ -148,6 +152,20 @@ pub fn view<'a, M: 'a>(
 ) -> Option<Element<'a, M>> {
     let content: Element<'a, M> = match head {
         Head::None => return None,
+        Head::Backup => {
+            let (title, under) = pages::backup::headline(&state.backup, nexus_backup::now());
+            column![
+                text(title)
+                    .size(26)
+                    .font(bold())
+                    .color(ui.ink())
+                    .wrapping(text::Wrapping::None),
+                text(under).size(13).color(ui.mute()),
+            ]
+            .spacing(6)
+            .padding([0, 4])
+            .into()
+        }
         Head::Computer => {
             let [name, model, system] = computer;
             let line = |t: &'a str| {

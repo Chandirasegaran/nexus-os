@@ -5069,6 +5069,7 @@ dependencies = [
  "nexus-app",
  "nexus-appd",
  "nexus-auth",
+ "nexus-backup",
  "nexus-config",
  "nexus-ipc",
  "nexus-launcher",

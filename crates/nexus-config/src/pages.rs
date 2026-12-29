@@ -25,6 +25,7 @@ pub const CATEGORIES: &[Page] = &[
     category("accessibility", "Accessibility"),
     category("privacy", "Privacy and security"),
     category("wellbeing", "Digital wellbeing"),
+    category("backup", "Backup"),
     category("update", "Update"),
 ];
 
@@ -141,6 +142,16 @@ pub const ENTRIES: &[Entry] = &[
     e("notifications", "update-notices", "Say when an update is there", "notify upgrade new version"),
     e("update", "channel", "Update channel", "stable test beta version upgrade"),
     e("update", "undo", "Undo the last update", "go back rollback version upgrade history"),
+    // Backup
+    e("backup", "now", "Back up now", "backup running copy save files usb disk safe lost deleted external drive"),
+    e("backup", "restore", "Bring files back", "backup restore recover deleted lost older version undo file"),
+    e("backup", "plan", "Back up every day", "backup schedule daily weekly automatic plan"),
+    e("backup", "keep", "Keep older versions", "backup history versions how long"),
+    e("backup", "whole-home", "Back up everything in the home folder", "backup which folders documents pictures"),
+    e("backup", "add", "Back up another folder", "backup which folders add"),
+    e("backup", "password", "Backup password", "backup encryption secret protect"),
+    e("backup", "change", "Where the backup is kept", "backup disk folder it usb change"),
+    e("backup", "stop-using", "Stop using this backup", "backup off remove turn"),
     // Network
     e(
         "wifi",

@@ -17,6 +17,7 @@ nexus-auth = { path = "../../crates/nexus-auth", default-features = false }
 nexus-motion = { path = "../../crates/nexus-motion" }
 nexus-print = { path = "../../crates/nexus-print" }
 nexus-appd = { path = "../../crates/nexus-appd" }
+nexus-backup = { path = "../../crates/nexus-backup" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 iced = { version = "0.14", default-features = false, features = [
     "tiny-skia",
