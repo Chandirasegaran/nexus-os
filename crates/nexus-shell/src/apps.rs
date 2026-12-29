@@ -204,6 +204,7 @@ pub fn spawn(words: &[String]) -> std::io::Result<()> {
         command.current_dir(home);
     }
     nexus_ipc::pass_to(&mut command);
+    nexus_ipc::expendable(&mut command);
     let mut child = command.spawn()?;
     std::thread::spawn(move || child.wait());
     Ok(())

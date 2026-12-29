@@ -562,6 +562,7 @@ impl Nexus {
             None => cmd.env_remove("DISPLAY"),
         };
         hears_signals(&mut cmd);
+        nexus_ipc::expendable(&mut cmd);
         match cmd.spawn() {
             // Wait on a thread so the child never stays a zombie.
             Ok(mut child) => drop(std::thread::spawn(move || child.wait())),

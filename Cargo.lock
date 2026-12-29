@@ -4848,6 +4848,7 @@ dependencies = [
 name = "nexus-ipc"
 version = "0.1.2"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
 ]
@@ -5042,6 +5043,7 @@ dependencies = [
  "calloop 0.14.5",
  "libc",
  "nexus-auth",
+ "nexus-ipc",
  "rustix 1.1.7",
 ]
 

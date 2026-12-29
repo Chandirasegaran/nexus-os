@@ -19,6 +19,9 @@ less
 nano
 zstd
 mount
+# compressed swap in memory, so that there is more room before memory runs out
+# (docs/low-memory.md)
+systemd-zram-generator
 bash-completion
 man-db
 

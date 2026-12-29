@@ -42,6 +42,14 @@ enum Role {
     Other,
 }
 
+impl Role {
+    /// The person's own programs give way when memory runs out; the parts of
+    /// the desktop do not (docs/low-memory.md).
+    fn gives_way(self) -> bool {
+        self == Role::Other
+    }
+}
+
 struct Running {
     pid: Pid,
     role: Role,
@@ -100,6 +108,9 @@ impl Session {
             cmd.env_remove("WAYLAND_DISPLAY").env_remove("DISPLAY");
         }
         nexus_session::hears_signals(&mut cmd);
+        if role.gives_way() {
+            nexus_ipc::expendable(&mut cmd);
+        }
         match cmd.spawn() {
             Ok(mut child) => {
                 let id = child.id();
@@ -415,6 +426,19 @@ fn main() -> ExitCode {
         Err(err) => {
             log(err);
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shell_and_the_window_manager_do_not_give_way() {
+        assert!(Role::Other.gives_way());
+        for part in [Role::Comp, Role::Shell, Role::Tray] {
+            assert!(!part.gives_way(), "{part:?}");
         }
     }
 }
