@@ -278,7 +278,10 @@ pub fn save_state(env: &Env, state: &State) {
 pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     fs::create_dir_all(dir)?;
-    let new = path.with_extension(format!("new-{}", std::process::id()));
+    // The whole name: `x.json` and `x.stop` may be written at the same moment.
+    let mut new = path.as_os_str().to_owned();
+    new.push(format!(".new-{}", std::process::id()));
+    let new = PathBuf::from(new);
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create(true)
