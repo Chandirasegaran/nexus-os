@@ -127,7 +127,7 @@ fn full(r: &Room, level: u8, own_home: bool, home: &Path) -> Notice {
     };
     let subject = if boot { "boot disk" } else { "disk" };
     let (button, open) = match r.what {
-        What::Boot => ("Clean up", Open::CleanUp),
+        What::Boot => ("See what can go", Open::CleanUp),
         What::Home => ("See what takes space", Open::Analyzer(home.to_owned())),
         What::System if own_home => ("See what takes space", Open::Analyzer(r.at.clone())),
         // One disk for all: the person's own files are what they can free.
