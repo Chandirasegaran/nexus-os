@@ -10,6 +10,7 @@ pub mod clipboard;
 pub mod emoji;
 pub mod find;
 pub mod menus;
+pub mod more;
 pub mod project;
 pub mod quick;
 pub mod run;
@@ -61,6 +62,8 @@ pub enum Kind {
     Confirm(Verb, Vec<String>),
     /// The apps behind the tray's arrow.
     Tray,
+    /// The programs behind the task bar's "More" arrow, at this place.
+    MoreTasks { x: f32, ids: Vec<String> },
     /// A tray program's menu, at this place.
     TrayMenu(f32),
 }
@@ -99,6 +102,7 @@ impl Kind {
             Kind::Widgets => "widgets",
             Kind::Confirm(..) => "confirm",
             Kind::Tray => "tray",
+            Kind::MoreTasks { .. } => "more-tasks",
             Kind::TrayMenu(_) => "tray-menu",
         }
     }
@@ -227,6 +231,7 @@ pub fn build(kind: &Kind, data: &Data) -> Box<dyn Panel> {
         Kind::Snap => Box::new(snap::Layouts::default()),
         Kind::Widgets => Box::new(widgets::Widgets::default()),
         Kind::Tray => Box::new(tray::More::default()),
+        Kind::MoreTasks { x, ids } => Box::new(more::More::new(*x, ids.clone())),
         Kind::TrayMenu(x) => Box::new(tray::Menu::new(*x)),
         Kind::Confirm(verb, blockers) => Box::new(menus::Confirm::new(*verb, blockers.clone())),
     }

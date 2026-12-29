@@ -9,6 +9,7 @@
 //! - text consoles cannot be switched from the other side.
 
 use crate::{
+    capture::picture_stale,
     hdr::{self, render::Look},
     lockdown::{restart_delay, wait_or_kill},
     render,
@@ -106,6 +107,8 @@ struct Picture {
     tracker: OutputDamageTracker,
     screen: String,
     size: Size<i32, Physical>,
+    /// The scale it was drawn at; a new one draws everything again.
+    scale: f64,
     /// Lock and password window as drawn: a change draws everything again.
     shows: (bool, bool),
 }
@@ -757,13 +760,22 @@ fn draw(
     let name = state.screens[index].name();
     let scale = state.screens[index].output.current_scale().fractional_scale();
     let hidden = shows.1;
-    let kept = picture.filter(|p| p.screen == name && p.size == size && p.shows == shows);
+    let kept = picture.filter(|p| {
+        p.screen == name && !picture_stale((p.size, p.scale), (size, scale)) && p.shows == shows
+    });
     let (mut picture, age) = match kept {
         Some(picture) => (picture, 1),
         None => {
             let texture = renderer.create_buffer(Fourcc::Abgr8888, (size.w, size.h).into())?;
             let tracker = OutputDamageTracker::new(size, scale, Transform::Normal);
-            let picture = Picture { texture, tracker, screen: name.clone(), size, shows };
+            let picture = Picture {
+                texture,
+                tracker,
+                screen: name.clone(),
+                size,
+                scale,
+                shows,
+            };
             (picture, 0)
         }
     };

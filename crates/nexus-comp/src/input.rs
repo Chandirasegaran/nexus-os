@@ -1,9 +1,10 @@
 //! Keyboard, shortcuts, gestures and event dispatch for any input backend.
 
 use crate::{
+    focus::Focus,
     gestures::Step,
     layout::{self, ArrowResult, Direction, Snap},
-    pointer::{BTN_LEFT, BTN_RIGHT},
+    pointer::{BTN_LEFT, BTN_RIGHT, Hit},
     recorder,
     shortcuts::{Action, Mods, combo_name},
     state::{Nexus, Screen},
@@ -11,6 +12,7 @@ use crate::{
     window::Place,
 };
 use smithay::{
+    desktop::{WindowSurfaceType, layer_map_for_output},
     backend::input::{
         AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, GestureBeginEvent,
         GestureEndEvent, GesturePinchUpdateEvent as _, GestureSwipeUpdateEvent as _, InputBackend,
@@ -96,11 +98,26 @@ impl Nexus {
                 self.button(event.button_code(), event.state(), event.time_msec());
             }
             InputEvent::PointerAxis { event } => {
+                self.before_scroll();
+                let source = event.source();
+                if self.wheel_scrolls_overview() {
+                    // The wheel and two fingers scroll the grid, not the
+                    // window under it.
+                    let amount = event
+                        .amount(Axis::Vertical)
+                        .unwrap_or_else(|| event.amount_v120(Axis::Vertical).unwrap_or(0.0) * 15.0 / 120.0)
+                        * scroll_factor(source, self.config.touchpad.scroll_speed);
+                    let delta = match source {
+                        AxisSource::Finger | AxisSource::Continuous => amount,
+                        _ => amount * 4.0,
+                    };
+                    let si = self.screen_at(self.pointer_location());
+                    self.overview_scroll_by(si, delta);
+                    return;
+                }
                 let Some(pointer) = self.seat.get_pointer() else {
                     return;
                 };
-                self.before_scroll();
-                let source = event.source();
                 let factor = scroll_factor(source, self.config.touchpad.scroll_speed);
                 let mut frame = AxisFrame::new(event.time_msec()).source(source);
                 for axis in [Axis::Horizontal, Axis::Vertical] {
@@ -461,10 +478,15 @@ impl Nexus {
 
     /// Wheel steps in 120ths of a notch, as the remote desktop gives them.
     pub(crate) fn wheel(&mut self, axis: Axis, source: AxisSource, v120: f64, time: u32) {
+        self.before_scroll();
+        if axis == Axis::Vertical && self.wheel_scrolls_overview() {
+            let si = self.screen_at(self.pointer_location());
+            self.overview_scroll_by(si, v120 * 60.0 / 120.0);
+            return;
+        }
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
-        self.before_scroll();
         let frame = AxisFrame::new(time)
             .source(source)
             .value(axis, v120 * 15.0 / 120.0)
@@ -568,6 +590,16 @@ impl Nexus {
             self.schedule_redraw();
         } else if sym == Keysym::Escape && self.overview_open() {
             self.overview_set(false);
+        } else if self.overview_open()
+            && !self.panel_has_keys()
+            && !inhibited
+            && !mods.logo
+            && !mods.ctrl
+            && !mods.alt
+            && self.overview_key(sym, mods.shift)
+        {
+            // Chosen and scrolled in the overview; nothing reaches the
+            // window under it.
         } else {
             action = self.config.shortcuts.get(mods, sym).cloned();
             // The menu key with no window in front is the desktop's.
@@ -590,6 +622,62 @@ impl Nexus {
         }
         self.suppressed_keys.insert(raw);
         FilterResult::Intercept(action)
+    }
+
+    /// Whether Start, search or another panel over the overview has the
+    /// keyboard: what is typed there is not for the grid behind it.
+    fn panel_has_keys(&self) -> bool {
+        let Some(Focus::Wayland(surface)) = self.keyboard_focus() else {
+            return false;
+        };
+        self.screens.iter().any(|s| {
+            layer_map_for_output(&s.output)
+                .layer_for_surface(&surface, WindowSurfaceType::ALL)
+                .is_some()
+        })
+    }
+
+    /// Whether the wheel turns the overview's grid: not over a panel.
+    fn wheel_scrolls_overview(&self) -> bool {
+        self.overview_open()
+            && !matches!(self.hit(self.pointer_location()), Hit::Surface { .. })
+    }
+
+    /// A plain key while the overview is open. True when it was used:
+    /// arrows and Tab choose a window, Page Up and Down scroll a page,
+    /// Enter opens the chosen one.
+    fn overview_key(&mut self, sym: Keysym, shift: bool) -> bool {
+        let si = self.current_screen();
+        let Some(screen) = self.screens.get(si) else {
+            return false;
+        };
+        let shape = crate::render::overview::shape(self, screen);
+        let cols = shape.cols.max(1) as isize;
+        let page_rows = ((shape.page / 180.0).floor() as isize).max(1);
+        match sym {
+            Keysym::Left => self.overview_select(-1),
+            Keysym::Right => self.overview_select(1),
+            Keysym::Up => self.overview_select(-cols),
+            Keysym::Down => self.overview_select(cols),
+            Keysym::Tab | Keysym::ISO_Left_Tab => {
+                self.overview_select(if shift { -1 } else { 1 })
+            }
+            Keysym::Prior => {
+                self.overview_scroll_by(si, -shape.page * 0.9);
+                self.overview_select(-cols * page_rows);
+            }
+            Keysym::Next => {
+                self.overview_scroll_by(si, shape.page * 0.9);
+                self.overview_select(cols * page_rows);
+            }
+            Keysym::Home => self.overview_select(isize::MIN / 2),
+            Keysym::End => self.overview_select(isize::MAX / 2),
+            Keysym::Return | Keysym::KP_Enter | Keysym::space => {
+                self.overview_activate()
+            }
+            _ => return false,
+        }
+        true
     }
 
     pub fn run_action(&mut self, action: &Action) {

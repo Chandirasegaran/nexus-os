@@ -175,6 +175,9 @@ struct Capture {
     marked: bool,
     ends_on_lock: bool,
     size: Size<i32, Physical>,
+    /// The scale the kept picture was drawn at. A new scale with the same
+    /// size still needs a new picture: places are worked out with it.
+    scale: f64,
     stopped: bool,
     frame: Option<Frame>,
     /// Buffer of a frame the client asked to have captured.
@@ -326,6 +329,7 @@ impl Dispatch<CopyManager, ()> for Nexus {
                     marked: rights.marked,
                     ends_on_lock: rights.ends_on_lock,
                     size: Size::default(),
+                    scale: 0.0,
                     stopped: false,
                     frame: None,
                     wanted: None,
@@ -521,6 +525,16 @@ fn size_of(state: &Nexus, source: &Source) -> Option<(Size<i32, Physical>, f64)>
     }
 }
 
+/// Whether a kept picture no longer matches its source. The scale counts
+/// as much as the size: at 125 % the picture keeps its pixels, but every
+/// place in it is worked out with the new scale.
+pub fn picture_stale(
+    kept: (Size<i32, Physical>, f64),
+    now: (Size<i32, Physical>, f64),
+) -> bool {
+    kept != now
+}
+
 /// Stop sessions whose screen or window is gone, and tell the rest when its
 /// size changes. Cheap when nothing is being captured.
 pub fn refresh(state: &mut Nexus) {
@@ -543,15 +557,21 @@ pub fn refresh(state: &mut Nexus) {
                 }
                 c.session.stopped();
             }
-            Some((size, _)) if size != c.size => {
+            Some((size, scale)) if picture_stale((c.size, c.scale), (size, scale)) => {
+                let resized = size != c.size;
                 c.size = size;
+                c.scale = scale;
+                // Drawn again from nothing, so the whole picture is damage
+                // and no place from the old scale survives.
                 c.kept = None;
-                if c.wanted.take().is_some()
-                    && let Some(f) = &c.frame
-                {
-                    f.failed(FailureReason::BufferConstraints);
+                if resized {
+                    if c.wanted.take().is_some()
+                        && let Some(f) = &c.frame
+                    {
+                        f.failed(FailureReason::BufferConstraints);
+                    }
+                    constraints(&state.captures.dmabuf, &c.session, size);
                 }
-                constraints(&state.captures.dmabuf, &c.session, size);
             }
             Some(_) => {}
         }
@@ -674,6 +694,11 @@ fn serve(
         }
         Source::Gone => return Err("no source".into()),
     };
+    if picture_stale((c.size, c.scale), (size, scale)) {
+        c.size = size;
+        c.scale = scale;
+        c.kept = None;
+    }
     let age = usize::from(c.kept.is_some());
     if c.kept.is_none() {
         let texture: GlesTexture =
@@ -770,4 +795,22 @@ pub fn into_shm(
         Ok(())
     })??;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_scale_makes_the_kept_picture_stale() {
+        // The reported fault: 125 % keeps the size, so a size-only check
+        // kept drawing with the old scale and the share tore apart.
+        let size: Size<i32, Physical> = (1920, 1080).into();
+        assert!(!picture_stale((size, 1.0), (size, 1.0)));
+        for scale in [1.25, 1.5, 2.0, 1.0] {
+            assert!(picture_stale((size, 1.0), (size, scale)) || scale == 1.0);
+        }
+        assert!(picture_stale((size, 1.25), (size, 1.0)), "and back");
+        assert!(picture_stale((size, 1.25), ((1280, 720).into(), 1.25)));
+    }
 }

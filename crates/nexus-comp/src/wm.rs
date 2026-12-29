@@ -749,6 +749,20 @@ impl Nexus {
         if open {
             self.leave_show_desktop(false);
             self.switcher = None;
+            // It opens where the window in front is seen, chosen.
+            self.overview_scroll.clear();
+            self.overview_selected = self.focused;
+            self.overview_ring = false;
+            if let Some(id) = self.focused
+                && let Some(w) = self.window(id)
+                && let Some(screen) = self.screens.get(self.screen_index(&w.screen))
+            {
+                let at = crate::render::overview::reveal(self, screen, id);
+                let name = screen.name();
+                self.overview_scroll.insert(name, at);
+            }
+        } else {
+            self.overview_touch = None;
         }
         let length = self.config.motion(motion::WORKSPACE).duration;
         self.overview.go(target, now, length);
@@ -757,6 +771,60 @@ impl Nexus {
         }
         tracing::info!(open, "overview");
         self.schedule_redraw();
+    }
+
+    /// Scroll one screen's overview grid by `delta`, held at both ends.
+    pub fn overview_scroll_by(&mut self, si: usize, delta: f64) {
+        let Some(screen) = self.screens.get(si) else {
+            return;
+        };
+        let shape = crate::render::overview::shape(self, screen);
+        if shape.max_scroll <= 0.0 || !delta.is_finite() {
+            return;
+        }
+        let at = (shape.scroll + delta).clamp(0.0, shape.max_scroll);
+        if at != shape.scroll {
+            let name = screen.name();
+            self.overview_scroll.insert(name, at);
+            self.schedule_redraw();
+        }
+    }
+
+    /// Move the overview's chosen window by `by` places in grid order,
+    /// scrolling it into view. `by` is in windows, columns included by
+    /// the caller for up and down.
+    pub fn overview_select(&mut self, by: isize) {
+        let si = self.current_screen();
+        let Some(screen) = self.screens.get(si) else {
+            return;
+        };
+        let ids = crate::render::overview::ids(self, screen);
+        if ids.is_empty() {
+            return;
+        }
+        let at = self
+            .overview_selected
+            .and_then(|id| ids.iter().position(|other| *other == id))
+            .map_or(0, |i| {
+                (i as isize + by).clamp(0, ids.len() as isize - 1) as usize
+            });
+        let id = ids[at];
+        self.overview_selected = Some(id);
+        self.overview_ring = true;
+        let scroll = crate::render::overview::reveal(self, screen, id);
+        let name = screen.name();
+        self.overview_scroll.insert(name, scroll);
+        self.schedule_redraw();
+    }
+
+    /// Open the overview's chosen window.
+    pub fn overview_activate(&mut self) {
+        if let Some(id) = self.overview_selected
+            && self.window(id).is_some()
+        {
+            self.overview_set(false);
+            self.activate(id);
+        }
     }
 
     /// Ctrl twice: show where the pointer is, until the next thing happens.
