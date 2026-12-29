@@ -2,9 +2,9 @@
 //! lamp on and off, and only accept what [`frame::live`] accepts.
 
 use crate::{
-    Frame, Model, Stream,
+    Found, Frame, Model, Stream,
     face::{Event, Hint, Verdict},
-    frame,
+    frame::{self, LEAST},
 };
 use std::time::{Duration, Instant};
 
@@ -16,6 +16,8 @@ pub struct Limits {
     pub enrol: Duration,
     /// Between two looks that are kept, so that they differ.
     pub gap: Duration,
+    /// How long set-up waits for the person to lean back.
+    pub lean: Duration,
 }
 
 impl Default for Limits {
@@ -24,12 +26,13 @@ impl Default for Limits {
             attempt: Duration::from_secs(5),
             enrol: Duration::from_secs(60),
             gap: Duration::from_millis(900),
+            lean: Duration::from_secs(15),
         }
     }
 }
 
 /// Where not even the brightest tenth is lighter than this with the lamp on,
-/// nothing can be judged.
+/// nothing can be judged, but for a face far away that the lamp test accepts.
 const DARK: f32 = 25.0;
 /// Between two pictures of a pair, a lamp that works changes at least this much
 /// in the brightest tenth.
@@ -38,18 +41,32 @@ const BLINKS: f32 = 8.0;
 const STILL: u32 = 12;
 /// Pairs that must be accepted, one after the other.
 const NEEDED: u32 = 2;
+/// The same for a face smaller than a close one: there is less of it to judge.
+const NEEDED_SMALL: u32 = 3;
 /// Pairs with a face that is not accepted before the answer is no.
 const REFUSED: u32 = 8;
 /// Looks taken: straight, to one side, to the other.
 pub const PLAN: [(Hint, usize); 3] = [(Hint::Straight, 5), (Hint::Left, 2), (Hint::Right, 2)];
-/// Width of the face against the picture.
-const SMALL: f32 = 0.22;
+/// Looks taken after those, leaning back, at set-up.
+const FAR: usize = 3;
+/// A face leaning back is at most this much as wide as it was before.
+const SMALLER: f32 = 0.75;
+/// Leaning back is asked for only when that leaves this much above [`LEAST`].
+const ROOM: f32 = 1.1;
+/// Width of the face against the picture, above which it is too close.
 const LARGE: f32 = 0.6;
 
 /// The next two pictures, the brighter one first.
 fn pair(stream: &mut dyn Stream) -> std::io::Result<(Frame, Frame)> {
     let (a, b) = (stream.next_frame()?, stream.next_frame()?);
     Ok(if a.mean() >= b.mean() { (a, b) } else { (b, a) })
+}
+
+/// Too dark to judge? A face far away fills less than the brightest tenth, so
+/// one that the lamp test accepts says that there is light enough.
+fn dim(lit: &Frame, unlit: &Frame, faces: &[Found]) -> bool {
+    lit.bright() < DARK
+        && !matches!(faces, [f] if frame::small(lit, f) && frame::live(lit, unlit, f))
 }
 
 fn likeness(a: &[f32], b: &[f32]) -> f32 {
@@ -88,23 +105,24 @@ pub fn attempt(
     };
     let start = Instant::now();
     let (mut right, mut refused, mut dark, mut far, mut pairs) = (0, 0, 0, 0, 0u32);
+    let mut needed = NEEDED;
     while start.elapsed() < limits.attempt && !gone() {
         let Ok((lit, unlit)) = pair(stream.as_mut()) else {
             return end(Verdict::Camera, refused > 0);
         };
         pairs += 1;
-        if lit.bright() < DARK {
+        let faces = model.detect(&lit);
+        if dim(&lit, &unlit, &faces) {
             dark += 1;
             right = 0;
             continue;
         }
-        let faces = model.detect(&lit);
         let [found] = faces[..] else {
             right = 0;
             continue;
         };
         // Too small to judge: it costs no try.
-        if found.width < lit.width as f32 * SMALL {
+        if found.width < LEAST {
             far += 1;
             right = 0;
             continue;
@@ -114,8 +132,14 @@ pub fn attempt(
                 .embed(&lit, &found)
                 .is_some_and(|e| known(&e, looks, model.threshold()));
         if accepted {
+            if right == 0 {
+                needed = NEEDED;
+            }
+            if frame::small(&lit, &found) {
+                needed = NEEDED_SMALL;
+            }
             right += 1;
-            if right >= NEEDED {
+            if right >= needed {
                 return end(Verdict::Yes, true);
             }
         } else {
@@ -135,6 +159,45 @@ pub fn attempt(
     } else {
         end(Verdict::Nobody, false)
     }
+}
+
+/// Pairs of pictures one measurement looks at.
+const MEASURED: u32 = 10;
+
+/// The numbers an attempt goes by, for the owner to check the limits against:
+/// a line for each pair of pictures, in words. No picture, no name. Nothing is
+/// decided and nothing is counted. `tell` returns false when nobody listens.
+pub fn measure(
+    stream: std::io::Result<Box<dyn Stream>>,
+    model: &dyn Model,
+    looks: &[Vec<f32>],
+    tell: &mut dyn FnMut(&str) -> bool,
+) -> Result<(), &'static str> {
+    let mut stream = stream.map_err(|_| "camera")?;
+    for _ in 0..MEASURED {
+        let (lit, unlit) = pair(stream.as_mut()).map_err(|_| "camera")?;
+        let faces = model.detect(&lit);
+        let mut line = format!(
+            "faces {}, brightest {:.0} (dark below {DARK})",
+            faces.len(),
+            lit.bright()
+        );
+        if let [found] = faces[..] {
+            line += &format!(", face {:.0} of {} wide (least {LEAST})", found.width, lit.width);
+            if let Some(light) = frame::Light::of(&lit, &unlit, &found) {
+                line += &format!(", {}, live {}", light.numbers(), light.live());
+            }
+            if let Some(look) = model.embed(&lit, &found) {
+                let best = looks.iter().map(|l| likeness(l, &look)).fold(-1.0, f32::max);
+                line += &format!(", likeness {best:.2} (least {})", model.threshold());
+            }
+        }
+        if !tell(&line) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Ok(())
 }
 
 /// The part of the picture the set-up window shows: the middle square, small.
@@ -170,21 +233,25 @@ pub fn show(
     let mut said = None;
     while start.elapsed() < limit {
         let (lit, unlit) = pair(stream.as_mut()).map_err(|_| "camera")?;
-        still = if lit.bright() - unlit.bright() < BLINKS { still + 1 } else { 0 };
+        let changes = lit.bright() - unlit.bright() >= BLINKS;
         if shown.is_none_or(|t| t.elapsed() >= Duration::from_millis(90)) {
             shown = Some(Instant::now());
             if !tell(preview(&lit)) {
                 return Ok(());
             }
         }
+        let faces = model.detect(&lit);
+        // A face far away changes less than that, and shows that the lamp works.
+        let works = changes || matches!(faces[..], [f] if frame::live(&lit, &unlit, &f));
+        still = if works { 0 } else { still + 1 };
         let hint = if still >= STILL {
             Hint::NoLamp
-        } else if lit.bright() < DARK {
+        } else if dim(&lit, &unlit, &faces) {
             Hint::Dark
         } else {
-            match model.detect(&lit)[..] {
+            match faces[..] {
                 [] => Hint::Straight,
-                [f] if f.width < lit.width as f32 * SMALL => Hint::Closer,
+                [f] if f.width < LEAST => Hint::Closer,
                 [f] if f.width > lit.width as f32 * LARGE => Hint::Back,
                 [_] => Hint::Ready,
                 _ => Hint::OnePerson,
@@ -210,7 +277,11 @@ fn turned(wanted: Hint, yaw: f32) -> bool {
 
 /// Learn a face. `before` are looks already kept, which the new ones must
 /// belong to. `tell` returns false when nobody listens: then it ends with
-/// nothing. The looks come back only when all were taken.
+/// nothing.
+///
+/// A new face is learned as the person sits and then leaning back. Where they
+/// cannot lean back, or the time runs out there, the first looks are enough,
+/// and `Hint::NearOnly` says so. Looks added later are taken where they sit.
 pub fn enrol(
     stream: std::io::Result<Box<dyn Stream>>,
     model: &dyn Model,
@@ -220,13 +291,34 @@ pub fn enrol(
 ) -> Result<Vec<Vec<f32>>, &'static str> {
     let mut stream = stream.map_err(|_| "camera")?;
     let start = Instant::now();
-    let total: usize = PLAN.iter().map(|p| p.1).sum();
+    let near: usize = PLAN.iter().map(|p| p.1).sum();
+    let total = near + if before.is_empty() { FAR } else { 0 };
     let mut looks: Vec<Vec<f32>> = Vec::with_capacity(total);
+    // How wide the face was in each of the first looks.
+    let mut widths: Vec<f32> = Vec::with_capacity(near);
+    // Leaning back: since when, and the widest a face may be then.
+    let mut back: Option<(Instant, f32)> = None;
     let mut last: Option<Instant> = None;
     let mut shown: Option<Instant> = None;
     let mut said = None;
     while looks.len() < total {
-        if start.elapsed() > limits.enrol {
+        if looks.len() == near && back.is_none() {
+            widths.sort_by(f32::total_cmp);
+            let widest = widths[near / 2] * SMALLER;
+            // Already about as far away as a face is judged.
+            if widest < LEAST * ROOM {
+                break;
+            }
+            back = Some((Instant::now(), widest));
+        }
+        let late = start.elapsed() > limits.enrol;
+        if back.is_some_and(|(since, _)| late || since.elapsed() > limits.lean) {
+            if looks.len() == near && !tell(Event::Hint(Hint::NearOnly)) {
+                return Err("cancelled");
+            }
+            break;
+        }
+        if late {
             return Err("time");
         }
         let (lit, unlit) = pair(stream.as_mut()).map_err(|_| "camera")?;
@@ -236,7 +328,7 @@ pub fn enrol(
                 return Err("cancelled");
             }
         }
-        let mut wanted = Hint::Straight;
+        let mut wanted = if back.is_some() { Hint::LeanBack } else { Hint::Straight };
         let mut had = 0;
         for (hint, count) in PLAN {
             had += count;
@@ -247,9 +339,9 @@ pub fn enrol(
         }
         let faces = model.detect(&lit);
         let found = match faces[..] {
-            _ if lit.bright() < DARK => Err(Hint::Dark),
+            _ if dim(&lit, &unlit, &faces) => Err(Hint::Dark),
             [] => Err(Hint::Straight),
-            [f] if f.width < lit.width as f32 * SMALL => Err(Hint::Closer),
+            [f] if f.width < LEAST => Err(Hint::Closer),
             [f] if f.width > lit.width as f32 * LARGE => Err(Hint::Back),
             [f] => Ok(f),
             _ => Err(Hint::OnePerson),
@@ -257,17 +349,23 @@ pub fn enrol(
         let hint = match found {
             Err(hint) => hint,
             Ok(f) if !turned(wanted, f.yaw) => wanted,
+            Ok(f) if back.is_some_and(|(_, widest)| f.width > widest) => wanted,
             Ok(f) if !frame::live(&lit, &unlit, &f) => Hint::NotLive,
             Ok(_) if last.is_some_and(|t| t.elapsed() < limits.gap) => wanted,
             Ok(f) => match model.embed(&lit, &f) {
                 None => wanted,
                 Some(look) => {
-                    // One person from the first look to the last.
-                    let first = if before.is_empty() { &looks[..] } else { before };
+                    // One person from the first look to the last. A look from
+                    // further away is held against the close ones alone.
+                    let close = &looks[..looks.len().min(near)];
+                    let first = if before.is_empty() { close } else { before };
                     if !first.is_empty() && !known(&look, first, model.threshold()) {
                         Hint::Changed
                     } else {
                         looks.push(look);
+                        if widths.len() < near {
+                            widths.push(f.width);
+                        }
                         last = Some(Instant::now());
                         if !tell(Event::Progress((looks.len() * 100 / total) as u8)) {
                             return Err("cancelled");

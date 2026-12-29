@@ -127,6 +127,8 @@ pub struct FaceSetup {
     percent: u8,
     hint: Option<face::Hint>,
     picture: Option<image::Handle>,
+    /// The looks from further away were not taken.
+    near_only: bool,
 }
 
 impl FaceSetup {
@@ -220,6 +222,7 @@ fn face_start(s: &mut Shared, add: bool, fx: &mut Fx) {
         percent: 0,
         hint: None,
         picture: None,
+        near_only: false,
     });
     fx.sheet = Some(Sheet::Face(FaceStep::Password));
 }
@@ -266,13 +269,17 @@ pub fn face_news(s: &mut Shared, news: FaceNews, fx: &mut Fx) {
             fx.sheet = Some(Sheet::Face(setup.step()));
         }
         FaceNews::Hint(h) => {
+            setup.near_only |= h == face::Hint::NearOnly;
             setup.hint = Some(h);
             fx.sheet = Some(Sheet::Face(setup.step()));
         }
         FaceNews::End(end) => {
+            let note = setup.near_only.then_some(
+                "It learned your face from close by only. If it misses you further away, sit there and choose Improve recognition.",
+            );
             s.face = None;
             fx.sheet = Some(Sheet::Face(match &end {
-                None => FaceStep::Done(None),
+                None => FaceStep::Done(note),
                 Some(why) => FaceStep::Failed(face_failed(why)),
             }));
             fx.task(system::later(|| Msg::Accounts(Box::new(read()), None)));

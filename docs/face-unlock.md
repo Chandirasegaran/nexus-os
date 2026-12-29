@@ -7,7 +7,8 @@ Built for 0.1.2. It is there only in a build that was given the two models (see
 **What has been tried:** the whole flow with a made-up camera and model, and the
 two real models on empty pictures, noise and a face drawn by arithmetic. The lamp of one infrared
 camera was tried. **No face of a person has been tried**, so nothing is known
-about how well it knows people or how well it refuses a photo. It is not
+about how well it knows people or how well it refuses a photo. How far away it
+works (see "Distance") is worked out, not measured. It is not
 certified and gets its own security review (phase 6 of `PLAN.md`).
 
 ## Parts
@@ -50,13 +51,15 @@ in a dark room fills only a part.
   form is read. A camera made by software, such as v4l2loopback, never counts. Ordinary webcams are refused:
   Settings says "Needs an infrared camera: a photo could fool an ordinary one."
   With no camera at all, nothing is shown.
-- **Lamp on and off.** Pictures are taken in pairs. The face must get at least 30
-  (of 255) more light with the lamp on, 1.8 times what the background gets, and
-  its middle 1.12 times what its edge gets. A screen adds nothing; flat paper is
-  lit like its surroundings or evenly. A camera whose lamp never goes off is
-  refused. **These numbers are guesses** and must be measured on real cameras.
-  A shaped mask would pass, and a curved print might.
-- **Exactly one face**, accepted in two pairs one after the other.
+- **Lamp on and off.** Pictures are taken in pairs. The face must get more light
+  with the lamp on (see "Distance" for how much), 1.8 times what the background
+  gets, and its middle 1.12 times what its edge gets. A screen adds nothing;
+  paper that is lit like its surroundings or evenly is refused. A camera whose
+  lamp never goes off is refused. **These numbers are guesses** and must be
+  measured on real cameras. A shaped mask would pass, a curved print might, and
+  so might a flat print (see "Weak points").
+- **Exactly one face** in the whole picture, accepted in two pairs one after the
+  other, or three for a face smaller than a close one.
 - **Three failures**, then the password only, until the password is used again.
   The count is written before the camera opens. "Nobody there", "too dark", a
   face too far away and a camera fault do not count.
@@ -83,6 +86,57 @@ in a dark room fills only a part.
 - **A missing or broken service** is a no. On the lock screen face unlock is a
   conversation of its own beside the password; at login and in the password
   window it is a line that is ignored unless it succeeds.
+
+## Distance
+
+It first worked only at 30 to 40 cm: a face had to fill 0.22 of the picture's
+width (141 of 640 pixels, about 43 cm for a 15 cm face and a camera of 77
+degrees), and the lamp had to add 30 whatever the distance.
+
+| | Rule |
+|---|---|
+| Least size | 72 pixels wide in the camera's picture |
+| A "close" face | 0.22 of the picture's width or more: judged as before |
+| Light the lamp adds, close | at least 30 of 255 |
+| Smaller | at least 30 x (width / close width) squared, never under 8; at most 200 x the same square |
+| Pairs accepted in a row | 2 when close, 3 when smaller |
+
+- **72 pixels.** The recogniser compares pictures of 112x112 with the eyes 35
+  pixels apart. A face 72 wide has them about 30 apart, so it is enlarged by a
+  fifth at most. On a 640 pixel camera of 75 to 80 degrees that is about 80 cm.
+  A camera of 340 pixels gains nothing: there 72 pixels is as close as before.
+- **The square.** The lamp's light falls with the square of the distance. The
+  floor of 8 is there for noise: light is counted only where the lit picture is
+  brighter, so noise alone adds about 3 (for a noise of 5 in each picture, a
+  guess), however many pixels there are.
+- **The most.** A smaller face that is brighter than any face at that size is
+  something nearer than it looks, such as the photo on an identity card held
+  before the camera. It stops only a bright one.
+- **Finding a small face.** Where the whole picture shows no face of 96 pixels,
+  the middle half is looked at again, enlarged two times. The score a face needs
+  is the same. Faces of the first look are never taken away, so somebody at the
+  edge still makes it two.
+- **Dark.** A face far away fills less than the brightest tenth of the picture,
+  so a small face that passes the lamp test is not "Too dark".
+- **A wall close behind** is lit nearly as much as a head far from the camera.
+  At 80 cm the wall has to be about 1.1 m or more from the camera, more when the
+  shoulders fill much of the picture. Nearer, the person is refused and that
+  costs a try. This is accepted: the rule is what refuses pictures.
+
+Under 72 pixels the answer is "Come closer" and costs no try. A face of 72
+pixels or more that fails the lamp test does cost one.
+
+**Learning at two distances.** Set-up takes nine looks as the person sits (five
+straight, two to each side), then asks "Lean back a little" and takes three at a
+face at most three quarters as wide. Each must be live and the same person as
+the first nine. If after 15 seconds there is none, or the face was already too
+small to ask, set-up ends with the nine; in the first case Settings says that it
+learned from close by only. "Improve recognition" takes nine where the person
+sits and does not ask to lean. Face data from before stays good; nobody has to
+set up again.
+
+**Windows.** Microsoft gives no distance on its page about face sign-in. It asks
+presence sensors that use a camera to work from 0.2 to 1.2 m.
 
 ## What is kept
 
@@ -129,6 +183,19 @@ Taken while building; each stands until the owner says otherwise.
 
 - A program running as the user can ask `verify` for that user: it learns yes or
   no, turns the camera on (the mark shows) and can use up the three tries.
+- **A flat print may pass the light test.** The "depth" rule compares the added
+  light of the middle and the edge, which is also what the ink does: a print
+  whose middle is lighter than its edge, held away from the wall, passes it at
+  any distance (tried with made-up pictures). Then only the recogniser is in the
+  way, and it is made to know a face in a print. This was so before the change
+  of distance too.
+- A small photo, such as on an identity card, can now be large enough when held
+  14 cm from the camera. The most a small face may add refuses a bright one; a
+  grey print or a weak lamp may stay under it.
+- A new face now has twelve looks and not nine, three of them small ones that
+  say less about the person. Each look is one more chance for a stranger. Forty
+  is still the most, which is what the threshold was chosen for. How alike a
+  stranger's far look is to a stored one is not known.
 - With the administrator switch on, a program that takes the place of our
   password window could send the face mark while the person sits there, and gain
   root without a click. The fingerprint reader needs a touch; a camera does not.
@@ -199,7 +266,9 @@ limits of the light test and the guess of the head's turn are guesses too.
 Measured on 26 December 2026 on a desktop (Intel i5-14400), release build, with
 a drawn face and a made-up camera at 30 pictures a second
 (`cargo run --release -p face-standin --example measure -- FOLDER`). The laptop
-has not been measured.
+has not been measured. It was measured before the second look: a face under 96
+pixels, or an empty room, now costs one more search (21 ms) for each pair, and
+one more when its numbers are taken. That has not been measured.
 
 | | Measured |
 |---|---|
@@ -267,7 +336,9 @@ The Arch wiki page on Howdy could not be read.
 ## Tests
 
 `cargo test -p face-standin` (refusals first, over the real socket),
-`cargo test -p nexus-faced` (file checks and decoding, with a made-up network),
+`cargo test -p nexus-faced` (file checks, decoding and the second look with a
+made-up network; `tests/distance.rs` has made-up pictures of a head, prints and
+a screen at 30 to 100 cm),
 `tools/dev/smoke.sh face face-screens face-offer` (real PAM, polkit,
 `nexus-authd`, lock and login screen, Settings; pictures light and dark). With
 the two files at hand:
@@ -312,5 +383,39 @@ and keep what it printed.
     your account.
 13. `systemd-analyze security nexus-faced.service`, and `ps -o rss= -C nexus-faced`
     during and after a look.
+
+### Distance
+
+Set up again, leaning back when asked. Measure the distance from the camera with
+a tape. This command prints ten lines of numbers for what the camera sees now,
+against your stored face. It runs only as root, keeps and counts nothing, and
+prints no picture and no name:
+
+```sh
+sudo python3 -I -c 'import socket, sys
+s = socket.socket(socket.AF_UNIX); s.connect("/run/nexus-faced.sock")
+s.sendall(b"measure\0" + sys.argv[1].encode() + b"\0\n")
+print(s.makefile().read(), end="")' "$USER"
+```
+
+At **30, 50, 80 and 100 cm**, once in a lit room and once in the dark:
+
+1. Run the command with yourself in front. Note `face` (pixels wide), `added`
+   (and its least and most), `near`, `depth`, `likeness`, `live` and `brightest`.
+2. Lock and try ten times. Note how many unlock, how long it takes, and what the
+   lock screen says when not. Use the password between tries, so that three
+   failures do not stop it.
+3. With a printed photo of yourself (matte and glossy, on the wall and held in
+   the air, cut out too), a phone and a tablet showing your photo: run the
+   command, then try. **None may unlock.** Also hold a small photo, such as an
+   identity card, 10 to 20 cm from the camera.
+4. Another person, and a relative if one is willing: run the command (the
+   `likeness` is the number that matters; it must stay well under 0.5), then try
+   ten times. None may unlock.
+5. You and another person together, one at the edge of the picture: must not
+   unlock.
+
+Also: at 80 cm move towards a wall until it stops working and note how far the
+wall is; and set up once without leaning back.
 
 To switch the whole feature off: `sudo systemctl mask --now nexus-faced.socket`.

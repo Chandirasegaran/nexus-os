@@ -51,7 +51,8 @@ Last updated: 25 December 2026, on branch `main`. The design is in [docs/PLAN.md
       for the add-on** (the owner's account; without it Firefox gets nothing),
       a run of the add-on in Firefox ESR, two real lines, Chrome
 - [ ] Face unlock with an infrared camera: built, shown only in a build with the
-      models; needs a real computer and its thresholds measured ([docs/face-unlock.md](docs/face-unlock.md))
+      models; needs a real computer and its thresholds measured, at 30 to 100 cm
+      ([docs/face-unlock.md](docs/face-unlock.md))
 - [ ] Remote desktop, both ways
   - [x] Others connect to this computer (`docs/remote-desktop.md`); tried in containers only
   - [ ] Try on real computers and networks, with Windows and phone clients
