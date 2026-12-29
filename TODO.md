@@ -66,6 +66,10 @@ Last updated: 29 December 2026, on branch `main`, after release 0.1.2. The desig
   - [ ] Whole frames: a screen larger than 8 MB comes in strips (`docs/remote-desktop.md`)
 - [x] Digital wellbeing: time by app, app limits, Focus, breaks, evening (`docs/wellbeing.md`)
 - [x] Digital wellbeing: the grey picture in the evening
+- [x] Memory runs out: a warning, and the program that fills it is paused; nothing is
+      closed by NexusOS (`docs/low-memory.md`); tried in containers and one emulated
+      virtual machine
+  - [ ] Try on Debian 13 on a real computer: heavy daily use, the live system, an update
 - [ ] Theme editor
 - [ ] Kit for building apps
 - [x] Updates of NexusOS from our signed source, with channels and a slow start ([docs/upgrades.md](docs/upgrades.md))

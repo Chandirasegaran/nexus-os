@@ -22,6 +22,7 @@ nexus-ui = { path = "../nexus-ui" }
 nexus-motion = { path = "../nexus-motion" }
 nexus-ipc = { path = "../nexus-ipc" }
 nexus-launcher = { path = "../nexus-launcher" }
+nexus-memory = { path = "../nexus-memory" }
 nexus-notifications = { path = "../nexus-notifications" }
 nexus-system = { path = "../nexus-system" }
 nexus-tray = { path = "../nexus-tray" }
