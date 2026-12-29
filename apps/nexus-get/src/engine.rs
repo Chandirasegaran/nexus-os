@@ -811,6 +811,11 @@ impl Engine {
                 Mode::Plain { .. } => t.plain_done,
             };
             if complete {
+                // Begun again in one request, a server may have sent something
+                // else, such as a page that asks to sign in.
+                if self.request.expect_size.is_some_and(|size| size != done) {
+                    return State::Failed(Trouble::OtherFile);
+                }
                 if !t.released {
                     self.set(|s| {
                         s.state = State::Held;
