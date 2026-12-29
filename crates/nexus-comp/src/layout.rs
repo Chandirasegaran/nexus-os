@@ -415,15 +415,147 @@ pub const OVERVIEW_TOP: i32 = 140;
 /// Room under each window of the overview for its name.
 pub const OVERVIEW_NAME: i32 = 36;
 
-/// Lay `windows` out as the overview grid inside `area` (the work area).
-pub fn overview(windows: &[Rect], area: Rect) -> Vec<Cell> {
+/// The narrowest a window picture in the overview may be, unless the
+/// window itself is narrower: smaller than this and nothing is recognised.
+pub const OVERVIEW_MIN_W: f64 = 200.0;
+
+/// The overview grid at one scroll place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OverviewGrid {
+    pub cells: Vec<Cell>,
+    pub cols: usize,
+    /// The scroll place used, held inside `0..=max_scroll`.
+    pub scroll: f64,
+    pub max_scroll: f64,
+    /// One page of scrolling: the height of the grid's window.
+    pub page: f64,
+}
+
+/// Where the grid's window is inside `area`: under the strip, above the
+/// bottom of the work area. What is drawn and what is clicked are both
+/// cut to this, at every scroll place and scale.
+pub fn overview_viewport(area: Rect) -> Rectangle<f64, Logical> {
+    Rectangle::new(
+        (
+            f64::from(area.loc.x),
+            f64::from(area.loc.y + OVERVIEW_TOP),
+        )
+            .into(),
+        (
+            f64::from(area.size.w.max(1)),
+            f64::from((area.size.h - OVERVIEW_TOP - 8).max(1)),
+        )
+            .into(),
+    )
+}
+
+/// Lay `windows` out as the overview grid inside `area` (the work area),
+/// scrolled by `scroll`. With few windows it is the old fitted grid; with
+/// many, pictures stay recognisable and the grid scrolls up and down
+/// under the workspace strip instead of shrinking them.
+pub fn overview_grid(windows: &[Rect], area: Rect, scroll: f64) -> OverviewGrid {
     let n = windows.len();
-    let cols = match n {
-        0 | 1 => 1,
+    let page = overview_viewport(area).size.h;
+    if n == 0 {
+        return OverviewGrid {
+            cells: Vec::new(),
+            cols: 1,
+            scroll: 0.0,
+            max_scroll: 0.0,
+            page,
+        };
+    }
+    let fitted_cols = match n {
+        1 => 1,
         2 | 4 => 2,
         3 | 5 | 6 => 3,
         _ => (n as f64).sqrt().ceil() as usize,
     };
+    let fitted = fitted_cells(windows, area, fitted_cols);
+    let recognisable = windows.iter().zip(&fitted).all(|(w, c)| {
+        f64::from(w.size.w.max(1)) * c.scale >= OVERVIEW_MIN_W - 1.0
+            || w.size.w as f64 <= OVERVIEW_MIN_W
+    });
+    if recognisable {
+        return OverviewGrid {
+            cells: fitted,
+            cols: fitted_cols,
+            scroll: 0.0,
+            max_scroll: 0.0,
+            page,
+        };
+    }
+    // Columns of at least the narrowest recognisable picture, plus room
+    // around it; rows as tall as their tallest picture and its name.
+    let cols = (((area.size.w - 48).max(1) as f64) / (OVERVIEW_MIN_W + 28.0))
+        .floor()
+        .clamp(1.0, n as f64) as usize;
+    let cw = f64::from((area.size.w - 48).max(1)) / cols as f64;
+    let scales: Vec<f64> = windows
+        .iter()
+        .map(|w| {
+            let (ww, wh) = (f64::from(w.size.w.max(1)), f64::from(w.size.h.max(1)));
+            // A tall window does not make a row taller than most of the
+            // screen; its picture is then narrower, as its shape asks.
+            0.9f64
+                .min((cw - 28.0) / ww)
+                .min(page * 0.62 / wh)
+                .max(0.02)
+        })
+        .collect();
+    let rows = n.div_ceil(cols);
+    let mut row_y = Vec::with_capacity(rows);
+    let mut row_h = Vec::with_capacity(rows);
+    let mut y = 0.0;
+    for row in 0..rows {
+        let h = (row * cols..((row + 1) * cols).min(n))
+            .map(|i| f64::from(windows[i].size.h.max(1)) * scales[i])
+            .fold(0.0, f64::max)
+            + f64::from(OVERVIEW_NAME)
+            + 28.0;
+        row_y.push(y);
+        row_h.push(h);
+        y += h;
+    }
+    let max_scroll = (y - page).max(0.0);
+    let scroll = if scroll.is_nan() {
+        0.0
+    } else {
+        scroll.clamp(0.0, max_scroll)
+    };
+    let cells = windows
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            let (ww, wh) = (f64::from(w.size.w.max(1)), f64::from(w.size.h.max(1)));
+            let scale = scales[i];
+            let row = i / cols;
+            let in_row = if row == rows - 1 {
+                n - row * cols
+            } else {
+                cols
+            };
+            let x0 = f64::from(area.loc.x) + (f64::from(area.size.w) - in_row as f64 * cw) / 2.0;
+            Cell {
+                x: x0 + (i % cols) as f64 * cw + (cw - ww * scale) / 2.0,
+                y: f64::from(area.loc.y + OVERVIEW_TOP) + row_y[row] - scroll
+                    + (row_h[row] - f64::from(OVERVIEW_NAME) - wh * scale) / 2.0,
+                scale,
+            }
+        })
+        .collect();
+    OverviewGrid {
+        cells,
+        cols,
+        scroll,
+        max_scroll,
+        page,
+    }
+}
+
+/// The old grid: everything fitted into the area at once.
+fn fitted_cells(windows: &[Rect], area: Rect, cols: usize) -> Vec<Cell> {
+    let n = windows.len();
     let rows = n.div_ceil(cols).max(1);
     let cw = f64::from((area.size.w - 48).max(1)) / cols as f64;
     let ch = f64::from((area.size.h - OVERVIEW_TOP - 8).max(1)) / rows as f64;
@@ -448,6 +580,31 @@ pub fn overview(windows: &[Rect], area: Rect) -> Vec<Cell> {
             }
         })
         .collect()
+}
+
+/// The scroll place that brings window `index`, with its name, into the
+/// grid's window, moving as little as it can from `scroll`.
+pub fn overview_reveal(windows: &[Rect], area: Rect, index: usize, scroll: f64) -> f64 {
+    let grid = overview_grid(windows, area, 0.0);
+    let (Some(cell), Some(w)) = (grid.cells.get(index), windows.get(index)) else {
+        return grid.scroll;
+    };
+    let view = overview_viewport(area);
+    let top = cell.y - view.loc.y;
+    let bottom = top + f64::from(w.size.h.max(1)) * cell.scale + f64::from(OVERVIEW_NAME);
+    let scroll = if scroll.is_nan() {
+        0.0
+    } else {
+        scroll.clamp(0.0, grid.max_scroll)
+    };
+    let wanted = if top < scroll {
+        top
+    } else if bottom > scroll + view.size.h {
+        bottom - view.size.h
+    } else {
+        scroll
+    };
+    wanted.clamp(0.0, grid.max_scroll)
 }
 
 /// Where a window of size `thumb` dropped at `wanted` stays in the overview, and
@@ -495,6 +652,30 @@ pub fn strip(count: usize, area: Rect) -> Vec<Rect> {
             )
         })
         .collect()
+}
+
+/// A window's little picture inside a workspace thumbnail, cut at the
+/// thumbnail's edge: a window hanging over the screen's edge is not drawn
+/// onto the next thumbnail or the "new workspace" button.
+pub fn strip_window(
+    slot: Rect,
+    area: Rect,
+    window: Rect,
+) -> Option<Rectangle<f64, Logical>> {
+    let k = f64::from(slot.size.w) / f64::from(area.size.w.max(1));
+    let small = Rectangle::new(
+        (
+            f64::from(slot.loc.x) + f64::from(window.loc.x - area.loc.x) * k,
+            f64::from(slot.loc.y) + f64::from(window.loc.y - area.loc.y) * k,
+        )
+            .into(),
+        (
+            f64::from(window.size.w) * k,
+            f64::from(window.size.h) * k,
+        )
+            .into(),
+    );
+    small.intersection(slot.to_f64())
 }
 
 #[cfg(test)]
@@ -645,7 +826,7 @@ mod tests {
         let area = r(0, 0, 1280, 740);
         for n in 1..=12 {
             let windows = vec![r(10, 10, 900, 600); n];
-            let cells = overview(&windows, area);
+            let cells = overview_grid(&windows, area, 0.0).cells;
             let boxes: Vec<_> = cells
                 .iter()
                 .map(|c| (c.x, c.y, c.x + 900.0 * c.scale, c.y + 600.0 * c.scale + f64::from(OVERVIEW_NAME)))
@@ -659,6 +840,70 @@ mod tests {
         }
         assert_eq!(strip(3, area).len(), 4);
     }
+
+    #[test]
+    fn many_windows_scroll_instead_of_shrinking() {
+        // A laptop at 100 % and at 200 %: the logical area halves.
+        for area in [r(0, 0, 1536, 864), r(0, 0, 768, 432), r(0, 32, 1280, 740)] {
+            for n in 1..=60 {
+                let windows = vec![r(10, 10, 900, 600); n];
+                let grid = overview_grid(&windows, area, 0.0);
+                for c in &grid.cells {
+                    assert!(
+                        900.0 * c.scale >= OVERVIEW_MIN_W - 1.0,
+                        "{n} windows in {area:?}: {} px wide",
+                        900.0 * c.scale
+                    );
+                }
+                if n > 23 {
+                    assert!(grid.max_scroll > 0.0, "{n} windows must scroll");
+                }
+                // Scrolling moves every picture up by the same amount and
+                // is held at both ends.
+                let end = overview_grid(&windows, area, f64::INFINITY);
+                assert_eq!(end.scroll, end.max_scroll);
+                let back = overview_grid(&windows, area, -50.0);
+                assert_eq!(back.scroll, 0.0);
+                for (a, b) in grid.cells.iter().zip(&end.cells) {
+                    assert!((a.y - b.y - end.max_scroll).abs() < 0.01);
+                    assert_eq!((a.x, a.scale), (b.x, b.scale));
+                }
+                // The last window can be brought into view, name and all.
+                let at = overview_reveal(&windows, area, n - 1, 0.0);
+                let shown = overview_grid(&windows, area, at);
+                let view = overview_viewport(area);
+                let cell = shown.cells[n - 1];
+                assert!(cell.y >= view.loc.y - 0.01, "{n}: {cell:?} above {view:?}");
+                assert!(
+                    cell.y + 600.0 * cell.scale + f64::from(OVERVIEW_NAME)
+                        <= view.loc.y + view.size.h + 0.01,
+                    "{n}: {cell:?} below {view:?}"
+                );
+            }
+        }
+        // Few windows look as before: fitted, no scrolling.
+        let area = r(0, 0, 1280, 740);
+        let windows = vec![r(10, 10, 900, 600); 6];
+        let grid = overview_grid(&windows, area, 100.0);
+        assert_eq!((grid.scroll, grid.max_scroll), (0.0, 0.0));
+        assert_eq!(grid.cells, fitted_cells(&windows, area, 3));
+    }
+
+    #[test]
+    fn strip_pictures_are_cut_at_their_edge() {
+        let area = r(0, 0, 1280, 740);
+        let slots = strip(2, area);
+        // Hanging over the right and bottom edges of the screen.
+        let hanging = r(1100, 600, 600, 400);
+        let small = strip_window(slots[0], area, hanging).unwrap();
+        let slot = slots[0].to_f64();
+        assert!(small.loc.x >= slot.loc.x && small.loc.y >= slot.loc.y);
+        assert!(small.loc.x + small.size.w <= slot.loc.x + slot.size.w + 0.01);
+        assert!(small.loc.y + small.size.h <= slot.loc.y + slot.size.h + 0.01);
+        // Wholly off the screen: nothing is drawn.
+        assert_eq!(strip_window(slots[0], area, r(2000, 0, 300, 200)), None);
+    }
+
     #[test]
     fn a_window_goes_to_the_screen_that_lies_that_way() {
         use Direction as D;

@@ -33,7 +33,7 @@ use smithay::{
                 render_elements_from_surface_tree,
             },
             texture::TextureRenderElement,
-            utils::{Relocate, RelocateRenderElement, RescaleRenderElement},
+            utils::{CropRenderElement, Relocate, RelocateRenderElement, RescaleRenderElement},
         },
         gles::{GlesRenderer, GlesTexProgram, GlesTexture, Uniform, element::PixelShaderElement},
     },
@@ -85,7 +85,52 @@ render_elements! {
     pub Element<=GlesRenderer>;
     Flat=Part,
     Moved=RelocateRenderElement<RescaleRenderElement<Part>>,
+    CroppedFlat=CropRenderElement<Part>,
+    Cropped=CropRenderElement<RelocateRenderElement<RescaleRenderElement<Part>>>,
     Hdr=crate::hdr::render::Output,
+}
+
+/// Cut an element to a logical rectangle: the overview grid's window, or
+/// a workspace thumbnail's edge. Nothing is drawn outside it.
+fn crop_element(
+    pass: &Pass,
+    element: Element,
+    clip: Rectangle<f64, Logical>,
+) -> Option<Element> {
+    let rect = Rectangle::new(
+        (
+            ((clip.loc.x - f64::from(pass.origin.x)) * pass.s).round() as i32,
+            ((clip.loc.y - f64::from(pass.origin.y)) * pass.s).round() as i32,
+        )
+            .into(),
+        (
+            (clip.size.w * pass.s).round().max(1.0) as i32,
+            (clip.size.h * pass.s).round().max(1.0) as i32,
+        )
+            .into(),
+    );
+    match element {
+        Element::Flat(part) => CropRenderElement::from_element(part, pass.s, rect)
+            .map(Element::CroppedFlat),
+        Element::Moved(moved) => CropRenderElement::from_element(moved, pass.s, rect)
+            .map(Element::Cropped),
+        other => Some(other),
+    }
+}
+
+/// Cut every element pushed since `start` to `clip`, dropping the ones
+/// wholly outside it.
+fn crop_since(
+    pass: &Pass,
+    elements: &mut Vec<Element>,
+    start: usize,
+    clip: Rectangle<f64, Logical>,
+) {
+    let tail: Vec<Element> = elements.drain(start..).collect();
+    elements.extend(
+        tail.into_iter()
+            .filter_map(|element| crop_element(pass, element, clip)),
+    );
 }
 
 /// GPU resources and caches that outlive a frame.
@@ -113,6 +158,8 @@ pub struct Graphics {
     grey_program: Option<Option<GlesTexProgram>>,
     /// The grey picture of each screen that needs no linear light.
     pub grey: HashMap<String, Option<crate::hdr::render::Plain>>,
+    /// The ring around the overview's chosen window.
+    overview_ring: Option<(PixelShaderElement, [i32; 3])>,
 }
 
 impl Graphics {
@@ -1088,6 +1135,80 @@ fn screen_elements(
     } else {
         HashMap::new()
     };
+    if overview > 0.6 {
+        // In front of the grid, behind the strip and the task bar: a soft
+        // fade where more windows lie that way, and the chosen window's
+        // ring. The next row is cut at the edge, so it can be seen.
+        let view = crate::layout::overview_viewport(state.screens[si].work_area());
+        let shape = overview::shape(state, &state.screens[si]);
+        if shape.max_scroll > 0.0 {
+            let steps = 12;
+            let step_h = 4.0;
+            for (edge, top) in [(shape.scroll > 1.0, true), (shape.scroll < shape.max_scroll - 1.0, false)] {
+                if !edge {
+                    continue;
+                }
+                for step in 0..steps {
+                    let part = step as f64 / steps as f64;
+                    let y = if top {
+                        view.loc.y + step as f64 * step_h
+                    } else {
+                        view.loc.y + view.size.h - (step + 1) as f64 * step_h
+                    };
+                    let alpha = if top {
+                        0.55 * (1.0 - part)
+                    } else {
+                        0.55 * part
+                    } as f32
+                        * overview as f32;
+                    let rect = Rectangle::new(
+                        pass.phys(
+                            (view.loc.x.round() as i32, y.round() as i32).into(),
+                        ),
+                        (
+                            (view.size.w * pass.s).round() as i32,
+                            (step_h * pass.s).round().max(1.0) as i32,
+                        )
+                            .into(),
+                    );
+                    let solid = state.gfx.solid(
+                        format!(
+                            "overview-fade-{name}-{}-{step}",
+                            if top { "top" } else { "bottom" }
+                        ),
+                        rect,
+                        [0.03, 0.094, 0.07, alpha],
+                    );
+                    out.push(Element::Flat(solid));
+                }
+            }
+        }
+        if let Some(cell) = state
+            .overview_selected
+            .and_then(|id| cells.get(&id))
+            && let Some(ring) = outline(
+                &mut state.gfx.overview_ring,
+                pass,
+                Rectangle::new(
+                    ((cell.loc.x - 6.0).round() as i32, (cell.loc.y - 6.0).round() as i32)
+                        .into(),
+                    (
+                        (cell.size.w + 12.0).round() as i32,
+                        (cell.size.h + 12.0).round() as i32,
+                    )
+                        .into(),
+                ),
+                state.config.theme.accent,
+                1.0,
+                14.0,
+                3.0,
+                overview as f32,
+            )
+            && let Some(cut) = crop_element(pass, Element::Flat(Part::Shader(ring)), view)
+        {
+            out.push(cut);
+        }
+    }
     let focused = state.focused;
     for i in (0..state.windows.len()).rev() {
         if state.windows[i].screen != name {
@@ -1118,6 +1239,7 @@ fn screen_elements(
                 "anim"
             );
         }
+        let start = out.len();
         let painter = state.gfx.painter.get_or_insert_with(Painter::new);
         let w = &mut state.windows[i];
         let active = focused == Some(w.id);
@@ -1138,6 +1260,16 @@ fn screen_elements(
             }
         }
         window_parts(renderer, pass, painter, w, place, active, theme, out);
+        if overview > 0.0
+            && cells.contains_key(&state.windows[i].id)
+            && dragged != Some(state.windows[i].id)
+        {
+            // Cut at the grid's window: scrolled-out pictures do not
+            // cover the strip above or the task bar below. The one in
+            // hand is not cut, so it can be carried to the strip.
+            let view = crate::layout::overview_viewport(state.screens[si].work_area());
+            crop_since(pass, out, start, view);
+        }
         if drawn_dragged && dragged == Some(state.windows[i].id) {
             snap_hint_elements(state, pass, si, out);
         }
@@ -1355,12 +1487,14 @@ fn memory(
 
 /// A window drawn small inside `slot`, keeping its shape.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn thumbnail(
     renderer: &mut GlesRenderer,
     pass: &Pass,
     painter: &mut Painter,
     w: &mut Window,
     slot: Rectangle<f64, Logical>,
+    clip: Option<Rectangle<f64, Logical>>,
     theme: Theme,
     out: &mut Vec<Element>,
 ) {
@@ -1389,6 +1523,9 @@ fn thumbnail(
     // The shadow is drawn last by `window_parts`; drop it.
     if pass.shaders.is_some() && !w.fullscreen && w.place != Place::Maximized && out.len() > start {
         out.pop();
+    }
+    if let Some(clip) = clip {
+        crop_since(pass, out, start, clip);
     }
     w.deco.shadow = deco_shadow;
 }
@@ -1419,6 +1556,12 @@ fn strip_elements(
                     continue;
                 }
                 let r = w.outer();
+                // Cut at the thumbnail's edge: a window hanging over the
+                // screen is not drawn onto the next workspace or the
+                // "new workspace" button.
+                if crate::layout::strip_window(*slot, area, r).is_none() {
+                    continue;
+                }
                 let small = Rectangle::new(
                     (
                         f64::from(slot.loc.x) + f64::from(r.loc.x - area.loc.x) * k,
@@ -1435,6 +1578,7 @@ fn strip_elements(
                     painter,
                     &mut state.windows[i],
                     small,
+                    Some(slot.to_f64()),
                     theme,
                     out,
                 );
@@ -1555,7 +1699,7 @@ fn switcher_elements(
         };
         let painter = state.gfx.painter.get_or_insert_with(Painter::new);
         let w = &mut state.windows[index];
-        thumbnail(renderer, pass, painter, w, slot, theme, out);
+        thumbnail(renderer, pass, painter, w, slot, None, theme, out);
         names.push((w.app_id.clone(), w.title.clone()));
     }
 

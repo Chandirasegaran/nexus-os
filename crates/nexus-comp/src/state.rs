@@ -231,6 +231,13 @@ pub struct Nexus {
     pub overview_moved: HashMap<u64, crate::render::overview::Moved>,
     /// Overview windows on their way to a new place.
     pub overview_slides: HashMap<u64, crate::window::RectAnim>,
+    /// How far each screen's overview grid is scrolled, by screen name.
+    pub overview_scroll: HashMap<String, f64>,
+    /// The overview window the keyboard is on.
+    pub overview_selected: Option<u64>,
+    /// A finger scrolling the overview grid: slot, where it started and
+    /// last was, and whether it has moved enough to be a scroll.
+    pub overview_touch: Option<(smithay::backend::input::TouchSlot, f64, f64, bool)>,
     pub switcher: Option<crate::wm::Switcher>,
     /// Windows hidden by "show desktop", to bring back.
     pub desktop_hidden: Vec<u64>,
@@ -473,6 +480,9 @@ impl Nexus {
             overview: Driven::new(0.0),
             overview_moved: HashMap::new(),
             overview_slides: HashMap::new(),
+            overview_scroll: HashMap::new(),
+            overview_selected: None,
+            overview_touch: None,
             switcher: None,
             desktop_hidden: Vec::new(),
             grab: None,
