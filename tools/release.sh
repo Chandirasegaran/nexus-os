@@ -3,7 +3,8 @@
 #
 #   release.sh VERSION DIR   publish the tested nexusos-VERSION.deb and
 #                            nexusos-VERSION-amd64.iso of DIR; 10 % get it at first,
-#                            and everybody who chose the channel "Test"
+#                            and everybody who chose the channel "Test". A version
+#                            that was on "Test" alone goes to everybody this way
 #   release.sh test VERSION DIR
 #                            publish DIR/nexusos-VERSION.deb, a version like
 #                            0.1.1.1, to the channel "Test" alone; an ISO beside
@@ -39,7 +40,7 @@ if [[ ${1:-} == --try ]]; then
     mkdir -p "$try/server" "$try/github"
     shift 2
 fi
-[[ $# -gt 0 ]] || { sed -n '2,20p' "$0"; exit 2; }
+[[ $# -gt 0 ]] || { sed -n '2,21p' "$0"; exit 2; }
 
 now="$home/published" # the lists that are out, with what was stopped
 suites=(apt-index-test apt-index)
@@ -159,9 +160,17 @@ only_our_iso() { # version iso
         "nexusos-$1-amd64.iso sha256:$(sha256sum "$2" | cut -d' ' -f1)" ]]
 }
 
+# Whether GitHub has our very package and our very ISO under this version.
+only_ours() { # version deb iso
+    local has
+    has="$(gh api "repos/$repo/releases" -q ".[] | select(.tag_name == \"v$1\") | .assets[] | \"\(.name) \(.digest)\"")"
+    grep -qxF "nexusos-$1.deb sha256:$(sha256sum "$2" | cut -d' ' -f1)" <<<"$has" &&
+        grep -qxF "nexusos-$1-amd64.iso sha256:$(sha256sum "$3" | cut -d' ' -f1)" <<<"$has"
+}
+
 publish() {
     local v="$1" dir deb iso notes f there=false draft=false
-    [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "a version is like 0.1.2"
+    [[ $v =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "a version is like 0.1.2 or 0.1.2.1"
     dir="$(realpath "${2:?the folder with the tested files}")"
     deb="$dir/nexusos-$v.deb" iso="$dir/nexusos-$v-amd64.iso"
     notes="$root/docs/releases/$v.md"
@@ -198,7 +207,8 @@ publish() {
                     die "a draft of v$v is on GitHub with other files; look at it, and delete it to start again"
                 draft=true
                 ;;
-            false) there=true ;; # it stopped after that step the last time
+            # It stopped after that step the last time, or was on the channel Test.
+            false) there=true ;;
         esac
         ssh -o BatchMode=yes "$server" "test -w $folder" || die "$server cannot be reached, or $folder not written"
     fi
@@ -233,6 +243,12 @@ publish() {
         gh release edit "v$v" -R "$repo" --draft=false --latest >/dev/null
     fi
     same "$hub" "v$v/nexusos-$v.deb" "$deb" || die "GitHub gives another package than ours; no computer was told"
+    if $there; then
+        # What was a pre-release for the channel Test is one for everybody now.
+        only_ours "$v" "$deb" "$iso" || die "the files of v$v on GitHub are not the ones tested here; no computer was told"
+        gh release edit "v$v" -R "$repo" --title "NexusOS $v" --notes-file <(tail -n +2 "$notes") \
+            --prerelease=false --latest >/dev/null
+    fi
 
     say "telling the computers"
     send_list
@@ -339,5 +355,5 @@ case "$1" in
         ;;
     test) publish_test "${2:?a version}" "${3:-}" ;;
     [0-9]*) publish "$1" "${2:-}" ;;
-    *) sed -n '2,20p' "$0"; exit 2 ;;
+    *) sed -n '2,21p' "$0"; exit 2 ;;
 esac

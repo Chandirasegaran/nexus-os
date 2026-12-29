@@ -168,6 +168,10 @@ only 0.1.1.1 0.1.1
 ok promote 100
 echo "PASS: Test ahead of the others"
 
+# What was tried on "Test" goes to everybody, the very same files.
+ok 0.1.1.1 "$t/out"
+offers "0.1.1.1 10 "
+
 make 0.1.2
 ok 0.1.2 "$t/out"
 offers "0.1.2 10 "

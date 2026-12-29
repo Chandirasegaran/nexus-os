@@ -262,6 +262,8 @@ to the channel "Test" alone, for trying it on a real computer. An ISO of the sam
 version in DIR goes to GitHub with it, as a pre-release. Build both with
 `NEXUS_VERSION=0.1.1.1`. The list of
 all others is not touched, and the next release takes its place.
+When it proved itself, `release.sh 0.1.1.1 DIR` gives the very same files to
+everybody, 10 % at first, and the pre-release on GitHub becomes a normal one.
 
 | Then | Does |
 |---|---|
