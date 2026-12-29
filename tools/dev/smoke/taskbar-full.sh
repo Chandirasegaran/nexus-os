@@ -19,7 +19,8 @@ chosen=$(front)
 [[ $chosen != app26 && -n $chosen ]] || fail "choosing in the list changed nothing: $chosen"
 shot chosen
 pass "a program behind the arrow comes to the front: $chosen"
-click 143 770
+# After the pinned Terminal and Firefox.
+click 243 770
 expect "the first button is still the first program" app1 front
 mkdir -p "$XDG_CONFIG_HOME/nexus"
 printf '[display]\nscale = 1.25\n' >"$XDG_CONFIG_HOME/nexus/settings.toml"
