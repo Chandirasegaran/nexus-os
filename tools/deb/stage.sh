@@ -51,6 +51,9 @@ for name in weather:nexus-forecast remind:nexus-agenda; do
     put "$src/crates/${name#*:}/data/nexus-${name%:*}.$unit" "usr/lib/systemd/user/nexus-${name%:*}.$unit"
   done
 done
+for unit in service timer path; do
+  put "$src/crates/nexus-backup/data/nexus-backup.$unit" "usr/lib/systemd/user/nexus-backup.$unit"
+done
 put "$src/crates/nexus-admin/data/org.nexusos.admin.policy" usr/share/polkit-1/actions/org.nexusos.admin.policy
 put "$src/crates/nexus-faced/data/org.nexusos.face.policy" usr/share/polkit-1/actions/org.nexusos.face.policy
 data="$src/crates/nexus-portal/data"

@@ -1,0 +1,15 @@
+# Makes a backup when one is due, and leaves. Also started when a disk appears.
+[Unit]
+Description=NexusOS backup, when one is due
+# Not on the live system, and only once a backup is set up.
+ConditionKernelCommandLine=!boot=live
+ConditionPathExists=%h/.config/nexus/backup.toml
+# Several disks, or parts of one, may appear at once.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/nexus-backup run --timer
+Nice=19
+CPUSchedulingPolicy=batch
+IOSchedulingClass=idle

@@ -8,3 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     xdg-desktop-portal gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good libspa-0.2-bluetooth \
     libpam-fprintd fprintd \
  && rm -rf /var/lib/apt/lists/*
+# nexus-backup: its engine tests and the backup scenario run the real restic.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    restic \
+ && rm -rf /var/lib/apt/lists/*
