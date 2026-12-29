@@ -124,7 +124,8 @@ at 20C040; gx=$x
 drag "$rx" "$y" "$gx" "$y"
 sleep 0.5
 at E02020; nx=$x
-((nx == gx)) || fail "not moved: $rx to $nx, wanted $gx"
+# The place depends on the width of the date beside it, and may round otherwise.
+((nx >= gx - 1 && nx <= gx + 1)) || fail "not moved: $rx to $nx, wanted $gx"
 python3 - "$XDG_CONFIG_HOME/nexus/settings.toml" <<P || fail "the order was not kept"
 import sys, tomllib
 order = tomllib.load(open(sys.argv[1], "rb"))["tray"]["order"]
