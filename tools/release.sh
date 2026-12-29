@@ -185,8 +185,13 @@ publish() {
     # The same words as in the package, so that a computer shows one text.
     dpkg-deb --fsys-tarfile "$deb" | tar -xO ./usr/share/nexusos/news.md >"$work/news.md"
     [[ $(head -1 "$work/news.md") == "# NexusOS $v" ]] || die "What's new in the package is not about $v"
-    cmp -s "$notes" <(head -c "$(stat -c %s "$notes")" "$work/news.md") ||
-        die "$notes was changed after the package was built"
+    if ! cmp -s "$notes" <(head -c "$(stat -c %s "$notes")" "$work/news.md"); then
+        # After a time on "Test" the words may be put right. The list and GitHub
+        # give the new ones; the package keeps its own.
+        [[ $(version_out apt-index-test) == "$v" ]] || die "$notes was changed after the package was built"
+        { cat "$notes"; echo; awk '/^# NexusOS / {n++} n > 1' "$work/news.md"; } >"$work/words.md"
+        mv "$work/words.md" "$work/news.md"
+    fi
     if [[ -f $now/apt-index/Packages ]]; then
         is_newest apt-index
         local was

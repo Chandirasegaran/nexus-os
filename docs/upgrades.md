@@ -264,6 +264,8 @@ version in DIR goes to GitHub with it, as a pre-release. Build both with
 all others is not touched, and the next release takes its place.
 When it proved itself, `release.sh 0.1.1.1 DIR` gives the very same files to
 everybody, 10 % at first, and the pre-release on GitHub becomes a normal one.
+Its notes may be corrected before that: the list and GitHub give the new words,
+the package keeps the old ones.
 
 | Then | Does |
 |---|---|

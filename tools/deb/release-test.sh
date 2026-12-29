@@ -169,8 +169,13 @@ ok promote 100
 echo "PASS: Test ahead of the others"
 
 # What was tried on "Test" goes to everybody, the very same files.
+# Its notes may be corrected, and the older versions' stay below them.
+echo "- One more." >>"$src/docs/releases/0.1.1.1.md"
 ok 0.1.1.1 "$t/out"
 offers "0.1.1.1 10 "
+grep -q "One more" "$place/server/apt-index/news.md"
+[[ $(grep -c '^# NexusOS 0.1.1.1$' "$place/server/apt-index/news.md") == 1 ]]
+grep -qx '# NexusOS 0.1.1' "$place/server/apt-index/news.md"
 
 make 0.1.2
 ok 0.1.2 "$t/out"
