@@ -241,6 +241,8 @@ pub struct Shell {
     osk: Option<osk::DesktopOsk>,
     server: Option<notes::Server>,
     memory: Option<nexus_memory::Watcher>,
+    /// What is paused because memory is full.
+    paused: Option<nexus_memory::Target>,
     wayland: Option<wayland::Handle>,
     /// The windows last told of; `None` before the first time.
     seen_windows: Option<HashSet<u64>>,
@@ -604,6 +606,7 @@ impl Shell {
             limit: Default::default(),
             server: None,
             memory: crate::memory::watch(),
+            paused: None,
             wayland,
             seen_windows: None,
             hovered: None,
@@ -1733,6 +1736,8 @@ impl Shell {
                 Do::none()
             }
             Effect::Session(verb) => {
+                // Nothing may wait on a paused program.
+                let resumed = self.memory_go_on();
                 if verb == Verb::Lock {
                     sys::effects().play(sounds::Event::Lock);
                 }
@@ -1741,13 +1746,18 @@ impl Shell {
                 } else {
                     session::run(verb);
                 }
-                Do::none()
+                resumed
             }
             Effect::Confirmed(verb) => {
+                let resumed = self.memory_go_on();
                 session::run(verb);
-                Do::none()
+                resumed
             }
             Effect::Dismiss(id) => {
+                // The question about a paused program stays until answered.
+                if id == crate::memory::PAUSED_NOTE && self.paused.is_some() {
+                    return Do::none();
+                }
                 self.dismiss(id, 2);
                 self.sync_toasts()
             }
@@ -1758,9 +1768,15 @@ impl Shell {
                     }
                 }
                 self.toasts.clear();
-                self.sync_toasts()
+                match self.paused.clone() {
+                    Some(paused) => self.say_paused(&paused),
+                    None => self.sync_toasts(),
+                }
             }
             Effect::Invoke(id, key) => {
+                if id == crate::memory::PAUSED_NOTE {
+                    return self.answer_paused(&key);
+                }
                 if id == crate::memory::WARNING_NOTE {
                     // Sorted by memory, and closing there is the window's own
                     // close, which lets the program ask to save.
@@ -2022,9 +2038,69 @@ impl Shell {
                 let name = app.map(|id| crate::memory::clean(&self.data.apps.name_of(&id)));
                 self.say("Memory was full", &crate::memory::ended(name.as_deref()))
             }
+            nexus_memory::Event::Paused(target) => {
+                self.paused = Some(target.clone());
+                self.say_paused(&target)
+            }
+            nexus_memory::Event::Resumed => self.forget_paused(),
             nexus_memory::Event::Fine => {
                 self.dismiss(crate::memory::WARNING_NOTE, 2);
                 self.sync_toasts()
+            }
+        }
+    }
+
+    fn say_paused(&mut self, paused: &nexus_memory::Target) -> Do<Message> {
+        let app = crate::memory::clean(&self.data.apps.name_of(&paused.app_id));
+        let mut note = Note::new(
+            crate::memory::PAUSED_NOTE,
+            "NexusOS",
+            crate::memory::PAUSED_TITLE,
+            &crate::memory::paused(&app, paused.command.as_deref()),
+        );
+        note.urgency = Urgency::Critical;
+        note.actions = crate::memory::answers(paused.command.is_some());
+        note.timeout_ms = None;
+        self.notify(note)
+    }
+
+    fn forget_paused(&mut self) -> Do<Message> {
+        self.paused = None;
+        self.dismiss(crate::memory::PAUSED_NOTE, 2);
+        self.sync_toasts()
+    }
+
+    /// Let a paused program go on, if there is one.
+    fn memory_go_on(&mut self) -> Do<Message> {
+        if let Some(memory) = &self.memory {
+            memory.go_on();
+        }
+        self.forget_paused()
+    }
+
+    /// A button under "Firefox is paused".
+    fn answer_paused(&mut self, key: &str) -> Do<Message> {
+        match key {
+            // The question stays: it goes when there is room again.
+            "choose" => {
+                let closed = self.close_flyout();
+                let open = self.effect(Effect::Exec(vec!["nexus-tasks".into()]));
+                Do::batch([closed, open])
+            }
+            "close" => {
+                if let Some(paused) = self.paused.clone() {
+                    let resumed = self.memory_go_on();
+                    // The window's own close, so that it can ask to save.
+                    for w in self.data.windows.iter().filter(|w| w.pid == paused.window) {
+                        link::send(&Request::Close { id: w.id });
+                    }
+                    return Do::batch([resumed, self.close_flyout()]);
+                }
+                Do::none()
+            }
+            _ => {
+                let resumed = self.memory_go_on();
+                Do::batch([resumed, self.close_flyout()])
             }
         }
     }
@@ -2687,9 +2763,14 @@ impl Shell {
             }
             Compositor::Guarded { on } => {
                 self.data.guarded = on;
+                if let Some(memory) = &self.memory {
+                    memory.send(nexus_memory::Command::Guarded(on));
+                }
                 let limit = self.sync_limit();
                 if on {
-                    return Do::batch([limit, self.set_osk(false)]);
+                    // Behind the lock screen nobody could answer.
+                    let resumed = self.memory_go_on();
+                    return Do::batch([limit, resumed, self.set_osk(false)]);
                 }
                 limit
             }
@@ -2748,6 +2829,12 @@ impl Shell {
                 self.open(output, Kind::Cast(Some(file)))
             }
             Ext::InUse(uses) => {
+                if let Some(memory) = &self.memory {
+                    let users = uses
+                        .iter()
+                        .map(|u| (i32::try_from(u.pid).unwrap_or(0), u.app_id.clone()));
+                    memory.send(nexus_memory::Command::Busy(users.collect()));
+                }
                 for u in &uses {
                     let icon = self
                         .data

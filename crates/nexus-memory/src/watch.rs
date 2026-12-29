@@ -3,15 +3,18 @@
 //! due.
 
 use crate::{
+    choose::{self, Spare, Target},
     limits::{Limits, Step},
+    pause::Pauser,
     procs::{self, Usage, Window},
     reading::{self, Reading},
 };
 use rustix::event::{PollFd, PollFlags, Timespec};
 use std::{
+    collections::{HashMap, HashSet, VecDeque},
     io::{Read, Write},
     path::PathBuf,
-    sync::mpsc,
+    sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc},
     time::{Duration, Instant},
 };
 
@@ -56,10 +59,17 @@ impl Files {
     }
 }
 
+/// How long a program is left alone after the person let it go on.
+const SPARED: Duration = Duration::from_secs(5 * 60);
+
 /// What the shell says.
 #[derive(Debug)]
 pub enum Command {
     Windows(Vec<Window>),
+    /// The screen is locked or asks for a password: pause nothing.
+    Guarded(bool),
+    /// Who uses the camera or the microphone or shares the screen.
+    Busy(Vec<(i32, String)>),
 }
 
 /// What the shell is told.
@@ -69,24 +79,73 @@ pub enum Event {
     Warning(Vec<Usage>),
     /// All is well again.
     Fine,
+    /// This program was paused, because memory is full.
+    Paused(Target),
+    /// It goes on again, or is gone, without the person asking.
+    Resumed,
     /// The kernel ended a program for lack of memory: the app, when it is
     /// clear which.
     Ended(Option<String>),
 }
 
+/// What is paused, shared with the shell so that it can let it go on at once,
+/// before it locks, sleeps or signs out.
+#[derive(Default)]
+struct Held {
+    /// `None` where programs cannot be paused.
+    pauser: Option<Pauser>,
+    paused: Option<Target>,
+    spared: Vec<(i32, Instant)>,
+}
+
+impl Held {
+    fn resume(&mut self) -> Option<Target> {
+        if let Some(pauser) = &mut self.pauser {
+            pauser.resume();
+        }
+        self.paused.take()
+    }
+}
+
+fn lock(held: &Mutex<Held>) -> MutexGuard<'_, Held> {
+    held.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 pub struct Watcher {
     commands: mpsc::Sender<Command>,
     wake: std::io::PipeWriter,
+    held: Arc<Mutex<Held>>,
 }
 
 impl Watcher {
     pub fn start(files: Files, tell: impl FnMut(Event) + Send + 'static) -> std::io::Result<Self> {
         let (commands, heard) = mpsc::channel();
         let (woken, wake) = std::io::pipe()?;
+        // Without a runtime folder there is nowhere to write down what is
+        // paused, and then nothing is.
+        let pauser = std::env::var_os("XDG_RUNTIME_DIR").map(|d| Pauser::new(d.into()));
+        let held = Arc::new(Mutex::new(Held {
+            pauser,
+            ..Held::default()
+        }));
+        let theirs = held.clone();
         std::thread::Builder::new()
             .name("memory-watch".into())
-            .spawn(move || watch(&files, &heard, woken, tell))?;
-        Ok(Self { commands, wake })
+            .spawn(move || watch(&files, &heard, woken, &theirs, tell))?;
+        Ok(Self {
+            commands,
+            wake,
+            held,
+        })
+    }
+
+    /// Let the paused program go on now, and leave it alone for a while. Says
+    /// which it was.
+    pub fn go_on(&self) -> Option<Target> {
+        let mut held = lock(&self.held);
+        let paused = held.resume()?;
+        held.spared.push((paused.root, Instant::now() + SPARED));
+        Some(paused)
     }
 
     pub fn send(&self, command: Command) {
@@ -94,6 +153,48 @@ impl Watcher {
             let _ = (&self.wake).write(&[0]);
         }
     }
+}
+
+/// Pause what fills the memory, or see whether what is paused may go on.
+#[allow(clippy::too_many_arguments)]
+fn pause(
+    held: &mut Held,
+    limits: &Limits,
+    r: &Reading,
+    procs: Option<&HashMap<i32, procs::Proc>>,
+    windows: &[Window],
+    spare: &mut Spare,
+    before: Option<&HashMap<i32, u64>>,
+    uid: u32,
+) -> Option<Event> {
+    if let Some(paused) = &held.paused {
+        // Room again; or somebody else let it go on, or it is gone.
+        let ours = held.pauser.as_ref().is_some_and(|p| p.holds(paused.root));
+        if ours && !Limits::free_again(r) {
+            return None;
+        }
+        held.resume();
+        return Some(Event::Resumed);
+    }
+    if !limits.critical(r) {
+        return None;
+    }
+    let now = Instant::now();
+    held.spared.retain(|(_, until)| *until > now);
+    spare.roots = held.spared.iter().map(|s| s.0).collect();
+    let target = choose::choose(procs?, windows, uid, before?, r.total, spare)?;
+    let pauser = held.pauser.as_mut()?;
+    if let Err(err) = pauser.stop(&target.stop) {
+        eprintln!("nexus-shell: cannot pause a program: {err}");
+        return None;
+    }
+    // Anything it started between the look and the stop.
+    let again = choose::choose(&procs::all(), windows, uid, before?, r.total, spare);
+    if let Some(more) = again.filter(|t| t.root == target.root) {
+        let _ = pauser.stop(&more.stop);
+    }
+    held.paused = Some(target.clone());
+    Some(Event::Paused(target))
 }
 
 /// How long after memory was short, or a window was there, the two still belong
@@ -172,6 +273,7 @@ fn watch(
     files: &Files,
     commands: &mpsc::Receiver<Command>,
     mut woken: std::io::PipeReader,
+    held: &Mutex<Held>,
     mut tell: impl FnMut(Event),
 ) {
     let mut pressure = trigger(files);
@@ -181,6 +283,11 @@ fn watch(
     let mut next = start;
     let mut hurry_until = start;
     let mut kills = Kills::default();
+    // What each process took at the last looks.
+    let mut taken: VecDeque<(Instant, HashMap<i32, u64>)> = VecDeque::new();
+    let mut spare = Spare::default();
+    let mut guarded = false;
+    let uid = rustix::process::getuid().as_raw();
     loop {
         let now = Instant::now();
         if now >= next {
@@ -195,6 +302,31 @@ fn watch(
                 Step::Warn => tell(Event::Warning(procs::usage(&procs::all(), &windows))),
                 Step::Fine => tell(Event::Fine),
                 Step::Nothing => {}
+            }
+            // Who is growing can only be said from looks taken before.
+            let near = limits.warned() || r.available <= r.total / 4;
+            let procs = near.then(procs::all);
+            if let Some(event) = pause(
+                &mut lock(held),
+                &limits,
+                &r,
+                procs.as_ref().filter(|_| !guarded),
+                &windows,
+                &mut spare,
+                taken.front().map(|t| &t.1),
+                uid,
+            ) {
+                tell(event);
+            }
+            match &procs {
+                Some(procs) => {
+                    let sizes = procs.values().map(|p| (p.pid, p.bytes)).collect();
+                    taken.push_back((now, sizes));
+                    while taken.len() > 2 && now - taken[1].0 >= Duration::from_secs(5) {
+                        taken.pop_front();
+                    }
+                }
+                None => taken.clear(),
             }
             let mut wait = limits.wait(&r);
             if files.stand_in || now < hurry_until {
@@ -243,6 +375,15 @@ fn watch(
                     Command::Windows(list) => {
                         kills.windows(Instant::now(), &list);
                         windows = list;
+                    }
+                    Command::Guarded(on) => guarded = on,
+                    Command::Busy(users) => {
+                        spare.busy_pids = users.iter().map(|u| u.0).filter(|p| *p > 1).collect();
+                        spare.busy_apps = users
+                            .into_iter()
+                            .map(|u| u.1)
+                            .filter(|a| !a.is_empty())
+                            .collect::<HashSet<_>>();
                     }
                 }
             }

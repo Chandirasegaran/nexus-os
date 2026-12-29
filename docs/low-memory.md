@@ -39,6 +39,60 @@ It is given when **either** of these is true:
 "Filling" must have gone on for 6 seconds without a pause, and the slowest 2 of
 them are the rate: opening a big program takes much at once and then stops.
 
+## Just before it stops answering: paused, not closed
+
+> **Memory is full**
+> Firefox is paused, because memory is full. Nothing in it is lost.
+> [Continue] [Close]
+
+The program that is filling the memory is stopped (`SIGSTOP`). It keeps all it
+has and takes no more. It goes on where it was when the person presses
+"Continue", or by itself once 30 % of memory (at most 2 GB) is available.
+"Close" lets it go on and closes its windows the normal way. After either button
+it is left alone for 5 minutes. No program is ever sent a signal to end.
+
+**When:** available memory is 8 % or less (at most 800 MB) **and** one of: no
+swap; swap four fifths used; every task waited for memory for a fifth of the last
+seconds; full within 8 seconds at the present rate.
+
+**Which** (`crates/nexus-memory/src/choose.rs`), at most one at a time:
+
+- the person's own, started as an app (in the process tree of a window, at 200 in
+  the kernel's order),
+- large (a tenth of memory, at least 200 MB) **and** grown by 30 MB or more in the
+  last seconds; of those, the largest,
+- never the window manager, shell, lock, login, password window, session,
+  portals, Xwayland, sound, the message bus, systemd, the Task manager,
+  NexusOS's installer and updater; nor a program with `apt`, `dpkg` or another
+  person's process (`sudo`) among its own,
+- never one that uses the camera or the microphone or shares the screen,
+- in a terminal the command and its shell, never the terminal. The notice says
+  "python3 in Terminal", with "Choose what to close" in place of "Close": a
+  command has no window of its own.
+
+If none fits, nothing is paused.
+
+**It cannot stay paused by accident:**
+
+- Locking, sleep, sign out, restart and shut down let it go on first; behind the
+  lock screen, where nobody could answer, nothing is paused.
+- What is stopped is written to `$XDG_RUNTIME_DIR/nexus-paused` first, and a
+  small `sh` waits for the shell to end. If the shell is killed, it lets
+  everything go on; the next shell does the same from the file. Every process is
+  checked by its start time, so a number used again is never signalled.
+- The window manager sends a stopped program no pointer, wheel or keys
+  (`crates/nexus-comp/src/stopped.rs`). Without that, moving the mouse over its
+  window closed its connection, and it could not be used after going on.
+
+**What pausing can still do:**
+
+- A paused program answers nobody. Pasting something it copied waits or gives
+  nothing until it goes on; so does another program that asked it something.
+- A server or a download in it may lose its connection after a long pause.
+- A file or lock it holds stays held.
+- Its window shows the last picture and does not say by itself that it is paused:
+  the notice does.
+
 ## What it costs
 
 No program of its own: a thread of the shell. It sleeps on the kernel's pressure

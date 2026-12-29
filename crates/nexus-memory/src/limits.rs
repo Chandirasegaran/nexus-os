@@ -30,6 +30,8 @@ const CALM: f64 = 30.0;
 pub struct Limits {
     /// Time and room of the last looks, oldest first.
     past: VecDeque<(f64, u64)>,
+    /// Time and the kernel's count of stalls, over the last few seconds.
+    stalls: VecDeque<(f64, u64)>,
     warned: bool,
     calm_since: Option<f64>,
 }
@@ -73,7 +75,40 @@ impl Limits {
         (slowest >= MB as f64).then(|| room as f64 / slowest)
     }
 
+    /// The part of the last seconds in which every task waited for memory.
+    fn stalled(&self) -> f64 {
+        let Some(&(now, total)) = self.stalls.back() else {
+            return 0.0;
+        };
+        self.stalls
+            .iter()
+            .rev()
+            .find(|(t, _)| now - t >= 1.5)
+            .map_or(0.0, |&(t, before)| {
+                total.saturating_sub(before) as f64 / ((now - t) * 1e6)
+            })
+    }
+
+    /// Whether the computer is about to stop answering, by the look last given
+    /// to `step`.
+    pub fn critical(&self, r: &Reading) -> bool {
+        r.available <= share(r.total, 8, 800 * MB)
+            && (r.swap_total == 0
+                || r.swap_free <= r.swap_total / 5
+                || self.stalled() >= 0.2
+                || self.full_in().is_some_and(|s| s <= 8.0))
+    }
+
+    /// Whether enough is free again for a paused program to go on.
+    pub fn free_again(r: &Reading) -> bool {
+        r.available >= share(r.total, 30, 2 * GB)
+    }
+
     pub fn step(&mut self, now: f64, r: &Reading) -> Step {
+        self.stalls.push_back((now, r.stalled_us));
+        while self.stalls.len() > 2 && now - self.stalls[1].0 >= 1.5 {
+            self.stalls.pop_front();
+        }
         let keep = now - PART * PARTS as f64;
         self.past.push_back((now, r.room()));
         // One look older than the look back stays, to measure from.
@@ -93,7 +128,8 @@ impl Limits {
                 let ram = s * r.available as f64 / r.room().max(1) as f64;
                 s <= ALL_SOON || ram <= RAM_SOON
             });
-        if (low && swap_low) || filling {
+        // Never a pause without a warning first, or with it.
+        if (low && swap_low) || filling || self.critical(r) {
             self.calm_since = None;
             if !std::mem::replace(&mut self.warned, true) {
                 return Step::Warn;
@@ -290,6 +326,39 @@ mod tests {
             run(&mut l, 401.0, 410.0, |_| bad)[..],
             [(_, Step::Warn)]
         ));
+    }
+
+    #[test]
+    fn critical_only_just_before_it_stops_answering() {
+        let at = |l: &mut Limits, t, reading: Reading| {
+            l.step(t, &reading);
+            l.critical(&reading)
+        };
+        // Little available but swap to spare and nobody waiting: normal.
+        let mut l = Limits::default();
+        assert!(!at(&mut l, 0.0, r(8 * GB, 300 * MB, 4 * GB, 3 * GB)));
+        // Swap nearly full as well.
+        assert!(at(&mut l, 1.0, r(8 * GB, 300 * MB, 4 * GB, GB / 2)));
+        // Swap free, but everything waits: data that does not compress.
+        let stalled = |us| Reading {
+            stalled_us: us,
+            ..r(8 * GB, 300 * MB, 4 * GB, 3 * GB)
+        };
+        let mut l = Limits::default();
+        assert!(!at(&mut l, 0.0, stalled(0)));
+        assert!(!at(&mut l, 2.0, stalled(100_000)));
+        assert!(at(&mut l, 4.0, stalled(900_000)));
+        // Waiting with memory to spare is something else.
+        let busy = Reading {
+            stalled_us: 3_000_000,
+            ..r(8 * GB, 4 * GB, 4 * GB, 0)
+        };
+        assert!(!at(&mut l, 6.0, busy));
+        // Without swap, little memory is enough.
+        assert!(at(&mut Limits::default(), 0.0, r(8 * GB, 300 * MB, 0, 0)));
+        assert!(!at(&mut Limits::default(), 0.0, r(8 * GB, GB, 0, 0)));
+        assert!(Limits::free_again(&r(8 * GB, 3 * GB, 0, 0)));
+        assert!(!Limits::free_again(&r(8 * GB, GB, 0, 0)));
     }
 
     #[test]

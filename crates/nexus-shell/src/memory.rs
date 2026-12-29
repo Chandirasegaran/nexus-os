@@ -7,6 +7,9 @@ use nexus_memory::{Files, Usage, Watcher};
 /// The notices' ids. Below those of the shell's other messages.
 pub const WARNING_NOTE: u32 = u32::MAX / 2 - 1;
 
+pub const PAUSED_NOTE: u32 = u32::MAX / 2 - 2;
+
+pub const PAUSED_TITLE: &str = "Memory is full";
 pub const WARNING_TITLE: &str = "Memory is almost full";
 /// Apps below this are not worth naming.
 const WORTH: u64 = 100 << 20;
@@ -73,6 +76,29 @@ pub fn warning(usage: &[Usage], name: impl Fn(&str) -> String) -> String {
     }
 }
 
+/// The question about a paused program: `app` whose window it is, `command`
+/// when it is something running in a terminal.
+pub fn paused(app: &str, command: Option<&str>) -> String {
+    let what = match command {
+        Some(command) => format!("{} in {app}", clean(command)),
+        None => app.to_owned(),
+    };
+    format!("{what} is paused, because memory is full. Nothing in it is lost.")
+}
+
+/// The buttons under it. A command in a terminal has no window of its own to
+/// close: there the person chooses what else to close, or lets it go on.
+pub fn answers(command: bool) -> Vec<(String, String)> {
+    let second = if command {
+        ("choose", "Choose what to close")
+    } else {
+        ("close", "Close")
+    };
+    [("continue", "Continue"), second]
+        .map(|(key, label)| (key.to_owned(), label.to_owned()))
+        .to_vec()
+}
+
 /// The text after the kernel ended a program.
 pub fn ended(name: Option<&str>) -> String {
     let what = name.unwrap_or("A program, or a part of one,");
@@ -113,6 +139,22 @@ mod tests {
         assert_eq!(
             warning(&[], name),
             "Save your work and close what you do not need."
+        );
+    }
+
+    #[test]
+    fn the_words_about_a_paused_program() {
+        assert_eq!(
+            paused("Firefox", None),
+            "Firefox is paused, because memory is full. Nothing in it is lost."
+        );
+        assert_eq!(
+            paused("Terminal", Some("python3")),
+            "python3 in Terminal is paused, because memory is full. Nothing in it is lost."
+        );
+        assert_eq!(
+            ended(Some("Firefox")),
+            "Firefox was closed by the system, because memory ran out."
         );
     }
 
