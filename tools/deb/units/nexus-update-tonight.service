@@ -1,10 +1,11 @@
-# Installs what was set for "Tonight", and fixes when they install by
-# themselves. It does nothing in the hours the person uses the computer.
+# Installs what was set for "Tonight", and what installs by itself when that is
+# switched on, keeping an undo. It does nothing in the hours the person uses the computer.
 [Unit]
 # Not on the live system.
 ConditionKernelCommandLine=!boot=live
 Description=NexusOS updates at a quiet hour
-After=network-online.target
+# Shutting down stops this before what an install needs, and waits for it.
+After=network-online.target dbus.service systemd-logind.service
 
 [Service]
 Type=oneshot

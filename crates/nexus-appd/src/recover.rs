@@ -56,6 +56,8 @@ impl Work {
             // Best-effort restart hint after undoing system packages.
             let _ = write_atomic(Path::new(RESTART), b"");
         }
+        // Best-effort: without it the same version may install again tonight.
+        let _ = self.remember_undone(&manifest.changed);
         store.remove(id)?;
         self.tell_grub();
         Ok(())

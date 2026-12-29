@@ -5,10 +5,15 @@ use super::{newer, offer::Offer};
 use serde::{Deserialize, Serialize};
 
 const DAY: u64 = 24 * 3600;
+/// With the switch on, fixes go in at night. A computer that is never on then
+/// is told after this long.
+const LONG: u64 = 2 * DAY;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kind {
     Version { version: String, security: bool },
+    /// This many of Debian's security fixes wait.
+    Fixes(usize),
     Restart,
     Installed(String),
     Failed(String),
@@ -24,6 +29,10 @@ pub struct Said {
     /// The restart notice, for the start the computer had then.
     pub restart_boot: String,
     pub failed: String,
+    /// Debian's security fixes: since when some have waited, and when that was
+    /// last said.
+    pub fixes_since: u64,
+    pub fixes_at: u64,
     /// The NexusOS last seen running.
     pub running: String,
 }
@@ -43,6 +52,18 @@ pub struct Facts<'a> {
     /// Notices were switched off; security still comes.
     pub off: bool,
     pub paused: bool,
+    /// Updates install by themselves now: switched on and not paused.
+    pub by_itself: bool,
+}
+
+/// Note since when security fixes have waited.
+pub fn seen(said: &mut Said, f: &Facts<'_>) {
+    match f.offer {
+        Some(o) if o.security.is_empty() => said.fixes_since = 0,
+        Some(_) if said.fixes_since == 0 => said.fixes_since = f.now,
+        // Nothing known, or it waits already.
+        _ => {}
+    }
 }
 
 /// The one notice that is due now.
@@ -61,6 +82,12 @@ pub fn due(f: &Facts<'_>, said: &Said) -> Option<Kind> {
                 security: true,
             });
         }
+    }
+    let fixes = f.offer.map_or(0, |o| o.security.len());
+    // At once when nothing will install them; at once a day, as above.
+    let long = said.fixes_since != 0 && f.now >= said.fixes_since + LONG;
+    if fixes > 0 && (!f.by_itself || long) && (said.fixes_at == 0 || f.now >= said.fixes_at + DAY) {
+        return Some(Kind::Fixes(fixes));
     }
     if f.off {
         return None;
@@ -103,6 +130,7 @@ pub fn record(said: &mut Said, kind: &Kind, f: &Facts<'_>) {
             let extra = said.times.len().saturating_sub(4);
             said.times.drain(..extra);
         }
+        Kind::Fixes(_) => said.fixes_at = f.now,
         Kind::Restart => f.boot.clone_into(&mut said.restart_boot),
         Kind::Installed(v) => said.running.clone_from(v),
         Kind::Failed(why) => said.failed.clone_from(why),
@@ -156,6 +184,55 @@ mod tests {
         f.off = true;
         f.paused = true;
         assert_eq!(times(&mut f, &[0, 100, DAY, 2 * DAY]), [true, false, true, true]);
+    }
+
+    fn waiting(security: &[&str]) -> Offer {
+        Offer {
+            security: security.iter().map(|s| (*s).to_owned()).collect(),
+            ..Offer::default()
+        }
+    }
+
+    #[test]
+    fn debians_security_fixes_are_said_when_nothing_installs_them() {
+        let secure = waiting(&["openssl", "libc6"]);
+        // Switched off (or paused), also with notices off: at once, then daily.
+        let mut f = Facts {
+            offer: Some(&secure),
+            off: true,
+            paused: true,
+            ..Facts::default()
+        };
+        assert_eq!(times(&mut f, &[10, 100, DAY + 10, 2 * DAY + 10]), [true, false, true, true]);
+        assert_eq!(due(&f, &Said::default()), Some(Kind::Fixes(2)));
+        let none = waiting(&[]);
+        f.offer = Some(&none);
+        assert_eq!(due(&f, &Said::default()), None);
+    }
+
+    #[test]
+    fn with_the_switch_on_only_when_they_keep_waiting() {
+        let secure = waiting(&["openssl"]);
+        let mut f = Facts {
+            offer: Some(&secure),
+            by_itself: true,
+            ..Facts::default()
+        };
+        let mut said = Said::default();
+        let at = |now, said: &mut Said, f: &mut Facts<'_>| {
+            f.now = now;
+            seen(said, f);
+            due(f, said).is_some()
+        };
+        assert!(!at(10, &mut said, &mut f));
+        assert!(!at(DAY, &mut said, &mut f));
+        assert!(at(2 * DAY + 10, &mut said, &mut f));
+        // Installed: the count starts again with the next ones.
+        let none = waiting(&[]);
+        f.offer = Some(&none);
+        assert!(!at(3 * DAY, &mut said, &mut f));
+        f.offer = Some(&secure);
+        assert!(!at(4 * DAY, &mut said, &mut f));
     }
 
     #[test]

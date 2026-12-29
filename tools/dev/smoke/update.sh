@@ -26,7 +26,8 @@ restore() {
     kill $(jobs -p) 2>/dev/null || true
     rm -f /etc/apt/sources.list.d/nexusos.sources /etc/apt/preferences.d/nexusos
     cp -a "$aside"/*.sources "$aside"/*.list /etc/apt/sources.list.d/ 2>/dev/null || true
-    dpkg --purge nexusos intruder >/dev/null 2>&1 || true
+    rm -f /etc/apt/sources.list.d/nx-debian.list
+    dpkg --purge nexusos intruder nx-sec >/dev/null 2>&1 || true
     rm -rf /var/lib/nexus /dev/shm/archives /dev/shm/filler
 }
 trap restore EXIT
@@ -212,10 +213,9 @@ pass "undo goes back to 0.1.1"
 # 9. Choices: what may be written, and nothing else.
 a choices '{"auto_fixes":false,"channel":"Test"}' || fail "choices"
 grep -q '^Suites: apt-index-test/' /etc/apt/sources.list.d/nexusos.sources || fail "channel not written"
-grep -q 'Unattended-Upgrade "0"' /etc/apt/apt.conf.d/60nexus-update-choices || fail "apt conf not written"
+grep -q '"auto_fixes":false' /var/lib/nexus/apps/choices.json || fail "the switch not written"
 a choices '{"url":"http://evil"}' >/dev/null && fail "an address was taken"
 a choices '{"channel":"Stable"}' || fail "back"
-rm -f /etc/apt/apt.conf.d/60nexus-update-choices
 pass "the switches are written by root; unknown fields are refused"
 
 # --- The page and the notices, through the bus, as the desktop does it. ---
@@ -265,6 +265,7 @@ is "says there are updates" "Updates available" '[x["name"] for x in a["rows"] i
 is "offers 0.1.2" "NexusOS 0.1.2" '[x["name"] for x in a["rows"] if x["id"]=="card"][0]'
 is "with its notes" true '"news" in r and any(i.startswith("point:") for i in r)'
 is "options and history" true '{"auto","ask","pause","update-metered","from","to","channel"} <= set(r)'
+value "nothing installs by itself until asked" off auto
 at news
 is "what's new opens" true 'any(i.startswith("all:") for i in r)'
 sleep 0.5
@@ -278,6 +279,42 @@ is "installed by the button" 0.1.2 '"'"$(version)"'"'
 is "restart to finish" "Restart to finish" '[x["name"] for x in a["rows"] if x["id"]=="state"][0]'
 shot page-restart
 pass "the page: state, notes, Install now, Restart to finish"
+
+# Debian's security fixes, with the switch off: marked in the notice and on the
+# page. An index that names itself as the security archive does.
+quit
+deb nx-sec 1.0
+dpkg -i "$work/debs/1.0/nx-sec-1.0.deb" >/dev/null
+deb nx-sec 1.1
+mkdir -p "$srv/debian"
+cp "$work/debs/1.1/nx-sec-1.1.deb" "$srv/debian/"
+(cd "$srv/debian" && {
+    dpkg-deb -f nx-sec-1.1.deb
+    printf 'Filename: ./nx-sec-1.1.deb\nSize: %s\nSHA256: %s\n' "$(stat -c %s nx-sec-1.1.deb)" "$(sha256sum nx-sec-1.1.deb | cut -d' ' -f1)"
+} >Packages && {
+    printf 'Origin: Debian\nLabel: Debian-Security\nSuite: stable-security\nCodename: trixie-security\nSHA256:\n'
+    printf ' %s %s Packages\n' "$(sha256sum Packages | cut -d' ' -f1)" "$(stat -c %s Packages)"
+} >Release)
+echo "deb [trusted=yes] http://127.0.0.1:$port/debian ./" >/etc/apt/sources.list.d/nx-debian.list
+apt-get update >"$out/apt-debian.log" 2>&1 || fail "apt on the pretend security archive"
+rm -f /run/nexus-apps-restart /run/reboot-required
+said() { python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("fixes_at",0) > 0)' "$HOME/.local/state/nexus/update-said.json"; }
+env WAYLAND_DISPLAY="$sock" NEXUS_UPDATE_SETTLE=0 "$bin/nexus-update" notify >"$out/notify3.log" 2>&1 &
+notify=$!
+expect "the security notice" True said
+sleep 1.5
+shot notice-security
+kill "$notify" 2>/dev/null || true
+pass "waiting security fixes are told, with the switch off"
+start --page update
+sleep 3
+is "marked on top" "Security updates available" '[x["name"] for x in a["rows"] if x["id"]=="state"][0]'
+at others
+is "and in the list" true 'str(r["pkg:nx-sec"].get("value","")).startswith("Security: ")'
+sleep 0.5
+shot page-security
+pass "the page marks security fixes"
+[[ $(dpkg-query -W -f='${Version}' nx-sec) == 1.0 ]] || fail "it installed by itself"
 kill "$appd_pid" 2>/dev/null || true
 alive "after all"
 stop_comp

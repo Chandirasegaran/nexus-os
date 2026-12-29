@@ -5,8 +5,8 @@ source, and the Update page. Not built: steps 2 to 4 and "Repair or upgrade".
 
 ## Today
 
-- Debian security fixes, Firefox and our backports kernel install themselves
-  (`config/security/50unattended-upgrades-nexus`).
+- Nothing installs by itself unless "Install updates by themselves" is on
+  ([below](#what-installs-by-itself)).
 - The app manager updates packages, keeps an undo of the last update and puts
   "Undo the last update" in the boot menu when there is one.
 - NexusOS itself comes as the package `nexusos` from our signed source, since
@@ -184,9 +184,10 @@ for apps and links here.
   base it is a separate, calmer card with "Check this computer first".
 - **Other updates:** Debian, Firefox, drivers and firmware (fwupd), folded, with
   versions and sizes.
-- **Options:** install fixes by themselves (on), ask before a new version (on),
-  pause for 1 to 4 weeks (security fixes still come), do not use metered
-  networks (on), times when I use the computer, channel "Stable" or "Test".
+- **Options:** install updates by themselves (off), ask before a new version
+  (on), pause for 1 to 4 weeks (holds back security fixes too), do not use
+  metered networks (on), times when I use the computer, channel "Stable" or
+  "Test".
 - **History:** what was installed when, and "Undo the last update".
 - **Elsewhere:** one quiet notice, a dot on the Settings icon, and "Update and
   restart" / "Update and shut down" in the power menu while one waits. Nothing
@@ -195,6 +196,42 @@ for apps and links here.
 The page runs as the person. Everything that needs root goes through the existing
 `nexus-appd` with its checks: it takes no package names, paths or addresses from
 the page, only "check", "download", "install the offered set", "undo".
+
+## What installs by itself
+
+One switch, **Install updates by themselves**, off on a new installation. Off
+means off: NexusOS, Debian's security fixes, the kernel from backports, Firefox
+and drivers all wait for a button. Package lists are still fetched, and waiting
+updates are still told.
+
+**Who has it already.** Until 0.1.2 fixes installed by themselves. The
+package's `postinst` looks once, on an upgrade: whoever never chose gets the
+switch written down as on, so that no security fix silently stops; a choice made
+before is kept, also `Unattended-Upgrade "0"` set by hand in
+`20auto-upgrades`. A new installation writes nothing and so has it off.
+
+**What "on" covers.** NexusOS fixes (a new version only with "Ask before a new
+version" off), Debian's security archive, Debian backports (our kernel and
+firmware) and Mozilla (Firefox). Which archive a version is from is what
+`apt-cache policy` says, never the package's name (`update/origin.rs`).
+Ordinary Debian updates wait, and so does a fix that needs one of them, would
+remove a package, or is of a held package. A newer ordinary version does not
+hide a security fix: the fix's own version is installed.
+
+**One road, with an undo.** The hourly job (`nexus-appd tonight`) installs it
+all with the same code as the Update button: the old packages are kept first,
+apt's history lists it, and "Undo the last update" in Settings and the boot menu
+takes it back. The last two undos are kept, and the downloaded packages are
+removed afterwards. The `unattended-upgrades` run is switched off
+(`apt.conf.d/61nexus-updates`); its list of origins and blacklist are not read.
+
+- Only outside the hours of use, not below 40 % battery, not on a metered
+  network unless allowed, not while another program has apt, and never a
+  restart or a question about a setting (yours is kept).
+- Without room for an undo nothing is installed; a notice and the page say why.
+- What was undone does not come back by itself. A newer version does.
+- While it installs, a logind inhibitor holds off shutdown and sleep, and
+  stopping the unit waits for dpkg. A power cut is repaired at the next start.
 
 ## A release is one command
 
@@ -274,9 +311,14 @@ costs a few hundred bytes while nothing has changed (`If-Modified-Since`).
   install that failed at night is told, and not tried again for a day.
 - **Security fix that matters:** the same, marked "Security". It comes at once,
   and again each day until it is installed.
+- **Debian's security fixes waiting:** "Security: 3 fixes are waiting", at once
+  and then daily while nothing will install them (switch off, or paused); with
+  the switch on only after they have waited two days, for a computer that is
+  never on at a quiet hour. Fixes from backports and Mozilla carry no security
+  label and are not counted.
 - **Installed, restart needed:** "Restart to finish", with "Restart now" and "Later".
 - **Failed:** only when a person can do something about it.
-- Small fixes that install by themselves make no notice; History shows them.
+- What installs by itself makes no notice; History shows it.
 
 Do not disturb, full-screen games, presentations and screen sharing hold it back
 until they end. It can be turned off in Settings > Notifications, except the

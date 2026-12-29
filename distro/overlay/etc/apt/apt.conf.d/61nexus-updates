@@ -1,0 +1,5 @@
+// NexusOS installs updates itself, from the hourly job of nexus-appd, so that
+// each one can be undone (Settings > Update, docs/upgrades.md). The
+// unattended-upgrades run is switched off: one road for all. A file of its own,
+// so that 20auto-upgrades never asks which version to keep.
+APT::Periodic::Unattended-Upgrade "0";

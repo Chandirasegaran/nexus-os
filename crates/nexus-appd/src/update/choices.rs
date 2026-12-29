@@ -6,8 +6,6 @@ use crate::{work::Work, write_atomic};
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path};
 
-const APT_CONF: &str = "/etc/apt/apt.conf.d/60nexus-update-choices";
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Channel {
     #[default]
@@ -18,11 +16,11 @@ pub enum Channel {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Choices {
-    /// Fixes (the same 0.x version, and Debian's security updates) install by
-    /// themselves.
+    /// Updates install by themselves: Debian's security fixes, our kernel,
+    /// Firefox and NexusOS fixes. Off, nothing does.
     pub auto_fixes: bool,
     pub ask_new_version: bool,
-    /// Seconds since 1970; security fixes still come.
+    /// Seconds since 1970. Until then nothing installs by itself.
     pub paused_until: u64,
     pub avoid_metered: bool,
     /// The hours the person uses the computer: nothing installs by itself then.
@@ -34,7 +32,7 @@ pub struct Choices {
 impl Default for Choices {
     fn default() -> Self {
         Self {
-            auto_fixes: true,
+            auto_fixes: false,
             ask_new_version: true,
             paused_until: 0,
             avoid_metered: true,
@@ -89,14 +87,6 @@ pub fn with_channel(source: &str, channel: Channel) -> String {
         .collect()
 }
 
-/// Debian's own security updates follow the switch too.
-fn apt_conf(auto: bool) -> String {
-    format!(
-        "// Written by Settings > Update.\nAPT::Periodic::Unattended-Upgrade \"{}\";\n",
-        u8::from(auto)
-    )
-}
-
 impl Work {
     pub fn set_choices(&self, new: &Choices) -> io::Result<()> {
         if !new.valid() {
@@ -107,7 +97,6 @@ impl Work {
             &self.state.join("choices.json"),
             &serde_json::to_vec(new)?,
         )?;
-        write_atomic(Path::new(APT_CONF), apt_conf(new.auto_fixes).as_bytes())?;
         if let Ok(old) = fs::read_to_string(check::SOURCE) {
             let changed = with_channel(&old, new.channel);
             if changed != old {
@@ -121,6 +110,16 @@ impl Work {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_installs_by_itself_until_asked() {
+        assert!(!Choices::default().auto_fixes);
+        // A file from before keeps what it says; what it lacks is off.
+        let kept: Choices = serde_json::from_str(r#"{"auto_fixes":true}"#).unwrap();
+        assert!(kept.auto_fixes);
+        let partly: Choices = serde_json::from_str(r#"{"active_from":9}"#).unwrap();
+        assert!(!partly.auto_fixes);
+    }
 
     #[test]
     fn hours_and_channel() {

@@ -20,6 +20,28 @@ fi
 fresh=; [ -z "$2" ] && [ -z "$takeover" ] && [ ! -e "$lib/settled" ] && fresh=1
 running=; [ -d /run/systemd/system ] && running=1
 
+# What installs by itself (docs/upgrades.md). Before this version fixes did,
+# unless somebody said otherwise: a computer whose owner never chose keeps that,
+# so that no security fix silently stops. A new one starts with nothing by
+# itself. Looked at once, ever.
+if [ ! -e "$lib/updates-asked" ]; then
+  state=/var/lib/nexus/apps
+  if [ -z "$fresh" ] && [ ! -e "$state/choices.json" ]; then
+    auto=true
+    # Switched off by hand, the old way.
+    ! grep -qs '^[[:space:]]*APT::Periodic::Unattended-Upgrade[[:space:]]*"0"' \
+      /etc/apt/apt.conf.d/20auto-upgrades || auto=false
+    mkdir -p "$state"
+    printf '{"auto_fixes":%s}\n' "$auto" >"$state/choices.json.nx-new"
+    sync "$state/choices.json.nx-new"
+    mv "$state/choices.json.nx-new" "$state/choices.json"
+  fi
+  # Settings > Update wrote this; 61nexus-updates has its place now.
+  rm -f /etc/apt/apt.conf.d/60nexus-update-choices
+  sync
+  touch "$lib/updates-asked"
+fi
+
 # Settings the person had changed win over ours; unchanged 0.1.0 files do not.
 if [ -n "$takeover" ] && [ -d "$lib/kept" ]; then
   (cd "$lib/kept" && find . \( -type f -o -type l \) ! -name '*.nx-tmp') | while read -r path; do
