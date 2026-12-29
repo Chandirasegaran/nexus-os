@@ -33,6 +33,7 @@ The window manager, the task bar, the login, the installer and most of the apps 
 - **Desktop:** task bar, Start, search, snapping, workspaces, quick settings, notifications, dark and light mode
 - **Shortcuts:** clipboard history (Win+V), emoji (Win+.), snipping and screen recording (Win+Shift+S), screens (Win+P). You can change them in Settings
 - **Own apps:** Files, Terminal, Settings, Text Editor, Photos, Music, Calendar, Clock, Weather, Calculator, Task Manager and Archive. Firefox, VLC and GParted are included
+- **Backup:** your folders to a USB disk, with older versions, and an optional password (new, tried only with pretend disks)
 - **Sign in:** password, PIN, or a fingerprint reader that Linux supports
 - **Installer:** beside Windows or another Linux, on a whole disk, encrypted, or on partitions you choose
 

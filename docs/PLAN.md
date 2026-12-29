@@ -396,6 +396,19 @@ Double-click a file in Files, or drop it on Settings. One window shows the app's
 
 **Checks:** install, upgrade and remove one of each kind in a virtual machine and find no leftovers beyond the ones we list. Try a broken `.deb`, a harmful archive, a full disk, and a power cut during install. Try to remove the desktop and be refused.
 
+## Backup
+
+- **restic** from Debian does the copying: it keeps versions, copies only what
+  changed, can encrypt, and its backups can be read without NexusOS.
+- It runs **as the person**, started by their own systemd timer and when a disk
+  appears. No new root code, no program that stays running.
+- **All older versions are kept** unless the person chooses a shorter time, and
+  a full disk is never emptied by itself: NexusOS does not delete a person's
+  files (owner's rule).
+- **No network folders** until restic is proved safe on such a mount.
+
+How it works: [backup.md](backup.md).
+
 ## Fonts, languages and developer tools
 
 **In the ISO**
