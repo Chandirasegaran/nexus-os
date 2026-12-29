@@ -60,6 +60,9 @@ in a dark room fills only a part.
 - **Three failures**, then the password only, until the password is used again.
   The count is written before the camera opens. "Nobody there", "too dark", a
   face too far away and a camera fault do not count.
+- **The keyring.** A face at the login screen also opens the keyring, once the
+  password was used since start-up ([login-lock.md](login-lock.md#the-keyring-after-a-pin-or-a-face)).
+  Somebody who fools the camera gets the saved passwords too.
 - **The password first after start-up.** `nexus-authd` tells the service (verb
   `since`, for `_nexus-face` alone) when the password was last used. A PIN does
   not count, nor the setting that allows a PIN at start. A locked password means

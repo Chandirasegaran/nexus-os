@@ -13,6 +13,7 @@ sign in as small icons under it. Motion as in "Boot, as one shot" of `PLAN.md`.
 | `nexus-ask` | the user | Password window: polkit agent for the session |
 | `nexus-authd` | root, socket-activated, sandboxed by systemd | Keeps and checks PINs |
 | `pam_nexus_pin.so` | in the caller | Asks `nexus-authd`; no logic of its own |
+| `pam_nexus_keyring.so` | in greetd | The same module under a second name: [the keyring](#the-keyring-after-a-pin-or-a-face) |
 | `nexus-faced` | its own user, socket-activated, sandboxed by systemd | Face unlock: [face-unlock.md](face-unlock.md) |
 | `pam_nexus_face.so` | in the caller | Asks `nexus-faced` for yes or no |
 | `nexus-auth` (library) | | The shared state machine, field and views. No GPU, no D-Bus: all of it unit-tested |
@@ -32,7 +33,9 @@ fingerprint and face states go.
 - **PIN:** 4 to 32 characters, offered after a password login, also in the
   password window (decided by the user, 24 December 2026); never for `sudo`,
   SSH or the text console. `nexus-authd` stores argon2id hashes in a root-only
-  directory, bound to the TPM through `systemd-creds` where there is one. The
+  directory, bound to this computer through `systemd-creds`. Whether the TPM
+  takes part in that is not confirmed inside the service's unit:
+  `/dev/tpmrm0` belongs to the group `tss`, which the unit does not have. The
   attempt counter is written to disk **before** the check. Five wrong PINs switch
   the PIN off until the password was used. The service takes the user from the
   socket's peer credentials and lets a user set only their own PIN, with their
@@ -66,9 +69,9 @@ fingerprint and face states go.
   try, so a PIN is sent with byte 0x01 before it (a field takes no control
   character). `pam_nexus_pin` checks only what is so marked, so a password typed
   wrong costs no PIN try, and the mark makes a PIN typed in password mode, or a
-  password in PIN mode, fail `pam_unix`. The PAM files are unchanged: old ones
-  work, and without the module or `nexus-authd` the password works. A plain
-  text prompt (`pkttyagent`) takes the password only.
+  password in PIN mode, fail `pam_unix`. Only greetd's file has more than the
+  PIN line, for the keyring. Without the module or `nexus-authd` the password
+  works. A plain text prompt (`pkttyagent`) takes the password only.
 - **What the login screen tells a stranger:** that an account has a PIN, or had
   one that is now off. Accepted, as Windows does the same: it needs somebody at
   the computer, who still has five tries at most, and after start-up no PIN at
@@ -82,7 +85,7 @@ fingerprint and face states go.
   [face-unlock.md](face-unlock.md).
 - First sign-in after start-up asks for the password, because it opens the
   keyring. A setting allows PIN or finger there; the keyring then asks once when
-  first needed.
+  first needed ([why](#the-keyring-after-a-pin-or-a-face)).
 - Wrong passwords: a growing wait (0, 0, 1, 2, 5, 10, then 30 s) shown as a
   countdown. Never a permanent lockout, which others could abuse. `nexus-comp`
   keeps the count, so ending the lock program does not reset it.
@@ -90,6 +93,68 @@ fingerprint and face states go.
   window, not yet at login (greetd holds one conversation at a time), and never
   by `sudo`. The longest password Debian can set is 511 bytes.
 - Live system: signs in by itself and never locks by itself; Win+L says why.
+
+## The keyring after a PIN or a face
+
+Saved passwords (of Brave, for one) are in the GNOME keyring, which the login
+password opens. A PIN or a face signs in without it, so `nexus-authd` hands it
+over. At the login screen only: the lock screen, the password window and `sudo`
+are as before.
+
+**In memory, always on, for accounts with a PIN or a face.** When the password
+was just proved right (sign-in, or a change in Settings), `nexus-authd` keeps
+it: one for each account, in a locked page, never on disk. It is dropped when the
+PIN is removed, after five wrong PINs, when it is no longer the account's
+password, when the account is gone, and when the service or the computer stops.
+An account without a PIN or a face has nothing kept. An update of NexusOS does
+not restart the service; a restart of it only means that the keyring asks once.
+
+**After a start-up there is nothing to hand over.** With "PIN right after
+start-up" on, the first sign-in by PIN still asks for the keyring password once.
+Keeping the password over a restart, sealed in the TPM behind the PIN, was
+tried and left out. The PIN's hash is on the disk, and its secret comes from
+`systemd-creds`; another system started on the same laptop can have both. It
+would search a short PIN offline and then ask the TPM once, with the right value,
+so the TPM's limit on guesses would protect nothing. This follows from the
+design; it was not tried on real hardware.
+
+**The login screen's PAM file** (written by `postinst`; a file the owner changed
+is left alone):
+
+```
+auth    requisite    pam_nologin.so
+auth    [success=1 default=ignore]    pam_nexus_face.so mark
+auth    [success=ignore default=3]    pam_nexus_pin.so
+auth    [success=ignore default=1]    pam_nexus_keyring.so keyring
+auth    optional    pam_gnome_keyring.so
+auth    sufficient    pam_permit.so
+@include login
+auth    optional    pam_nexus_pin.so reset
+```
+
+The numbers count lines, so nothing may be put between them.
+`pam_gnome_keyring` is reached only after the `keyring` line put the password in
+place of the PIN. Given a PIN it would make a new keyring with the PIN as its
+password. The second module name is for a downgrade: an older package removes
+`pam_nexus_keyring.so`, and the line is skipped.
+
+**What somebody gets:**
+
+| Who | What |
+|---|---|
+| A program of the user | Not the password: only root is given it. It reads an open keyring, as before |
+| Somebody with a copy of the disk | Nothing new: the password is not written anywhere |
+| Somebody at the computer who knows the PIN, or passes for the face, after the password was used once | Signs in, **and the keyring opens** |
+| Somebody who has the computer, after a start | Nothing new: no password is held |
+| Root | Has the password, from memory |
+
+**The weak points, plainly:**
+
+- The login password lies in the memory of a root process until that service or
+  the computer stops.
+- A PIN or a face now opens the saved passwords too, not only the desktop.
+- **Not tried on a real computer.** The tests use Ubuntu's PAM and keyring in a
+  container; greetd, the screen and the service's unit were not part of them.
 
 ## Lock screen
 

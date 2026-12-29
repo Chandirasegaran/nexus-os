@@ -10,3 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libpam-fprintd fprintd \
     xclip \
  && rm -rf /var/lib/apt/lists/*
+# The keyring after a sign-in by PIN or face (smoke/keyring*.sh).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gnome-keyring libpam-gnome-keyring strace \
+ && rm -rf /var/lib/apt/lists/*

@@ -21,6 +21,8 @@ Last updated: 25 December 2026, on branch `main`. The design is in [docs/PLAN.md
 - [x] Joined windows: one button or Win+J shares the space without overlapping ([how](docs/joined-windows.md))
 - [x] Shell: bars, Start, search, notifications, clipboard, emoji, quick settings, Win+P, sounds, in-use marks, on-screen keyboard
 - [x] Boot animation, shutdown screen, login and lock screens, PIN, fingerprint, password window
+- [x] The keyring opens after signing in by PIN or face ([how](docs/login-lock.md#the-keyring-after-a-pin-or-a-face))
+- [ ] The same on a real computer: sign in by PIN and by face, open Brave
 - [x] Settings, with categories, search, the shortcuts page and printers
 - [x] Apps: Files, Terminal, Text editor, Calculator, Photos, Music, Calendar, Clock, Weather, Snip and recorder, Task manager, App manager, Archive opener
 - [x] Bundled: Firefox, GParted, VLC, Disk Usage Analyzer

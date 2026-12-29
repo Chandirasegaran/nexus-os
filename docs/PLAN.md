@@ -522,7 +522,8 @@ Built in and ready at first start, like Windows Hello. The installer and Setting
 **Rules for both**
 
 - The password always works. Three failed attempts mean password only.
-- The first login after start-up needs the password or PIN when the disk or keyring is encrypted, because a face cannot unlock encrypted data.
+- The first login after start-up needs the password, or the PIN where the user allowed that. A face cannot unlock encrypted data.
+- After a PIN or face at the login screen the keyring opens too, once the password was used since start-up ([how, and what it gives an attacker](login-lock.md#the-keyring-after-a-pin-or-a-face)).
 - Face unlock is off for administrator actions unless the user turns it on.
 - We say "Face unlock" and "Fingerprint" in the product. "Windows Hello" is Microsoft's name.
 

@@ -88,25 +88,74 @@ install -m 755 /usr/share/nexus/splash/10_linux /etc/grub.d/10_linux
   dpkg-divert --quiet --local --add --rename --divert /usr/sbin/grub-mkconfig.debian /usr/sbin/grub-mkconfig
 install -m 755 /usr/share/nexus/boot/grub-mkconfig /usr/sbin/grub-mkconfig
 
-# The PIN at the login screen; greetd's file is its own.
+# >>> greetd pam
+# The PIN and face unlock at the login screen, and the keyring after them
+# (docs/login-lock.md). greetd's file is its own. Ours is written whole to a new
+# file and renamed. It replaces nothing, or exactly what an earlier version put
+# there; anything else the owner made of it is left alone (status 1).
+# The jumps count lines: nothing may be put between them.
+nexus_greetd_pam() { # file
+  awk '
+    BEGIN {
+      nologin = "auth    requisite    pam_nologin.so"
+      face_old = "auth    [success=done default=ignore]    pam_nexus_face.so mark"
+      pin_old = "auth    [success=done default=ignore]    pam_nexus_pin.so"
+      reset = "auth    optional    pam_nexus_pin.so reset"
+      block = "auth    [success=1 default=ignore]    pam_nexus_face.so mark\n" \
+        "auth    [success=ignore default=3]    pam_nexus_pin.so\n" \
+        "auth    [success=ignore default=1]    pam_nexus_keyring.so keyring\n" \
+        "auth    optional    pam_gnome_keyring.so\n" \
+        "auth    sufficient    pam_permit.so"
+    }
+    { line[++n] = $0 }
+    /^@include login$/ { includes++; at = n }
+    /pam_nexus_/ { ours = ours $0 "\n" }
+    END {
+      if (includes != 1) exit 1
+      if (ours == "") {
+        from = at
+      } else if (ours == block_ours(block) reset "\n") {
+        for (i = 1; i <= n; i++) print line[i]
+        exit 0
+      } else {
+        # What earlier versions wrote, in one piece above the include.
+        if (ours == face_old "\n" pin_old "\n" reset "\n") from = at - 3
+        else if (ours == pin_old "\n" reset "\n") from = at - 2
+        else exit 1
+        if (from < 1 || line[from] != nologin || line[at - 1] != pin_old ||
+            (at - from == 3 && line[at - 2] != face_old) || line[at + 1] != reset) exit 1
+        skip = 1
+      }
+      for (i = 1; i < from; i++) print line[i]
+      print nologin
+      print block
+      print line[at]
+      print reset
+      for (i = at + 1 + skip; i <= n; i++) print line[i]
+    }
+    function block_ours(text,   parts, count, i, found) {
+      count = split(text, parts, "\n")
+      for (i = 1; i <= count; i++) if (parts[i] ~ /pam_nexus_/) found = found parts[i] "\n"
+      return found
+    }
+  ' "$1" >"$1.nx-tmp" || { rm -f "$1.nx-tmp"; return 1; }
+  if cmp -s "$1.nx-tmp" "$1"; then
+    rm -f "$1.nx-tmp"
+  else
+    chmod --reference="$1" "$1.nx-tmp"
+    sync "$1.nx-tmp"
+    mv -T "$1.nx-tmp" "$1"
+  fi
+}
+# <<< greetd pam
+
 pam=/etc/pam.d/greetd
-if [ -f "$pam" ] && ! grep -q pam_nexus_pin "$pam"; then
-  if [ "$(grep -c '^@include login$' "$pam")" = 1 ]; then
-    sed -i '/^@include login$/{
-i auth    requisite    pam_nologin.so
-i auth    [success=done default=ignore]    pam_nexus_pin.so
-a auth    optional    pam_nexus_pin.so reset
-}' "$pam"
-  elif [ -n "$fresh" ]; then
+if [ -f "$pam" ] && ! nexus_greetd_pam "$pam"; then
+  if [ -n "$fresh" ]; then
     echo "ERROR: unexpected $pam" >&2
     exit 1
   fi
-fi
-
-# Face unlock at the login screen, before the PIN.
-if [ -f "$pam" ] && ! grep -q pam_nexus_face "$pam" &&
-  [ "$(grep -c '^auth    \[success=done default=ignore\]    pam_nexus_pin.so$' "$pam")" = 1 ]; then
-  sed -i '/^auth    \[success=done default=ignore\]    pam_nexus_pin.so$/i auth    [success=done default=ignore]    pam_nexus_face.so mark' "$pam"
+  echo "nexusos: $pam was changed and is left as it is" >&2
 fi
 
 if [ -f /etc/zsh/zshrc ] && ! grep -q '/usr/share/nexus/zsh' /etc/zsh/zshrc; then

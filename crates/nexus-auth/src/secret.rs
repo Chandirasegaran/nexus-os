@@ -4,17 +4,22 @@
 /// Longest password a field takes.
 pub const LIMIT: usize = 512;
 
+/// A page of its own for each: `munlock` unlocks whole pages, so dropping one
+/// secret would otherwise let a neighbour that is still kept reach swap.
+#[repr(C, align(4096))]
+struct Page([u8; LIMIT]);
+
 pub struct Secret {
-    bytes: Box<[u8; LIMIT]>,
+    bytes: Box<Page>,
     len: usize,
 }
 
 impl Default for Secret {
     fn default() -> Self {
-        let bytes = Box::new([0u8; LIMIT]);
+        let bytes = Box::new(Page([0u8; LIMIT]));
         // SAFETY: the pointer and length are those of the box, which does not
         // move. Failing (a low limit) only means it may reach swap.
-        unsafe { libc::mlock(bytes.as_ptr().cast(), LIMIT) };
+        unsafe { libc::mlock(bytes.0.as_ptr().cast(), LIMIT) };
         Self { bytes, len: 0 }
     }
 }
@@ -28,7 +33,7 @@ impl Secret {
             return false;
         }
         for c in typed(text) {
-            self.len += c.encode_utf8(&mut self.bytes[self.len..]).len();
+            self.len += c.encode_utf8(&mut self.bytes.0[self.len..]).len();
         }
         true
     }
@@ -37,8 +42,8 @@ impl Secret {
     /// limit; a text that is stays as it is, and is then no PIN.
     pub fn as_pin(mut self) -> Self {
         if self.len < LIMIT {
-            self.bytes.copy_within(0..self.len, 1);
-            self.bytes[0] = crate::pin::MARK;
+            self.bytes.0.copy_within(0..self.len, 1);
+            self.bytes.0[0] = crate::pin::MARK;
             self.len += 1;
         }
         self
@@ -47,7 +52,7 @@ impl Secret {
     /// What tells `pam_nexus_face` to look: its mark alone ([`crate::face::MARK`]).
     pub fn face() -> Self {
         let mut s = Self::default();
-        s.bytes[0] = crate::face::MARK;
+        s.bytes.0[0] = crate::face::MARK;
         s.len = 1;
         s
     }
@@ -58,15 +63,15 @@ impl Secret {
             return;
         };
         // Back to the first byte of the character.
-        while at > 0 && self.bytes[at] & 0xC0 == 0x80 {
+        while at > 0 && self.bytes.0[at] & 0xC0 == 0x80 {
             at -= 1;
         }
-        wipe(&mut self.bytes[at..self.len]);
+        wipe(&mut self.bytes.0[at..self.len]);
         self.len = at;
     }
 
     pub fn clear(&mut self) {
-        wipe(&mut self.bytes[..]);
+        wipe(&mut self.bytes.0[..]);
         self.len = 0;
     }
 
@@ -78,7 +83,7 @@ impl Secret {
                 let mut extra = [0u8; 1];
                 return read(&mut extra) == 0;
             }
-            match read(&mut self.bytes[self.len..]) {
+            match read(&mut self.bytes.0[self.len..]) {
                 0 => return true,
                 n if n < 0 => return false,
                 n => self.len += n as usize,
@@ -87,7 +92,7 @@ impl Secret {
     }
 
     pub fn as_bytes(&self) -> &[u8] {
-        &self.bytes[..self.len]
+        &self.bytes.0[..self.len]
     }
 
     pub fn as_str(&self) -> &str {
@@ -121,7 +126,7 @@ impl Drop for Secret {
     fn drop(&mut self) {
         self.clear();
         // SAFETY: the same memory as was locked.
-        unsafe { libc::munlock(self.bytes.as_ptr().cast(), LIMIT) };
+        unsafe { libc::munlock(self.bytes.0.as_ptr().cast(), LIMIT) };
     }
 }
 
@@ -138,7 +143,14 @@ mod tests {
         assert_eq!(s.as_str(), "aதமிழ");
         s.clear();
         s.pop();
-        assert!(s.is_empty() && s.bytes.iter().all(|b| *b == 0));
+        assert!(s.is_empty() && s.bytes.0.iter().all(|b| *b == 0));
+    }
+
+    #[test]
+    fn no_two_secrets_share_a_page() {
+        let (a, b) = (Secret::default(), Secret::default());
+        let page = |s: &Secret| s.bytes.0.as_ptr() as usize / 4096;
+        assert_ne!(page(&a), page(&b));
     }
 
     #[test]
