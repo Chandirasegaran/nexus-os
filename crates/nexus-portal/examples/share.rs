@@ -53,7 +53,7 @@ fn main() -> Result<()> {
                     let path = std::str::from_utf8(&line[..n])?.trim_end();
                     let (w, h, data) = &last;
                     let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
-                    for p in data.chunks_exact(4) {
+                    for p in data.as_chunks::<4>().0 {
                         out.extend_from_slice(&[p[2], p[1], p[0]]);
                     }
                     std::fs::write(path, out)?;
