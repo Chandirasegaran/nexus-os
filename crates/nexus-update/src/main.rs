@@ -143,7 +143,7 @@ fn words(kind: &Kind) -> Words {
             } else {
                 format!("Security: {count} fixes are waiting")
             },
-            body: "From Debian. Install now or tonight.".into(),
+            body: "From Debian. Updating installs everything that waits.".into(),
             actions: vec!["now", "Update now", "tonight", "Tonight"],
             urgent: true,
         },
