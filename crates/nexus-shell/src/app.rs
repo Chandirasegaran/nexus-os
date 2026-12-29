@@ -240,6 +240,7 @@ pub struct Shell {
     tone: Option<shell_core::theme::Color>,
     osk: Option<osk::DesktopOsk>,
     server: Option<notes::Server>,
+    memory: Option<nexus_memory::Watcher>,
     wayland: Option<wayland::Handle>,
     /// The windows last told of; `None` before the first time.
     seen_windows: Option<HashSet<u64>>,
@@ -602,6 +603,7 @@ impl Shell {
             osk: None,
             limit: Default::default(),
             server: None,
+            memory: crate::memory::watch(),
             wayland,
             seen_windows: None,
             hovered: None,
@@ -1759,6 +1761,14 @@ impl Shell {
                 self.sync_toasts()
             }
             Effect::Invoke(id, key) => {
+                if id == crate::memory::WARNING_NOTE {
+                    // Sorted by memory, and closing there is the window's own
+                    // close, which lets the program ask to save.
+                    self.dismiss(id, 2);
+                    let closed = self.close_flyout();
+                    let open = self.effect(Effect::Exec(vec!["nexus-tasks".into()]));
+                    return Do::batch([closed, open, self.sync_toasts()]);
+                }
                 if id == FACE_NOTE {
                     self.dismiss(id, 2);
                     let closed = self.close_flyout();
@@ -1986,6 +1996,33 @@ impl Shell {
         let mut s = self.data.settings.clone();
         s.wellbeing.focus_until = 0;
         self.change(s)
+    }
+
+    fn memory_event(&mut self, event: nexus_memory::Event) -> Do<Message> {
+        match event {
+            nexus_memory::Event::Warning(usage) => {
+                let body = crate::memory::warning(&usage, |id| self.data.apps.name_of(id));
+                let mut note = Note::new(
+                    crate::memory::WARNING_NOTE,
+                    "NexusOS",
+                    crate::memory::WARNING_TITLE,
+                    &body,
+                );
+                // Urgent: shown in Do not disturb and during focus too, and it
+                // stays.
+                note.urgency = Urgency::Critical;
+                note.actions = vec![
+                    ("default".into(), "Choose what to close".into()),
+                    ("choose".into(), "Choose what to close".into()),
+                ];
+                note.timeout_ms = None;
+                self.notify(note)
+            }
+            nexus_memory::Event::Fine => {
+                self.dismiss(crate::memory::WARNING_NOTE, 2);
+                self.sync_toasts()
+            }
+        }
     }
 
     fn notify(&mut self, note: Note) -> Do<Message> {
@@ -2545,6 +2582,13 @@ impl Shell {
         match event {
             Compositor::Windows { windows } => {
                 self.note_used(&windows);
+                if let Some(memory) = &self.memory {
+                    let windows = windows.iter().map(|w| nexus_memory::Window {
+                        pid: w.pid,
+                        app_id: w.app_id.clone(),
+                    });
+                    memory.send(nexus_memory::Command::Windows(windows.collect()));
+                }
                 if let Some(w) = windows.iter().find(|w| w.focused) {
                     self.data.last_focused = Some(w.id);
                 }
@@ -2792,6 +2836,7 @@ impl Shell {
                 }
                 self.sync_toasts()
             }
+            Ext::Memory(event) => self.memory_event(event),
             Ext::OfferFace => {
                 let mut note = Note::new(
                     FACE_NOTE,

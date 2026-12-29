@@ -1,0 +1,9 @@
+[package]
+name = "nexus-memory"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "NexusOS: warns before memory runs out. Runs inside the shell"
+
+[dependencies]
+rustix = { version = "1", features = ["event", "process"] }

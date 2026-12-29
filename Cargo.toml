@@ -25,6 +25,7 @@ members = [
     "crates/nexus-tray",
     "crates/nexus-taskbar",
     "crates/nexus-launcher",
+    "crates/nexus-memory",
     "crates/nexus-control-center",
     "crates/nexus-notifications",
     "crates/nexus-session",

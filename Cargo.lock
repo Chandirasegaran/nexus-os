@@ -4877,6 +4877,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-memory"
+version = "0.1.2"
+dependencies = [
+ "rustix 1.1.7",
+]
+
+[[package]]
 name = "nexus-motion"
 version = "0.1.2"
 
@@ -5105,6 +5112,7 @@ dependencies = [
  "nexus-forecast",
  "nexus-ipc",
  "nexus-launcher",
+ "nexus-memory",
  "nexus-motion",
  "nexus-notifications",
  "nexus-portal",

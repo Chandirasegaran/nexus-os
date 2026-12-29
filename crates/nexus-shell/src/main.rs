@@ -15,6 +15,7 @@ mod index;
 mod limit;
 mod link;
 mod marks;
+mod memory;
 mod notice;
 mod osk;
 mod recent;
