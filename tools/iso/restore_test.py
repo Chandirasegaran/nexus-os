@@ -121,7 +121,13 @@ def mine(vm, what):
     vm.check("cat /usr/local/bin/mine", "^built by hand$", f"{what}: /usr/local stays")
 
 
+def first_start(vm):
+    """The serial console signs in while it still runs; the login screen waits."""
+    vm.run("systemctl start nexus-restore-first 2>&1", 1200)
+
+
 def gone_back(vm, what):
+    first_start(vm)
     vm.check("dpkg-query -W -f='${Version}' nexusos", "^0.1.1$", f"{what}: NexusOS 0.1.1 again")
     vm.check("cat /usr/bin/nx-prog /etc/nx.conf", "program 0.1.1\nsetting 0.1.1", f"{what}: /usr and /etc are the old ones")
     vm.check("stat -c '%a %u' /usr/bin/nx-suid /usr/bin/su /usr/bin/mount", "^4755 0\n4755 0\n4755 0$",
@@ -164,6 +170,7 @@ try:
     vm.run("/usr/libexec/nexus-appd restore-go 1 forward", 600)
     vm.reboot()
     vm.shell()
+    first_start(vm)
     vm.check("dpkg-query -W -f='${Version}' nexusos; echo; cat /usr/bin/nx-prog /etc/nx.conf", "0.1.2\nprogram 0.1.2\nsetting 0.1.2", "going forward gives the newer system")
     vm.check("stat -c %a /usr/bin/nx-suid /usr/bin/su", "^4755\n4755$", "with its setuid programs whole")
     mine(vm, "forward")
