@@ -1,0 +1,4 @@
+#!/bin/sh
+# Firefox starts its native host with arguments of its own, and takes none in
+# the manifest.
+exec /usr/bin/nexus-get --firefox

@@ -7,7 +7,12 @@ in the tile's page.
 
 **What can get faster:** several downloads at once, also from one website, by
 chance: see the measured numbers below.
-**What does not:** one download, a call, a game. The page of the tile says this.
+**What does not:** a call, a game, and one download by itself: a connection
+stays on its line. One large file uses every line only through `nexus-get`
+([downloads.md](downloads.md)): from the command line, from a program of ours
+that asks for it, or from Firefox in a build with our signed add-on. The page of
+the tile says this, and without the add-on the tile itself says "Off · many
+files".
 
 ## How
 
@@ -129,8 +134,9 @@ NetworkManager's check nor waiting connections show is not seen.
 
 ## Not built
 
-Differences from [PLAN.md](PLAN.md): no split download of one file (needs a
-browser add-on and `nexus-get`), no choice by lowest delay, no nftables marks,
+Differences from [PLAN.md](PLAN.md): a download of one file is split only as
+[downloads.md](downloads.md) says (not for Chrome, and in Firefox only with the
+signed add-on), no choice by lowest delay, no nftables marks,
 no live speed per line, no speed limits, no game mode, no IPv6 sharing, no
 switch to allow a VPN.
 

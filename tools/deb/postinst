@@ -57,6 +57,17 @@ adopt() { # source target package
 }
 adopt "$share/defaults/nftables.conf" /etc/nftables.conf nftables 755
 adopt "$share/defaults/greetd.toml" /etc/greetd/config.toml greetd
+# Firefox gets our add-on only from a package that has it; a policy file the
+# person or an administrator wrote is kept.
+policies=/etc/firefox/policies/policies.json
+if [ -f "$share/defaults/policies.json" ]; then
+  adopt "$share/defaults/policies.json" "$policies" firefox
+elif [ -f "$lib/shipped/policies.json" ]; then
+  if [ -f "$policies" ] && [ "$(md5sum "$policies" | cut -d' ' -f1)" = "$(cat "$lib/shipped/policies.json")" ]; then
+    rm "$policies"
+  fi
+  rm "$lib/shipped/policies.json"
+fi
 
 # Our name, kept when base-files is updated.
 [ -n "$(dpkg-divert --list /usr/lib/os-release)" ] ||

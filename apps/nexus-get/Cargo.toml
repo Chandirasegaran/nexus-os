@@ -1,0 +1,26 @@
+[package]
+name = "nexus-get"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "NexusOS downloads: one large file over every network at once"
+
+[dependencies]
+shell-core = { path = "../../crates/shell-core" }
+nexus-app = { path = "../../crates/nexus-app" }
+nexus-ui = { path = "../../crates/nexus-ui" }
+nexus-system = { path = "../../crates/nexus-system" }
+iced = { version = "0.14", default-features = false, features = [
+    "tiny-skia",
+    "smol",
+    "wayland",
+    "advanced",
+    "svg",
+] }
+async-io = "2"
+futures-lite = "2"
+libc = "0.2"
+percent-encoding = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zbus = "5"

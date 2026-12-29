@@ -1,0 +1,7 @@
+{
+  "name": "org.nexusos.get",
+  "description": "NexusOS downloads",
+  "path": "/usr/libexec/nexus-get-firefox",
+  "type": "stdio",
+  "allowed_extensions": ["nexus-get@nexusos.org"]
+}
