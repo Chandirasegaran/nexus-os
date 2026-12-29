@@ -42,6 +42,20 @@ person cannot reach or quit such a program.
 - Turned off in Settings, apps that are open may keep to their icon until they are
   started again: many ask only once.
 
+## The task bar when it is full
+
+With many programs open the icons never overlap or slide under the join
+button. In this order: the search box becomes a round button and names
+beside the icons go away, the weather goes, and what still does not fit
+goes behind a "More" arrow at the end of the icons. It opens a list with
+icon, name and the open mark; click, right click, middle click and the
+keyboard do there what they do in the bar. The program in front is always
+in the bar, and a window behind the arrow minimises into the arrow. With
+room for all, the bar looks as before. The layout is unit-tested for 0 to
+60 programs at laptop widths, each bar size and side, with and without
+names, clock and tray; `tools/dev/smoke/taskbar-full.sh` opens the list on
+the real desktop. The list has no unread marks, previews or dragging.
+
 ## Tested
 
 `tools/dev/smoke/tray.sh`: pretend programs of every kind, at 100, 125 and 200 %, light and

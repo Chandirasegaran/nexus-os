@@ -8,6 +8,10 @@ use std::path::PathBuf;
 pub enum Effect {
     /// Start an application by its desktop file id.
     Launch(String),
+    /// A task bar button by app id, as if clicked in the bar.
+    Task(String),
+    /// Another window of a task bar program, as middle click does.
+    TaskNew(String),
     Exec(Vec<String>),
     /// A command line typed by the user.
     Run(String),
@@ -91,6 +95,8 @@ impl Effect {
         matches!(
             self,
             Self::Launch(_)
+                | Self::Task(_)
+                | Self::TaskNew(_)
                 | Self::Exec(_)
                 | Self::Run(_)
                 | Self::Action(_)

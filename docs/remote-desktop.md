@@ -149,7 +149,10 @@ do not wipe every copy.
 - Keys are sent by their place on the board, so this computer's layout applies
   (Win+Space switches it). Characters sent as such are typed if the current
   layout has them. Win keys and the wheel work.
-- The picture has this screen's size; the other program scales it.
+- The picture has this screen's size; the other program scales it. Changing
+  this screen's scale while somebody is connected draws the whole picture
+  again at the new scale, as it does for a shared screen or window
+  (`tools/dev/smoke/share-scale.sh`). Not yet tried in a real call at 125 %.
 
 Text longer than 128 KiB copied over there is not taken. The message that
 carries it still has to fit: IronRDP ends the whole connection for one over the

@@ -1252,7 +1252,7 @@ impl Shell {
             return;
         };
         let tasks = self.data.tasks();
-        let l = bar::layout(&self.data, output.rect.w as f32, tasks.len());
+        let l = bar::layout(&self.data, output.rect.w as f32, &tasks);
         let y =
             output.rect.y + output.rect.h - l.height as i32 + ((l.height - l.button) / 2.0) as i32;
         let rect = |x: f32, w: f32| Rect {
@@ -1277,7 +1277,9 @@ impl Shell {
                 ));
             }
         }
-        for (task, &(x, w)) in tasks.iter().zip(&l.tasks) {
+        for (i, task) in tasks.iter().enumerate() {
+            // Behind the "More" arrow, a window minimises into the arrow.
+            let Some((x, w)) = l.task_at(i) else { continue };
             if task.windows.is_empty() {
                 wanted.push((task.id.clone(), rect(x, w)));
             }
@@ -1499,6 +1501,17 @@ impl Shell {
                 }
                 Do::none()
             }
+            Effect::Task(id) => {
+                // As a click in the bar, Shift and all.
+                match self.data.tasks().into_iter().find(|t| t.id == id) {
+                    Some(task) if !task.windows.is_empty() && link::shift_held() => {
+                        self.another(&task.id)
+                    }
+                    Some(task) => self.click_task(&task),
+                    None => Do::none(),
+                }
+            }
+            Effect::TaskNew(id) => self.another(&id),
             Effect::Exec(words) => {
                 start_program(&words);
                 Do::none()
@@ -2169,10 +2182,11 @@ impl Shell {
         let Some(o) = self.data.output(&output) else {
             return Do::none();
         };
-        let l = bar::layout(&self.data, o.rect.w as f32, tasks.len());
+        let l = bar::layout(&self.data, o.rect.w as f32, &tasks);
         let windows: Vec<u64> = task.windows.iter().map(|w| w.id).take(8).collect();
         let (width, height, card) = preview_size(windows.len(), o.rect.w as f32);
-        let left = (l.tasks[i].0 + l.tasks[i].1 / 2.0 - width as f32 / 2.0)
+        let (at_x, at_w) = l.task_at(i).unwrap_or((0.0, l.button));
+        let left = (at_x + at_w / 2.0 - width as f32 / 2.0)
             .clamp(8.0, (o.rect.w as f32 - width as f32 - 8.0).max(8.0));
         let closed = self.close_preview();
         let (surface, opened) =
@@ -2242,11 +2256,34 @@ impl Shell {
         };
         let tasks = self.data.tasks();
         let tray = self.data.tray.stops(&self.data.settings);
+        // Keyboard stops in the task bar: Start, the shown tasks in bar
+        // order, then the "More" arrow when some are behind it.
+        let bar_layout = self
+            .data
+            .output(&output)
+            .map(|o| bar::layout(&self.data, o.rect.w as f32, &tasks));
+        let shown: Vec<usize> = bar_layout
+            .as_ref()
+            .map(|l| {
+                let mut shown: Vec<usize> = l
+                    .tasks
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, at)| at.map(|_| i))
+                    .collect();
+                shown.sort_by(|&a, &b| {
+                    l.tasks[a].unwrap().0.total_cmp(&l.tasks[b].unwrap().0)
+                });
+                shown
+            })
+            .unwrap_or_default();
+        let has_more = bar_layout.as_ref().is_some_and(|l| l.more.is_some());
         let len = if role == Role::TaskBar {
-            tasks.len() + 1
+            shown.len() + 1 + usize::from(has_more)
         } else {
             tray + 3
         };
+        let at = at.min(len - 1);
         let step = |by: usize| (at + by) % len;
         let move_to = match key {
             Key::Named(Named::ArrowRight) => Some(step(1)),
@@ -2267,14 +2304,26 @@ impl Shell {
         if !(chosen || menu) {
             return left;
         }
+        let more_at = shown.len() + 1;
         let task = match (role, chosen, menu) {
             (Role::TaskBar, true, _) if at == 0 => self.open(output, Kind::Start),
-            (Role::TaskBar, true, _) => self.click_task(&tasks[at - 1]),
-            (Role::TaskBar, _, true) if at > 0 => {
-                let x = self.data.output(&output).map_or(0.0, |o| {
-                    bar::layout(&self.data, o.rect.w as f32, tasks.len()).tasks[at - 1].0
+            (Role::TaskBar, _, _) if has_more && at == more_at => {
+                let (x, ids) = bar_layout.as_ref().map_or((0.0, Vec::new()), |l| {
+                    (
+                        l.more.map_or(0.0, |(x, _)| x),
+                        l.overflow().iter().map(|&i| tasks[i].id.clone()).collect(),
+                    )
                 });
-                let kind = bar::task_menu(&self.data, &tasks[at - 1], x);
+                self.open(output, Kind::MoreTasks { x, ids })
+            }
+            (Role::TaskBar, true, _) => self.click_task(&tasks[shown[at - 1]]),
+            (Role::TaskBar, _, true) if at > 0 => {
+                let i = shown[at - 1];
+                let x = bar_layout
+                    .as_ref()
+                    .and_then(|l| l.task_at(i))
+                    .map_or(0.0, |(x, _)| x);
+                let kind = bar::task_menu(&self.data, &tasks[i], x);
                 self.open(output, kind)
             }
             (Role::TopBar, _, _) if at < tray => self.tray_key(output, at, chosen),

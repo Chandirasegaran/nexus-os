@@ -46,6 +46,7 @@ impl Nexus {
     }
 
     pub fn touch_cancel(&mut self, time: u32) {
+        self.overview_touch = None;
         let actions = self.touch.cancel(time);
         self.dispatch_touch(actions);
     }
@@ -134,6 +135,19 @@ impl Nexus {
     /// Touches go to the program under the finger. On our own title bars and
     /// borders the first finger works as the pointer.
     fn deliver_touch_down(&mut self, slot: TouchSlot, pos: Point<f64, Logical>, time: u32) {
+        // A finger on the empty overview grid scrolls it; a tap there
+        // still closes the overview, as a click does.
+        if self.overview_open()
+            && self.overview_touch.is_none()
+            && self.pointer_touch.is_none()
+            && matches!(self.hit(pos), Hit::Nothing)
+            && self.screens.get(self.screen_at(pos)).is_some_and(|screen| {
+                crate::layout::overview_viewport(screen.work_area()).contains(pos)
+            })
+        {
+            self.overview_touch = Some((slot, pos.y, pos.y, false));
+            return;
+        }
         let serial = SERIAL_COUNTER.next_serial();
         match self.hit(pos) {
             Hit::Surface {
@@ -170,6 +184,17 @@ impl Nexus {
     }
 
     fn deliver_touch_motion(&mut self, slot: TouchSlot, pos: Point<f64, Logical>, time: u32) {
+        if let Some((held, start, last, moved)) = self.overview_touch
+            && held == slot
+        {
+            let moved = moved || (pos.y - start).abs() > 12.0;
+            if moved {
+                let si = self.screen_at(pos);
+                self.overview_scroll_by(si, last - pos.y);
+            }
+            self.overview_touch = Some((slot, start, pos.y, moved));
+            return;
+        }
         if self.pointer_touch == Some(slot) {
             self.pointer_to(pos, u64::from(time) * 1000);
         } else if let Some(touch) = self.seat.get_touch() {
@@ -187,6 +212,15 @@ impl Nexus {
     }
 
     fn deliver_touch_up(&mut self, slot: TouchSlot, time: u32) {
+        if let Some((held, _, _, moved)) = self.overview_touch
+            && held == slot
+        {
+            self.overview_touch = None;
+            if !moved {
+                self.overview_set(false);
+            }
+            return;
+        }
         if self.pointer_touch == Some(slot) {
             self.pointer_touch = None;
             self.button(BTN_LEFT, ButtonState::Released, time);

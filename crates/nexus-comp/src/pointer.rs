@@ -218,6 +218,12 @@ impl Nexus {
                     return Hit::OverviewWorkspace { screen: si, index };
                 }
             }
+            // What is seen is what is clicked: pictures scrolled out of
+            // the grid's window, under the strip or below it, are not hit.
+            let view = crate::layout::overview_viewport(screen.work_area());
+            if !view.contains(pos) {
+                return Hit::Nothing;
+            }
             return overview::placements(self, screen)
                 .into_iter()
                 .rev()
@@ -467,6 +473,14 @@ impl Nexus {
         } else {
             self.hit(pos)
         };
+        if let Hit::OverviewWindow { window } = hit
+            && (self.overview_ring || self.overview_selected != Some(window))
+        {
+            self.overview_selected = Some(window);
+            if std::mem::take(&mut self.overview_ring) {
+                self.schedule_redraw();
+            }
+        }
         let seam = match (&hit, self.grab) {
             (
                 &Hit::Seam {
@@ -1233,6 +1247,7 @@ impl Nexus {
                 true
             }
             Hit::OverviewWindow { window } => {
+                self.overview_selected = Some(window);
                 let si = self.screen_at(pos);
                 let grip = overview::placements(self, &self.screens[si])
                     .into_iter()

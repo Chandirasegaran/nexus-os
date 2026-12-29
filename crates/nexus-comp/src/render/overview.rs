@@ -41,19 +41,68 @@ pub fn with_name(rect: Rectangle<f64, Logical>) -> Rectangle<f64, Logical> {
     Rectangle::new(rect.loc, size)
 }
 
-/// Each window of the active workspace with its cell in the grid.
-pub fn grid(state: &Nexus, screen: &Screen) -> Vec<(u64, Cell)> {
+/// The windows of the active workspace, in grid order: opening order,
+/// not stacking, so the grid stays put.
+fn ordered<'a>(state: &'a Nexus, screen: &Screen) -> Vec<&'a crate::window::Window> {
     let name = screen.name();
     let mut windows: Vec<_> = state
         .windows
         .iter()
         .filter(|w| state.visible(w) && w.screen == name)
         .collect();
-    // Grid order follows opening order, not stacking, so it stays put.
     windows.sort_by_key(|w| w.id);
+    windows
+}
+
+/// Each window of the active workspace with its cell in the grid, at the
+/// screen's scroll place.
+pub fn grid(state: &Nexus, screen: &Screen) -> Vec<(u64, Cell)> {
+    let windows = ordered(state, screen);
     let outers: Vec<Rect> = windows.iter().map(|w| w.outer()).collect();
-    let cells = layout::overview(&outers, screen.work_area());
+    let scroll = state
+        .overview_scroll
+        .get(&screen.name())
+        .copied()
+        .unwrap_or(0.0);
+    let cells = layout::overview_grid(&outers, screen.work_area(), scroll).cells;
     windows.iter().map(|w| w.id).zip(cells).collect()
+}
+
+/// The grid's shape on a screen: columns, scroll place, how far it can
+/// scroll, and one page.
+pub fn shape(state: &Nexus, screen: &Screen) -> layout::OverviewGrid {
+    let windows = ordered(state, screen);
+    let outers: Vec<Rect> = windows.iter().map(|w| w.outer()).collect();
+    let scroll = state
+        .overview_scroll
+        .get(&screen.name())
+        .copied()
+        .unwrap_or(0.0);
+    layout::overview_grid(&outers, screen.work_area(), scroll)
+}
+
+/// Window ids in grid order on a screen.
+pub fn ids(state: &Nexus, screen: &Screen) -> Vec<u64> {
+    ordered(state, screen).iter().map(|w| w.id).collect()
+}
+
+/// The scroll place that brings `id` into view on its screen.
+pub fn reveal(state: &Nexus, screen: &Screen, id: u64) -> f64 {
+    let windows = ordered(state, screen);
+    let Some(index) = windows.iter().position(|w| w.id == id) else {
+        return state
+            .overview_scroll
+            .get(&screen.name())
+            .copied()
+            .unwrap_or(0.0);
+    };
+    let outers: Vec<Rect> = windows.iter().map(|w| w.outer()).collect();
+    let scroll = state
+        .overview_scroll
+        .get(&screen.name())
+        .copied()
+        .unwrap_or(0.0);
+    layout::overview_reveal(&outers, screen.work_area(), index, scroll)
 }
 
 /// Where each window of the active workspace is shown now, bottom first.
