@@ -2018,6 +2018,10 @@ impl Shell {
                 note.timeout_ms = None;
                 self.notify(note)
             }
+            nexus_memory::Event::Ended(app) => {
+                let name = app.map(|id| crate::memory::clean(&self.data.apps.name_of(&id)));
+                self.say("Memory was full", &crate::memory::ended(name.as_deref()))
+            }
             nexus_memory::Event::Fine => {
                 self.dismiss(crate::memory::WARNING_NOTE, 2);
                 self.sync_toasts()

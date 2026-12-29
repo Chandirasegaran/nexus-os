@@ -73,6 +73,12 @@ pub fn warning(usage: &[Usage], name: impl Fn(&str) -> String) -> String {
     }
 }
 
+/// The text after the kernel ended a program.
+pub fn ended(name: Option<&str>) -> String {
+    let what = name.unwrap_or("A program, or a part of one,");
+    format!("{what} was closed by the system, because memory ran out.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

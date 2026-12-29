@@ -58,5 +58,10 @@ take an app: programs the person starts are at 200 in its order
 (sound, the message bus, the portal) at 100 instead of systemd's 200
 (`usr/lib/systemd/user/*/50-nexusos-memory.conf`).
 
+When that has happened the shell says so, naming the app if exactly one that had
+a window is gone: "Firefox was closed by the system, because memory ran out."
+It needs no rights: the kernel counts these ends in `/proc/vmstat`, and only one
+seen within 30 seconds of memory being short is told.
+
 `earlyoom` and `systemd-oomd` are not used: both close programs, and
 systemd-oomd would end the whole session, which is one group.

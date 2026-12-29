@@ -62,3 +62,11 @@ shot 3-list
 kill -0 "$foot_pid" || fail "the program was ended"
 [[ ! -e $out/signals ]] || fail "the program was asked to end: $(cat "$out/signals")"
 pass "Choose what to close opens the list; nothing was ended"
+
+# The kernel ended something: said after the fact.
+mem 6000 4096
+printf 'oom_kill 1\n' >"$fake/vmstat"
+sleep 2
+shot 4-ended
+[[ $(differ 3-list 4-ended) -gt 5000 ]] || fail "nothing said after the kernel ended something"
+pass "said after the kernel ended something"
