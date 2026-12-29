@@ -11,5 +11,5 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
  && rm -rf /var/lib/apt/lists/*
 # nexus-backup: its engine tests and the backup scenario run the real restic.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    restic \
+    restic gnome-keyring libsecret-tools \
  && rm -rf /var/lib/apt/lists/*

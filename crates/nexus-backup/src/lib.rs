@@ -80,16 +80,33 @@ fn lock_file(env: &Env) -> std::io::Result<fs::File> {
         .open(env.runtime.join("nexus-backup.lock"))
 }
 
+/// One run at a time. From here on "Stop" means this run: what was asked of an
+/// earlier one is cleared, and never what was asked since the lock was taken.
 fn lock(env: &Env) -> Result<fs::File, Problem> {
     let file = lock_file(env).map_err(|e| Problem::with(Kind::Other, e.to_string()))?;
     for _ in 0..10 {
+        let before = SystemTime::now();
         if flock(&file, FlockOperation::NonBlockingLockExclusive).is_ok() {
+            forget_stop(env, before);
             return Ok(file);
         }
         // Somebody may only be looking.
         std::thread::sleep(Duration::from_millis(100));
     }
     Err(Problem::new(Kind::Busy))
+}
+
+/// Clear a "Stop" that is older than `before`.
+fn forget_stop(env: &Env, before: SystemTime) {
+    // The time of a file runs a few milliseconds behind the clock.
+    let older = |t: SystemTime| t + Duration::from_millis(50) < before;
+    let path = stop_file(env);
+    if fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .is_ok_and(older)
+    {
+        let _ = fs::remove_file(path);
+    }
 }
 
 fn status_file(env: &Env) -> PathBuf {
@@ -628,8 +645,6 @@ pub fn run(
         Err(_) if why == Why::Timer => return Ok(Ran::NotDue),
         Err(e) => return Err(e),
     };
-    // A "Stop" of an earlier run.
-    let _ = fs::remove_file(stop_file(env));
     tell(env, 0, 0);
     let mut state = state_of(env, &config);
     let there = match &config.target {
@@ -658,6 +673,8 @@ pub fn run(
     state.problem = done.as_ref().err().cloned();
     config::save_state(env, &state);
     let _ = fs::remove_file(status_file(env));
+    // Answered; the lock is still held.
+    let _ = fs::remove_file(stop_file(env));
     done.map(|()| Ran::Made)
 }
 
@@ -666,13 +683,14 @@ pub fn check(env: &Env, secrets: &dyn Secrets) -> Result<(), Problem> {
     let config = config::load(env).ok_or_else(|| Problem::new(Kind::Gone))?;
     let _lock = lock(env)?;
     let mut state = state_of(env, &config);
-    let _ = fs::remove_file(stop_file(env));
     let done = open(env, secrets, &config, true, Some(stop_file(env))).and_then(|repo| {
         unlock_own(&repo);
         verify(env, &repo, &mut state)
     });
     config::save_state(env, &state);
     let _ = fs::remove_file(status_file(env));
+    // Answered; the lock is still held.
+    let _ = fs::remove_file(stop_file(env));
     done
 }
 
@@ -969,5 +987,54 @@ impl<'a> Backup<'a> {
         }
         place::clear_staging(&staging);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stop_pressed_as_the_run_begins_is_not_lost() {
+        let dir = std::env::temp_dir().join(format!("nxbk-stop-{}", std::process::id()));
+        let mut env = Env::from_process();
+        env.runtime = dir.clone();
+        // One left by an earlier run is cleared.
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(stop_file(&env), "").unwrap();
+        std::thread::sleep(Duration::from_millis(80));
+        let held = lock(&env).unwrap();
+        assert!(!stop_file(&env).exists());
+        // One pressed from the moment the run can be seen on stays.
+        assert!(running(&env).is_some());
+        stop(&env);
+        forget_stop(&env, SystemTime::now());
+        assert!(stop_file(&env).exists());
+        drop(held);
+        // With nothing running there is nothing to stop.
+        fs::remove_file(stop_file(&env)).unwrap();
+        stop(&env);
+        assert!(!stop_file(&env).exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Both are in one folder and differ only in their ending.
+    #[test]
+    fn a_stop_and_the_progress_can_be_written_at_once() {
+        let dir = std::env::temp_dir().join(format!("nxbk-both-{}", std::process::id()));
+        let mut env = Env::from_process();
+        env.runtime = dir.clone();
+        let theirs = env.clone();
+        let telling = std::thread::spawn(move || {
+            for i in 0..300 {
+                tell(&theirs, (i % 100) as u8, i);
+            }
+        });
+        for _ in 0..300 {
+            config::write_private(&stop_file(&env), b"").unwrap();
+            fs::remove_file(stop_file(&env)).unwrap();
+        }
+        telling.join().unwrap();
+        fs::remove_dir_all(dir).unwrap();
     }
 }
