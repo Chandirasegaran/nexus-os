@@ -8,4 +8,6 @@ esac
 
 [ -x /usr/libexec/nexus-restore ] || exit 0
 . /usr/share/initramfs-tools/hook-functions
-copy_exec /usr/libexec/nexus-restore /usr/libexec
+# The whole name: given a folder that is not there yet, copy_exec makes the
+# program a file of the folder's name.
+copy_exec /usr/libexec/nexus-restore /usr/libexec/nexus-restore

@@ -14,14 +14,25 @@ SLOW = 1 if os.path.exists("/dev/kvm") else 4
 
 class Machine:
     def __init__(self):
+        self.starts = 0
+        self.seen = ""
+        self.count = 0
+        self.start()
+
+    def start(self):
+        """Switch the machine on. It ends at every restart (-no-reboot) and is
+        switched on again: after a reset inside QEMU nothing more arrives on
+        the serial port."""
+        self.starts += 1
+        if self.starts > 20:
+            raise SystemExit(f"FAIL: the machine keeps restarting; see {log_path}")
         cmd = ["qemu-system-x86_64", "-m", "2048", "-smp", "2", "-nographic", "-nic", "none",
+               "-no-reboot",
                "-drive", f"file={disk},format=raw,if=virtio"]
         if os.path.exists("/dev/kvm"):
             cmd += ["-enable-kvm", "-cpu", "host"]
         self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT)
-        self.seen = ""
-        self.count = 0
 
     def wait(self, pattern, seconds=300):
         """Wait for `pattern` in what has not been matched yet."""
@@ -37,7 +48,10 @@ class Machine:
             if select.select([self.p.stdout], [], [], min(left, 5))[0]:
                 data = os.read(self.p.stdout.fileno(), 65536)
                 if not data:
-                    raise SystemExit(f"FAIL: the machine ended; see {log_path}")
+                    if self.p.wait() != 0:
+                        raise SystemExit(f"FAIL: the machine ended; see {log_path}")
+                    self.start()
+                    continue
                 log.write(data)
                 log.flush()
                 self.seen += data.decode("utf-8", "replace")
@@ -59,7 +73,7 @@ class Machine:
                 break
             except SystemExit:
                 continue
-        self.run("stty -echo cols 200; dmesg -n 1; true")
+        self.run("PS1= PS2=; stty -echo cols 200; dmesg -n 1; true")
 
     def run(self, command, seconds=300, ok=True):
         self.count += 1
@@ -73,6 +87,10 @@ class Machine:
         if ok and found.group(1) != "0":
             raise SystemExit(f"FAIL: {command}: exit {found.group(1)}\n{text}")
         return text.strip()
+
+    def reboot(self):
+        """Restart from inside. The shell may be gone before it can answer."""
+        self.send("sync; systemctl reboot\n")
 
     def check(self, command, want, what):
         got = self.run(command, ok=False)
@@ -123,7 +141,7 @@ try:
     vm.run("update-grub 2>&1 | tail -3")
     vm.run("dpkg -i /root/debs/nexusos_0.1.1.deb 2>&1 | tail -5", 900)
     vm.run("useradd -m asha && echo 'Dear diary' >/home/asha/letter && mkdir -p /usr/local/bin && echo 'built by hand' >/usr/local/bin/mine")
-    vm.run("sync; systemctl reboot")
+    vm.reboot()
 
     vm.shell()
     install(vm, "0.1.2")
@@ -137,14 +155,14 @@ try:
 
     # Back from Settings: asked for now, done at the next start.
     vm.run("/usr/libexec/nexus-appd restore-go 1 back", 600)
-    vm.run("sync; systemctl reboot")
+    vm.reboot()
     vm.wait(r"Looking at the restore point", 420)
     vm.wait(r"Done\. Your files were not changed\.", 600)
     vm.shell()
     gone_back(vm, "from Settings")
 
     vm.run("/usr/libexec/nexus-appd restore-go 1 forward", 600)
-    vm.run("sync; systemctl reboot")
+    vm.reboot()
     vm.shell()
     vm.check("dpkg-query -W -f='${Version}' nexusos; echo; cat /usr/bin/nx-prog /etc/nx.conf", "0.1.2\nprogram 0.1.2\nsetting 0.1.2", "going forward gives the newer system")
     vm.check("stat -c %a /usr/bin/nx-suid /usr/bin/su", "^4755\n4755$", "with its setuid programs whole")
