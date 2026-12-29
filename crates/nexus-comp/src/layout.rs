@@ -449,6 +449,17 @@ pub fn overview_viewport(area: Rect) -> Rectangle<f64, Logical> {
     )
 }
 
+/// What the grid is cut to while the overview opens and closes: the whole
+/// `screen` at 0, the grid's window at 1, and between them on the way.
+pub fn overview_clip(screen: Rect, area: Rect, open: f64) -> Rectangle<f64, Logical> {
+    let (from, to) = (screen.to_f64(), overview_viewport(area));
+    let mix = |a: f64, b: f64| a + (b - a) * open.clamp(0.0, 1.0);
+    let (x, y) = (mix(from.loc.x, to.loc.x), mix(from.loc.y, to.loc.y));
+    let right = mix(from.loc.x + from.size.w, to.loc.x + to.size.w);
+    let bottom = mix(from.loc.y + from.size.h, to.loc.y + to.size.h);
+    Rectangle::new((x, y).into(), (right - x, bottom - y).into())
+}
+
 /// Lay `windows` out as the overview grid inside `area` (the work area),
 /// scrolled by `scroll`. With few windows it is the old fitted grid; with
 /// many, pictures stay recognisable and the grid scrolls up and down
@@ -887,6 +898,24 @@ mod tests {
         let grid = overview_grid(&windows, area, 100.0);
         assert_eq!((grid.scroll, grid.max_scroll), (0.0, 0.0));
         assert_eq!(grid.cells, fitted_cells(&windows, area, 3));
+    }
+
+    #[test]
+    fn windows_are_whole_while_the_overview_opens() {
+        let (screen, area) = (r(0, 0, 1280, 800), r(0, 40, 1280, 700));
+        // On the desktop, at its very top, and its place in the grid.
+        let window = r(200, 40, 900, 600);
+        let cell = overview_grid(&[window], area, 0.0).cells[0];
+        for step in 0..=20 {
+            let open = f64::from(step) / 20.0;
+            let mix = |a: f64, b: f64| a + (b - a) * open;
+            let top = mix(40.0, cell.y);
+            let bottom = mix(640.0, cell.y + 600.0 * cell.scale);
+            let clip = overview_clip(screen, area, open);
+            assert!(clip.loc.y <= top + 0.01, "{open}: cut at the top");
+            assert!(clip.loc.y + clip.size.h >= bottom - 0.01, "{open}: cut below");
+        }
+        assert_eq!(overview_clip(screen, area, 1.0), overview_viewport(area));
     }
 
     #[test]

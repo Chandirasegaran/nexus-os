@@ -1139,55 +1139,11 @@ fn screen_elements(
         HashMap::new()
     };
     if overview > 0.6 {
-        // In front of the grid, behind the strip and the task bar: a soft
-        // fade where more windows lie that way, and the chosen window's
-        // ring. The next row is cut at the edge, so it can be seen.
+        // In front of the grid: the chosen window's ring.
         let view = crate::layout::overview_viewport(state.screens[si].work_area());
-        let shape = overview::shape(state, &state.screens[si]);
-        if shape.max_scroll > 0.0 {
-            let steps = 12;
-            let step_h = 4.0;
-            for (edge, top) in [(shape.scroll > 1.0, true), (shape.scroll < shape.max_scroll - 1.0, false)] {
-                if !edge {
-                    continue;
-                }
-                for step in 0..steps {
-                    let part = step as f64 / steps as f64;
-                    let y = if top {
-                        view.loc.y + step as f64 * step_h
-                    } else {
-                        view.loc.y + view.size.h - (step + 1) as f64 * step_h
-                    };
-                    let alpha = if top {
-                        0.55 * (1.0 - part)
-                    } else {
-                        0.55 * part
-                    } as f32
-                        * overview as f32;
-                    let rect = Rectangle::new(
-                        pass.phys(
-                            (view.loc.x.round() as i32, y.round() as i32).into(),
-                        ),
-                        (
-                            (view.size.w * pass.s).round() as i32,
-                            (step_h * pass.s).round().max(1.0) as i32,
-                        )
-                            .into(),
-                    );
-                    let solid = state.gfx.solid(
-                        format!(
-                            "overview-fade-{name}-{}-{step}",
-                            if top { "top" } else { "bottom" }
-                        ),
-                        rect,
-                        [0.03, 0.094, 0.07, alpha],
-                    );
-                    out.push(Element::Flat(solid));
-                }
-            }
-        }
         if let Some(cell) = state
             .overview_selected
+            .filter(|_| state.overview_ring)
             .and_then(|id| cells.get(&id))
             && let Some(ring) = outline(
                 &mut state.gfx.overview_ring,
@@ -1270,7 +1226,10 @@ fn screen_elements(
             // Cut at the grid's window: scrolled-out pictures do not
             // cover the strip above or the task bar below. The one in
             // hand is not cut, so it can be carried to the strip.
-            let view = crate::layout::overview_viewport(state.screens[si].work_area());
+            // On the way in and out the edge moves with the windows, or the
+            // top of each would be missing until it arrives.
+            let screen = &state.screens[si];
+            let view = crate::layout::overview_clip(screen.rect(), screen.work_area(), overview);
             crop_since(pass, out, start, view);
         }
         if drawn_dragged && dragged == Some(state.windows[i].id) {

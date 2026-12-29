@@ -460,10 +460,12 @@ impl Nexus {
             self.hit(pos)
         };
         if let Hit::OverviewWindow { window } = hit
-            && self.overview_selected != Some(window)
+            && (self.overview_ring || self.overview_selected != Some(window))
         {
             self.overview_selected = Some(window);
-            self.schedule_redraw();
+            if std::mem::take(&mut self.overview_ring) {
+                self.schedule_redraw();
+            }
         }
         let seam = match (&hit, self.grab) {
             (

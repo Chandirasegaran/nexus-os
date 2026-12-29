@@ -1,9 +1,10 @@
 //! Keyboard, shortcuts, gestures and event dispatch for any input backend.
 
 use crate::{
+    focus::Focus,
     gestures::Step,
     layout::{self, ArrowResult, Direction, Snap},
-    pointer::{BTN_LEFT, BTN_RIGHT},
+    pointer::{BTN_LEFT, BTN_RIGHT, Hit},
     recorder,
     shortcuts::{Action, Mods, combo_name},
     state::{Nexus, Screen},
@@ -11,6 +12,7 @@ use crate::{
     window::Place,
 };
 use smithay::{
+    desktop::{WindowSurfaceType, layer_map_for_output},
     backend::input::{
         AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, GestureBeginEvent,
         GestureEndEvent, GesturePinchUpdateEvent as _, GestureSwipeUpdateEvent as _, InputBackend,
@@ -98,7 +100,7 @@ impl Nexus {
             InputEvent::PointerAxis { event } => {
                 self.before_scroll();
                 let source = event.source();
-                if self.overview_open() {
+                if self.wheel_scrolls_overview() {
                     // The wheel and two fingers scroll the grid, not the
                     // window under it.
                     let amount = event
@@ -477,7 +479,7 @@ impl Nexus {
     /// Wheel steps in 120ths of a notch, as the remote desktop gives them.
     pub(crate) fn wheel(&mut self, axis: Axis, source: AxisSource, v120: f64, time: u32) {
         self.before_scroll();
-        if self.overview_open() && axis == Axis::Vertical {
+        if axis == Axis::Vertical && self.wheel_scrolls_overview() {
             let si = self.screen_at(self.pointer_location());
             self.overview_scroll_by(si, v120 * 60.0 / 120.0);
             return;
@@ -589,6 +591,7 @@ impl Nexus {
         } else if sym == Keysym::Escape && self.overview_open() {
             self.overview_set(false);
         } else if self.overview_open()
+            && !self.panel_has_keys()
             && !inhibited
             && !mods.logo
             && !mods.ctrl
@@ -619,6 +622,25 @@ impl Nexus {
         }
         self.suppressed_keys.insert(raw);
         FilterResult::Intercept(action)
+    }
+
+    /// Whether Start, search or another panel over the overview has the
+    /// keyboard: what is typed there is not for the grid behind it.
+    fn panel_has_keys(&self) -> bool {
+        let Some(Focus::Wayland(surface)) = self.keyboard_focus() else {
+            return false;
+        };
+        self.screens.iter().any(|s| {
+            layer_map_for_output(&s.output)
+                .layer_for_surface(&surface, WindowSurfaceType::ALL)
+                .is_some()
+        })
+    }
+
+    /// Whether the wheel turns the overview's grid: not over a panel.
+    fn wheel_scrolls_overview(&self) -> bool {
+        self.overview_open()
+            && !matches!(self.hit(self.pointer_location()), Hit::Surface { .. })
     }
 
     /// A plain key while the overview is open. True when it was used:

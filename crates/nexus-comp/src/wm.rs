@@ -752,6 +752,7 @@ impl Nexus {
             // It opens where the window in front is seen, chosen.
             self.overview_scroll.clear();
             self.overview_selected = self.focused;
+            self.overview_ring = false;
             if let Some(id) = self.focused
                 && let Some(w) = self.window(id)
                 && let Some(screen) = self.screens.get(self.screen_index(&w.screen))
@@ -809,6 +810,7 @@ impl Nexus {
             });
         let id = ids[at];
         self.overview_selected = Some(id);
+        self.overview_ring = true;
         let scroll = crate::render::overview::reveal(self, screen, id);
         let name = screen.name();
         self.overview_scroll.insert(name, scroll);

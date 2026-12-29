@@ -235,6 +235,8 @@ pub struct Nexus {
     pub overview_scroll: HashMap<String, f64>,
     /// The overview window the keyboard is on.
     pub overview_selected: Option<u64>,
+    /// The ring around it is shown: from the first key until the mouse moves.
+    pub overview_ring: bool,
     /// A finger scrolling the overview grid: slot, where it started and
     /// last was, and whether it has moved enough to be a scroll.
     pub overview_touch: Option<(smithay::backend::input::TouchSlot, f64, f64, bool)>,
@@ -482,6 +484,7 @@ impl Nexus {
             overview_slides: HashMap::new(),
             overview_scroll: HashMap::new(),
             overview_selected: None,
+            overview_ring: false,
             overview_touch: None,
             switcher: None,
             desktop_hidden: Vec::new(),
