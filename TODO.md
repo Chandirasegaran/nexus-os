@@ -52,6 +52,10 @@ Last updated: 25 December 2026, on branch `main`. The design is in [docs/PLAN.md
   - [ ] Sound, other screens, resize, sign in when nobody is signed in
 - [x] Digital wellbeing: time by app, app limits, Focus, breaks, evening (`docs/wellbeing.md`)
 - [x] Digital wellbeing: the grey picture in the evening
+- [x] Memory runs out: a warning, and the program that fills it is paused; nothing is
+      closed by NexusOS (`docs/low-memory.md`); tried in containers and one emulated
+      virtual machine
+  - [ ] Try on Debian 13 on a real computer: heavy daily use, the live system, an update
 - [ ] Theme editor
 - [ ] Kit for building apps
 - [ ] Updates and upgrades, planned in `docs/upgrades.md`: `.deb` packages and our own signed repository first

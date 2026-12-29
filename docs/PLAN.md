@@ -40,6 +40,7 @@ Worth keeping as libraries: file operations, app search, notifications, `/proc` 
 | Drivers | All of Debian's redistributable firmware and drivers in the ISO | Wi-Fi, Bluetooth, sound and graphics work at first start. NVIDIA's own driver is offered at install, since it depends on the card |
 | Installer | Our own `nexus-installer` in Rust | One simple flow with dual boot |
 | Hardware clock | Local time, always | Matches Windows when dual booting |
+| Memory runs out | NexusOS closes nothing by itself: zram, a warning from the shell, and the program that fills the memory is paused (docs/low-memory.md) | Closing loses unsaved work, so the person decides. The kernel's own killer stays as the last resort and takes apps first |
 | Packaging | `.deb` packages from our own signed repository | Updates arrive through normal `apt` |
 
 Fluent colours, the cyan accent and GTK go. The prototype's green and yellow tokens replace them in `shell-core`.

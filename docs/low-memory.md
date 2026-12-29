@@ -119,3 +119,43 @@ seen within 30 seconds of memory being short is told.
 
 `earlyoom` and `systemd-oomd` are not used: both close programs, and
 systemd-oomd would end the whole session, which is one group.
+
+## Tested
+
+- Unit tests (`crates/nexus-memory`): when a warning and a pause come and when
+  not; which program is chosen and which never is; stopping, going on, a process
+  number used again, what an earlier shell left, the shell dying.
+- `tools/dev/smoke/low-memory.sh`: the real desktop, with `meminfo`, the pressure
+  and the kernel's count written by the test. Warning and list, pause, Continue,
+  Close, a command in a terminal, locking, the shell killed; `strace` sees no
+  signal to end. `tools/dev/smoke/stopped.sh`: a stopped program can be used again.
+- A virtual machine with 2 GB (Ubuntu 24.04, kernel 6.8, emulated, 3 GB swap
+  partition), real zram, the watcher without the shell
+  (`crates/nexus-memory/examples/memory-watch.rs`), a stand-in for the desktop
+  that touches 150 MB ten times a second, and a program that takes all memory
+  (about 50 MB a second there):
+
+| Its data | Warning before the pause | Longest delay of the stand-in |
+|---|---|---|
+| Compresses to about a third | 27 s | 0.14 s |
+| Does not compress | 22 s | 0.25 s |
+
+  Without the pause, data that does not compress left the machine not answering
+  the test for 67 s, beginning at about the time where it is otherwise paused
+  (one run; the pause came between 0 and 10 s before that point in two runs).
+
+## Not tested, and known limits
+
+- **A fast program gets a late warning.** The warning comes with 30 % of memory
+  (at most 2 GB) left. A real computer can fill that in a few seconds; then the
+  pause, or at worst the kernel, is what acts.
+- Debian 13 itself, a real computer, a real disk or SSD, real Firefox, and a day
+  of heavy use: the limits are from the arithmetic above and the runs, not from
+  daily use.
+- The shell's own memory is not locked in place. In the runs the watcher was in
+  time; how long the notice takes to draw on a computer that is swapping hard is
+  not measured.
+- With fast compressed swap, the sign "every task waits for memory" may come
+  later than in the emulated machine.
+- A command running without any terminal or window is never paused, nor is a
+  program that fills memory only through shared memory.
