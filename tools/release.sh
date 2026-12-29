@@ -205,7 +205,8 @@ publish() {
         [[ -z $(git -C "$root" status --porcelain --untracked-files=no) ]] || die "main has changes that are not committed"
         git -C "$root" fetch -q origin main
         [[ $(git -C "$root" rev-parse HEAD) == $(git -C "$root" rev-parse origin/main) ]] || die "main is not pushed"
-        grep -qx "version = \"$v\"" "$root/Cargo.toml" || die "Cargo.toml has another version"
+        # Cargo knows three numbers only; a fourth came from NEXUS_VERSION.
+        grep -qx "version = \"$(cut -d. -f1-3 <<<"$v")\"" "$root/Cargo.toml" || die "Cargo.toml has another version"
         case "$(gh release view "v$v" -R "$repo" --json isDraft -q .isDraft 2>/dev/null)" in
             true)
                 only_our_iso "$v" "$iso" ||
