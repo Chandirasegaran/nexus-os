@@ -34,7 +34,13 @@ int close(int fd) {
     if (dladdr(__builtin_return_address(0), &from) && from.dli_fname
         && strstr(from.dli_fname, "libwayland-client")
         && !getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &domain, &size) && domain == AF_UNIX) {
+        // A thread that was joined stays listed for a moment: only one that is
+        // still there a little later listens.
         int bad = listening();
+        for (int i = 0; bad && i < 20; i++) {
+            usleep(5000);
+            bad = listening();
+        }
         fprintf(stderr, "display closed, %s\n", bad ? "STILL LISTENING" : "nobody listens");
         if (bad) abort();
     }
