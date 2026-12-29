@@ -1,6 +1,6 @@
 # Text editor and Task manager
 
-Plan of 24 December 2026. Native Rust on `nexus-app` and `nexus-ui`; the looks
+Plan of 24 December 2026; both are built. Native Rust on `nexus-app` and `nexus-ui`; the looks
 are `prototypes/desktop/project/Editor.dc.html` and `Monitor.dc.html`. Dark by
 default, tabs and window buttons on one line. Both work with the keyboard alone.
 

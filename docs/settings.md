@@ -16,7 +16,7 @@ Rules:
   last keyboard layout) go back by themselves after 15 s unless confirmed.
 - The app has no rights of its own. Things of the system go through the service
   that owns them (NetworkManager, BlueZ, logind, timedated, localed, accounts-daemon,
-  UDisks2, PackageKit, our helper) and polkit's password window.
+  UDisks2, `nexus-appd`, our helper) and polkit's password window.
 - Settings of the desktop are written with `nexus-config`, which keeps what it
   does not know. Quick settings and Settings use the same code (`nexus-system`),
   so they always agree.
@@ -29,22 +29,23 @@ Rules:
 | Category | Pages |
 |---|---|
 | Home | This computer, tiles, used most |
-| System | Display, Sound, Notifications, Power and battery, Windows and workspaces, Keyboard shortcuts, About |
-| Bluetooth and devices | Bluetooth, Touchpad and mouse, Keyboard, Printers and scanners |
+| System | Display, Sound, Notifications, Power and battery, Windows and workspaces, Keyboard shortcuts, Boot menu, Remote desktop, About, Developer |
+| Bluetooth and devices | Bluetooth, Touchpad and mouse, Keyboard, Printers and scanners, Casting |
 | Network and internet | Wi-Fi, Ethernet and IP, Mobile hotspot, VPN, Proxy |
 | Personalize | Colours, Background, Task bar and Start, Animations |
-| Accounts | Your account (name, password), Sign-in options (PIN, fingerprint) |
+| Accounts | Your account (name, password), Sign-in options (PIN, fingerprint, face) |
 | Time and language | Date and time, Language and formats |
 | Accessibility | Seeing, Motion |
 | Privacy and security | Camera, microphone and location, Firewall and encryption, Lock screen, Recently used |
+| Digital wellbeing | One page ([wellbeing.md](wellbeing.md)) |
+| Update | One page ([upgrades.md](upgrades.md)) |
 
 The ids and names are in `crates/nexus-config/src/pages.rs`; a page or row with
 nothing behind it on this computer is not shown.
 
-Not built yet, so not shown: Apps and Update (with the app manager, the program
-`nexus-apps`) and their tile, other users, going back an update, on-screen
-keyboard in Accessibility, face sign-in, "ask for the password after", changing
-the account picture, shortcuts for a magnifier and for connecting a device.
+Apps are installed and removed in a program of their own, `nexus-apps`
+([app-manager.md](app-manager.md)). Not built yet, so not shown: other users, a
+magnifier and a screen reader.
 
 ## Arranging screens
 

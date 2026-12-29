@@ -1,19 +1,19 @@
 # Progress
 
-Last updated: 25 December 2026, on branch `main`. The design is in [docs/PLAN.md](docs/PLAN.md).
+Last updated: 29 December 2026, on branch `main`, after release 0.1.2. The design is in [docs/PLAN.md](docs/PLAN.md). What to do next, with priorities, is in the [GitHub issues](https://github.com/Chandirasegaran/nexus-os/issues); this file is the state of what is there.
 
 "Done" means it passed its tests on a virtual screen or in a virtual machine.
-**Nothing has run on a real computer yet.**
+**It has run on few real computers**, and most parts were never measured there.
 
 | Phase | State |
 |---|---|
 | 0. Prove the risky parts | Done |
-| 1. Window manager | Done in QEMU, real hardware left |
+| 1. Window manager | Done in QEMU; real graphics cards need more testing |
 | 2. Shell | Done in QEMU |
-| 3. Boot, login, lock | Done in QEMU; face unlock comes after the first test release |
-| 4. Apps | All written; the newest wait for the final ISO |
-| 5. Install and update | Installer done; all its tests run again on the final ISO |
-| 6. Ready for others | Touch and turned screens done; HDR not started |
+| 3. Boot, login, lock | Done in QEMU; face unlock is built and was never measured with real faces |
+| 4. Apps | Done |
+| 5. Install and update | Done: installer, our signed source, updates from Settings. No restore point yet |
+| 6. Ready for others | Touch, turned screens and HDR built; accessibility and translations hardly started |
 
 ## Done
 
@@ -30,19 +30,20 @@ Last updated: 25 December 2026, on branch `main`. The design is in [docs/PLAN.md
 - [x] Boot menu in Settings: order, default, names, hiding, waiting time, restart into, scan, restore ([docs/boot-menu.md](docs/boot-menu.md)); in virtual machines only, not on a real computer, not with Secure Boot
 - [x] Mouse pointer: the busy circle turns (slower with "Less motion"), sharp on scaled screens, the same theme and size for programs the window manager starts; sharpness on a real screen and the graphics card's cursor plane not tried. No busy sign yet while a program starts
 
-## Before the first test release
+## Open from the first releases
 
-- [ ] One ISO with everything, then every boot, install, login and app test on it
 - [ ] Turned screen on the real graphics path, and a PIN in the password window (steps are in `tools/iso/login_test.py`)
 - [ ] Memory of the whole system, idle at the desktop, against the 600 MB limit
 - [ ] Rest of the security review: `debsecan` on the image, the rule for adding a fingerprint, automatic updates, undo of a bad update
 - [ ] Soak test: hours of use, sleep, low memory, full disk, power cut. The stress test once showed growing memory on a busy machine and none when alone
 - [ ] Trademark search for the name and the logo
-- [ ] Video tour, GitHub pre-release with checksum and notes
+- [ ] Video tour
 
-## After the first test release
+## Newer parts
 
-- [ ] Casting: Miracast, Chromecast, DLNA and AirPlay speakers
+- [x] Casting to Chromecast, Cast speakers and DLNA televisions, tried against pretend receivers ([docs/casting.md](docs/casting.md))
+- [ ] Casting: Miracast and AirPlay speakers (the code is there, switched off)
+- [x] HDR and 10-bit colour, off at first ([docs/hdr.md](docs/hdr.md)); no HDR screen tried
 - [ ] Network boost over several connections: sharing by website is built (docs/network-boost.md); open: gain depends on chance (2 of 5 runs reach the plan's figure), try two real lines, split downloads
 - [ ] Face unlock with an infrared camera: built, shown only in a build with the
       models; needs a real computer and its thresholds measured ([docs/face-unlock.md](docs/face-unlock.md))
@@ -54,11 +55,8 @@ Last updated: 25 December 2026, on branch `main`. The design is in [docs/PLAN.md
 - [x] Digital wellbeing: the grey picture in the evening
 - [ ] Theme editor
 - [ ] Kit for building apps
-- [ ] Updates and upgrades, planned in `docs/upgrades.md`: `.deb` packages and our own signed repository first
-
-## Not decided
-
-- [ ] Where the signed repository lives, and who keeps its key
+- [x] Updates of NexusOS from our signed source, with channels and a slow start ([docs/upgrades.md](docs/upgrades.md))
+- [ ] New versions installed on restart, a restore point, a new Debian base
 
 ## Known limits
 
