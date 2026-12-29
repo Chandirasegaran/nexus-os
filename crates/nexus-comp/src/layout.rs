@@ -28,6 +28,9 @@ const CORNER: f64 = 120.0;
 pub const BORDER_OUT: f64 = 8.0;
 pub const BORDER_IN: f64 = 4.0;
 const BORDER_CORNER: f64 = 16.0;
+/// How far around a window that draws its own frame resizing starts. All of it
+/// lies outside, so it is as wide as the two parts of our own border together.
+const BORDER_AROUND: f64 = BORDER_OUT + BORDER_IN;
 
 /// Where a snapped window sits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -333,13 +336,33 @@ pub struct Edges {
 
 /// The resize border under the pointer for a window covering `rect`.
 pub fn edges_at(pos: Point<f64, Logical>, rect: Rect) -> Option<Edges> {
+    edges_within(pos, rect, BORDER_OUT)
+}
+
+/// The same for a window that draws its own frame, `rect` being its contents:
+/// only outside them, where its shadow hangs, so that nothing the program put
+/// inside is taken from it.
+pub fn edges_around(pos: Point<f64, Logical>, rect: Rect) -> Option<Edges> {
+    edges_within(pos, rect, BORDER_AROUND).filter(|_| !rect.to_f64().contains(pos))
+}
+
+/// What is left of `edges` for a window with these limits (0 = no limit).
+pub fn possible(edges: Edges, min: Size<i32, Logical>, max: Size<i32, Logical>) -> Option<Edges> {
+    let wide = max.w <= 0 || max.w > min.w;
+    let high = max.h <= 0 || max.h > min.h;
+    let e = Edges {
+        left: edges.left && wide,
+        right: edges.right && wide,
+        top: edges.top && high,
+        bottom: edges.bottom && high,
+    };
+    (e != Edges::default()).then_some(e)
+}
+
+fn edges_within(pos: Point<f64, Logical>, rect: Rect, out: f64) -> Option<Edges> {
     let r = rect.to_f64();
     let (x0, y0, x1, y1) = (r.loc.x, r.loc.y, r.loc.x + r.size.w, r.loc.y + r.size.h);
-    if pos.x < x0 - BORDER_OUT
-        || pos.y < y0 - BORDER_OUT
-        || pos.x >= x1 + BORDER_OUT
-        || pos.y >= y1 + BORDER_OUT
-    {
+    if pos.x < x0 - out || pos.y < y0 - out || pos.x >= x1 + out || pos.y >= y1 + out {
         return None;
     }
     let mut e = Edges {
@@ -592,6 +615,41 @@ mod tests {
         assert!(e.left && e.top);
         assert_eq!(edges_at(p(300.0, 250.0), w), None);
         assert_eq!(edges_at(p(50.0, 250.0), w), None);
+    }
+
+    #[test]
+    fn a_window_with_its_own_frame_is_resized_from_outside_it() {
+        let w = r(100, 100, 400, 300);
+        let e = edges_around(p(505.0, 250.0), w).unwrap();
+        assert!(e.right && !e.left && !e.top && !e.bottom);
+        let e = edges_around(p(90.0, 250.0), w).unwrap();
+        assert!(e.left && !e.right);
+        let e = edges_around(p(95.0, 95.0), w).unwrap();
+        assert!(e.left && e.top);
+        let e = edges_around(p(503.0, 403.0), w).unwrap();
+        assert!(e.right && e.bottom);
+        // Inside, everything is the program's own, up to the last pixel.
+        for inside in [p(100.0, 100.0), p(101.0, 250.0), p(499.0, 399.0)] {
+            assert_eq!(edges_around(inside, w), None, "{inside:?}");
+        }
+        assert_eq!(edges_around(p(520.0, 250.0), w), None);
+    }
+
+    #[test]
+    fn a_window_of_one_size_offers_no_resize() {
+        let size = Size::from((400, 300));
+        let none = Size::from((0, 0));
+        let corner = Edges {
+            right: true,
+            bottom: true,
+            ..Default::default()
+        };
+        assert_eq!(possible(corner, none, none), Some(corner));
+        assert_eq!(possible(corner, size, (800, 0).into()), Some(corner));
+        assert_eq!(possible(corner, size, size), None);
+        // Only one way is fixed: the other still works.
+        let tall = possible(corner, size, (400, 0).into()).unwrap();
+        assert!(tall.bottom && !tall.right);
     }
 
     #[test]

@@ -265,10 +265,11 @@ impl Nexus {
             .filter(|w| self.visible(w) && w.screen == screen.name())
         {
             let outer = w.presented(now);
-            let resizable = w.decorated()
-                && !matches!(w.place, Place::Maximized | Place::Joined)
-                && !w.fullscreen;
-            if resizable && let Some(edges) = layout::edges_at(pos, w.outer()) {
+            let resizable = !matches!(w.place, Place::Maximized | Place::Joined) && !w.fullscreen;
+            if resizable
+                && w.decorated()
+                && let Some(edges) = layout::edges_at(pos, w.outer())
+            {
                 return Hit::Edge {
                     window: w.id,
                     edges,
@@ -289,6 +290,19 @@ impl Nexus {
                         focusable: true,
                     };
                 }
+            }
+            // A window with its own frame: its popups came first, just above.
+            if resizable
+                && !w.decorated()
+                && let Some(edges) = layout::edges_around(pos, w.rect()).and_then(|edges| {
+                    let (min, max) = w.limits();
+                    layout::possible(edges, min, max)
+                })
+            {
+                return Hit::Edge {
+                    window: w.id,
+                    edges,
+                };
             }
             if w.decorated() && outer.contains(pos) && pos.y < f64::from(w.loc.y) {
                 return match Button::at(pos, w.outer()) {
