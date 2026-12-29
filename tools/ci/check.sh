@@ -6,7 +6,7 @@ set -uo pipefail
 mkdir -p /usr/share/fonts/truetype/nexus .scratch
 cp -r assets/fonts/* /usr/share/fonts/truetype/nexus/ && fc-cache -f
 # A file .ci-quick holds the crates on its first line and the smoke tests on its
-# second: then only those are checked (build/run.sh gh NAME 'crates' 'tests').
+# second: then only those are checked (see the skill nexusos-dev).
 crates=() tests=()
 if [[ -f .ci-quick ]]; then
     { read -ra crates; read -ra tests; } <.ci-quick

@@ -14,7 +14,14 @@ Performed autonomous static & attack-surface audit across all NexusOS crates and
 
 ## Baseline Hardening Verified
 - `nftables.conf`: Default-deny incoming (`policy drop`), established/related allowed, loopback allowed.
-- `pam-nexus-biometric`: Fingerprint (`fprintd`) + IR face (`howdy`) with mandatory `pam_unix.so` fallback.
-- `resolved-dot.conf`: DNS-over-TLS enabled (`DNSOverTLS=opportunistic`).
 - `50unattended-upgrades-nexus`: Automatic Debian security updates enabled.
 - `nexus-installer`: Refuses to wipe existing EFI System Partition during dual boot.
+
+## Corrections since
+
+This first audit is from the time before the first release. Two of its lines were wrong later and are gone:
+
+- **Encrypted DNS is not switched on.** `config/security/resolved-dot.conf` exists, but nothing installs it.
+- Howdy and `pam-nexus-biometric` are not used. Sign-in with PIN, fingerprint and face is in [docs/login-lock.md](docs/login-lock.md) and [docs/face-unlock.md](docs/face-unlock.md).
+
+What is still to be reviewed is in issue #5: every Debian package on the image, and the rules for sign-in and updates.

@@ -2,7 +2,7 @@ name: Check
 
 # The whole check of one branch, on GitHub's free 4 CPU machines (free because
 # this repository is public; never use a larger runner here). It starts only
-# when a branch named ci/... is pushed, which build/run.sh does by hand.
+# when a branch named ci/... is pushed.
 on:
   push:
     branches: ["ci/**"]
