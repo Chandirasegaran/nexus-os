@@ -265,7 +265,9 @@ grep -E '^menuentry|^submenu' /boot/grub/grub.cfg | grep -v '^menuentry "Undo th
         swaps = (has("/swapfile none swap sw 0 0") and has("swap=/swapfile") if swap == "file"
                  else re.search(r"^swap=/dev/", out, re.M))
         s.check("fstab verified, by UUID, swap on",
-                has("fstab=verified") and swaps and not re.search(r"^/dev/", out, re.M))
+                has("fstab=verified") and swaps
+                # Compressed memory is a second swap, not a line of fstab.
+                and not re.search(r"^/dev/(?!zram)", out, re.M))
         # A start-up file made on this computer, as after a kernel update.
         _, out2 = vm.sh("""update-initramfs -u >/dev/null 2>&1; echo "update=$?"
 k=$(uname -r); echo "initrd=$(stat -c %s /boot/initrd.img-$k)"
