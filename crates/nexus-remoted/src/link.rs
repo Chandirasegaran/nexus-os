@@ -23,6 +23,15 @@ pub enum Picture {
         h: u16,
         rgba: Vec<u8>,
     },
+    /// The pointer's shape, premultiplied RGBA as drawn.
+    Pointer {
+        width: u16,
+        height: u16,
+        hot_x: u16,
+        hot_y: u16,
+        rgba: Vec<u8>,
+    },
+    PointerHidden,
     End,
 }
 
@@ -131,6 +140,23 @@ fn read(
                 let mut rgba = vec![0; usize::from(w) * usize::from(h) * 4];
                 from.read_exact(&mut rgba)?;
                 pass(Picture::Tile { x, y, w, h, rgba });
+            }
+            Show::Pointer { w: 0, .. } | Show::Pointer { h: 0, .. } => {
+                pass(Picture::PointerHidden);
+            }
+            Show::Pointer { w, h, x, y } => {
+                let (width, height) = (side(w)?, side(h)?);
+                let at = |n: u32| u16::try_from(n).map_err(|_| bad());
+                let (hot_x, hot_y) = (at(x)?, at(y)?);
+                let mut rgba = vec![0; usize::from(width) * usize::from(height) * 4];
+                from.read_exact(&mut rgba)?;
+                pass(Picture::Pointer {
+                    width,
+                    height,
+                    hot_x,
+                    hot_y,
+                    rgba,
+                });
             }
             // With nobody to show it to, it counts as seen: nothing waits.
             Show::End => {

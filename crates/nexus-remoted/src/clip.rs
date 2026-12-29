@@ -18,6 +18,11 @@ use crate::link::Acts;
 
 /// The most text passed either way.
 const LIMIT: usize = nexus_ipc::remote::LINE / 8;
+/// The largest clipboard message taken from the other side. A longer one ends
+/// the whole connection (ironrdp-svc), so this is far above [`LIMIT`]: what is
+/// too long to paste is read, dropped, and the session goes on. 32 MiB is 16
+/// million characters; only somebody signed in can send it.
+const MESSAGE: usize = 32 << 20;
 
 #[derive(Debug, Default)]
 struct Shared {
@@ -82,8 +87,7 @@ ironrdp_core::impl_as_any!(Clipboard);
 
 impl CliprdrBackend for Clipboard {
     fn max_message_size(&self) -> Option<usize> {
-        // Twice the text in UTF-16, and the header.
-        Some(LIMIT * 2 + 1024)
+        Some(MESSAGE)
     }
     fn temporary_directory(&self) -> &str {
         ".cliprdr"
@@ -149,3 +153,20 @@ impl ServerEventSender for Clipboard {
 }
 
 impl CliprdrServerFactory for Clipboard {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixStream;
+
+    /// The other side copies much more than is pasted here: the message has to
+    /// get through the channel, or IronRDP ends the connection.
+    #[test]
+    fn a_long_copy_does_not_end_the_connection() {
+        let (ours, _theirs) = UnixStream::pair().unwrap();
+        let clipboard = Clipboard::new(crate::link::start(ours).unwrap().acts);
+        let response = OwnedFormatDataResponse::new_unicode_string(&"a".repeat(4 * LIMIT));
+        let size = ironrdp_core::encode_vec(&response).unwrap().len();
+        assert!(clipboard.max_message_size().is_some_and(|most| most >= size));
+    }
+}

@@ -29,6 +29,10 @@ pub enum Show {
     Screen { w: u32, h: u32 },
     /// A changed part; `w * h * 4` bytes of RGBA follow.
     Tile { x: u32, y: u32, w: u32, h: u32 },
+    /// The pointer's shape, sent apart from the picture; `w * h * 4` bytes of
+    /// RGBA (premultiplied) follow. `x` and `y` are its hot spot. Without a
+    /// size it is hidden.
+    Pointer { w: u32, h: u32, x: u32, y: u32 },
     /// The parts of one picture are all there; answered with [`Act::Seen`].
     End,
     Clipboard { text: String },
@@ -40,8 +44,10 @@ pub enum Show {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "kebab-case")]
 pub enum Act {
-    /// Somebody signed in from `from`: pictures and input start.
-    Connected { from: String },
+    /// Somebody signed in from `from`: pictures and input start. `pointer` is
+    /// the widest pointer shape their program takes; 0 for one that takes
+    /// none, and then the pointer is drawn into the picture.
+    Connected { from: String, pointer: u32 },
     /// Over: pictures stop and every held key is let go.
     Disconnected,
     /// The last picture was passed on; the next may come.
