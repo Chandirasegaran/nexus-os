@@ -530,6 +530,7 @@ fn a_backup_that_is_gone_is_not_made_again_and_the_same_disk_is_refused() {
     fs::write(other.join("holiday.jpg"), "mine").unwrap();
     pc.set_up(None);
     assert_eq!(fs::read_dir(&other).unwrap().count(), 1);
+    assert_eq!(fs::read_to_string(other.join("holiday.jpg")).unwrap(), "mine");
     assert!(
         pc.root
             .join("away/NexusOS Backup/test-pc 2/config")
@@ -668,6 +669,32 @@ fn stopping_and_one_run_at_a_time() {
     assert_eq!(done.kind, Kind::Stopped);
     assert_eq!(other.join().unwrap(), Some(Kind::Busy));
     assert_eq!(pc.latest().len(), 1);
+}
+
+#[test]
+fn stop_before_restic_copies_anything() {
+    let Some(mut pc) = pc("early") else { return };
+    fs::write(pc.docs().join("a"), "1").unwrap();
+    pc.set_up(None);
+    // Held while the backup is still being looked at.
+    pc.watched_restic("case \"$*\" in *' cat config '*) sleep 1;; esac");
+    let env = pc.env.clone();
+    let stopper = std::thread::spawn(move || {
+        for _ in 0..500 {
+            if running(&env).is_some() {
+                stop(&env);
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        false
+    });
+    let done = pc.back_up();
+    assert!(stopper.join().unwrap());
+    assert_eq!(done.unwrap_err().kind, Kind::Stopped);
+    assert!(pc.latest().is_empty());
+    // The next one is not stopped by it.
+    assert_eq!(pc.back_up().unwrap(), Ran::Made);
 }
 
 // --- with disks of their own: root, ignored ----------------------------------

@@ -18,6 +18,8 @@ pub struct Repo<'a> {
     pub dir: PathBuf,
     /// `None`: a backup without a password.
     pub password: Option<String>,
+    /// When this file appears, the person has said "Stop".
+    pub stop: Option<PathBuf>,
 }
 
 impl Drop for Repo<'_> {
@@ -104,7 +106,12 @@ impl Ended {
 
 impl<'a> Repo<'a> {
     pub fn new(env: &'a Env, dir: PathBuf, password: Option<String>) -> Self {
-        Self { env, dir, password }
+        Self {
+            env,
+            dir,
+            password,
+            stop: None,
+        }
     }
 
     fn command(&self) -> Command {
@@ -140,6 +147,10 @@ impl<'a> Repo<'a> {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
+        let stopped = || self.stop.as_deref().is_some_and(std::path::Path::exists);
+        if stopped() {
+            return Err(Problem::new(Kind::Stopped));
+        }
         let mut child = self
             .command()
             .args(args)
@@ -158,6 +169,12 @@ impl<'a> Repo<'a> {
                 _ => Problem::with(Kind::Other, format!("restic did not start: {e}")),
             })?;
         started(child.id());
+        // Asked for while it was starting: whoever asked could not know it yet.
+        if stopped()
+            && let Some(pid) = rustix::process::Pid::from_raw(child.id() as i32)
+        {
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+        }
         if let (Some(password), Some(mut input)) = (&self.password, child.stdin.take()) {
             // It may have ended already; its own words say why.
             let _ = input

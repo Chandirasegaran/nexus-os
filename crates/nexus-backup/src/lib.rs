@@ -111,14 +111,23 @@ fn tell(env: &Env, percent: u8, pid: u32) {
     }
 }
 
-/// Stop the run in progress. What is already on the disk stays.
+fn stop_file(env: &Env) -> PathBuf {
+    env.runtime.join("nexus-backup.stop")
+}
+
+/// Stop the run in progress, at whatever it is doing. What is already on the
+/// disk stays.
 pub fn stop(env: &Env) {
-    if let Some(status) = running(env)
-        && let Some(pid) = i32::try_from(status.pid)
-            .ok()
-            .and_then(rustix::process::Pid::from_raw)
+    if running(env).is_none() {
+        return;
+    }
+    let _ = config::write_private(&stop_file(env), b"");
+    // Read after the file is there: a restic that starts now sees it.
+    if let Some(pid) = running(env)
+        .and_then(|s| i32::try_from(s.pid).ok())
+        .and_then(rustix::process::Pid::from_raw)
     {
-        let _ = rustix::process::kill_process(pid, rustix::process::Signal::INT);
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
     }
 }
 
@@ -370,6 +379,7 @@ fn open<'a>(
     secrets: &dyn Secrets,
     config: &Config,
     mount: bool,
+    stop: Option<PathBuf>,
 ) -> Result<Repo<'a>, Problem> {
     let dir = match &config.target {
         Target::Disk { uuid, path, .. } if mount => {
@@ -390,7 +400,8 @@ fn open<'a>(
         ),
         false => None,
     };
-    let repo = Repo::new(env, dir, password);
+    let mut repo = Repo::new(env, dir, password);
+    repo.stop = stop;
     if repo.id()? != config.repo {
         return Err(Problem::new(Kind::Gone));
     }
@@ -617,6 +628,8 @@ pub fn run(
         Err(_) if why == Why::Timer => return Ok(Ran::NotDue),
         Err(e) => return Err(e),
     };
+    // A "Stop" of an earlier run.
+    let _ = fs::remove_file(stop_file(env));
     tell(env, 0, 0);
     let mut state = state_of(env, &config);
     let there = match &config.target {
@@ -631,7 +644,7 @@ pub fn run(
     }
     let started = now();
     state.last_try = started;
-    let done = open(env, secrets, &config, true).and_then(|repo| {
+    let done = open(env, secrets, &config, true, Some(stop_file(env))).and_then(|repo| {
         unlock_own(&repo);
         backup(env, &config, &repo, &mut state, progress)?;
         state.last_ok = started;
@@ -653,7 +666,8 @@ pub fn check(env: &Env, secrets: &dyn Secrets) -> Result<(), Problem> {
     let config = config::load(env).ok_or_else(|| Problem::new(Kind::Gone))?;
     let _lock = lock(env)?;
     let mut state = state_of(env, &config);
-    let done = open(env, secrets, &config, true).and_then(|repo| {
+    let _ = fs::remove_file(stop_file(env));
+    let done = open(env, secrets, &config, true, Some(stop_file(env))).and_then(|repo| {
         unlock_own(&repo);
         verify(env, &repo, &mut state)
     });
@@ -705,7 +719,7 @@ impl<'a> Backup<'a> {
     pub fn open(env: &'a Env, secrets: &dyn Secrets) -> Result<Self, Problem> {
         let config = config::load(env).ok_or_else(|| Problem::new(Kind::Gone))?;
         Ok(Self {
-            repo: open(env, secrets, &config, true)?,
+            repo: open(env, secrets, &config, true, None)?,
         })
     }
 
