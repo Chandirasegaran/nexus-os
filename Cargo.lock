@@ -4822,6 +4822,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-get"
+version = "0.1.2"
+dependencies = [
+ "async-io",
+ "futures-lite",
+ "iced",
+ "libc",
+ "nexus-app",
+ "nexus-system",
+ "nexus-ui",
+ "percent-encoding",
+ "serde",
+ "serde_json",
+ "shell-core",
+ "zbus",
+]
+
+[[package]]
 name = "nexus-greeter"
 version = "0.1.2"
 dependencies = [

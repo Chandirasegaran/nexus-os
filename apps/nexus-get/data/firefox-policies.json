@@ -1,0 +1,10 @@
+{
+  "policies": {
+    "ExtensionSettings": {
+      "nexus-get@nexusos.org": {
+        "installation_mode": "normal_installed",
+        "install_url": "file:///usr/share/nexus/firefox/nexus-get@nexusos.org.xpi"
+      }
+    }
+  }
+}

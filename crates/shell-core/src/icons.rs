@@ -19,6 +19,7 @@ pub enum IconId {
     Calendar,
     Clock,
     Weather,
+    Downloads,
     // Files & Folders
     Folder,
     FolderDocuments,
@@ -103,6 +104,7 @@ impl IconId {
         Self::Calendar,
         Self::Clock,
         Self::Weather,
+        Self::Downloads,
         Self::Folder,
         Self::FolderDocuments,
         Self::FolderDownloads,
@@ -241,6 +243,7 @@ impl IconId {
             "org.nexusos.Calendar" | "nexus-calendar" => Self::Calendar,
             "org.nexusos.Clock" | "nexus-clock" => Self::Clock,
             "nexus-weather" => Self::Weather,
+            "org.nexusos.Get" | "nexus-get" => Self::Downloads,
             "org.nexusos.TaskManager" | "nexus-tasks" | "nexus-monitor" => Self::Sysmon,
             "user-trash" => Self::Trash,
             _ => return None,
@@ -268,6 +271,7 @@ impl IconId {
             Self::Calendar => include_bytes!("../../../assets/icons/apps-dark/calendar.svg"),
             Self::Clock => include_bytes!("../../../assets/icons/apps-dark/clock.svg"),
             Self::Weather => include_bytes!("../../../assets/icons/apps-dark/weather.svg"),
+            Self::Downloads => include_bytes!("../../../assets/icons/apps-dark/downloads.svg"),
             _ => self.svg_bytes(),
         }
     }
@@ -290,6 +294,7 @@ impl IconId {
             Self::Calendar => include_bytes!("../../../assets/icons/apps/calendar.svg"),
             Self::Clock => include_bytes!("../../../assets/icons/apps/clock.svg"),
             Self::Weather => include_bytes!("../../../assets/icons/apps/weather.svg"),
+            Self::Downloads => include_bytes!("../../../assets/icons/apps/downloads.svg"),
             Self::Folder => include_bytes!("../../../assets/icons/files/folder.svg"),
             Self::FolderDocuments => {
                 include_bytes!("../../../assets/icons/files/folder-documents.svg")
@@ -391,6 +396,7 @@ impl IconId {
             Self::Calendar => "calendar",
             Self::Clock => "clock",
             Self::Weather => "weather",
+            Self::Downloads => "downloads",
             Self::Folder => "folder",
             Self::FolderDocuments => "folder-documents",
             Self::FolderDownloads => "folder-downloads",
@@ -468,7 +474,7 @@ mod tests {
 
     #[test]
     fn all_icons_are_valid_lightweight_svgs() {
-        assert_eq!(IconId::ALL.len(), 78);
+        assert_eq!(IconId::ALL.len(), 79);
         let drawn: std::collections::HashSet<_> = IconId::FILE_TYPES
             .iter()
             .map(|i| i.svg_bytes())

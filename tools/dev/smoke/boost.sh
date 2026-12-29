@@ -2,6 +2,8 @@
 # Network boost: the tile, its page and the real root helper, against a fake
 # NetworkManager, polkit and `ip`. What the kernel then does with the rules is
 # not tested here (tools/dev/boost-netns.sh does that, with the needed rights).
+# It shares /run/nexus-system with get.sh, so the two run one after another:
+# accounts
 source "$(dirname "$0")/lib.sh"
 if [[ ! -f /.dockerenv || $(id -u) != 0 ]]; then
     echo "SKIP [$name]: it replaces /usr/sbin/ip, which only a throwaway container allows"
@@ -37,6 +39,12 @@ ask() { # true|false [UUIDs to leave out, with commas]
     dbus-send --system --print-reply --reply-timeout=20000 --dest=org.nexusos.System1 \
         /org/nexusos/System1 org.nexusos.System1.SetBoost "boolean:$1" "array:string:${2:-}" 2>&1 || true
 }
+# The method of a desktop that knows about metered connections.
+ask_allowing() { # UUIDs of the metered ones allowed, with commas
+    dbus-send --system --print-reply --reply-timeout=20000 --dest=org.nexusos.System1 \
+        /org/nexusos/System1 org.nexusos.System1.SetBoostAllowing boolean:true array:string: \
+        "array:string:${1:-}" 2>&1 || true
+}
 # Everything of ours, one line each.
 ours() {
     python3 -c 'import json
@@ -61,7 +69,15 @@ PHONE=cccccccc-0000-0000-0000-000000000003
 # Whether the line with this gateway number takes new connections.
 takes() { ours | grep '^table 21000' | grep -c "192.168.$1.1 " || true; }
 used() { wc -w </run/nexus-system/boost 2>/dev/null || echo 0; }
-chosen_off() { grep -A4 '^\[boost\]' "$XDG_CONFIG_HOME/nexus/settings.toml" 2>/dev/null | grep -c "$1" || true; }
+# 1 if the settings name the connection in this list of [boost].
+listed() { # off|metered UUID
+    python3 -c 'import sys, tomllib
+try:
+    with open(sys.argv[3], "rb") as f:
+        print(int(sys.argv[2] in tomllib.load(f).get("boost", {}).get(sys.argv[1], [])))
+except FileNotFoundError:
+    print(0)' "$1" "$2" "$XDG_CONFIG_HOME/nexus/settings.toml"
+}
 
 # Refusals.
 nothing "before anything"
@@ -78,8 +94,33 @@ boost set phone Ip4Connectivity 3
 [[ $(ask true) == *"two connections"* ]] || fail "a sign-in page was used"
 boost set wifi Ip4Connectivity 4
 boost set phone Ip4Connectivity 4
+[[ $(ask_allowing eth0) == *InvalidArgs* ]] || fail "took a bad list of metered connections"
+boost polkit no
+[[ $(ask_allowing "$PHONE") == *AccessDenied* ]] || fail "polkit's no was not heard by the new method"
+boost polkit yes
 nothing "after refusals"
 pass "refused: polkit, a bad choice, only one line with internet"
+
+# The phone is metered: the old method never uses it, the new one only if named.
+ask true >/dev/null
+until_is 2 used
+[[ $(takes 3) == 0 ]] || fail "a metered line was used unasked: $(ours)"
+ask_allowing "$PHONE" >/dev/null
+until_is 3 used
+[[ $(takes 3) == 1 ]] || fail "an allowed metered line was not used: $(ours)"
+# A line that becomes metered while Boost is on leaves; the allowed one stays.
+boost set wifi Metered 1
+until_is 2 used
+[[ $(takes 2) == 0 && $(takes 3) == 1 ]] || fail "became metered and stayed: $(ours)"
+boost set wifi Metered 2
+until_is 3 used
+ask true >/dev/null
+until_is 2 used
+[[ $(takes 3) == 0 ]] || fail "the old method kept a metered line: $(ours)"
+boost sleep
+until_is "" ours
+nothing "after sleep"
+pass "a metered line is used only when allowed, also one that becomes metered"
 
 # Places on the Boost page: the tile's arrow, the switch, then each row.
 TILE=(1240 145) BACK=(934 82) SWITCH=(1232 82)
@@ -95,9 +136,13 @@ shot dark-tile-off
 click "${TILE[@]}"
 sleep 1
 shot dark-off
-# Choosing before Boost is on: kept, and nothing is loaded.
+# Choosing before Boost is on: kept, and nothing is loaded. The metered phone's
+# switch starts off.
 click "${ROW_PHONE[@]}"
-until_is 1 chosen_off "$PHONE"
+until_is 1 listed metered "$PHONE"
+click "${ROW_PHONE[@]}"
+until_is 1 listed off "$PHONE"
+[[ $(listed metered "$PHONE") == 0 ]] || fail "still allowed"
 sleep 0.5
 nothing "choosing while off"
 click "${SWITCH[@]}"
@@ -108,7 +153,8 @@ pass "chosen while off: the phone is left out when Boost goes on"
 # A change works at once.
 click "${ROW_PHONE[@]}"
 until_is 3 used
-[[ $(takes 3) == 1 && $(chosen_off "$PHONE") == 0 ]] || fail "not all three: $(ours)"
+[[ $(takes 3) == 1 && $(listed off "$PHONE") == 0 && $(listed metered "$PHONE") == 1 ]] ||
+    fail "not all three: $(ours)"
 move 640 400
 sleep 1
 shot dark-all
@@ -146,11 +192,11 @@ boost set wifi State 30
 sleep 4
 boost set wifi State 100
 sleep 4
-[[ $(takes 2) == 0 && $(chosen_off "$WIFI") == 1 ]] || fail "a connection that came back was used: $(ours)"
+[[ $(takes 2) == 0 && $(listed off "$WIFI") == 1 ]] || fail "a connection that came back was used: $(ours)"
 boost sleep
 until_is "" ours
 nothing "after sleep"
-[[ $(chosen_off "$WIFI") == 1 ]] || fail "sleep lost the choice"
+[[ $(listed off "$WIFI") == 1 ]] || fail "sleep lost the choice"
 sleep 1
 click "${SWITCH[@]}"
 until_is 2 used

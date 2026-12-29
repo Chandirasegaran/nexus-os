@@ -232,11 +232,13 @@ pub enum Command {
     },
     CheckInternet,
     /// Network boost on or off, or a new choice while on. `off` names the
-    /// connections to leave out, by UUID.
+    /// connections to leave out, by UUID; `metered` the metered ones to use.
     Boost {
         on: bool,
         #[serde(default)]
         off: Vec<String>,
+        #[serde(default)]
+        metered: Vec<String>,
     },
 }
 
@@ -897,8 +899,9 @@ impl Service<'_, '_> {
     async fn command(&mut self, command: Command) {
         match command {
             Command::Scan => self.scan().await,
-            Command::Boost { on, off } => {
-                let asked = crate::helper::ask(&crate::helper::Action::Boost { on, off }).await;
+            Command::Boost { on, off, metered } => {
+                let action = crate::helper::Action::Boost { on, off, metered };
+                let asked = crate::helper::ask(&action).await;
                 self.boost_note = asked.err();
             }
             Command::Connect {

@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Downloads
+Name[ta]=பதிவிறக்கங்கள்
+Comment=Large downloads over every network at once
+Comment[ta]=பெரிய பதிவிறக்கங்கள், எல்லா இணைப்புகளிலும் ஒரே நேரத்தில்
+Exec=nexus-get
+TryExec=nexus-get
+Icon=org.nexusos.Get
+Terminal=false
+Categories=Network;FileTransfer;
+StartupNotify=true
+StartupWMClass=org.nexusos.Get
+# Not in the menu: it has something to show only when a download is handed to it.
+NoDisplay=true

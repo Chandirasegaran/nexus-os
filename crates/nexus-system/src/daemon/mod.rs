@@ -706,7 +706,8 @@ impl System {
     }
 
     /// Network boost on or off (docs/network-boost.md). `off` names the
-    /// connections to leave out, by NetworkManager's UUID.
+    /// connections to leave out, by NetworkManager's UUID. Kept for a desktop
+    /// from before an update: metered connections are never used.
     async fn set_boost(
         &self,
         on: bool,
@@ -717,19 +718,25 @@ impl System {
     ) -> Result<(), Error> {
         let _busy = self.busy();
         allowed(conn, &header, BOOST).await?;
-        let off = crate::boost::choice(off).map_err(|e| Error::InvalidArgs(e.into()))?;
-        let mut active = self.0.boost.lock().await;
-        if !on {
-            if let Some(active) = active.as_mut() {
-                active.stop();
-            }
-        } else if let Some(running) = active.as_mut().filter(|a| a.on()) {
-            if !running.choose(conn, off).await {
-                *active = None;
-            }
-        } else {
-            *active = Some(boost::Active::start(conn, off).await.map_err(failed)?);
-        }
+        self.boost(conn, on, off, Vec::new()).await?;
+        let _ = Self::boost_changed(&emitter).await;
+        Ok(())
+    }
+
+    /// The same, with `metered` naming the metered connections the person
+    /// allowed.
+    async fn set_boost_allowing(
+        &self,
+        on: bool,
+        off: Vec<String>,
+        metered: Vec<String>,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<(), Error> {
+        let _busy = self.busy();
+        allowed(conn, &header, BOOST).await?;
+        self.boost(conn, on, off, metered).await?;
         let _ = Self::boost_changed(&emitter).await;
         Ok(())
     }
@@ -742,6 +749,36 @@ impl System {
 
     #[zbus(signal)]
     async fn privacy_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+}
+
+impl System {
+    /// What both ways of asking for Boost do, after polkit has said yes.
+    async fn boost(
+        &self,
+        conn: &Connection,
+        on: bool,
+        off: Vec<String>,
+        metered: Vec<String>,
+    ) -> Result<(), Error> {
+        let invalid = |e: &str| Error::InvalidArgs(e.into());
+        let choice = crate::boost::Choice {
+            off: crate::boost::choice(off).map_err(invalid)?,
+            metered: crate::boost::choice(metered).map_err(invalid)?,
+        };
+        let mut active = self.0.boost.lock().await;
+        if !on {
+            if let Some(active) = active.as_mut() {
+                active.stop();
+            }
+        } else if let Some(running) = active.as_mut().filter(|a| a.on()) {
+            if !running.choose(conn, choice).await {
+                *active = None;
+            }
+        } else {
+            *active = Some(boost::Active::start(conn, choice).await.map_err(failed)?);
+        }
+        Ok(())
+    }
 }
 
 async fn there(conn: &Connection, name: &str) -> bool {

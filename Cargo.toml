@@ -57,6 +57,7 @@ members = [
     "apps/nexus-clock",
     "apps/nexus-archive",
     "apps/nexus-remote",
+    "apps/nexus-get",
     "crates/nexus-remoted",
 ]
 

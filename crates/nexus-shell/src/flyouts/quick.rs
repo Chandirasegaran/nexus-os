@@ -323,6 +323,15 @@ fn one_line<'a>(content: impl text::IntoFragment<'a>, size: u32) -> Element<'a, 
         .into()
 }
 
+/// Whether our Firefox add-on is installed: only a package built with the
+/// signed file has it (docs/downloads.md).
+fn firefox_takes_part() -> bool {
+    static HERE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *HERE.get_or_init(|| {
+        std::path::Path::new("/usr/share/nexus/firefox/nexus-get@nexusos.org.xpi").exists()
+    })
+}
+
 struct Tile {
     id: &'static str,
     state: String,
@@ -435,10 +444,17 @@ impl Quick {
         // Only while there is something to join.
         let boost = &n.boost;
         if boost.available || boost.on {
+            let choice = &data.settings.boost;
+            let chosen = boost.lines.iter().filter(|l| l.why().is_none());
+            let chosen = chosen.filter(|l| choice.uses(&l.uuid, l.metered)).count();
             let state = match (&boost.note, boost.on) {
                 (Some(_), false) => "Could not turn on".into(),
+                (_, true) if boost.used.is_empty() && chosen < 2 => "Choose two".into(),
                 (_, true) if boost.used.is_empty() => "None in use".into(),
                 (_, true) => format!("{} connections", boost.used.len()),
+                // The limit, where it is switched on: without our Firefox
+                // add-on one download stays on one connection.
+                _ if !firefox_takes_part() => "Off · many files".into(),
                 _ => "Off".into(),
             };
             tiles.push(Tile {
@@ -2067,12 +2083,22 @@ impl Quick {
     /// What Boost does and does not do, and a switch for each connection.
     fn boost<'a>(&'a self, data: &'a Data, ui: Ui) -> Element<'a, Message> {
         let boost = &data.sys.network.boost;
-        let off = &data.settings.boost.off;
+        let choice = &data.settings.boost;
+        let taken = boost::Choice {
+            off: choice.off.clone(),
+            metered: choice.metered.clone(),
+        };
         let mut page = column![
             self.note(
                 ui,
-                "Several downloads at once can use different connections, so together \
-                 they can finish sooner. A single download does not get faster."
+                if firefox_takes_part() {
+                    "Several downloads at once can use different connections, so together \
+                     they can finish sooner. A large download in Firefox can use them all, \
+                     if the website allows it. Other single downloads do not get faster."
+                } else {
+                    "Several downloads at once can use different connections, so together \
+                     they can finish sooner. A single download does not get faster."
+                }
             ),
             self.note(
                 ui,
@@ -2085,7 +2111,7 @@ impl Quick {
                 Some(Why::SignIn) => Some("Needs you to sign in".to_owned()),
                 Some(Why::NoInternet) => Some("No internet".into()),
                 Some(Why::NoRoute) => Some("Cannot be shared".into()),
-                None => boost::twin(&boost.lines, off, line)
+                None => boost::twin(&boost.lines, &taken, line)
                     .map(|t| format!("Same router as {}, so no gain", t.title)),
             };
             let mut words = column![one_line(line.title.as_str(), 14)].width(Length::Fill);
@@ -2102,14 +2128,17 @@ impl Quick {
             let mut shown = row![words].spacing(8).align_y(Alignment::Center);
             // No switch for what could not be used anyway.
             if line.why().is_none() {
-                let used = !off.contains(&line.uuid);
+                // A metered one is off until the person switches it on.
+                let used = choice.uses(&line.uuid, line.metered);
                 let change = Effect::BoostUse(line.uuid.clone(), !used);
                 shown = shown.push(ui.toggle(used, Some(Message::Do(change)), false));
             }
             page = page.push(shown);
         }
         let usable = boost.lines.iter().filter(|l| l.why().is_none());
-        let chosen = usable.filter(|l| !off.contains(&l.uuid)).count();
+        let chosen = usable
+            .filter(|l| choice.uses(&l.uuid, l.metered))
+            .count();
         if !boost.available {
             page = page.push(self.note(ui, "It needs two connections with internet."));
         } else if chosen < 2 {

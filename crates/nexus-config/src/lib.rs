@@ -511,6 +511,33 @@ pub struct Boost {
     /// new connection is not here, so it is used.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub off: Vec<String>,
+    /// Metered connections the person switched on. A metered connection that
+    /// is not here is left out.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub metered: Vec<String>,
+}
+
+impl Boost {
+    /// Whether the connection takes part, as far as the person's choice goes.
+    pub fn uses(&self, uuid: &str, metered: bool) -> bool {
+        !self.off.iter().any(|u| u == uuid) && (!metered || self.metered.iter().any(|u| u == uuid))
+    }
+
+    /// The person moved a connection's switch. `metered` is what it was then:
+    /// only that allows mobile data. No list grows past `most`; the oldest
+    /// entry goes first.
+    pub fn switch(&mut self, uuid: &str, used: bool, metered: bool, most: usize) {
+        self.off.retain(|u| u != uuid);
+        self.metered.retain(|u| u != uuid);
+        let list = match (used, metered) {
+            (false, _) => &mut self.off,
+            (true, true) => &mut self.metered,
+            (true, false) => return,
+        };
+        list.push(uuid.to_owned());
+        let extra = list.len().saturating_sub(most);
+        list.drain(..extra);
+    }
 }
 
 /// `[touch]`: touch screen interactions.
@@ -887,6 +914,35 @@ mod tests {
         s.privacy.keep_recent = false;
         let text = super::merge("", &s).unwrap();
         assert!(!super::parse(&text).settings.privacy.keep_recent);
+    }
+
+    #[test]
+    fn a_metered_connection_is_used_only_once_switched_on() {
+        let mut boost = super::Boost::default();
+        assert!(boost.uses("a", false));
+        assert!(!boost.uses("a", true), "left out by default");
+        boost.switch("a", true, true, 32);
+        assert!(boost.uses("a", true));
+        assert_eq!(boost.metered, ["a"]);
+        boost.switch("a", false, true, 32);
+        assert!(!boost.uses("a", true));
+        assert!(!boost.uses("a", false), "switched off stays off, metered or not");
+        assert!(boost.metered.is_empty());
+        // Switched on while it cost nothing: that allows no mobile data later.
+        boost.switch("a", true, false, 32);
+        assert!(boost.uses("a", false));
+        assert!(!boost.uses("a", true));
+        for n in 0..5 {
+            boost.switch(&n.to_string(), true, true, 3);
+        }
+        assert_eq!(boost.metered, ["2", "3", "4"]);
+
+        let s = super::Settings {
+            boost,
+            ..super::Settings::default()
+        };
+        let text = super::merge("", &s).unwrap();
+        assert_eq!(super::parse(&text).settings.boost, s.boost);
     }
 
     #[test]

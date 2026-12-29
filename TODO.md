@@ -43,7 +43,11 @@ Last updated: 25 December 2026, on branch `main`. The design is in [docs/PLAN.md
 ## After the first test release
 
 - [ ] Casting: Miracast, Chromecast, DLNA and AirPlay speakers
-- [ ] Network boost over several connections: sharing by website is built (docs/network-boost.md); open: gain depends on chance (2 of 5 runs reach the plan's figure), try two real lines, split downloads
+- [ ] Network boost over several connections: sharing by speed, silent lines and metered lines are built (docs/network-boost.md); open: gain depends on chance (11 of 30 batches reach the plan's figure), try two real lines, IPv6
+- [ ] One large download over every network (docs/downloads.md): `nexus-get`,
+      its window and the Firefox add-on are built; open: **Mozilla's signature
+      for the add-on** (the owner's account; without it Firefox gets nothing),
+      a run of the add-on in Firefox ESR, two real lines, Chrome
 - [ ] Face unlock with an infrared camera: built, shown only in a build with the
       models; needs a real computer and its thresholds measured ([docs/face-unlock.md](docs/face-unlock.md))
 - [ ] Remote desktop, both ways

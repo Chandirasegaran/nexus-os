@@ -12,6 +12,7 @@ pub mod battery_adv;
 pub mod boot;
 pub mod bluetooth;
 pub mod boost;
+pub mod boost_speed;
 pub mod charge;
 pub mod daemon;
 pub mod dbus;

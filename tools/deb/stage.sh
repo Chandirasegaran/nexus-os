@@ -30,6 +30,17 @@ if [ -d "$bins/face" ]; then
   for f in "$bins"/face/*; do put "$f" "usr/share/nexus/face/${f##*/}"; done
 fi
 
+# Our Firefox add-on, when the build was given it signed (tools/addon/firefox.sh).
+# Without it there is no host, no manifest and no policy. postinst puts the
+# policy that installs it into Firefox's folder in /etc.
+if [ -d "$bins/firefox" ]; then
+  data="$src/apps/nexus-get/data"
+  put "$bins/firefox/nexus-get@nexusos.org.xpi" usr/share/nexus/firefox/nexus-get@nexusos.org.xpi
+  put "$data/nexus-get-firefox" usr/libexec/nexus-get-firefox 755
+  put "$data/org.nexusos.get.json" usr/lib/mozilla/native-messaging-hosts/org.nexusos.get.json
+  put "$data/firefox-policies.json" usr/share/nexusos/defaults/policies.json
+fi
+
 # Menu entries and icons.
 for data in "$src"/apps/*/data; do
   app="$(basename "$(dirname "$data")")"
