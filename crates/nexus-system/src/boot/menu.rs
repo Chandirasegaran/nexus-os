@@ -28,7 +28,7 @@ enum Role {
     Entry(Kind),
     /// Goes along with NexusOS: older kernels.
     Older,
-    /// Goes along with NexusOS: "Undo the last update".
+    /// Goes along with NexusOS: "Undo the last update" and "Go back to ...".
     Undo,
     /// Goes along with another Linux: its older kernels.
     Advanced,
@@ -142,7 +142,7 @@ fn unit(lines: Vec<String>, section: &str) -> Option<Unit> {
     });
     let windows = title.contains("Windows") || first.contains("--class windows");
     let local = section.starts_with("10_linux") || section.starts_with("20_linux");
-    let role = if section.starts_with("11_nexus_undo") {
+    let role = if section.starts_with("11_nexus_undo") || section.starts_with("12_nexus_restore") {
         Role::Undo
     } else if local && id_str.starts_with("gnulinux-simple-") {
         Role::Entry(Kind::Nexus)
@@ -160,7 +160,8 @@ fn unit(lines: Vec<String>, section: &str) -> Option<Unit> {
         Role::Entry(Kind::Other)
     };
     let key = match (&id, role) {
-        _ if role == Role::Undo => "undo".into(),
+        // The undo entry has no id of its own; each "Go back" has.
+        _ if role == Role::Undo => id.clone().unwrap_or_else(|| "undo".into()),
         (Some(id), _) => id.clone(),
         (None, _) => match uuid.filter(|_| chain) {
             Some(uuid) => format!("chain-{uuid}"),
@@ -497,6 +498,10 @@ fn tail(choices: &Choices, shown: &[&str], nexus: &str) -> String {
         0 => out.push_str("set timeout_style=hidden\nset timeout=1\n"),
         t => out.push_str(&format!("set timeout_style=menu\nset timeout={t}\n")),
     }
+    // After a new version that did not start twice (99_zz_nexus_restore).
+    out.push_str(
+        "if [ -n \"${nexus_go_back}\" ]; then\n  set default=\"${nexus_go_back}\"\n  set timeout_style=menu\n  set timeout=-1\nfi\n",
+    );
     // Restarting into a system must not wait for a key.
     out.push_str("if [ \"${boot_once}\" = true ]; then\n  set timeout=1\nfi\n");
     if choices.timeout == 0 {
@@ -575,6 +580,29 @@ pub(crate) mod tests {
         // A new kernel changes titles of older entries, never these keys.
         let newer = MENU.replace("7.3.8", "7.4.1");
         assert_eq!(keys(&Menu::parse(&newer).unwrap()), keys(&menu()));
+    }
+
+    #[test]
+    fn going_back_follows_nexusos_and_keeps_its_names() {
+        let entry = |n: u8| {
+            format!("menuentry 'Go back to NexusOS 0.1.{n} (29 December)' --class nexus --id nexus-restore-{n} {{\n  linux /boot/nexus-restore/{n}/boot/vmlinuz-1 nexus.restore={n}\n}}\n")
+        };
+        let text = format!(
+            "{MENU}\n{BEGIN}12_nexus_restore ###\n{}{}{END}12_nexus_restore ###\n",
+            entry(1),
+            entry(2)
+        );
+        let menu = Menu::parse(&text).unwrap();
+        assert!(!menu.entries().iter().any(|e| e.title.starts_with("Go back")));
+        let mut c = choices();
+        c.order = vec![WINDOWS.into(), NEXUS.into()];
+        let out = menu.render(&c).unwrap();
+        let at = |s: &str| out.find(s).unwrap_or_else(|| panic!("{s} is missing"));
+        assert!(at("--id nexus-restore-1 ") > at("'NexusOS GNU/Linux'"));
+        assert!(at("--id nexus-restore-2 ") > at("--id nexus-restore-1 "));
+        // The preselection of a bad start has the last word over the choices.
+        assert!(at("set default=\"${nexus_go_back}\"") > at(&format!("set default='{NEXUS}'")));
+        Menu::parse(&out).unwrap();
     }
 
     #[test]

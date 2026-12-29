@@ -6,6 +6,7 @@
 
 use crate::{
     Error, Plan, Result, Status, Stop,
+    restore,
     apt::{Package, apt, apt_until, field, free, installed, needs_restart, read, said},
     base_name, package_name, parse_simulation, protect, undo, write_atomic,
 };
@@ -230,6 +231,9 @@ impl Work {
         if keep && !plan.undo_room {
             return Err(Error::NoRoomForUndo);
         }
+        // A new NexusOS gets a restore point first: refused here, before
+        // anything, if it cannot.
+        let point = !without_undo && self.restore_wanted(&plan)?;
         if let Job::Update(_) = job {
             room_to_download()?;
         }
@@ -244,6 +248,9 @@ impl Work {
         }
         // From here on it is not cancelled.
         stop.close()?;
+        if point {
+            self.restore_make_locked(progress)?;
+        }
         if keep {
             progress(0, "keep");
             self.keep(&plan)
@@ -260,6 +267,9 @@ impl Work {
         });
         restore_auto_marks(&auto);
         self.finish_run(job, &plan, &done);
+        if done.is_ok() && restore::new_version(&plan) {
+            self.restore_updated();
+        }
         done
     }
 
@@ -375,6 +385,7 @@ impl Work {
             restart_needed: Path::new(RESTART).exists()
                 || Path::new("/run/reboot-required").exists(),
             undo: self.undo().info(),
+            restore: self.restore_overview(),
         }
     }
 

@@ -1,0 +1,41 @@
+#!/bin/sh
+# The system's disk is mounted (and unlocked), nothing on it is in use: go back
+# to a restore point when the boot menu or Settings asked for it, and finish
+# what a power cut interrupted, whichever entry was chosen.
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in
+	prereqs) prereqs; exit 0 ;;
+esac
+
+id=
+for argument in $(cat /proc/cmdline); do
+	case "$argument" in
+		nexus.restore=*) id=${argument#nexus.restore=} ;;
+	esac
+done
+case "$id" in
+	*[!0-9]*) id= ;;
+esac
+store="${rootmnt}/var/lib/nexus/restore"
+[ -n "$id" ] || [ -e "$store/request" ] || [ -e "$store/plan.json" ] || exit 0
+[ -x /usr/libexec/nexus-restore ] || exit 0
+
+# What is said here must be seen.
+[ ! -e /run/nexus-splash/pid ] || /usr/bin/nexus-splash quit text || true
+mount -o remount,rw "${rootmnt}" || {
+	echo "nexus-restore: the disk cannot be written, so nothing was changed."
+	sleep 15
+	exit 0
+}
+if ! /usr/libexec/nexus-restore boot --root "${rootmnt}" ${id:+--back "$id"}; then
+	sleep 15
+	# Nothing was begun, and this older kernel may not fit the system on the
+	# disk: the normal entry's does.
+	if [ ! -e "$store/plan.json" ] && [ -n "$id" ] && [ ! -d "${rootmnt}/usr/lib/modules/$(uname -r)" ]; then
+		sync
+		reboot -f
+	fi
+fi
+sync
+[ "${readonly}" != y ] || mount -o remount,ro "${rootmnt}" || true

@@ -17,7 +17,7 @@ rm -f "${root:?}/etc/greetd/config.toml"
 for f in "$bins"/nexus-*; do
   case ${f##*/} in
     nexus-installer | nexus-setup) ;;
-    nexus-system-helper | nexus-castd | nexus-appd | nexus-remoted | nexus-faced) put "$f" "usr/libexec/${f##*/}" 755 ;;
+    nexus-system-helper | nexus-castd | nexus-appd | nexus-restore | nexus-remoted | nexus-faced) put "$f" "usr/libexec/${f##*/}" 755 ;;
     nexus-admin-helper) put "$f" usr/libexec/nexusos/nexus-admin-helper 755 ;;
     *) put "$f" "usr/bin/${f##*/}" 755 ;;
   esac
@@ -86,6 +86,8 @@ for unit in notify.service notify.timer; do
 done
 mkdir -p "$root/usr/lib/systemd/system/multi-user.target.wants"
 ln -sfn ../nexus-update-repair.service "$root/usr/lib/systemd/system/multi-user.target.wants/nexus-update-repair.service"
+put "$units/nexus-restore-first.service" usr/lib/systemd/system/nexus-restore-first.service
+ln -sfn ../nexus-restore-first.service "$root/usr/lib/systemd/system/multi-user.target.wants/nexus-restore-first.service"
 
 # The same permissions however the checkout has them.
 find "$root" -type d -exec chmod 755 {} +

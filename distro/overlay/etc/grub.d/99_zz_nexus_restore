@@ -1,0 +1,36 @@
+#!/bin/sh
+# Two starts after a new NexusOS without reaching the login screen: the third
+# shows the menu with "Go back" chosen, and waits. It does not go back by
+# itself. nexus-appd sets nexus_trial=0 after the update and unsets it once a
+# start was good. Only where GRUB can write its environment (ext2/3/4 /boot).
+set -e
+case $(grub-probe --target=fs /boot 2>/dev/null) in
+  ext2) ;;
+  *) exit 0 ;;
+esac
+
+newest=
+for dir in /boot/nexus-restore/*; do
+  id=${dir##*/}
+  case $id in
+    '' | *[!0-9]*) continue ;;
+  esac
+  [ -s "$dir/title" ] || continue
+  if [ -z "$newest" ] || [ "$id" -gt "$newest" ]; then newest=$id; fi
+done
+[ -n "$newest" ] || exit 0
+
+cat <<CFG
+if [ "\${nexus_trial}" = 0 ]; then
+  set nexus_trial=1
+  save_env nexus_trial
+elif [ "\${nexus_trial}" = 1 ]; then
+  set nexus_trial=2
+  save_env nexus_trial
+elif [ "\${nexus_trial}" = 2 -a "\${boot_once}" != true ]; then
+  set nexus_go_back=nexus-restore-$newest
+  set default="\${nexus_go_back}"
+  set timeout_style=menu
+  set timeout=-1
+fi
+CFG

@@ -25,6 +25,7 @@ const LOOK: &str = "org.nexusos.apps.look";
 const CHANGE: &str = "org.nexusos.apps.change";
 const UNDO: &str = "org.nexusos.apps.undo";
 const CHOICES: &str = "org.nexusos.apps.choices";
+const RESTORE: &str = "org.nexusos.apps.restore";
 const IDLE: Duration = Duration::from_secs(60);
 
 fn failed(e: impl ToString) -> Error {
@@ -359,6 +360,46 @@ impl Apps {
         self.work(&emitter, &header, |w, p| w.take_back(p)).await
     }
 
+    /// A restore point of the system as it is.
+    async fn restore_make(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<(), Error> {
+        let _call = self.call();
+        allowed(conn, &header, CHANGE).await?;
+        self.work(&emitter, &header, |w, p| w.restore_make(p)).await
+    }
+
+    async fn restore_remove(
+        &self,
+        id: u32,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<(), Error> {
+        let _call = self.call();
+        allowed(conn, &header, RESTORE).await?;
+        self.work(&emitter, &header, move |w, _| w.restore_remove(id))
+            .await
+    }
+
+    /// Go back (or forward again) at the next start. The caller restarts.
+    async fn restore_go(
+        &self,
+        id: u32,
+        back: bool,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<(), Error> {
+        let _call = self.call();
+        allowed(conn, &header, RESTORE).await?;
+        self.work(&emitter, &header, move |w, _| w.restore_go(id, back))
+            .await
+    }
+
     #[zbus(signal)]
     async fn progress(emitter: &SignalEmitter<'_>, percent: u32, words: &str) -> zbus::Result<()>;
 }
@@ -568,6 +609,21 @@ pub mod client {
 
     pub async fn cancel() -> Result<bool, String> {
         proxy().await?.call("Cancel", &()).await.map_err(words)
+    }
+
+    pub async fn restore_make(tell: impl Fn(u32, String)) -> Result<(), String> {
+        let p = proxy().await?;
+        watched(&p, p.call::<_, _, ()>("RestoreMake", &()), tell).await
+    }
+
+    pub async fn restore_remove(id: u32) -> Result<(), String> {
+        let p = proxy().await?;
+        p.call("RestoreRemove", &(id,)).await.map_err(words)
+    }
+
+    pub async fn restore_go(id: u32, back: bool) -> Result<(), String> {
+        let p = proxy().await?;
+        p.call("RestoreGo", &(id, back)).await.map_err(words)
     }
 
     pub async fn undo(tell: impl Fn(u32, String)) -> Result<(), String> {

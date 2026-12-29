@@ -164,6 +164,10 @@ impl Work {
             &offer,
         );
         let version = offer.system.as_ref().map_or("", |s| s.version.as_str());
+        // Somebody went back from this version: not again by itself.
+        if what == Do::System && self.restore_holds(version) {
+            return Ok(Do::Nothing);
+        }
         let tried = self.state.join(TRIED);
         if what == Do::System
             && failed_lately(&fs::read_to_string(&tried).unwrap_or_default(), version, time)
