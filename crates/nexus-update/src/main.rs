@@ -8,6 +8,7 @@
 use async_io::{Timer, block_on};
 use futures_lite::{FutureExt as _, StreamExt as _};
 use nexus_appd::{
+    restore,
     service::client,
     update::{
         self, check, choices, newer,
@@ -324,11 +325,54 @@ async fn facts_then_notice(
     )
 }
 
+/// "You are back on NexusOS 0.1.2", once, after going back or forward.
+async fn say_gone_back(session: &Connection, proxy: &Proxy<'_>) -> Result<(), String> {
+    let went: restore::Went =
+        match fs::read(update::state_dir().join(restore::WENT)).map(|b| serde_json::from_slice(&b)) {
+            Ok(Ok(went)) => went,
+            _ => return Ok(()),
+        };
+    let Some(said) = said_file().map(|p| p.with_file_name("restore-said")) else {
+        return Ok(());
+    };
+    if text(&said.to_string_lossy()) == went.when.to_string() {
+        return Ok(());
+    }
+    while held(session).await {
+        Timer::after(HELD).await;
+    }
+    send(proxy, 0, &gone_back(&went)).await.map_err(|e| e.to_string())?;
+    let kept = said
+        .parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| nexus_appd::write_atomic(&said, went.when.to_string().as_bytes()));
+    if let Err(e) = kept {
+        eprintln!("nexus-update: {e}");
+    }
+    Ok(())
+}
+
+fn gone_back(went: &restore::Went) -> Words {
+    let summary = if went.back {
+        format!("You are back on NexusOS {}", went.version)
+    } else {
+        format!("You are on NexusOS {} again", went.version)
+    };
+    Words {
+        summary,
+        body: "Your files were not changed.".into(),
+        // "Go forward" is there, and asks first.
+        actions: vec!["open", "Open Update"],
+        urgent: false,
+    }
+}
+
 async fn notify() -> Result<(), String> {
     let session = Connection::session().await.map_err(|e| e.to_string())?;
     let proxy = server(&session).await.map_err(|e| e.to_string())?;
     let mut signals = proxy.receive_all_signals().await.map_err(|e| e.to_string())?;
 
+    say_gone_back(&session, &proxy).await?;
     // Said before the network is touched: it needs nothing from it.
     let installed = installed_version();
     let mut said = load_said();

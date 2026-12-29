@@ -141,6 +141,7 @@ pub const ENTRIES: &[Entry] = &[
     e("notifications", "update-notices", "Say when an update is there", "notify upgrade new version"),
     e("update", "channel", "Update channel", "stable test beta version upgrade"),
     e("update", "undo", "Undo the last update", "go back rollback version upgrade history"),
+    e("update", "make-point", "Make a restore point", "backup snapshot go back rollback timeshift system"),
     // Network
     e(
         "wifi",
