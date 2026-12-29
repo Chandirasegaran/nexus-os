@@ -249,7 +249,15 @@ fn headline(u: &State, now: u64) -> (String, String, Option<&'static str>) {
         Ok(o) if d.status.restart_needed && o.is_empty() => {
             ("Restart to finish".into(), checked, Some("Restart now"))
         }
-        Ok(o) if !o.is_empty() => ("Updates available".into(), checked, Some("Check for updates")),
+        Ok(o) if !o.is_empty() => {
+            let security = !o.security.is_empty() || o.system.as_ref().is_some_and(|s| s.security);
+            let title = if security {
+                "Security updates available"
+            } else {
+                "Updates available"
+            };
+            (title.into(), checked, Some("Check for updates"))
+        }
         Ok(_) if d.checked.when == 0 => {
             ("Not checked yet".into(), String::new(), Some("Check for updates"))
         }
@@ -354,11 +362,16 @@ fn others(u: &State, o: &offer::Offer) -> Option<Group> {
     }
     let kb: u64 = o.others.iter().map(|c| c.kb).sum();
     let count = o.others.len();
-    let words = if count == 1 {
+    let mut words = if count == 1 {
         "1 update".to_owned()
     } else {
         format!("{count} updates")
     };
+    match o.security.len() {
+        0 => {}
+        1 => words.push_str(", 1 security fix"),
+        n => words.push_str(&format!(", {n} security fixes")),
+    }
     let mut rows = vec![
         Row::button(
             "others",
@@ -372,12 +385,20 @@ fn others(u: &State, o: &offer::Offer) -> Option<Group> {
         rows.push(Row::button("install", "Install these updates", "Update now"));
     }
     if u.open_others {
-        rows.extend(o.others.iter().take(100).map(|c| {
+        // Security first, so that the list's end does not hide any.
+        let mut all: Vec<_> = o.others.iter().collect();
+        all.sort_by_key(|c| !o.security.contains(&c.name));
+        rows.extend(all.into_iter().take(100).map(|c| {
             let to = c.new.as_deref().unwrap_or_default();
             let versions = c
                 .old
                 .as_ref()
                 .map_or_else(|| format!("new, {to}"), |old| format!("{old} \u{2192} {to}"));
+            let versions = if o.security.contains(&c.name) {
+                format!("Security: {versions}")
+            } else {
+                versions
+            };
             Row::info(format!("pkg:{}", c.name), c.name.clone(), versions)
         }));
     }
@@ -397,8 +418,10 @@ fn options(d: &Data) -> Group {
     let c = &d.choices;
     let pause = paused_weeks(c.paused_until, now());
     let mut rows = vec![
-        Row::toggle("auto", "Install fixes by themselves", c.auto_fixes)
-            .help("Fixes and security updates, outside the hours you use the computer."),
+        Row::toggle("auto", "Install updates by themselves", c.auto_fixes).help(
+            "Security fixes, Firefox and NexusOS fixes, outside the hours you use the computer. \
+             The rest waits for you.",
+        ),
         Row::toggle("ask", "Ask before a new version", c.ask_new_version),
         Row::list(
             "pause",
@@ -408,7 +431,7 @@ fn options(d: &Data) -> Group {
                 .to_vec(),
             Some(pause),
         )
-        .help("Security fixes still come."),
+        .help("Nothing installs by itself, security fixes too. You are still told of them."),
         Row::toggle("update-metered", "Do not use metered networks", c.avoid_metered),
         Row::list(
             "from",
@@ -647,6 +670,35 @@ mod tests {
             data: Some(data),
             ..State::default()
         }
+    }
+
+    #[test]
+    fn waiting_security_fixes_are_marked() {
+        let change = |name: &str| nexus_appd::Change {
+            name: name.into(),
+            old: Some("1".into()),
+            new: Some("2".into()),
+            kb: 10,
+        };
+        let o = offer::Offer {
+            others: vec![change("vlc"), change("openssl")],
+            security: vec!["openssl".into()],
+            ..offer::Offer::default()
+        };
+        let d = Data {
+            offer: Ok(o.clone()),
+            ..Data::default()
+        };
+        assert_eq!(headline(&state(d), 100).0, "Security updates available");
+        let u = State {
+            open_others: true,
+            ..State::default()
+        };
+        let shown = format!("{:?}", others(&u, &o).unwrap().rows);
+        assert!(shown.contains("1 security fix"), "{shown}");
+        assert!(shown.contains("Security: 1"), "{shown}");
+        let switch = options(&Data::default());
+        assert!(format!("{:?}", switch.rows).contains("Install updates by themselves"));
     }
 
     #[test]

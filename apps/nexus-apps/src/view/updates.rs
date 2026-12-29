@@ -37,7 +37,7 @@ pub fn view<'a>(
             page = page.push(empty_state(
                 ui,
                 "Everything is up to date.",
-                Some("Security updates install by themselves. Nothing restarts by itself."),
+                Some("Settings, Update says what installs by itself. Nothing restarts by itself."),
                 Some(("Check again", Kind::Solid, Msg::CheckUpdates)),
             ));
         }
@@ -80,7 +80,7 @@ fn updates_list<'a>(
     page.push(head)
         .push(muted_line(
             ui,
-            "Security updates install by themselves. Nothing restarts by itself.",
+            "Settings, Update says what installs by itself. Nothing restarts by itself.",
         ))
         .push(ui.scroll(list).height(Length::Fill))
 }

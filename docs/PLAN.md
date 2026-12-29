@@ -375,7 +375,7 @@ Double-click a file in Files, or drop it on Settings. One window shows the app's
 
 - The Updates page lists apps and system updates together, with sizes and what changed. Update one, or all.
 - `.deb` files without a repository, such as some downloaded apps, are marked "Does not update by itself".
-- Security updates install by themselves. Others follow the user's choice.
+- Nothing installs by itself until the person switches it on. Then security, Firefox and NexusOS fixes do, outside the hours of use, each with an undo ([upgrades.md](upgrades.md#what-installs-by-itself)). Waiting security fixes are told either way.
 - Never restarts by itself. It says when a restart is needed.
 
 ### Uninstalling

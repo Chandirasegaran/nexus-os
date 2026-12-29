@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Taking over an installed 0.1.0, cut short at every step, then finished: no
-# setting the person changed is lost. Runs the real preinst, postinst and postrm
-# under the real dpkg, each case in its own container.
+# setting the person changed is lost. And what installs by itself after a new
+# install and after an upgrade. Runs the real preinst, postinst and postrm under
+# the real dpkg, each case in its own container.
 #   tools/deb/test.sh            all cases
 #
 # A case kills dpkg and the script at one line, which leaves what a power cut
@@ -39,6 +40,10 @@ postinst|echo "$unit" >>"$had"|install
 postinst|touch "$lib/settled"|configure
 postinst|rm -f "$lib/takeover"|configure
 postinst|rm -f "$lib/takeover"|install
+updates||fresh
+updates||upgrade
+updates||chose
+updates||off-by-hand
 CASES
   exit $failed
 fi
@@ -51,6 +56,64 @@ src=/tmp/src
 mkdir -p "$src" /tmp/bins /tmp/stubs
 cp -r /src/tools /src/distro /src/assets /src/config /src/apps /src/crates /src/docs "$src/"
 for p in nexus-comp nexus-shell nexus-system-helper libpam_nexus_pin.so libpam_nexus_face.so; do echo "$p" >/tmp/bins/$p; done
+
+# Nothing here may act on a real system.
+for c in systemctl pam-auth-update udevadm update-initramfs update-grub update-alternatives \
+  fc-cache glib-compile-schemas usermod systemd-sysusers; do
+  printf '#!/bin/sh\necho %s "$@" >>/tmp/calls\n' "$c" >/tmp/stubs/$c
+  chmod 755 /tmp/stubs/$c
+done
+export PATH=/tmp/stubs:$PATH
+: >/tmp/calls
+
+# What installs by itself: off on a new computer; one that had it keeps it,
+# once. dpkg gets no terminal here, so a question about a setting would fail.
+if [[ $script == updates ]]; then
+  choices=/var/lib/nexus/apps/choices.json
+  old=/etc/apt/apt.conf.d/20auto-upgrades
+  one=/etc/apt/apt.conf.d/61nexus-updates
+  new() {
+    bash "$src/tools/deb/make.sh" "$src" /tmp/bins "$1" /tmp/out >/dev/null
+    dpkg --force-depends -i "/tmp/out/nexusos-$1.deb" </dev/null >/tmp/dpkg.log 2>&1 || die "installing $1 failed"
+  }
+  chosen() { cat "$choices" 2>/dev/null || echo none; }
+  if [[ $finish != fresh ]]; then
+    # The package before this one: the old setting, and nothing that looks.
+    mkdir -p /tmp/before/DEBIAN /tmp/before/etc/apt/apt.conf.d /tmp/out
+    cp "$src/distro/overlay$old" "/tmp/before$old"
+    echo "$old" >/tmp/before/DEBIAN/conffiles
+    printf 'Package: nexusos\nVersion: 0.1.2\nArchitecture: amd64\nMaintainer: t <t@invalid>\nDescription: before\n' >/tmp/before/DEBIAN/control
+    dpkg-deb --root-owner-group -b /tmp/before /tmp/out/before.deb >/dev/null
+    dpkg -i /tmp/out/before.deb </dev/null >/tmp/dpkg.log 2>&1 || die "the version before"
+    mkdir -p /var/lib/nexusos && touch /var/lib/nexusos/settled
+  fi
+  case $finish in
+    chose)
+      mkdir -p "$(dirname "$choices")"
+      echo '{"auto_fixes":false,"ask_new_version":false}' >"$choices"
+      printf 'APT::Periodic::Unattended-Upgrade "0";\n' >/etc/apt/apt.conf.d/60nexus-update-choices
+      want='{"auto_fixes":false,"ask_new_version":false}' ;;
+    off-by-hand)
+      sed -i 's/Unattended-Upgrade "1"/Unattended-Upgrade "0"/' "$old"
+      echo '// mine' >>"$old"
+      want='{"auto_fixes":false}' ;;
+    upgrade) want='{"auto_fixes":true}' ;;
+    fresh) want=none ;;
+  esac
+  new 0.1.3
+  [[ $(chosen) == "$want" ]] || die "choices after the first: $(chosen), not $want"
+  grep -qx 'APT::Periodic::Unattended-Upgrade "0";' "$one" || die "unattended-upgrades is not switched off"
+  [[ ! -e /etc/apt/apt.conf.d/60nexus-update-choices ]] || die "the old file of Settings stayed"
+  [[ $finish != off-by-hand ]] || grep -qx '// mine' "$old" || die "lost the change in $old"
+  # A second upgrade looks no more, and keeps what was changed since.
+  echo '// mine' >>"$one"
+  [[ $finish != upgrade ]] || echo '{"auto_fixes":false}' >"$choices"
+  [[ $finish != upgrade ]] || want='{"auto_fixes":false}'
+  new 0.1.4
+  [[ $(chosen) == "$want" ]] || die "choices after the second: $(chosen), not $want"
+  grep -qx '// mine' "$one" || die "lost the change in $one"
+  exit 0
+fi
 
 # A pretend 0.1.0: every setting as shipped, unowned, with its sums.
 bash "$src/tools/deb/stage.sh" "$src" /tmp/bins /tmp/new
@@ -78,14 +141,6 @@ if [[ $script != none ]]; then
 fi
 bash "$src/tools/deb/make.sh" "$src" /tmp/bins 0.1.1 /tmp/out >/dev/null
 
-# Nothing here may act on a real system.
-for c in systemctl pam-auth-update udevadm update-initramfs update-grub update-alternatives \
-  fc-cache glib-compile-schemas usermod systemd-sysusers; do
-  printf '#!/bin/sh\necho %s "$@" >>/tmp/calls\n' "$c" >/tmp/stubs/$c
-  chmod 755 /tmp/stubs/$c
-done
-export PATH=/tmp/stubs:$PATH
-: >/tmp/calls
 install() { dpkg --force-depends -i /tmp/out/nexusos-0.1.1.deb </dev/null >/tmp/dpkg.log 2>&1; }
 
 if [[ $script == none ]]; then

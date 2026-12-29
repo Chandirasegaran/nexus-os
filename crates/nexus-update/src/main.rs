@@ -137,6 +137,16 @@ fn words(kind: &Kind) -> Words {
                 urgent: *security,
             }
         }
+        Kind::Fixes(count) => Words {
+            summary: if *count == 1 {
+                "Security: 1 fix is waiting".into()
+            } else {
+                format!("Security: {count} fixes are waiting")
+            },
+            body: "From Debian. Install now or tonight.".into(),
+            actions: vec!["now", "Update now", "tonight", "Tonight"],
+            urgent: true,
+        },
         Kind::Restart => Words {
             summary: "Restart to finish".into(),
             body: "Updates are installed. They are used after a restart.".into(),
@@ -302,6 +312,7 @@ async fn facts_then_notice(
     let was_updated = std::path::Path::new("/var/lib/nexusos/updated-from").exists();
     let settings = nexus_config::load().settings;
     let at = now();
+    let choices = choices::load();
     let waiting = offered.is_some_and(|o| !o.is_empty()) || status.restart_needed;
     update::say_waiting(waiting);
     let facts = Facts {
@@ -313,7 +324,8 @@ async fn facts_then_notice(
         installed: &installed,
         was_updated,
         off: !settings.notifications.update_notices,
-        paused: at < choices::load().paused_until,
+        paused: at < choices.paused_until,
+        by_itself: choices.auto_fixes && at >= choices.paused_until,
     };
     (
         notice::due(&facts, said),
@@ -397,6 +409,18 @@ async fn notify() -> Result<(), String> {
         }
         let (offered, _) = look().await;
         let mut said = load_said();
+        let since = said.fixes_since;
+        notice::seen(
+            &mut said,
+            &Facts {
+                now: now(),
+                offer: offered.as_ref(),
+                ..Facts::default()
+            },
+        );
+        if said.fixes_since != since {
+            save_said(&said);
+        }
         let (mut kind, ..) = facts_then_notice(offered.as_ref(), &said).await;
         while kind.is_some() && held(&session).await {
             Timer::after(HELD).await;

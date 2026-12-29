@@ -16,5 +16,5 @@ Performed autonomous static & attack-surface audit across all NexusOS crates and
 - `nftables.conf`: Default-deny incoming (`policy drop`), established/related allowed, loopback allowed.
 - `pam-nexus-biometric`: Fingerprint (`fprintd`) + IR face (`howdy`) with mandatory `pam_unix.so` fallback.
 - `resolved-dot.conf`: DNS-over-TLS enabled (`DNSOverTLS=opportunistic`).
-- `50unattended-upgrades-nexus`: Automatic Debian security updates enabled.
+- Debian security updates install by themselves only when "Install updates by themselves" is on; it is off on a new installation (kept on for systems that had it). Waiting fixes are told daily. `unattended-upgrades` is switched off in favour of `nexus-appd`, which keeps an undo ([docs/upgrades.md](docs/upgrades.md#what-installs-by-itself)).
 - `nexus-installer`: Refuses to wipe existing EFI System Partition during dual boot.

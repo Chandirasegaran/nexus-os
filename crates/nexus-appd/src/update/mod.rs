@@ -2,12 +2,14 @@
 //! sources, what is offered, the person's choices, history and notices. The
 //! work that changes packages is `work`; see docs/upgrades.md.
 
+mod automatic;
 pub mod check;
 pub mod choices;
 pub mod history;
 pub mod news;
 pub mod notice;
 pub mod offer;
+pub mod origin;
 pub mod tonight;
 
 /// The package that is NexusOS itself.

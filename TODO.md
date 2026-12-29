@@ -30,6 +30,8 @@ Last updated: 25 December 2026, on branch `main`. The design is in [docs/PLAN.md
 - [x] Boot menu in Settings: order, default, names, hiding, waiting time, restart into, scan, restore ([docs/boot-menu.md](docs/boot-menu.md)); in virtual machines only, not on a real computer, not with Secure Boot
 - [x] Mouse pointer: the busy circle turns (slower with "Less motion"), sharp on scaled screens, the same theme and size for programs the window manager starts; sharpness on a real screen and the graphics card's cursor plane not tried. No busy sign yet while a program starts
 
+- [x] Nothing installs by itself unless switched on; what does keeps an undo ([docs/upgrades.md](docs/upgrades.md#what-installs-by-itself)). Tried with made-up archives in a container; not on Debian 13 itself, not on a real computer, and the boot menu's undo of such an install not booted
+
 ## Before the first test release
 
 - [ ] One ISO with everything, then every boot, install, login and app test on it
