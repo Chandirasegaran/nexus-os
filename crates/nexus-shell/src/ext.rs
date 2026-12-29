@@ -29,6 +29,8 @@ pub enum Ext {
         title: String,
         body: String,
     },
+    /// Memory is filling up, or is well again.
+    Memory(nexus_memory::Event),
     /// Who would be cut off by ending the session: (verb, blockers).
     Blockers(crate::session::Verb, Vec<String>),
     Cities(Result<Vec<nexus_config::City>, String>),

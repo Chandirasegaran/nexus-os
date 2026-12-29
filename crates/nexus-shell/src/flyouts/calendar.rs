@@ -266,6 +266,8 @@ pub fn note_card<'a>(note: &'a Note, ui: Ui, focused: bool, toast: bool) -> Elem
         .width(28)
         .height(28);
     let mut top = row![].spacing(10);
+    // A question that has to be answered has no way out but its buttons.
+    let close = (note.id != crate::memory::PAUSED_NOTE).then_some(close);
     if let Some(picture) = note_picture(note, ui, PICTURE) {
         top = top.push(picture);
     }
@@ -276,7 +278,7 @@ pub fn note_card<'a>(note: &'a Note, ui: Ui, focused: bool, toast: bool) -> Elem
         .tile_button(words, click.clone(), false, false)
         .width(Length::Fill)
         .into();
-    let mut card = column![top.push(words).push(close)].spacing(ABOVE_BUTTONS);
+    let mut card = column![top.push(words).extend(close.map(Into::into))].spacing(ABOVE_BUTTONS);
     let buttons: Vec<Element<'a, Message>> = note
         .actions
         .iter()

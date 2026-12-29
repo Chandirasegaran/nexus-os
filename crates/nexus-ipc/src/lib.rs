@@ -474,9 +474,55 @@ pub fn pass_to(command: &mut std::process::Command) {
     }
 }
 
+/// Where a program the person starts stands in the kernel's out-of-memory order,
+/// from -1000 to 1000. The desktop stays at 0, so this one goes first.
+pub const EXPENDABLE: &str = "200";
+
+/// Let `command`, and all it starts, be ended before the desktop when memory
+/// runs out (docs/low-memory.md). Raising the number needs no rights; if the
+/// write fails, the program starts all the same.
+pub fn expendable(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    let write = || {
+        // SAFETY: open, write and close are async-signal-safe, the path and the
+        // bytes are constants, and nothing is allocated between fork and exec.
+        #[allow(unsafe_code)]
+        unsafe {
+            let fd = libc::open(
+                c"/proc/self/oom_score_adj".as_ptr(),
+                libc::O_WRONLY | libc::O_CLOEXEC,
+            );
+            if fd >= 0 {
+                libc::write(fd, EXPENDABLE.as_ptr().cast(), EXPENDABLE.len());
+                libc::close(fd);
+            }
+        }
+        Ok(())
+    };
+    // SAFETY: the closure above keeps to async-signal-safe calls.
+    #[allow(unsafe_code)]
+    unsafe {
+        command.pre_exec(write);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_the_person_starts_is_ended_before_the_desktop() {
+        let adj = |mut command: std::process::Command| {
+            let out = command.arg("/proc/self/oom_score_adj").output().unwrap();
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        // As this process is: what the shell and the window manager keep.
+        let own = adj(std::process::Command::new("cat"));
+        assert_ne!(own, EXPENDABLE, "the test cannot tell the two apart");
+        let mut started = std::process::Command::new("cat");
+        expendable(&mut started);
+        assert_eq!(adj(started), EXPENDABLE);
+    }
 
     #[test]
     fn requests_round_trip_as_single_lines() {

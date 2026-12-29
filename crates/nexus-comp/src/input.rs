@@ -80,6 +80,7 @@ impl Nexus {
         B::Device: OutputBound,
     {
         self.activity();
+        self.leave_stopped();
         match event {
             InputEvent::Keyboard { event } => {
                 self.key(event.key_code(), event.state(), event.time_msec());
@@ -444,7 +445,13 @@ impl Nexus {
                     alt: modifiers.alt,
                     shift: modifiers.shift,
                 };
-                state.filter_key(code, sym, mods, pressed, inhibited)
+                let result = state.filter_key(code, sym, mods, pressed, inhibited);
+                // Releases still go through, so no key stays down in it.
+                if matches!(result, FilterResult::Forward) && pressed && state.typing_to_stopped() {
+                    state.suppressed_keys.insert(code.raw());
+                    return FilterResult::Intercept(None);
+                }
+                result
             },
         );
         if let Some(action) = action.flatten() {
@@ -470,6 +477,14 @@ impl Nexus {
         }
     }
 
+    fn typing_to_stopped(&self) -> bool {
+        let surface = match self.keyboard_focus() {
+            Some(Focus::Wayland(s) | Focus::X11(_, s)) => s,
+            None => return false,
+        };
+        crate::stopped::surface_stopped(&self.display, &surface)
+    }
+
     fn before_scroll(&mut self) {
         self.win_tap.cancel();
         self.ctrl_twice.cancel();
@@ -479,6 +494,7 @@ impl Nexus {
     /// Wheel steps in 120ths of a notch, as the remote desktop gives them.
     pub(crate) fn wheel(&mut self, axis: Axis, source: AxisSource, v120: f64, time: u32) {
         self.before_scroll();
+        self.leave_stopped();
         if axis == Axis::Vertical && self.wheel_scrolls_overview() {
             let si = self.screen_at(self.pointer_location());
             self.overview_scroll_by(si, v120 * 60.0 / 120.0);
