@@ -46,6 +46,8 @@ fn says_stopped(stat: &str) -> bool {
 
 /// Whether the program that owns `surface` is stopped. X11 windows belong to
 /// Xwayland here, which goes on; the X server keeps what a program cannot take.
+/// The shell is never one: nobody pauses it, and when it stands still for a
+/// moment it must still get the click that was meant for it.
 pub fn surface_stopped(dh: &DisplayHandle, surface: &WlSurface) -> bool {
     let Some(pid) = surface
         .client()
@@ -56,7 +58,15 @@ pub fn surface_stopped(dh: &DisplayHandle, surface: &WlSurface) -> bool {
     };
     remembered(pid, Instant::now(), || {
         std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| says_stopped(&s))
+            && !is_shell(pid)
     })
+}
+
+/// Whether `pid` runs the shell that is installed beside the window manager.
+fn is_shell(pid: i32) -> bool {
+    let shell = std::env::current_exe().map(|own| own.with_file_name("nexus-shell"));
+    let runs = std::fs::read_link(format!("/proc/{pid}/exe"));
+    matches!((shell, runs), (Ok(shell), Ok(runs)) if shell == runs)
 }
 
 impl Nexus {
