@@ -279,6 +279,9 @@ impl Nexus {
                 .inner
                 .surface_under(pos - origin.to_f64(), WindowSurfaceType::ALL)
             {
+                if crate::stopped::surface_stopped(&self.display, &surface) {
+                    return Hit::Nothing;
+                }
                 // A client-side shadow hanging outside is not the window.
                 let popup = w.surface().as_ref() != Some(&surface);
                 if popup || w.rect().to_f64().contains(pos) {
