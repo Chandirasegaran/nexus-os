@@ -44,7 +44,7 @@ jobs:
       - name: ${{ matrix.part }}
         run: |
           mkdir -p ~/target ~/registry
-          docker run --rm --init --cap-add SYS_PTRACE -v "$PWD:/src" -v ~/target:/target -v ~/registry:/opt/cargo/registry \
+          docker run --rm --init --cap-add SYS_PTRACE --privileged -v "$PWD:/src" -v ~/target:/target -v ~/registry:/opt/cargo/registry \
             -e CARGO_TARGET_DIR=/target -e SMOKE_JOBS=4 -w /src nexusos-ci bash tools/ci/check.sh ${{ matrix.part }}
       - name: Files of this branch belong to the runner again, for the cache
         if: always()
