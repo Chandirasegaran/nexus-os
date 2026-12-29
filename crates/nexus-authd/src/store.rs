@@ -62,6 +62,15 @@ impl Store {
         self.state.join(format!("{uid}.enter"))
     }
 
+    pub fn has_pin(&self, uid: u32) -> bool {
+        self.read(uid).is_some()
+    }
+
+    /// Switched off by wrong tries.
+    pub fn blocked(&self, uid: u32) -> bool {
+        self.read(uid).is_some_and(|r| r.fails >= TRIES)
+    }
+
     fn used_file(&self, uid: u32) -> PathBuf {
         self.run.join(uid.to_string())
     }

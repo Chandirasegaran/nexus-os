@@ -327,9 +327,10 @@ def pin():
     with installed_vm(s) as vm:
         vm.ready()
         vm.sh("systemctl is-system-running --wait", 150)
-        _, out = vm.sh("grep -c pam_nexus_pin /etc/pam.d/greetd; systemctl is-active nexus-authd.socket; "
-                       "grep -c fprintd /etc/pam.d/common-auth")
-        s.check("the PIN is set up and no finger is asked before passwords", out.split() == ["2", "active", "0"], out)
+        _, out = vm.sh("grep -c pam_nexus_pin /etc/pam.d/greetd; grep -c pam_nexus_keyring /etc/pam.d/greetd; "
+                       "systemctl is-active nexus-authd.socket; grep -c fprintd /etc/pam.d/common-auth")
+        s.check("the PIN is set up and no finger is asked before passwords",
+                out.split() == ["2", "1", "active", "0"], out)
         sign_in(s, vm, PASSWORD, "password: signs in")
         time.sleep(8)
         out = as_user(vm, "busctl --user get-property org.freedesktop.secrets "
@@ -349,6 +350,10 @@ def pin():
         s.note(out.replace("\n", " | "))
         sign_in(s, vm, "2468", "PIN: signs in at the login screen")
         time.sleep(5)
+        # Setting the PIN took the password, which the service still holds.
+        out = as_user(vm, "busctl --user get-property org.freedesktop.secrets "
+                          "/org/freedesktop/secrets/collection/login org.freedesktop.Secret.Collection Locked")
+        s.check("PIN: the keyring is open", out.strip() == "b false", out)
         vm.key("meta_l", "l")
         s.check("locks", vm.wait_screen(lock_screen, 15) and until(lambda: running(vm, "nexus-lock"), 5))
         time.sleep(2)

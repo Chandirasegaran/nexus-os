@@ -2,11 +2,14 @@
 //! connection, fenced in by its unit. Who asks is taken from the socket, never
 //! from the request: a user reaches only their own account, root any.
 
+mod keyring;
 mod store;
 
+use keyring::Memory;
 use nexus_auth::{
+    face,
     pam::{self, Answer},
-    pin::{PIN_LENGTH, REQUEST_LIMIT, Reply},
+    pin::{self, PIN_LENGTH, REQUEST_LIMIT, Reply},
     secret::{Secret, wipe},
     wait::Wait,
 };
@@ -29,13 +32,30 @@ use store::Store;
 
 /// Connections handled at once; more are turned away.
 const AT_ONCE: usize = 8;
+/// To check that a password held is still the account's. Short, because a
+/// sign-in waits for it.
+const STILL: Duration = Duration::from_secs(8);
+
+type Check = Box<dyn Fn(&str, &Secret, Duration) -> Answer + Send + Sync>;
 
 struct Service {
     /// One check at a time, so that no two see the same count.
     store: Mutex<Store>,
     /// Wrong passwords by account.
     waits: Mutex<HashMap<u32, Wait>>,
-    pam: String,
+    /// Ask PAM whether this is the password of that name.
+    pam: Check,
+    keys: Memory,
+    face: PathBuf,
+    passwd: PathBuf,
+    shadow: PathBuf,
+}
+
+/// What is done once the answer is sent, so that nobody waits for it.
+enum After {
+    Nothing,
+    /// An account without a PIN: keep the password if it has a face.
+    Face { uid: u32, name: String, password: Secret },
 }
 
 /// The account a request is about: the asker's own, or any for root.
@@ -74,7 +94,7 @@ fn password_locked(name: &str, shadow: &str) -> bool {
 
 impl Service {
     /// Check the password of `name` through PAM, slower after mistakes.
-    fn password(&self, uid: u32, name: &str, password: &[u8]) -> Result<(), Reply> {
+    fn password(&self, uid: u32, name: &str, password: &[u8]) -> Result<Secret, Reply> {
         let now = Instant::now();
         let left = self
             .waits
@@ -88,39 +108,118 @@ impl Service {
         if !secret.push(text) || secret.as_bytes() != password {
             return Err(Reply::No);
         }
-        let me = Path::new("/proc/self/exe");
-        let answer = pam::check(me, &self.pam, name, &secret, Duration::from_secs(30));
+        let answer = (self.pam)(name, &secret, Duration::from_secs(30));
         let Ok(mut waits) = self.waits.lock() else {
             return Err(Reply::No);
         };
         let wait = waits.entry(uid).or_default();
         if matches!(answer, Answer::Yes | Answer::Expired) {
             wait.right();
-            Ok(())
+            Ok(secret)
         } else {
             wait.wrong(Instant::now());
             Err(Reply::No)
         }
     }
 
-    fn answer(&self, peer: u32, words: &[&[u8]]) -> Reply {
+    fn locked(&self, name: &str) -> bool {
+        password_locked(name, &std::fs::read_to_string(&self.shadow).unwrap_or_default())
+    }
+
+    /// Whether `password` is still the account's; `None` if PAM took too long
+    /// to say. Not through [`Service::password`]: this is no try of anybody's,
+    /// and must not make the person wait.
+    fn still(&self, name: &str, password: &Secret) -> Option<bool> {
+        let start = Instant::now();
+        let yes = matches!((self.pam)(name, password, STILL), Answer::Yes | Answer::Expired);
+        (yes || start.elapsed() < STILL).then_some(yes)
+    }
+
+    /// Forget the passwords of accounts that are gone.
+    fn prune(&self, passwd: &str) {
+        // An unreadable list is not an empty one.
+        if passwd.is_empty() {
+            return;
+        }
+        self.keys.prune(|uid, name| account(0, name, passwd) == Some(uid));
+    }
+
+    /// The password for the keyring, for the PAM module of the login screen.
+    /// Only root asks, and only after PAM let somebody in by face or PIN; this
+    /// decides about the keyring alone.
+    fn keyring(&self, peer: u32, words: &[&[u8]]) -> Result<Secret, Reply> {
+        if peer != 0 {
+            return Err(Reply::Denied);
+        }
+        let (name, pin) = match words {
+            [_, name] => (name, None),
+            [_, name, pin] => (name, Some(*pin)),
+            _ => return Err(Reply::Denied),
+        };
+        let name = std::str::from_utf8(name).map_err(|_| Reply::Denied)?;
+        let passwd = std::fs::read_to_string(&self.passwd).unwrap_or_default();
+        let uid = account(0, name, &passwd).ok_or(Reply::Denied)?;
+        let held = {
+            let store = self.store.lock().map_err(|_| Reply::No)?;
+            self.prune(&passwd);
+            if store.blocked(uid) {
+                self.keys.forget(uid);
+                return Err(Reply::No);
+            }
+            if self.locked(name) || pin.is_some_and(|pin| !store.is_pin(uid, pin)) {
+                return Err(Reply::No);
+            }
+            self.keys.get(uid, name)
+        };
+        let password = held.ok_or(Reply::No)?;
+        match self.still(name, &password) {
+            Some(true) => Ok(password),
+            Some(false) => {
+                self.keys.forget(uid);
+                Err(Reply::No)
+            }
+            None => Err(Reply::No),
+        }
+    }
+
+    fn after(&self, after: After) {
+        match after {
+            After::Nothing => {}
+            // Asked with no lock held: nexus-faced asks us in turn.
+            After::Face { uid, name, password } => {
+                if face::status(&self.face, &name).enrolled {
+                    self.keys.keep(uid, &name, &password);
+                } else {
+                    self.keys.forget(uid);
+                }
+            }
+        }
+    }
+
+    fn answer(&self, peer: u32, words: &[&[u8]]) -> (Reply, After) {
+        let mut after = After::Nothing;
+        let reply = self.reply(peer, words, &mut after);
+        (reply, after)
+    }
+
+    fn reply(&self, peer: u32, words: &[&[u8]], after: &mut After) -> Reply {
         let text = |i: usize| words.get(i).and_then(|w| std::str::from_utf8(w).ok());
         let (Some(verb), Some(name)) = (text(0), text(1)) else {
             return Reply::Denied;
         };
-        let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+        let passwd = std::fs::read_to_string(&self.passwd).unwrap_or_default();
         let Some(uid) = asked(peer, verb, name, &passwd) else {
             return Reply::Denied;
         };
         let Ok(store) = self.store.lock() else {
             return Reply::No;
         };
+        self.prune(&passwd);
         match (verb, words.get(2), words.get(3)) {
             ("status", None, None) => store.status(uid),
             // What the sign-in screens show.
             ("offer", None, None) => {
-                let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
-                if password_locked(name, &shadow) {
+                if self.locked(name) {
                     Reply::None
                 } else {
                     store.offer(uid)
@@ -129,9 +228,8 @@ impl Service {
             // For face unlock: it takes the password once after start-up, and
             // forgets failed looks only when the password was used.
             ("since", None, None) => {
-                let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
                 match store.used_at(uid) {
-                    Some(stamp) if !password_locked(name, &shadow) => Reply::Used(stamp),
+                    Some(stamp) if !self.locked(name) => Reply::Used(stamp),
                     _ => Reply::PasswordFirst,
                 }
             }
@@ -151,12 +249,14 @@ impl Service {
                 }
             }
             ("check", Some(pin), None) => {
-                let shadow = std::fs::read_to_string("/etc/shadow").unwrap_or_default();
-                if password_locked(name, &shadow) {
-                    Reply::No
-                } else {
-                    store.check(uid, pin)
+                if self.locked(name) {
+                    return Reply::No;
                 }
+                let reply = store.check(uid, pin);
+                if reply == Reply::Blocked {
+                    self.keys.forget(uid);
+                }
+                reply
             }
             // Whether a password about to be set elsewhere is the PIN. Only for
             // long ones: a short PIN cannot be found out this way, and guessing
@@ -174,9 +274,10 @@ impl Service {
             // Everything that changes something takes the password.
             ("used" | "set" | "remove" | "at-start" | "auto", Some(password), extra) => {
                 drop(store);
-                if let Err(no) = self.password(uid, name, password) {
-                    return no;
-                }
+                let password = match self.password(uid, name, password) {
+                    Ok(password) => password,
+                    Err(no) => return no,
+                };
                 let Ok(store) = self.store.lock() else {
                     return Reply::No;
                 };
@@ -204,7 +305,16 @@ impl Service {
                     _ => return Reply::Denied,
                 };
                 match done {
-                    Ok(()) => Reply::Ok,
+                    Ok(()) => {
+                        if verb == "remove" {
+                            self.keys.forget(uid);
+                        } else if store.has_pin(uid) {
+                            self.keys.keep(uid, name, &password);
+                        } else {
+                            *after = After::Face { uid, name: name.to_owned(), password };
+                        }
+                        Reply::Ok
+                    }
                     Err(err) => {
                         eprintln!("nexus-authd: {verb}: {err}");
                         Reply::No
@@ -231,15 +341,31 @@ impl Service {
             }
         }
         // Each word ends with a NUL.
-        let reply = match request[..len].split_last() {
+        let (reply, after) = match request[..len].split_last() {
             Some((0, words)) if len <= REQUEST_LIMIT => {
                 let words: Vec<&[u8]> = words.split(|b| *b == 0).collect();
+                if words[0] == b"keyring" {
+                    let answer = self.keyring(peer, &words);
+                    wipe(&mut request);
+                    let _ = match answer {
+                        // As it is, from its locked place to the socket.
+                        Ok(password) => {
+                            let length = password.as_bytes().len();
+                            writeln!(stream, "{}{length}", pin::PASSWORD)
+                                .and_then(|()| stream.write_all(password.as_bytes()))
+                        }
+                        Err(reply) => writeln!(stream, "{}", reply.line()),
+                    };
+                    return;
+                }
                 self.answer(peer, &words)
             }
-            _ => Reply::Denied,
+            _ => (Reply::Denied, After::Nothing),
         };
         wipe(&mut request);
         let _ = writeln!(stream, "{}", reply.line());
+        let _ = stream.shutdown(std::net::Shutdown::Both);
+        self.after(after);
     }
 }
 
@@ -312,6 +438,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut run = PathBuf::from("/run/nexus-authd");
     let mut pam_service = "nexus-authd".to_owned();
     let mut socket = None;
+    let mut face = PathBuf::from(face::SOCKET);
     // For the tests; the unit gives none.
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -321,6 +448,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--run" => run = value.into(),
             "--socket" => socket = Some(PathBuf::from(value)),
             "--pam-service" => pam_service = value,
+            "--face-socket" => face = value.into(),
             _ => return Err(format!("unknown argument {arg}").into()),
         }
     }
@@ -344,7 +472,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let service = Arc::new(Service {
         store: Mutex::new(Store { state, run, pepper }),
         waits: Mutex::default(),
-        pam: pam_service,
+        pam: Box::new(move |name, password, limit| {
+            let me = Path::new("/proc/self/exe");
+            pam::check(me, &pam_service, name, password, limit)
+        }),
+        keys: Memory::default(),
+        face,
+        passwd: "/etc/passwd".into(),
+        shadow: "/etc/shadow".into(),
     });
     let busy = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
@@ -393,6 +528,122 @@ mod tests {
         for verb in ["offer", "check", "set", "remove", "used", "status"] {
             assert_eq!(asked(111, verb, "asha", &passwd), None, "{verb}");
         }
+    }
+
+    const NOBODY: u32 = 4_000_000;
+
+    /// A service over throw-away files, with a PAM that knows one password.
+    fn service(name: &str) -> (Service, Arc<Mutex<String>>) {
+        let dir = std::env::temp_dir().join(format!("nexus-authd-verbs-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("run")).unwrap();
+        let passwd = dir.join("passwd");
+        std::fs::write(
+            &passwd,
+            "asha:x:1000:1000::/h:/bin/sh\nbala:x:1001:1001::/h:/bin/sh\n\
+             _greetd:x:110:110::/h:/bin/sh\n_nexus-face:x:111:111::/h:/bin/sh\n",
+        )
+        .unwrap();
+        let shadow = dir.join("shadow");
+        std::fs::write(&shadow, "asha:$y$one:1::\nbala:$y$two:1::\n").unwrap();
+        let password = Arc::new(Mutex::new("a test value".to_owned()));
+        let right = password.clone();
+        let service = Service {
+            store: Mutex::new(Store { state: dir.clone(), run: dir.join("run"), pepper: None }),
+            waits: Mutex::default(),
+            pam: Box::new(move |_, secret, _| {
+                if secret.as_str() == *right.lock().unwrap() {
+                    Answer::Yes
+                } else {
+                    Answer::No
+                }
+            }),
+            keys: Memory::default(),
+            face: dir.join("no-face.sock"),
+            passwd,
+            shadow,
+        };
+        (service, password)
+    }
+
+    fn ask(s: &Service, peer: u32, words: &[&str]) -> Reply {
+        let words: Vec<&[u8]> = words.iter().map(|w| w.as_bytes()).collect();
+        let (reply, after) = s.answer(peer, &words);
+        s.after(after);
+        reply
+    }
+
+    fn keyring(s: &Service, peer: u32, words: &[&str]) -> Result<String, Reply> {
+        let words: Vec<&[u8]> = words.iter().map(|w| w.as_bytes()).collect();
+        s.keyring(peer, &words).map(|p| p.as_str().to_owned())
+    }
+
+    #[test]
+    fn only_root_is_given_the_password() {
+        let (s, _) = service("root");
+        assert_eq!(keyring(&s, 0, &["keyring", "asha"]), Err(Reply::No), "nothing held yet");
+        assert_eq!(ask(&s, 1000, &["set", "asha", "a test value", "2468"]), Reply::Ok);
+        for peer in [1000, 1001, 110, 111, NOBODY] {
+            assert_eq!(keyring(&s, peer, &["keyring", "asha"]), Err(Reply::Denied), "{peer}");
+            assert_eq!(keyring(&s, peer, &["keyring", "asha", "2468"]), Err(Reply::Denied));
+        }
+        assert_eq!(keyring(&s, 0, &["keyring", "nobody-here"]), Err(Reply::Denied));
+        assert_eq!(keyring(&s, 0, &["keyring", "asha"]), Ok("a test value".into()));
+        assert_eq!(keyring(&s, 0, &["keyring", "asha", "2468"]), Ok("a test value".into()));
+        assert_eq!(keyring(&s, 0, &["keyring", "asha", "1111"]), Err(Reply::No), "a wrong PIN");
+        assert_eq!(keyring(&s, 0, &["keyring", "bala"]), Err(Reply::No), "another account");
+        // It is never an answer of the ordinary kind.
+        assert_eq!(ask(&s, 0, &["keyring", "asha"]), Reply::Denied);
+    }
+
+    #[test]
+    fn a_wrong_password_keeps_nothing() {
+        let (s, _) = service("wrong");
+        assert_eq!(ask(&s, 1000, &["set", "asha", "not it", "2468"]), Reply::No);
+        assert_eq!(keyring(&s, 0, &["keyring", "asha"]), Err(Reply::No));
+    }
+
+    #[test]
+    fn without_a_pin_or_a_face_nothing_is_kept() {
+        let (s, _) = service("neither");
+        assert_eq!(ask(&s, 0, &["used", "asha", "a test value"]), Reply::Ok);
+        assert_eq!(keyring(&s, 0, &["keyring", "asha"]), Err(Reply::No));
+    }
+
+    #[test]
+    fn what_is_held_is_dropped() {
+        let (s, password) = service("dropped");
+        let held = || keyring(&s, 0, &["keyring", "asha"]).is_ok();
+        let set = |word: &str| {
+            assert_eq!(ask(&s, 1000, &["set", "asha", word, "2468"]), Reply::Ok);
+            assert!(held());
+        };
+        set("a test value");
+        assert_eq!(ask(&s, 1000, &["remove", "asha", "a test value"]), Reply::Ok);
+        assert!(!held(), "PIN removed");
+        set("a test value");
+        for _ in 0..5 {
+            ask(&s, 1000, &["check", "asha", "0000"]);
+        }
+        assert!(!held(), "five wrong");
+        // Still not after the count is forgiven, until the password comes again.
+        s.store.lock().unwrap().password_used(1000).unwrap();
+        assert!(!held(), "it was forgotten, not only refused");
+        set("a test value");
+        *password.lock().unwrap() = "another".into();
+        assert!(!held(), "password changed");
+        *password.lock().unwrap() = "a test value".into();
+        assert!(!held(), "and forgotten");
+        // Held, but not given while the account is locked.
+        set("a test value");
+        std::fs::write(&s.shadow, "asha:!$y$one:1::\n").unwrap();
+        assert!(!held(), "locked");
+        std::fs::write(&s.shadow, "asha:$y$one:1::\n").unwrap();
+        assert!(held());
+        std::fs::write(&s.passwd, "bala:x:1001:1001::/h:/bin/sh\n").unwrap();
+        assert_eq!(ask(&s, 0, &["status", "bala"]), Reply::None);
+        std::fs::write(&s.passwd, "asha:x:1000:1000::/h:/bin/sh\n").unwrap();
+        assert!(!held(), "the account was gone");
     }
 
     #[test]

@@ -6,6 +6,8 @@ source "$(dirname "$0")/lib.sh"
 
 # Test values for this container's own throw-away accounts.
 pw=nx-pin-test
+# The login screen of a later scenario shows every account there is.
+id bala >/dev/null 2>&1 || trap 'kill $(jobs -p) 2>/dev/null || true; userdel -rf bala 2>/dev/null || true' EXIT
 for u in asha:4242 bala:4243; do
     id "${u%:*}" >/dev/null 2>&1 || useradd -u "${u#*:}" -m "${u%:*}"
     echo "${u%:*}:$pw" | chpasswd
