@@ -10,7 +10,8 @@ privileged Debian package operations as `root`.
 `tools/dev/smoke/appd.sh`, `apps.sh`, `apps-jobs.sh` (the window with the real
 service: progress, the queue, Cancel), `apps-icons.sh`, `apps-form.sh` (the
 install form and Edit) and `apps-form-small.sh` (the same in a 640 by 480
-window) (containers); `tools/iso/apps_test.py`
+window) and `update-itself.sh` (what installs by itself) (containers);
+`tools/iso/apps_test.py`
 (an installed machine in QEMU: power cut, full disk, both ways of undo).
 
 ## Architecture
@@ -38,7 +39,8 @@ window) (containers); `tools/iso/apps_test.py`
   `--no-remove`.
 - **A `.deb` is for who opened it:** the token starts with that user's id.
 - **Fixed verbs & input validation:** `Job` is a closed enum (`Install`,
-  `InstallDeb`, `Remove`, `Update`, `CleanUp`). Every package name is validated
+  `InstallDeb`, `Remove`, `Update`, `CleanUp`, and `Fixes`, which only the hourly
+  job makes). Every package name is validated
   with `package_name` before becoming an argument after `--`, and external tools
   (`/usr/bin/apt-get`, `/usr/bin/dpkg`, `/usr/bin/dpkg-deb`,
   `/usr/bin/dpkg-query`, `/usr/bin/dpkg-repack`, `/usr/bin/apt-cache`,
@@ -69,7 +71,7 @@ window) (containers); `tools/iso/apps_test.py`
 
 ### Undo & boot recovery
 
-- Before `Update` or upgrading `InstallDeb`, `nexus-appd` checks free space on
+- Before `Update`, upgrading `InstallDeb` or what installs by itself (`Fixes`), `nexus-appd` checks free space on
   `/var/lib/nexus/apps`, repacks each package that will change or be removed
   using `dpkg-repack` into `/var/lib/nexus/apps/undo/<id>/debs/`, and atomically
   writes `manifest.json` last (keeping the last 2 complete snapshots).
@@ -81,10 +83,10 @@ window) (containers); `tools/iso/apps_test.py`
   `nexus-appd undo --boot` on tty1 and reboots).
 - An undo is simulated first and refused if it would take a part of the system
   that the update did not add. The running kernel is left in place.
-- Updates made by `unattended-upgrades` keep no undo.
-- Security updates are handled by `unattended-upgrades` restricted strictly to
-  `Debian-Security` (`config/security/50unattended-upgrades-nexus`) with no
-  automatic reboot and no silent dependency removal.
+- What installs by itself goes this way too (`Job::Fixes`, a job that cannot be
+  sent over the bus), so it has an undo; without room for one it is not
+  installed. The `unattended-upgrades` run is switched off. See
+  [upgrades.md](upgrades.md#what-installs-by-itself).
 
 ### `nexus-apps` (`apps/nexus-apps`)
 
@@ -188,7 +190,7 @@ service finishes the job it has; the queue is lost.
 ## Progress and Cancel
 
 `nexus-appd` sends a percent and a stage, never apt's or a package's words:
-`wait` (apt's locks are taken, by the background updates), `download <bytes>`,
+`wait` (apt's locks are taken by another program), `download <bytes>`,
 `keep` (packing the old versions), `install`, `remove`, `finish`. The window
 shows a number where there is one and a moving bar where there is none, in the
 sheet, at the top of every page and on the app's row. The task bar has no way to

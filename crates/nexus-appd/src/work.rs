@@ -22,6 +22,8 @@ pub const STATE: &str = "/var/lib/nexus/apps";
 pub(crate) const RESTART: &str = "/run/nexus-apps-restart";
 /// Where GRUB looks before it shows the undo entry.
 const GRUB_FLAG: &str = "/boot/nexus-undo-available";
+/// Where apt keeps what it downloaded.
+const ARCHIVES: &str = "/var/cache/apt/archives";
 /// Room that must stay free besides what is written.
 const SPARE: u64 = 200 << 20;
 /// What the refusal starts with when only the undo does not fit.
@@ -40,6 +42,10 @@ pub enum Job {
     /// Everything when empty.
     Update(Vec<String>),
     CleanUp,
+    /// What installs by itself: installed packages, each to one version. Only
+    /// the hourly job makes it; nothing that comes over the bus can.
+    #[serde(skip)]
+    Fixes(Vec<(String, String)>),
 }
 
 /// Percent (0 to 100) and what is being done.
@@ -115,6 +121,10 @@ impl Work {
                 named_args(&["install", "--only-upgrade"], names)
             }
             Job::CleanUp => Ok(vec!["autoremove".into()]),
+            Job::Fixes(all) => {
+                all_installed(&all.iter().map(|p| base_name(&p.0).to_owned()).collect::<Vec<_>>())?;
+                pinned_args(all)
+            }
         }
     }
 
@@ -230,10 +240,21 @@ impl Work {
         if keep && !plan.undo_room {
             return Err(Error::NoRoomForUndo);
         }
-        if let Job::Update(_) = job {
-            room_to_download()?;
-        }
         let mut words = self.words(job)?;
+        match job {
+            Job::Update(_) => room_to_download(&["upgrade".into(), "--with-new-pkgs".into()])?,
+            Job::Fixes(_) => {
+                // Nothing that installs by itself takes a package away.
+                if let Some(gone) = plan.remove.first() {
+                    return Err(Error::Protected(format!(
+                        "This would remove {}.",
+                        gone.name
+                    )));
+                }
+                room_to_download(&words)?;
+            }
+            _ => {}
+        }
         // What showed no removal must not turn into one.
         if plan.remove.is_empty() && !matches!(job, Job::Remove { .. } | Job::CleanUp) {
             words.insert(0, "--no-remove".into());
@@ -268,6 +289,11 @@ impl Work {
             Ok(()) => {
                 // Best-effort flag cleanup; startup repair re-checks dpkg --audit anyway.
                 let _ = self.mark_busy(false);
+                // Nobody is there to empty apt's cache after these, and it
+                // would fill the disk month by month.
+                if let Job::Fixes(_) = job {
+                    drop_downloaded(Path::new(ARCHIVES), plan);
+                }
                 if plan.install.iter().any(|c| needs_restart(&c.name)) {
                     // Best-effort restart hint file.
                     let _ = write_atomic(Path::new(RESTART), b"");
@@ -356,7 +382,7 @@ impl Work {
     /// changes nothing.
     pub fn download(&self, progress: Progress) -> Result<()> {
         let _lock = self.lock()?;
-        room_to_download()?;
+        room_to_download(&["upgrade".into(), "--with-new-pkgs".into()])?;
         apt(
             &[
                 "-d".into(),
@@ -419,9 +445,9 @@ const APT_LOCKS: [&str; 4] = [
     "/var/cache/apt/archives/lock",
 ];
 
-/// Wait while another program, such as the background updates, has apt. It is
-/// only looked at: apt takes the locks itself.
-fn wait_for_apt(stop: &Stop, progress: Progress) -> Result<()> {
+/// Whether another program has apt or dpkg. It is only looked at: apt takes the
+/// locks itself.
+pub(crate) fn apt_taken() -> bool {
     let taken = |path: &str| {
         fs::OpenOptions::new().write(true).open(path).is_ok_and(|f| {
             // Let go again when the file is closed, at the end of this line.
@@ -429,8 +455,13 @@ fn wait_for_apt(stop: &Stop, progress: Progress) -> Result<()> {
                 .is_err()
         })
     };
+    APT_LOCKS.iter().any(|p| taken(p))
+}
+
+/// Wait while another program has apt.
+fn wait_for_apt(stop: &Stop, progress: Progress) -> Result<()> {
     for _ in 0..3600 {
-        if !APT_LOCKS.iter().any(|p| taken(p)) {
+        if !apt_taken() {
             return Ok(());
         }
         if stop.asked() {
@@ -479,19 +510,10 @@ fn bytes_to_fetch(uris: &str) -> u64 {
 }
 
 /// Room for what has to be downloaded and unpacked, or nothing starts.
-fn room_to_download() -> Result<()> {
-    let uris = read(
-        "/usr/bin/apt-get",
-        &[
-            "--print-uris",
-            "-y",
-            "-qq",
-            "-o",
-            "Debug::NoLocking=1",
-            "upgrade",
-            "--with-new-pkgs",
-        ],
-    )?;
+fn room_to_download(words: &[String]) -> Result<()> {
+    let mut args = vec!["--print-uris", "-y", "-qq", "-o", "Debug::NoLocking=1"];
+    args.extend(words.iter().map(String::as_str));
+    let uris = read("/usr/bin/apt-get", &args)?;
     let need: u64 = crate::update::offer::sizes(&uris)
         .iter()
         .map(|s| s.1)
@@ -547,6 +569,27 @@ fn named_args(verb: &[&str], names: &[String]) -> Result<Vec<String>> {
     Ok(words)
 }
 
+/// `name=version` for each. Both come from apt, and are checked all the same.
+fn pinned_args(all: &[(String, String)]) -> Result<Vec<String>> {
+    let version = |v: &str| {
+        v.starts_with(|c: char| c.is_ascii_digit())
+            && v.len() <= 128
+            && v.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".+-~:".contains(&b))
+    };
+    if all.is_empty() || all.len() > 500 {
+        return Err(Error::InvalidPackageName);
+    }
+    let mut words = vec!["install".into(), "--only-upgrade".into(), "--".into()];
+    for (name, v) in all {
+        if !crate::update::origin::plain(name) || !version(v) {
+            return Err(Error::InvalidPackageName);
+        }
+        words.push(format!("{name}={v}"));
+    }
+    Ok(words)
+}
+
 fn package_kb(name: &str, new: &str, deb: Option<&Path>) -> u64 {
     let shown = read(
         "/usr/bin/apt-cache",
@@ -564,15 +607,41 @@ fn package_kb(name: &str, new: &str, deb: Option<&Path>) -> u64 {
         .unwrap_or(0)
 }
 
+/// Remove the files apt downloaded for `plan`: `name_version_arch.deb`, with
+/// the colon of an epoch written `%3a`.
+fn drop_downloaded(cache: &Path, plan: &Plan) {
+    let wanted: Vec<String> = plan
+        .install
+        .iter()
+        .filter_map(|c| {
+            let version = c.new.as_deref()?.replace(':', "%3a");
+            Some(format!("{}_{version}_", base_name(&c.name)))
+        })
+        .collect();
+    for file in fs::read_dir(cache).into_iter().flatten().flatten() {
+        let name = file.file_name();
+        let name = name.to_string_lossy();
+        if name.ends_with(".deb") && wanted.iter().any(|w| name.starts_with(w.as_str())) {
+            // Best-effort: what stays is only room taken.
+            let _ = fs::remove_file(file.path());
+        }
+    }
+}
+
 fn auto_marked(job: &Job) -> String {
     match job {
-        Job::Update(names) if !names.is_empty() => {
-            let mut args = vec!["showauto", "--"];
-            args.extend(names.iter().map(String::as_str));
-            read("/usr/bin/apt-mark", &args).unwrap_or_default()
-        }
+        Job::Update(names) if !names.is_empty() => show_auto(names.iter()),
+        Job::Fixes(all) => show_auto(all.iter().map(|p| &p.0)),
         _ => String::new(),
     }
+}
+
+/// Which of `names` apt installed for another's sake: installing a package by
+/// name marks it as wanted, and this is put back.
+fn show_auto<'a>(names: impl Iterator<Item = &'a String>) -> String {
+    let mut args = vec!["showauto", "--"];
+    args.extend(names.map(String::as_str));
+    read("/usr/bin/apt-mark", &args).unwrap_or_default()
 }
 
 fn restore_auto_marks(auto: &str) {
@@ -615,7 +684,7 @@ pub(crate) fn remove_if_exists(path: &Path) -> io::Result<()> {
 
 /// An undo is kept for what replaces installed versions.
 fn keeps_undo(job: &Job, plan: &Plan) -> bool {
-    matches!(job, Job::Update(_) | Job::InstallDeb(_))
+    matches!(job, Job::Update(_) | Job::InstallDeb(_) | Job::Fixes(_))
         && plan.install.iter().any(|c| c.old.is_some())
 }
 
@@ -634,6 +703,61 @@ mod tests {
         let uris = "'file:/tmp/a.deb' a_1_all.deb 644 \n\
                     'http://deb.debian.org/pool/b.deb' b_1_all.deb 1000 SHA256:x\n";
         assert_eq!(bytes_to_fetch(uris), 1000);
+    }
+
+    #[test]
+    fn only_the_hourly_job_can_make_one_of_fixes() {
+        assert!(serde_json::from_str::<Job>(r#"{"Fixes":[["vlc","1"]]}"#).is_err());
+        assert!(serde_json::to_string(&Job::Fixes(Vec::new())).is_err());
+    }
+
+    #[test]
+    fn fixes_are_names_with_versions() {
+        let one = |n: &str, v: &str| pinned_args(&[(n.to_owned(), v.to_owned())]);
+        assert_eq!(
+            one("openssl", "3.5.1-1+deb13u1").unwrap(),
+            ["install", "--only-upgrade", "--", "openssl=3.5.1-1+deb13u1"]
+        );
+        assert!(one("libc6:i386", "2:1.0~rc1").is_ok());
+        for (name, version) in [("-o", "1"), ("a*", "1"), ("vlc", ""), ("vlc", "1 x"), ("vlc", "1/sid"), ("vlc-", "1")] {
+            assert!(one(name, version).is_err(), "{name}={version}");
+        }
+        assert!(pinned_args(&[]).is_err());
+    }
+
+    #[test]
+    fn an_undo_is_kept_for_fixes_too() {
+        let plan = Plan {
+            install: vec![crate::Change {
+                old: Some("1".into()),
+                ..crate::Change::default()
+            }],
+            ..Plan::default()
+        };
+        assert!(keeps_undo(&Job::Fixes(vec![("a".into(), "2".into())]), &plan));
+    }
+
+    #[test]
+    fn only_what_was_installed_leaves_the_cache() {
+        let dir = std::env::temp_dir().join(format!("nexus-cache-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (gone, stays) = ("vim_2%3a9.1-2_amd64.deb", "vim_2%3a9.1-1_amd64.deb");
+        for f in [gone, stays, "other_1_all.deb"] {
+            fs::write(dir.join(f), "x").unwrap();
+        }
+        let plan = Plan {
+            install: vec![crate::Change {
+                name: "vim".into(),
+                new: Some("2:9.1-2".into()),
+                ..crate::Change::default()
+            }],
+            ..Plan::default()
+        };
+        drop_downloaded(&dir, &plan);
+        assert!(!dir.join(gone).exists());
+        assert!(dir.join(stays).exists() && dir.join("other_1_all.deb").exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

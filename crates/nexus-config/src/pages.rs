@@ -133,7 +133,7 @@ pub const ENTRIES: &[Entry] = &[
         "update upgrade windows version new release security patch nexusos software",
     ),
     e("update", "news", "What's new", "update upgrade version release notes changes"),
-    e("update", "auto", "Install fixes by themselves", "automatic update upgrade windows"),
+    e("update", "auto", "Install updates by themselves", "automatic update upgrade windows security fixes"),
     e("update", "ask", "Ask before a new version", "update upgrade install automatic"),
     e("update", "from", "I use the computer from", "active hours restart update until"),
     e("update", "pause", "Pause updates", "stop delay postpone upgrade"),

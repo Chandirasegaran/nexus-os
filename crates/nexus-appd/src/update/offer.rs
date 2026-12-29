@@ -2,7 +2,7 @@
 //! decides, so a version that is being rolled out slowly is offered only to
 //! the computers whose turn it is.
 
-use super::{PACKAGE, news};
+use super::{PACKAGE, news, origin};
 use crate::{
     Change, Plan,
     apt::{installed, read},
@@ -26,6 +26,10 @@ pub struct Offer {
     pub system: Option<System>,
     /// Debian, Firefox and the rest.
     pub others: Vec<Change>,
+    /// Those of them for which a Debian security fix waits.
+    pub security: Vec<String>,
+    /// Those of them the switch covers, with the version it would install.
+    pub fixes: Vec<(String, String)>,
     /// What has to be downloaded for all of it.
     pub bytes: u64,
     /// Why it will not be done.
@@ -77,6 +81,8 @@ pub fn make(current: &str, plan: &Plan, sizes: &[(String, u64)], notes: &[news::
         current: current.to_owned(),
         system,
         others,
+        security: Vec::new(),
+        fixes: Vec::new(),
         bytes: sizes.iter().map(|s| s.1).sum(),
         refused: plan.refused.clone(),
     }
@@ -109,7 +115,27 @@ pub fn offer() -> Result<Offer, String> {
         )
         .unwrap_or_default()
     };
-    Ok(make(&current, &plan, &sizes(&uris), &news::offered()))
+    let mut offer = make(&current, &plan, &sizes(&uris), &news::offered());
+    mark(&mut offer).map_err(|e| e.to_string())?;
+    Ok(offer)
+}
+
+/// Ask apt where the others come from.
+fn mark(offer: &mut Offer) -> crate::Result<()> {
+    let waiting = || offer.others.iter().filter(|c| c.old.is_some());
+    let (sources, packages) = origin::ask(waiting().map(|c| c.name.as_str()))?;
+    let security = waiting()
+        .filter(|c| packages.get(&c.name).is_some_and(|p| p.security(&sources)))
+        .map(|c| c.name.clone())
+        .collect();
+    let fixes = waiting()
+        .filter_map(|c| {
+            let version = packages.get(&c.name)?.by_itself(&sources)?;
+            Some((c.name.clone(), version.to_owned()))
+        })
+        .collect();
+    (offer.security, offer.fixes) = (security, fixes);
+    Ok(())
 }
 
 #[cfg(test)]
