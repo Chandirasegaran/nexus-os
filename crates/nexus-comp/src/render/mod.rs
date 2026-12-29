@@ -984,12 +984,15 @@ fn preview_elements(
         );
         let painter = state.gfx.painter.get_or_insert_with(Painter::new);
         let theme = state.config.theme;
+        // The task bar preview fits inside its slot as before; only the
+        // workspace strip's little pictures are cut at their edge.
         thumbnail(
             renderer,
             pass,
             painter,
             &mut state.windows[i],
             slot,
+            None,
             theme,
             out,
         );
@@ -1486,7 +1489,6 @@ fn memory(
 }
 
 /// A window drawn small inside `slot`, keeping its shape.
-#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn thumbnail(
     renderer: &mut GlesRenderer,

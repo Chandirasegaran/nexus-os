@@ -212,8 +212,8 @@ fn plan(w: Want) -> Layout {
     for (slot, &i) in shown.iter().enumerate() {
         tasks[i] = Some((x + slot as f32 * (task_w + GAP), task_w));
     }
-    let more = more_wanted.then(|| (x + visible as f32 * (w.button + GAP), w.button));
-    let weather_x = weather.then(|| match w.align {
+    let more = more_wanted.then_some((x + visible as f32 * (w.button + GAP), w.button));
+    let weather_x = weather.then_some(match w.align {
         Align::Center => 8.0,
         Align::Left => w.width - w.right - WEATHER - 8.0,
     });
@@ -424,11 +424,7 @@ pub fn view<'a>(data: &'a Data, output: &'a OutputInfo, state: State<'_>) -> Ele
         .filter_map(|(i, at)| at.map(|_| i))
         .collect();
     shown.sort_by(|&a, &b| {
-        l.tasks[a]
-            .unwrap()
-            .0
-            .partial_cmp(&l.tasks[b].unwrap().0)
-            .unwrap_or(std::cmp::Ordering::Equal)
+        l.tasks[a].unwrap().0.total_cmp(&l.tasks[b].unwrap().0)
     });
     let stop = |i: usize| shown.iter().position(|&t| t == i).map(|n| n + 1);
     let top = (l.height - l.button) / 2.0;
@@ -797,7 +793,7 @@ mod tests {
         if let Some(x) = l.weather_x {
             all.push((x, WEATHER));
         }
-        all.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        all.sort_by(|a, b| a.0.total_cmp(&b.0));
         all
     }
 

@@ -2273,11 +2273,7 @@ impl Shell {
                     .filter_map(|(i, at)| at.map(|_| i))
                     .collect();
                 shown.sort_by(|&a, &b| {
-                    l.tasks[a]
-                        .unwrap()
-                        .0
-                        .partial_cmp(&l.tasks[b].unwrap().0)
-                        .unwrap_or(std::cmp::Ordering::Equal)
+                    l.tasks[a].unwrap().0.total_cmp(&l.tasks[b].unwrap().0)
                 });
                 shown
             })
