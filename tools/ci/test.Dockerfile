@@ -9,7 +9,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav iproute2 freerdp3-x11 libspa-0.2-bluetooth \
     libpam-fprintd fprintd \
  && rm -rf /var/lib/apt/lists/*
-# nexus-backup: its engine tests and the backup scenario run the real restic e2fsprogs.
+# nexus-backup: its engine tests and the backup scenario run the real restic.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    restic gnome-keyring libsecret-tools \
+    restic e2fsprogs gnome-keyring libsecret-tools \
  && rm -rf /var/lib/apt/lists/*
