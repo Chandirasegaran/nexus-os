@@ -10,8 +10,10 @@ privileged Debian package operations as `root`.
 `tools/dev/smoke/appd.sh`, `apps.sh`, `apps-jobs.sh` (the window with the real
 service: progress, the queue, Cancel), `apps-icons.sh`, `apps-form.sh` (the
 install form and Edit) and `apps-form-small.sh` (the same in a 640 by 480
-window) and `update-itself.sh` (what installs by itself) (containers);
-`tools/iso/apps_test.py`
+window), `update-itself.sh` (what installs by itself), `restore.sh` (restore
+points in Settings) (containers); `tools/dev/restore-fs.sh` (the restore engine
+on ext4, xfs and btrfs images); `tools/iso/restore-test.sh` (going back in
+QEMU); `tools/iso/apps_test.py`
 (an installed machine in QEMU: power cut, full disk, both ways of undo).
 
 ## Architecture
@@ -87,6 +89,10 @@ window) and `update-itself.sh` (what installs by itself) (containers);
   sent over the bus), so it has an undo; without room for one it is not
   installed. The `unattended-upgrades` run is switched off. See
   [upgrades.md](upgrades.md#what-installs-by-itself).
+- A new NexusOS version also gets a restore point of the whole system, made by
+  `nexus-appd` before anything is installed (`restore-make`, `restore-go`,
+  `restore-remove`; polkit `org.nexusos.apps.restore` for the last two; they take
+  a number and nothing else). `docs/upgrades.md`, step 3.
 
 ### `nexus-apps` (`apps/nexus-apps`)
 

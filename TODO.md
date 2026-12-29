@@ -74,7 +74,8 @@ Last updated: 29 December 2026, on branch `main`, after release 0.1.2. The desig
 - [ ] Theme editor
 - [ ] Kit for building apps
 - [x] Updates of NexusOS from our signed source, with channels and a slow start ([docs/upgrades.md](docs/upgrades.md))
-- [ ] New versions installed on restart, a restore point, a new Debian base
+- [ ] New versions installed on restart, a new Debian base
+- [ ] Restore point before a new version, "Go back" in the boot menu ([docs/upgrades.md](docs/upgrades.md), step 3): built; still to try on a real computer, with an encrypted disk and with Secure Boot
 
 ## Known limits
 

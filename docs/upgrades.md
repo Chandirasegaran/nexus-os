@@ -53,8 +53,9 @@ Replacing the desktop under a running session is where updates break. So:
    `system-update.target`), shows progress in the splash's look, installs,
    restarts.
 4. The first start proves itself: login screen up, window manager alive,
-   network service running. `nexus-boot-good` already marks a good start. Two
-   failed starts bring the old system back without asking.
+   network service running. `nexus-boot-good` already marks a good start. After
+   two failed starts the boot menu waits with "Go back" already chosen (step 3).
+   It does not go back by itself.
 
 A power cut is safe at each step: before the switch the old system starts, and
 after it the installation is finished at the next start, as the app manager
@@ -62,23 +63,86 @@ does today.
 
 ## Step 3: a restore point for the whole system
 
-Undo of single packages is not enough for a new version. Before one, a restore
-point is made. Home folders are never part of it, so going back loses no work.
+Undo of single packages is not enough for a new version. Before one (the version
+changes in its first two numbers, or package `nexusos` changes) `nexus-appd`
+makes a restore point; **Make a restore point** in Settings > Update makes one at
+any time. Too little room is said before anything starts, with "go on without a
+way back" as a choice of its own. Code: `crates/nexus-restore` (the engine),
+`crates/nexus-appd/src/restore.rs`.
 
-| File system | How | Space |
-|---|---|---|
-| btrfs | Snapshot of the system | Nearly none at first |
-| ext4 (our default), xfs | `/usr` as hard links, real copies of `/etc`, `/boot` and the package lists | About 1 GB, then what the update replaces |
+### What a restore point holds
 
-Hard links work because dpkg writes a new file and renames it over the old one;
-the old one stays in the restore point. A checksum pass after the update finds
-any file that was changed in place. Going back is done from the start-up
-file, before the system is in use, and is in the boot menu as "Go back to
-NexusOS 0.1". Two weeks later the restore point is offered for removal.
+`/usr`, `/etc`, `/var/lib/dpkg`, `/var/lib/nexusos`,
+`/var/lib/apt/extended_states`, and the running kernel with its start-up file
+(copies in `/boot/nexus-restore/<id>/`). The rest is in
+`/var/lib/nexus/restore/<id>/`, on the same file system, readable by root only,
+its manifest written last.
 
-To be tested before it is trusted: that no package changes files in `/usr` in
-place, and that services with data under `/var/lib` survive going back.
+`/usr` shares space with the running system: reflinks on btrfs and xfs where
+they work, else hard links. Hard links are used only for files dpkg installed,
+which it replaces by rename. Set-id and sticky files are copied (dpkg takes
+their rights away before it removes them), and so is what no package owns.
+`/etc` and the package lists are always real copies. A checksum of every file is
+recorded and checked before going back. A system file that was changed in place
+makes the point unusable; it is never mixed into a half-old system.
 
+No restore point, with the reason said, when one of these folders is on another
+file system or has something mounted below it.
+
+### Going back
+
+"Go back to NexusOS 0.1.1 (29 December)" in the boot menu, or **Go back** in
+Settings (which asks, then restarts). The work is done by
+`/usr/libexec/nexus-restore` from the start-up file, after an encrypted disk was
+unlocked and before the system is in use. The boot menu entry starts the kept
+kernel, so it works when the new one does not. The Secure Boot signature of that
+kernel is Debian's own, unchanged.
+
+Each folder is exchanged with the kept one by a single rename that cannot be
+half done, in this order: `/usr/local`, `/usr`, `/etc`, dpkg, our package
+state, apt's list. The plan is on the disk before the first exchange and counts
+each step, so after a power cut the next start, whichever entry is chosen,
+finishes it. The system that was replaced is kept in the point: **Go forward**
+brings it back until the point is removed.
+
+### What does not go back
+
+- Home folders, `/usr/local`, `/opt`, `/srv` and all of `/var` not named above.
+- In `/etc`, as they are now: accounts, groups and passwords (`passwd`,
+  `shadow`, `group`, `gshadow`, `subuid`, `subgid`), `sudoers` and `sudoers.d`,
+  `hostname`, `hosts`, `machine-id`, `fstab`, `crypttab`, `adjtime`, the GRUB
+  settings, time zone, locale and keyboard, `/etc/nexus`, saved networks and
+  WireGuard, printers, SSH host keys, apt's sources and keys. The list with its
+  reasons is in `crates/nexus-restore/src/keep.rs`.
+
+Apps installed after the point are gone until going forward. Files that a person
+put by hand in `/usr` or `/etc` since then move to the kept system, and are
+deleted only when the point is removed.
+
+Data under `/var/lib` stays as the newer programs left it. A service that wrote
+a newer format may not read it after going back (NetworkManager, Bluetooth,
+systemd, AccountsService, CUPS, fprintd, our face and PIN data, Flatpak). None
+of these was tried across two real versions.
+
+### After going back
+
+The first start writes the boot menu again, holds the version one came from (it
+does not install by itself), and says "You are back on NexusOS 0.1.1. Your
+files were not changed."
+
+### Room
+
+At most two points are kept. None is removed without a press of **Remove**
+(one that was never finished is cleared). After two weeks, or when room is
+short, removing is suggested. While two are kept, an update at night that needs
+a point does not install, and Settings says why.
+
+### Limits and what was not tested
+
+- The boot menu chooses "Go back" after two bad starts only where GRUB can write
+  its state: `/boot` on ext2, ext3 or ext4.
+- Checking and recording take time on slow disks; the first start after going
+  back waits for it before the login screen.
 ## Step 4: a new Debian base
 
 Debian supports going up one version at a time, so NexusOS does too.

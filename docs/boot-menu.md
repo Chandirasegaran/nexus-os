@@ -75,8 +75,12 @@ The diversion is Debian's own means: an upgrade of grub writes to
 In the menu, the top-level blocks holding an entry are moved, renamed or left
 out, each still between the `### BEGIN /etc/grub.d/...` lines of the script that
 wrote it. Everything else stays. Default, waiting time and look are added at the
-end, where GRUB's last word counts. NexusOS's older kernels and "Undo the last
-update" follow NexusOS; the undo entry stays behind its own condition.
+end, where GRUB's last word counts. NexusOS's older kernels, "Undo the last
+update" and the "Go back to NexusOS" entries of restore points follow NexusOS;
+they keep their names, and the undo entry stays behind its own condition. After
+two bad starts of a new version "Go back" is chosen over the person's default
+and the menu waits (`/etc/grub.d/99_zz_nexus_restore`, `docs/upgrades.md`,
+step 3).
 
 ## The service
 
