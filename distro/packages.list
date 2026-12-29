@@ -165,6 +165,8 @@ x11-xserver-utils
 mtools
 # what fills the disk, as a chart
 baobab
+# Settings > Backup (nexus-backup) copies, keeps versions and encrypts with it
+restic
 
 # --- installer (nexus-installer): partition tables and file systems
 fdisk

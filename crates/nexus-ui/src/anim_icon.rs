@@ -194,6 +194,10 @@ icons! {
         f("M5 21h14v14H5z", B).on(Pop(12.0, 28.0)).late(0.1),
         f("M28 21a7 7 0 1 0 .01 0z", R).on(Pop(28.0, 28.0)).late(0.15),
     ],
+    Backup: [
+        f("M5 9h30v22H5z", B), f("M5 27h30v9H5z", D), f("M27 30h4v3h-4z", Y).on(Pop(29.0, 31.5)),
+        ln("M20 23V13M15 18l5-5 5 5", WHITE, 3.2).on(Rise),
+    ],
     Apps: [
         f("M4 12h32v24H4z", Y), f("M4 12h32v6H4z", R), f("M14 4h12v4h-8v4h-4zM26 4h-4v8h4z", R),
         f("M14 24h12v4H14z", D).on(Fill(14.0)),

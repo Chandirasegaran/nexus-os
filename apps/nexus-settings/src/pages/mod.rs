@@ -5,6 +5,7 @@
 pub mod about;
 mod access;
 pub mod accounts;
+pub mod backup;
 pub mod boot;
 pub mod casting;
 pub mod developer;
@@ -93,6 +94,7 @@ pub enum Msg {
     Casting(casting::Seen),
     Remote(Box<remote::Seen>, Option<String>),
     Update(update::Event),
+    Backup(backup::Event),
     Boot(Box<boot::Seen>),
     Thumb(PathBuf, iced::widget::image::Handle),
     /// One second of the countdown.
@@ -134,6 +136,14 @@ pub enum Then {
     BootRestart(String),
     BootRestore,
     RemoteAccount,
+    /// A new backup at this place.
+    BackupNew(nexus_backup::Where),
+    /// One that is there already, in this folder.
+    BackupAdopt(nexus_backup::Where, PathBuf),
+    BackupSameDisk(PathBuf),
+    BackupKeep(nexus_backup::config::Keep),
+    BackupStop,
+    BackupPassword,
 }
 
 /// What a page asks of the window.
@@ -174,6 +184,7 @@ pub struct State {
     pub casting: casting::State,
     pub remote: remote::State,
     pub update: update::State,
+    pub backup: backup::State,
     pub time: Option<time::Time>,
     pub boot: boot::State,
     pub privacy: Option<privacy::Privacy>,
@@ -212,6 +223,7 @@ impl State {
             casting: casting::State::default(),
             remote: remote::State::default(),
             update: update::State::new(),
+            backup: backup::State::default(),
             time: None,
             boot: boot::State::default(),
             privacy: None,
@@ -407,6 +419,7 @@ pub fn module(page: &str) -> &'static str {
         "colours" | "background" | "taskbar" | "motion" => "personalize",
         "account" | "signin" => "accounts",
         "update" => "update",
+        "backup" => "backup",
         "wellbeing" => "wellbeing",
         "date" | "language" => "time",
         "seeing" | "movement" => "accessibility",
@@ -470,6 +483,7 @@ pub fn groups(state: &State, page: &str) -> Vec<Group> {
         "about" => about::groups(state),
         "developer" => developer::groups(state),
         "update" => update::groups(state),
+        "backup" => backup::groups(state),
         "boot" => boot::groups(state),
         "wellbeing" => wellbeing::groups(state),
         _ => Vec::new(),
@@ -512,6 +526,7 @@ pub fn enter(state: &mut State, at: &'static str, fx: &mut Fx) {
         }
         "accounts" => accounts::enter(fx),
         "update" => update::enter(state, fx),
+        "backup" => backup::enter(state, fx),
         "wellbeing" => wellbeing::enter(state),
         _ => match if at == "network" || at == "personalize" || at == "time" || at == "privacy" {
             at
@@ -547,6 +562,7 @@ pub fn leave(state: &mut State, page: &str) {
         "bluetooth" => devices::leave(state),
         "casting" => casting::leave(state),
         "update" => update::leave(state),
+        "backup" => backup::leave(state),
         "shortcuts" => shortcuts::leave(state),
         _ => {}
     }
@@ -572,6 +588,7 @@ pub fn act(state: &mut State, page: &str, id: &str, value: Value, fx: &mut Fx) {
         "about" => about::act(state, id, value, fx),
         "developer" => developer::act(state, id, value, fx),
         "update" => update::act(state, id, value, fx),
+        "backup" => backup::act(state, id, value, fx),
         "boot" => boot::act(state, id, value, fx),
         "wellbeing" => wellbeing::act(state, id, value, fx),
         _ => {}
@@ -600,6 +617,7 @@ pub fn message(state: &mut State, msg: Msg, fx: &mut Fx) {
             fx.toast = said;
         }
         Msg::Update(event) => update::event(state, event, fx),
+        Msg::Backup(event) => backup::event(state, event, fx),
         Msg::Boot(seen) => boot::update(state, *seen, fx),
         Msg::Thumb(path, handle) => {
             state.personalize.thumbs.insert(path, handle);
@@ -693,6 +711,12 @@ pub fn submit(
             boot::submit(state, then, values, fx)
         }
         Then::RemoteAccount => remote::submit(state, values, fx),
+        Then::BackupNew(_)
+        | Then::BackupAdopt(..)
+        | Then::BackupSameDisk(_)
+        | Then::BackupKeep(_)
+        | Then::BackupStop
+        | Then::BackupPassword => backup::submit(state, then, values, fx),
     }
 }
 

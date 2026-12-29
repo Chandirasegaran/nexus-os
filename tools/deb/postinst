@@ -237,7 +237,7 @@ for unit in nftables.service apparmor.service greetd.service nexus-privacy.servi
   echo "$unit" >>"$had"
 done
 for unit in nexus-weather.timer nexus-remind.timer nexus-update-notify.timer \
-  nexus-disks.timer; do
+  nexus-disks.timer nexus-backup.timer nexus-backup.path; do
   grep -qx "$unit" "$had" && continue
   systemctl --global enable "$unit"
   echo "$unit" >>"$had"

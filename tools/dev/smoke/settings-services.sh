@@ -127,12 +127,15 @@ while read -r page row; do
     found=false
     # What this computer lacks is not waited for.
     tries=30
-    [[ $absent != *" $row "* ]] || tries=2
+    # No backup is set up here, so its page only asks where to keep one.
+    lacks=false
+    [[ $absent != *" $row "* && $page != backup ]] || lacks=true
+    ! $lacks || tries=2
     for _ in $(seq "$tries"); do
         [[ $(st "a['page'] == '$page' and '$row' in r") == true ]] && { found=true; break; }
         sleep 0.1
     done
-    $found || { [[ $absent == *" $row "* ]] || missing+=" $page/$row"; }
+    $found || $lacks || missing+=" $page/$row"
 done <"$out/entries"
 [[ -z $missing ]] || fail "rows not shown:$missing"
 pass "all $total rows of search are on their pages (less those this computer lacks)"

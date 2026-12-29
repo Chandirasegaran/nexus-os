@@ -34,6 +34,7 @@ The window manager, the task bar, the login, the installer and most of the apps 
 - **Shortcuts:** clipboard history (Win+V), emoji (Win+.), snipping and screen recording (Win+Shift+S), screens (Win+P). You can change them in Settings
 - **Own apps:** Files, Terminal, Settings, Text Editor, Photos, Music, Calendar, Clock, Weather, Calculator, Task Manager and Archive. Firefox, VLC and GParted are included
 - **Apps from anywhere:** install a `.deb`, an AppImage or an archive from one window, with undo for updates
+- **Backup:** your folders to a USB disk, with older versions, and an optional password (new, tried only with pretend disks)
 - **Sign in:** password, PIN, or a fingerprint reader that Linux supports
 - **Digital wellbeing:** time in each app, limits, focus and breaks
 - **Updates:** NexusOS, Debian and Firefox from Settings > Update

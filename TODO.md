@@ -30,6 +30,7 @@ Last updated: 29 December 2026, on branch `main`, after release 0.1.2. The desig
 - [ ] Disk warnings on real hardware: SATA, NVMe and USB disks, a disk asleep, `/boot` of an encrypted install
 - [x] File chooser, printing and screen sharing for other programs
 - [x] Installer: erase, beside Windows or Linux, by hand, encrypted; clock in local time
+- [x] Backup in Settings: your folders to a USB disk or a folder, older versions, optional password, bring files back ([docs/backup.md](docs/backup.md)); tested with image files and pretend disks only. Network folders are not offered yet, and the run when a disk is plugged in is untried
 - [x] `cargo audit`: no known vulnerability in our crates (25 December)
 - [x] Boot menu in Settings: order, default, names, hiding, waiting time, restart into, scan, restore ([docs/boot-menu.md](docs/boot-menu.md)); in virtual machines only, not on a real computer, not with Secure Boot
 - [x] Mouse pointer: the busy circle turns (slower with "Less motion"), sharp on scaled screens, the same theme and size for programs the window manager starts; sharpness on a real screen and the graphics card's cursor plane not tried. No busy sign yet while a program starts
