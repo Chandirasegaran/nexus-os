@@ -401,6 +401,19 @@ impl Service {
         })
     }
 
+    /// For a developer, as root: the numbers of what the camera sees now,
+    /// against the face kept for this account. It opens nothing.
+    fn measure(&self, stream: &UnixStream, uid: u32, name: &str) -> Result<(), &'static str> {
+        let _camera = self.camera.try_lock().map_err(|_| "busy")?;
+        let record = self.record(uid, name).ok_or("nothing")?;
+        let model = self.model().ok_or("model")?;
+        let _mark = Mark::new(self.marker.clone(), uid);
+        let camera = self.cameras.open(&record.camera);
+        engine::measure(camera, model.get(), &record.looks, &mut |line| {
+            !hung_up(stream) && say(stream, line)
+        })
+    }
+
     fn set_admin(&self, stream: &UnixStream, uid: u32, name: &str, on: bool) -> bool {
         if self.record(uid, name).is_none() {
             return false;
@@ -475,6 +488,12 @@ impl Service {
             // Only the password window's PAM, which runs as root.
             ("verify", ["admin"]) if peer == 0 => {
                 say(stream, self.verify(stream, uid, name, Purpose::Admin).word());
+            }
+            // Never asked by any program of ours.
+            ("measure", []) if peer == 0 => {
+                if let Err(why) = self.measure(stream, uid, name) {
+                    say(stream, &format!("failed {why}"));
+                }
             }
             ("try", []) => {
                 say(stream, self.try_it(stream, uid, name).word());

@@ -112,9 +112,13 @@ pub enum Hint {
     Ready,
     /// While a camera is tried: its infrared light never goes on.
     NoLamp,
+    /// The last looks of a set-up are taken from further away.
+    LeanBack,
+    /// Set-up ends without them.
+    NearOnly,
 }
 
-const HINTS: [(Hint, &str, &str); 11] = [
+const HINTS: [(Hint, &str, &str); 13] = [
     (Hint::Straight, "straight", "Look straight at the screen"),
     (Hint::Closer, "closer", "Come closer"),
     (Hint::Back, "back", "Move back"),
@@ -126,6 +130,8 @@ const HINTS: [(Hint, &str, &str); 11] = [
     (Hint::Changed, "changed", "That looks like somebody else"),
     (Hint::Ready, "ready", "This camera sees you well"),
     (Hint::NoLamp, "no-lamp", "The infrared light of this camera stays off"),
+    (Hint::LeanBack, "lean-back", "Lean back a little"),
+    (Hint::NearOnly, "near-only", "Learned from close by only"),
 ];
 
 impl Hint {

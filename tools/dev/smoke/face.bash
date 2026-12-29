@@ -90,7 +90,7 @@ while True:
     if words[0] == "allowed": s.sendall(b"go 1\n")
     elif words[0] == "frame": f.read(int(words[1]) * int(words[2]))
     elif words[0] == "hint":
-        turn = words[1] if words[1] in ("left", "right") else ""
+        turn = {"left": "left", "right": "right", "lean-back": "back"}.get(words[1], "")
         open(scene, "w").write(person + " " + turn)
     elif words[0] == "done": break
 open(scene, "w").write(person)

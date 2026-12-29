@@ -218,6 +218,12 @@ const OUTPUTS: [&str; 12] = [
 /// Unchecked: from memory of OpenCV's examples, and not tried on any picture.
 const SCORE: f32 = 0.9;
 const OVERLAP: f32 = 0.3;
+/// Where the whole picture shows no face at least this wide, in pixels of what
+/// the detector was given, its middle half is looked at again, enlarged. A
+/// small face is found more surely so, with no lower [`SCORE`].
+const SURE: f32 = 96.0;
+/// How much the middle is enlarged.
+const ZOOM: f32 = 2.0;
 /// SFace's aligned picture, and where its five points belong in it: right eye,
 /// left eye, nose, right and left corner of the mouth.
 const ALIGNED: usize = 112;
@@ -246,18 +252,31 @@ struct Onnx {
     recogniser: Box<dyn Network>,
 }
 
-/// The grey picture as three equal channels, on a black square.
-fn square(picture: &Frame) -> (Tensor, f32) {
-    let scale = (INPUT as f32 / picture.width.max(picture.height) as f32).min(1.0);
+/// A part of a picture: left, top, width and height, in its pixels.
+type Part = (usize, usize, usize, usize);
+
+/// `part` of the grey picture as three equal channels, at the top left of a
+/// black square, and how many times it was enlarged: to fit the square, and at
+/// most `zoom` times.
+fn square(picture: &Frame, (left, top, width, height): Part, zoom: f32) -> (Tensor, f32) {
+    let scale = (INPUT as f32 / width.max(height) as f32).min(zoom);
     let mut plane = vec![0.0; INPUT * INPUT];
-    let (width, height) = (
-        (picture.width as f32 * scale) as usize,
-        (picture.height as f32 * scale) as usize,
-    );
-    for y in 0..height {
-        for x in 0..width {
-            let from = (y as f32 / scale) as usize * picture.width + (x as f32 / scale) as usize;
-            plane[y * INPUT + x] = f32::from(picture.pixels[from]);
+    let at = |x: usize, y: usize| f32::from(picture.pixels[(top + y) * picture.width + left + x]);
+    for y in 0..(height as f32 * scale) as usize {
+        for x in 0..(width as f32 * scale) as usize {
+            plane[y * INPUT + x] = if scale <= 1.0 {
+                at((x as f32 / scale) as usize, (y as f32 / scale) as usize)
+            } else {
+                // Enlarged: between the four pixels around, not blocks of one.
+                let from = |v: usize, size: usize| {
+                    let v = ((v as f32 + 0.5) / scale - 0.5).clamp(0.0, (size - 1) as f32);
+                    (v as usize, (v as usize + 1).min(size - 1), v.fract())
+                };
+                let ((x0, x1, fx), (y0, y1, fy)) = (from(x, width), from(y, height));
+                let upper = at(x0, y0) * (1.0 - fx) + at(x1, y0) * fx;
+                let lower = at(x0, y1) * (1.0 - fx) + at(x1, y1) * fx;
+                upper * (1.0 - fy) + lower * fy
+            };
         }
     }
     let data = plane.repeat(3);
@@ -379,14 +398,43 @@ fn align(picture: &Frame, points: &[(f32, f32); 5]) -> Option<Tensor> {
 }
 
 impl Onnx {
+    /// The faces of one part, where they are in the whole picture, and how much
+    /// the part was enlarged.
+    fn look(&self, picture: &Frame, part: Part, zoom: f32) -> (Vec<Face>, f32) {
+        let (input, scale) = square(picture, part, zoom);
+        let mut faces = self
+            .detector
+            .run(&input, &OUTPUTS)
+            .map_or_else(Vec::new, |out| decode(&out, scale));
+        let (left, top) = (part.0 as f32, part.1 as f32);
+        for face in &mut faces {
+            face.found.x += left;
+            face.found.y += top;
+            for point in &mut face.points {
+                *point = (point.0 + left, point.1 + top);
+            }
+        }
+        (faces, scale)
+    }
+
+    /// Every face of the whole picture, and those that only a second, enlarged
+    /// look at the middle finds. The second look takes none away, so that it
+    /// cannot hide somebody at the edge.
     fn faces(&self, picture: &Frame) -> Vec<Face> {
-        if picture.width == 0 || picture.pixels.len() != picture.width * picture.height {
+        let (width, height) = (picture.width, picture.height);
+        if width < 2 || height < 2 || picture.pixels.len() != width * height {
             return Vec::new();
         }
-        let (input, scale) = square(picture);
-        self.detector
-            .run(&input, &OUTPUTS)
-            .map_or_else(Vec::new, |out| decode(&out, scale))
+        let (mut faces, scale) = self.look(picture, (0, 0, width, height), 1.0);
+        if faces.iter().all(|f| f.found.width * scale < SURE) {
+            let middle = (width / 4, height / 4, width / 2, height / 2);
+            for face in self.look(picture, middle, ZOOM).0 {
+                if faces.iter().all(|k| overlap(&k.found, &face.found) <= OVERLAP) {
+                    faces.push(face);
+                }
+            }
+        }
+        faces
     }
 }
 
@@ -442,8 +490,9 @@ mod tests {
                         if stride == "8" {
                             let cell = 10 * side + 20;
                             let values: &[f32] = match kind {
-                                // 80 pixels square around the cell.
-                                "bbox" => &[0.0, 0.0, std::f32::consts::LN_10, std::f32::consts::LN_10],
+                                // 100 pixels square around the cell: large
+                                // enough that the middle is not looked at.
+                                "bbox" => &[0.0, 0.0, 2.525_728_6, 2.525_728_6],
                                 "kps" => &[-2., -1., 2., -1., 0., 0., -1.5, 2., 1.5, 2.],
                                 _ => &[1.0],
                             };
@@ -566,11 +615,126 @@ mod tests {
         let faces = model.detect(&picture);
         assert_eq!(faces.len(), 1);
         let f = faces[0];
-        for (got, want) in [(f.x, 120.0), (f.y, 40.0), (f.width, 80.0), (f.height, 80.0), (f.yaw, 0.0)] {
+        for (got, want) in [(f.x, 110.0), (f.y, 30.0), (f.width, 100.0), (f.height, 100.0), (f.yaw, 0.0)] {
             assert!((got - want).abs() < 0.01, "{got} {want}");
         }
         assert_eq!(model.embed(&picture, &f), Some(vec![0.6, 0.8]));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A detector that finds each bright square it is given, when that is at
+    /// least 40 pixels wide: as a real one, it misses what is small.
+    struct Squares;
+
+    impl Network for Squares {
+        fn run(&self, input: &Tensor, names: &[&str]) -> Option<Vec<Tensor>> {
+            let mut left = input.data[..INPUT * INPUT].to_vec();
+            let mut squares = Vec::new();
+            for start in 0..left.len() {
+                if left[start] <= 200.0 {
+                    continue;
+                }
+                let (mut x0, mut y0, mut x1, mut y1) = (INPUT, INPUT, 0, 0);
+                let mut open = vec![start];
+                left[start] = 0.0;
+                while let Some(i) = open.pop() {
+                    let (x, y) = (i % INPUT, i / INPUT);
+                    (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+                    for next in [i.wrapping_sub(1), i + 1, i.wrapping_sub(INPUT), i + INPUT] {
+                        if left.get(next).is_some_and(|v| *v > 200.0) {
+                            left[next] = 0.0;
+                            open.push(next);
+                        }
+                    }
+                }
+                if x1 - x0 >= 40 {
+                    squares.push([x0, y0, x1, y1].map(|v| v as f32));
+                }
+            }
+            let stride = 32;
+            let side = INPUT / stride;
+            let tensor = |name: &str| {
+                let (kind, at) = name.split_once('_').unwrap();
+                let cells = (INPUT / at.parse::<usize>().unwrap()).pow(2);
+                let per = match kind {
+                    "bbox" => 4,
+                    "kps" => 10,
+                    _ => 1,
+                };
+                let mut data = vec![0.0; cells * per];
+                for [x0, y0, x1, y1] in squares.iter().filter(|_| at == "32") {
+                    let step = stride as f32;
+                    let (cx, cy) = ((x0 + x1) / 2.0 / step, (y0 + y1) / 2.0 / step);
+                    let cell = cy as usize * side + cx as usize;
+                    let values = match kind {
+                        "bbox" => vec![cx.fract(), cy.fract(), ((x1 - x0) / step).ln(), ((y1 - y0) / step).ln()],
+                        "kps" => [cx.fract(), cy.fract()].repeat(5),
+                        _ => vec![1.0],
+                    };
+                    data[cell * per..][..per].copy_from_slice(&values);
+                }
+                Tensor { shape: vec![cells, per], data }
+            };
+            Some(names.iter().map(|n| tensor(n)).collect())
+        }
+    }
+
+    /// 640x360 with a white square of each left, top and side.
+    fn squares(all: &[(usize, usize, usize)]) -> Frame {
+        let mut pixels = vec![20; 640 * 360];
+        for &(left, top, side) in all {
+            for y in top..top + side {
+                pixels[y * 640 + left..][..side].fill(250);
+            }
+        }
+        Frame { width: 640, height: 360, pixels }
+    }
+
+    fn places(model: &Onnx, picture: &Frame) -> Vec<[f32; 4]> {
+        let mut all: Vec<[f32; 4]> = model
+            .detect(picture)
+            .iter()
+            .map(|f| [f.x, f.y, f.width, f.height])
+            .collect();
+        all.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        all
+    }
+
+    fn near(got: &[[f32; 4]], want: &[(usize, usize, usize)]) {
+        assert_eq!(got.len(), want.len(), "{got:?}");
+        for (g, &(left, top, side)) in got.iter().zip(want) {
+            for (g, w) in g.iter().zip([left, top, side, side]) {
+                assert!((g - w as f32).abs() <= 1.5, "{got:?} {want:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_small_face_in_the_middle_is_found_and_put_where_it_is() {
+        let model = Onnx { detector: Box::new(Squares), recogniser: Box::new(Fake(false)) };
+        // Too small for the first look, found by the second, mapped back.
+        near(&places(&model, &squares(&[(300, 150, 30)])), &[(300, 150, 30)]);
+        // The same outside the middle half is not found at all.
+        near(&places(&model, &squares(&[(20, 20, 30)])), &[]);
+        // One that both looks find is one face.
+        near(&places(&model, &squares(&[(280, 140, 60)])), &[(280, 140, 60)]);
+        // Somebody at the edge stays, however the middle is looked at.
+        near(&places(&model, &squares(&[(10, 100, 60), (300, 150, 30)])), &[(10, 100, 60), (300, 150, 30)]);
+        near(&places(&model, &squares(&[(300, 150, 30), (560, 100, 60)])), &[(300, 150, 30), (560, 100, 60)]);
+        // Nothing: nothing is made up.
+        near(&places(&model, &squares(&[])), &[]);
+    }
+
+    #[test]
+    fn the_middle_is_enlarged_two_times_and_no_more() {
+        let picture = squares(&[(300, 150, 30)]);
+        let (input, scale) = square(&picture, (160, 90, 320, 180), ZOOM);
+        assert_eq!(scale, 2.0);
+        assert_eq!(input.data[((150 - 90) * 2 + 30) * INPUT + (300 - 160) * 2 + 30], 250.0);
+        // A large picture is only made smaller, never larger than the square.
+        let wide = Frame { width: 1280, height: 720, pixels: vec![0; 1280 * 720] };
+        assert_eq!(square(&wide, (0, 0, 1280, 720), 1.0).1, 0.5);
+        assert_eq!(square(&wide, (320, 180, 640, 360), ZOOM).1, 1.0);
     }
 
     #[test]
