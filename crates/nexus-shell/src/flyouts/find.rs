@@ -113,7 +113,7 @@ impl Find {
 
     /// The box in the bar: its left edge and width, if it has one.
     fn field_box(data: &Data, room: Room) -> Option<(f32, f32)> {
-        let layout = bar::layout(data, room.width, data.tasks().len());
+        let layout = bar::layout(data, room.width, &data.tasks());
         (layout.search_w > 0.0).then(|| (layout.search_x(), layout.search_w))
     }
 

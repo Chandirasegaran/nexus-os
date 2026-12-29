@@ -43,9 +43,14 @@ pub struct Layout {
     pub icon: f32,
     pub start_x: f32,
     pub search_w: f32,
+    /// Names beside the icons, as drawn: off when room runs out.
+    pub labels: bool,
     pub weather_x: Option<f32>,
-    /// Left edge and width of each task, in order.
-    pub tasks: Vec<(f32, f32)>,
+    /// Left edge and width of each task in the bar, in task order;
+    /// `None` for a task behind the "More" arrow.
+    pub tasks: Vec<Option<(f32, f32)>>,
+    /// The "More" arrow, when some tasks do not fit.
+    pub more: Option<(f32, f32)>,
 }
 
 impl Layout {
@@ -53,30 +58,42 @@ impl Layout {
     pub fn search_x(&self) -> f32 {
         self.start_x + self.button + 2.0 + GAP
     }
+
+    /// Tasks behind the "More" arrow, in task order.
+    pub fn overflow(&self) -> Vec<usize> {
+        self.tasks
+            .iter()
+            .enumerate()
+            .filter_map(|(i, at)| at.is_none().then_some(i))
+            .collect()
+    }
+
+    /// Where a task is, or where the arrow is for one behind it: what a
+    /// window minimises into.
+    pub fn task_at(&self, index: usize) -> Option<(f32, f32)> {
+        self.tasks.get(index).copied().flatten().or(self.more)
+    }
 }
 
-pub fn layout(data: &Data, width: f32, count: usize) -> Layout {
+/// What the bar is asked to fit, apart from the tasks themselves.
+struct Want {
+    width: f32,
+    count: usize,
+    focused: Option<usize>,
+    align: Align,
+    labels: bool,
+    search: bool,
+    weather: bool,
+    height: f32,
+    button: f32,
+    icon: f32,
+    /// Room kept on the right for the join button, clock and tray.
+    right: f32,
+}
+
+pub fn layout(data: &Data, width: f32, tasks: &[Task]) -> Layout {
     let s = &data.settings.taskbar;
     let (height, button, icon) = s.size.metrics();
-    let start_w = button + 2.0;
-    let task_w = if s.labels { LABELLED } else { button };
-    let search_w = if s.search_box { SEARCH } else { 0.0 };
-    let mut centre = start_w + count as f32 * (task_w + GAP);
-    if search_w > 0.0 {
-        centre += search_w + GAP;
-    }
-    let weather = s.weather.then_some(WEATHER);
-    let start_x = match s.align {
-        Align::Center => ((width - centre) / 2.0).max(weather.map_or(8.0, |w| w + 12.0)),
-        Align::Left => 8.0,
-    };
-    let mut x = start_x + start_w + GAP;
-    if search_w > 0.0 {
-        x += search_w + GAP;
-    }
-    let tasks = (0..count)
-        .map(|i| (x + i as f32 * (task_w + GAP), task_w))
-        .collect();
     let right = DESKTOP_SLIVER
         + button
         + GAP
@@ -85,18 +102,131 @@ pub fn layout(data: &Data, width: f32, count: usize) -> Layout {
         } else {
             CLOCK + data.tray.width(&data.settings)
         };
-    let weather_x = weather.map(|w| match s.align {
-        Align::Center => 8.0,
-        Align::Left => width - right - w - 8.0,
-    });
-    Layout {
+    plan(Want {
+        width,
+        count: tasks.len(),
+        focused: tasks.iter().position(|t| t.focused()),
+        align: s.align,
+        labels: s.labels,
+        search: s.search_box,
+        weather: s.weather,
         height: height as f32,
         button,
         icon,
+        right,
+    })
+}
+
+/// Fit the bar into `width`. When the tasks do not fit, in this order: the
+/// search box becomes a round button and names beside the icons go away,
+/// the weather goes, and what still does not fit goes behind a "More"
+/// arrow. The program in front is always in the bar.
+fn plan(w: Want) -> Layout {
+    let start_w = w.button + 2.0;
+    // One try: how wide the group from Start to the last item is, and
+    // whether it fits between the weather and the right-hand buttons.
+    let group = |search_w: f32, item_w: f32, items: usize| {
+        let search = if search_w > 0.0 { search_w + GAP } else { 0.0 };
+        if items == 0 {
+            start_w + search_w + if search_w > 0.0 { GAP } else { 0.0 }
+        } else {
+            start_w + search + items as f32 * (item_w + GAP) - GAP
+        }
+    };
+    let room = |weather: bool| {
+        let left = match (w.align, weather) {
+            (Align::Center, true) => WEATHER + 12.0,
+            _ => 8.0,
+        };
+        let right = w.width - w.right - GAP;
+        let right = match (w.align, weather) {
+            (Align::Left, true) => right.min(w.width - w.right - WEATHER - 16.0),
+            _ => right,
+        };
+        (left, right)
+    };
+    let fits = |search_w: f32, item_w: f32, items: usize, weather: bool| {
+        let (left, right) = room(weather);
+        left + group(search_w, item_w, items) <= right
+    };
+    let labelled = if w.labels { LABELLED } else { w.button };
+    let search = if w.search { SEARCH } else { 0.0 };
+    let (search_w, labels, weather) =
+        if fits(search, labelled, w.count, w.weather) {
+            (search, w.labels, w.weather)
+        } else if fits(
+            if w.search { w.button } else { 0.0 },
+            w.button,
+            w.count,
+            w.weather,
+        ) {
+            (if w.search { w.button } else { 0.0 }, false, w.weather)
+        } else {
+            (if w.search { w.button } else { 0.0 }, false, false)
+        };
+    let task_w = if labels { LABELLED } else { w.button };
+    // How many tasks fit, with the arrow kept when some are left over.
+    let visible = if fits(search_w, task_w, w.count, weather) {
+        w.count
+    } else {
+        let mut k = 0;
+        while k < w.count && fits(search_w, w.button, k + 2, weather) {
+            k += 1;
+        }
+        // The arrow itself must fit; on a screen too narrow for even that,
+        // the search button goes too, so nothing overlaps.
+        k
+    };
+    let (search_w, more_wanted) = if visible < w.count
+        && !fits(search_w, w.button, visible + 1, weather)
+    {
+        (0.0, fits(0.0, w.button, visible + 1, weather))
+    } else {
+        (search_w, visible < w.count)
+    };
+    // The first tasks, with the one in front swapped in for the last.
+    let mut shown: Vec<usize> = (0..visible).collect();
+    if let Some(f) = w.focused
+        && f >= visible
+        && visible > 0
+    {
+        shown[visible - 1] = f;
+        shown.sort_unstable();
+    }
+    let items = visible + usize::from(more_wanted);
+    let total = group(search_w, task_w, items);
+    let (left, right) = room(weather);
+    let centred = total + if items > 0 { GAP } else { 0.0 };
+    let start_x = match w.align {
+        Align::Center => {
+            ((w.width - centred) / 2.0).clamp(left, (right - total).max(left))
+        }
+        Align::Left => 8.0,
+    }
+    .clamp(0.0, (w.width - start_w).max(0.0));
+    let mut x = start_x + start_w + GAP;
+    if search_w > 0.0 {
+        x += search_w + GAP;
+    }
+    let mut tasks = vec![None; w.count];
+    for (slot, &i) in shown.iter().enumerate() {
+        tasks[i] = Some((x + slot as f32 * (task_w + GAP), task_w));
+    }
+    let more = more_wanted.then(|| (x + visible as f32 * (w.button + GAP), w.button));
+    let weather_x = weather.then(|| match w.align {
+        Align::Center => 8.0,
+        Align::Left => w.width - w.right - WEATHER - 8.0,
+    });
+    Layout {
+        height: w.height,
+        button: w.button,
+        icon: w.icon,
         start_x,
         search_w,
+        labels,
         weather_x,
         tasks,
+        more,
     }
 }
 
@@ -276,7 +406,8 @@ fn dot<'a>(w: f32, h: f32, fill: iced::Color) -> iced::widget::Container<'a, Mes
 
 pub struct State<'a> {
     pub hovered: Option<&'a str>,
-    /// The item the keyboard is on: 0 is Start, then the tasks.
+    /// The item the keyboard is on: 0 is Start, then the tasks in the
+    /// bar, then the "More" arrow when there is one.
     pub focus: Option<usize>,
 }
 
@@ -284,7 +415,22 @@ pub fn view<'a>(data: &'a Data, output: &'a OutputInfo, state: State<'_>) -> Ele
     let ui = data.ui;
     let ink = ui.rail_ink();
     let tasks = data.tasks();
-    let l = layout(data, output.rect.w as f32, tasks.len());
+    let l = layout(data, output.rect.w as f32, &tasks);
+    // Keyboard stops after Start: the shown tasks in bar order.
+    let mut shown: Vec<usize> = l
+        .tasks
+        .iter()
+        .enumerate()
+        .filter_map(|(i, at)| at.map(|_| i))
+        .collect();
+    shown.sort_by(|&a, &b| {
+        l.tasks[a]
+            .unwrap()
+            .0
+            .partial_cmp(&l.tasks[b].unwrap().0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let stop = |i: usize| shown.iter().position(|&t| t == i).map(|n| n + 1);
     let top = (l.height - l.button) / 2.0;
     // Panels open when the button is let go: the toolkit sends the keys to
     // whichever surface last saw a button event, so a release after the panel
@@ -364,7 +510,10 @@ pub fn view<'a>(data: &'a Data, output: &'a OutputInfo, state: State<'_>) -> Ele
     if l.search_w > 0.0 {
         // While its panel is open the box is where it went: three quiet dots.
         let open_here = data.searching.as_deref() == Some(output.name.as_str());
-        let content: Element<'a, Message> = if open_here {
+        let round = l.search_w <= l.button + 1.0;
+        let content: Element<'a, Message> = if round && !open_here {
+            glyph::line(glyph::SEARCH, 18.0, ink).into()
+        } else if open_here {
             container(text("\u{2022}\u{2022}\u{2022}").size(14).color(ink))
                 .center_x(Length::Fill)
                 .into()
@@ -377,19 +526,26 @@ pub fn view<'a>(data: &'a Data, output: &'a OutputInfo, state: State<'_>) -> Ele
             .align_y(Alignment::Center)
             .into()
         };
-        let search = chip(ui, content, (l.search_w, 36.0), 18.0, 0.14, false)
-            .align_x(Alignment::Start)
-            .padding([0, 14]);
+        let (search_h, radius) = if round {
+            (l.button, l.button / 2.0)
+        } else {
+            (36.0, 18.0)
+        };
+        let mut search = chip(ui, content, (l.search_w, search_h), radius, 0.14, false);
+        if !round {
+            search = search.align_x(Alignment::Start).padding([0, 14]);
+        }
         layers.push(at(
             l.search_x(),
-            (l.height - 36.0) / 2.0,
+            (l.height - search_h) / 2.0,
             mouse_area(search)
                 .on_release(open(Kind::Find))
                 .interaction(iced::mouse::Interaction::Pointer),
         ));
     }
 
-    for (i, (task, &(x, w))) in tasks.iter().zip(&l.tasks).enumerate() {
+    for (i, (task, at_task)) in tasks.iter().zip(&l.tasks).enumerate() {
+        let Some((x, w)) = *at_task else { continue };
         let veil = if task.focused() {
             0.16
         } else if hovered(&task.id) {
@@ -400,7 +556,7 @@ pub fn view<'a>(data: &'a Data, output: &'a OutputInfo, state: State<'_>) -> Ele
         let mut content = row![data.icons.get(&task.id).view(l.icon, ui.alpha)]
             .spacing(8)
             .align_y(Alignment::Center);
-        if data.settings.taskbar.labels {
+        if l.labels {
             content = content.push(
                 container(
                     text(task.name.clone())
@@ -418,9 +574,9 @@ pub fn view<'a>(data: &'a Data, output: &'a OutputInfo, state: State<'_>) -> Ele
             (w, l.button),
             10.0,
             veil,
-            state.focus == Some(i + 1),
+            state.focus.is_some_and(|f| stop(i) == Some(f)),
         );
-        if data.settings.taskbar.labels {
+        if l.labels {
             body = body.padding([0, 8]);
         }
         layers.push(at(x, top, pointer(&task.id, body)));
@@ -457,6 +613,39 @@ pub fn view<'a>(data: &'a Data, output: &'a OutputInfo, state: State<'_>) -> Ele
                 ..container::Style::default()
             });
             layers.push(at(x + w - 18.0, top + 2.0, badge));
+        }
+    }
+
+    if let Some((x, w)) = l.more {
+        let behind = l.overflow();
+        let ids: Vec<String> = behind.iter().map(|&i| tasks[i].id.clone()).collect();
+        let any_open = behind.iter().any(|&i| !tasks[i].windows.is_empty());
+        let more = chip(
+            ui,
+            glyph::line("M6 15l6-6 6 6", 20.0, ink),
+            (w, l.button),
+            10.0,
+            if hovered("@more") { 0.12 } else { 0.0 },
+            state.focus == Some(shown.len() + 1),
+        );
+        layers.push(at(
+            x,
+            top,
+            mouse_area(more)
+                .on_release(open(Kind::MoreTasks { x, ids: ids.clone() }))
+                .on_right_release(open(Kind::MoreTasks { x, ids }))
+                .on_enter(Message::Pointer(
+                    output.name.clone(),
+                    Pointer::Enter("@more".into()),
+                ))
+                .on_exit(Message::Pointer(
+                    output.name.clone(),
+                    Pointer::Exit("@more".into()),
+                ))
+                .interaction(iced::mouse::Interaction::Pointer),
+        ));
+        if any_open {
+            layers.push(at(x + (w - 6.0) / 2.0, top + l.button - 3.0, dot(6.0, 3.0, ink.scale_alpha(0.7))));
         }
     }
 
@@ -575,4 +764,126 @@ pub fn view<'a>(data: &'a Data, output: &'a OutputInfo, state: State<'_>) -> Ele
             .interaction(iced::mouse::Interaction::Pointer),
     ));
     stack(layers).width(Length::Fill).height(l.height).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn want(width: f32, count: usize) -> Want {
+        Want {
+            width,
+            count,
+            focused: None,
+            align: Align::Center,
+            labels: false,
+            search: true,
+            weather: true,
+            height: 60.0,
+            button: 46.0,
+            icon: 34.0,
+            // Join button only, as with a top bar.
+            right: DESKTOP_SLIVER + 46.0 + GAP,
+        }
+    }
+
+    fn boxes(l: &Layout) -> Vec<(f32, f32)> {
+        let mut all = vec![(l.start_x, l.button + 2.0)];
+        if l.search_w > 0.0 {
+            all.push((l.search_x(), l.search_w));
+        }
+        all.extend(l.tasks.iter().flatten().copied());
+        all.extend(l.more);
+        if let Some(x) = l.weather_x {
+            all.push((x, WEATHER));
+        }
+        all.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        all
+    }
+
+    #[test]
+    fn nothing_overlaps_or_leaves_the_screen() {
+        // 100 % to 200 % of a laptop screen, each bar size, both aligns,
+        // with and without names, search, weather, clock and tray.
+        for width in [768.0, 1024.0, 1280.0, 1536.0, 1920.0] {
+            for button in [40.0, 46.0, 56.0] {
+                for align in [Align::Center, Align::Left] {
+                    for labels in [false, true] {
+                        for clock in [false, true] {
+                            for count in [0, 1, 5, 17, 30, 60] {
+                                let mut w = want(width, count);
+                                w.button = button;
+                                w.align = align;
+                                w.labels = labels;
+                                w.right = DESKTOP_SLIVER
+                                    + button
+                                    + GAP
+                                    + if clock { CLOCK + 120.0 } else { 0.0 };
+                                w.focused = (count > 0).then_some(count - 1);
+                                let l = plan(w);
+                                let all = boxes(&l);
+                                for pair in all.windows(2) {
+                                    assert!(
+                                        pair[0].0 + pair[0].1 <= pair[1].0 + 0.01,
+                                        "{width} {button} {align:?} labels={labels} clock={clock} n={count}: {all:?}"
+                                    );
+                                }
+                                for (x, bw) in &all {
+                                    assert!(*x >= 0.0 && x + bw <= width, "{all:?} in {width}");
+                                }
+                                // The join button keeps its place.
+                                let join = width
+                                    - DESKTOP_SLIVER
+                                    - button
+                                    - 4.0
+                                    - if clock { CLOCK + 120.0 } else { 0.0 };
+                                assert!(
+                                    all.iter().all(|(x, bw)| x + bw <= join + 0.01
+                                        || *x >= width - DESKTOP_SLIVER),
+                                    "under the join button: {all:?} join at {join}"
+                                );
+                                if count > 0 {
+                                    assert!(
+                                        l.tasks[count - 1].is_some(),
+                                        "the program in front is in the bar"
+                                    );
+                                }
+                                assert_eq!(l.more.is_some(), !l.overflow().is_empty());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn room_to_spare_looks_as_before() {
+        let l = plan(want(1920.0, 6));
+        assert_eq!(l.search_w, SEARCH);
+        assert!(l.weather_x.is_some());
+        assert!(l.more.is_none());
+        assert!(l.tasks.iter().all(Option::is_some));
+        let mut w = want(1920.0, 6);
+        w.labels = true;
+        let l = plan(w);
+        assert!(l.labels);
+        assert!(l.tasks.iter().flatten().all(|&(_, bw)| bw == LABELLED));
+    }
+
+    #[test]
+    fn it_gives_up_search_then_weather_then_tasks() {
+        // At 125 % on a laptop the old bar broke at about 17 programs.
+        let l = plan(want(1229.0, 17));
+        assert!(l.more.is_none(), "17 fit once the search box gives way: {l:?}");
+        assert!(l.search_w <= 46.0);
+        assert!(l.weather_x.is_some());
+        let l = plan(want(1024.0, 30));
+        assert!(l.weather_x.is_none());
+        assert!(l.more.is_some());
+        assert!(!l.overflow().is_empty());
+        // Behind the arrow, minimising goes to the arrow.
+        let behind = l.overflow()[0];
+        assert_eq!(l.task_at(behind), l.more);
+    }
 }
