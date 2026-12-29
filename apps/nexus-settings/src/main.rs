@@ -1358,6 +1358,7 @@ mod searched {
         "printer-do",
         "printers-off",
         "printers-none",
+        "point-failed",
         "found-none",
         "scanner-none",
     ];

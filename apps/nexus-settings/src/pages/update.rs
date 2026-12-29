@@ -9,6 +9,7 @@ use chrono::TimeZone;
 use iced::Task;
 use nexus_appd::{
     Status,
+    restore::{self, TWO_KEPT},
     service::client,
     update::{
         self, check,
@@ -59,6 +60,18 @@ pub enum Doing {
     Checking,
     Installing,
     Undoing,
+    /// "Make a restore point".
+    Keeping,
+    /// Asking to go back, or removing a point.
+    Changing,
+}
+
+/// What a second press is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    Back,
+    Forward,
+    Remove,
 }
 
 #[derive(Debug, Clone)]
@@ -76,6 +89,8 @@ pub struct State {
     pub error: Option<String>,
     pub open_news: bool,
     pub open_others: bool,
+    /// The restore point something is asked about.
+    pub ask: Option<(u32, Ask)>,
     /// The version of the history whose notes are shown.
     pub open_history: Option<String>,
     /// A dot beside "Update" in the side bar.
@@ -158,6 +173,7 @@ pub fn leave(s: &mut Shared) {
     s.update.open_news = false;
     s.update.open_others = false;
     s.update.open_history = None;
+    s.update.ask = None;
 }
 
 pub fn event(s: &mut Shared, event: Event, fx: &mut Fx) {
@@ -217,7 +233,13 @@ pub fn size(bytes: u64) -> String {
 fn headline(u: &State, now: u64) -> (String, String, Option<&'static str>) {
     if let Some((what, percent, words)) = &u.doing {
         let downloading = words.starts_with("download");
+        if words == "point" {
+            let title = format!("Making a restore point, {percent} %");
+            return (title, "Keep the computer on.".into(), None);
+        }
         let title = match what {
+            Doing::Keeping => "Making a restore point".to_owned(),
+            Doing::Changing => "One moment".to_owned(),
             Doing::Checking => "Checking for updates".to_owned(),
             Doing::Undoing => format!("Undoing the last update, {percent} %"),
             Doing::Installing if downloading => format!("Downloading {percent} %"),
@@ -233,6 +255,15 @@ fn headline(u: &State, now: u64) -> (String, String, Option<&'static str>) {
     } else {
         format!("Last checked {}", when(d.checked.when, now))
     };
+    if u.error.as_deref() == Some(TWO_KEPT)
+        && let Some(oldest) = d.status.restore.points.first()
+    {
+        let under = format!(
+            "Two restore points are kept. Updating removes the older one: {}.",
+            point_name(oldest)
+        );
+        return ("Make room for a restore point".into(), under, Some("Remove it and update"));
+    }
     if let Some(e) = &u.error {
         let button = if e.starts_with(NO_ROOM) {
             "Update without undo"
@@ -454,6 +485,156 @@ fn options(d: &Data) -> Group {
     group("Options", rows)
 }
 
+/// `NexusOS 0.1.2, 29 December`.
+fn point_name(p: &restore::Info) -> String {
+    let day = chrono::Local
+        .timestamp_opt(p.when.try_into().unwrap_or(0), 0)
+        .single()
+        .map(|t| t.format("%-d %B").to_string())
+        .unwrap_or_default();
+    format!("NexusOS {}, {day}", p.version)
+}
+
+/// What a press will do, said before the second one.
+fn asked(p: &restore::Info, ask: Ask) -> (String, &'static str) {
+    match ask {
+        Ask::Back => (
+            "NexusOS and its settings become what they were then. Your files, accounts and \
+             passwords stay as they are. Apps installed since are gone until you go forward \
+             again. Save your work first: the computer restarts now."
+                .into(),
+            "Restart and go back",
+        ),
+        Ask::Forward => (
+            format!(
+                "You return to the NexusOS you came back from, {}. Your files stay as they are. \
+                 Save your work first: the computer restarts now.",
+                p.version
+            ),
+            "Restart and go forward",
+        ),
+        Ask::Remove => (
+            "It cannot be brought back. Your files are not touched.".into(),
+            "Remove it",
+        ),
+    }
+}
+
+/// The restore points; none on a computer that cannot have them.
+fn points(u: &State, d: &Data) -> Option<Group> {
+    let r = &d.status.restore;
+    if !r.supported {
+        return None;
+    }
+    let mut rows = Vec::new();
+    if !r.failed.is_empty() {
+        rows.push(Row::new(
+            "point-failed",
+            "",
+            Control::Note(format!("Going back did not happen. {}", r.failed)),
+        ));
+    }
+    let idle = u.doing.is_none();
+    for p in r.points.iter().rev() {
+        let id = format!("point:{}", p.id);
+        let mut help = if p.used > 0 {
+            format!("Uses {}", size(p.used))
+        } else {
+            "Uses little room so far".into()
+        };
+        if p.forward {
+            help = format!("The system you came back from. {help}");
+        }
+        if p.suggest_removal {
+            help.push_str(". Remove it if all is well");
+        }
+        let ask = u.ask.filter(|a| a.0 == p.id).map(|a| a.1);
+        let mut buttons = Vec::new();
+        match ask {
+            Some(ask) => {
+                buttons.push(asked(p, ask).1.to_owned());
+                buttons.push("Cancel".into());
+            }
+            None => {
+                if p.back {
+                    buttons.push("Go back".into());
+                } else if p.forward {
+                    buttons.push("Go forward".into());
+                }
+                buttons.push("Remove".into());
+            }
+        }
+        let control = if idle {
+            Control::Buttons(buttons)
+        } else {
+            Control::Info(String::new())
+        };
+        let name = if p.forward {
+            format!("Kept: NexusOS {}", p.version)
+        } else {
+            format!("Restore point: {}", point_name(p))
+        };
+        rows.push(Row::new(id.clone(), name, control).help(help));
+        if let Some(ask) = ask {
+            rows.push(Row::new(
+                format!("{id}:ask"),
+                "",
+                Control::Note(asked(p, ask).0),
+            ));
+        }
+    }
+    if idle {
+        let two = r.points.len() >= 2;
+        let mut row = Row::button("make-point", "Make a restore point", "Make one").help(if two {
+            "Two are kept. Remove one to make another."
+        } else {
+            "Keeps NexusOS as it is now, to go back to. Your files are not part of it."
+        });
+        row.enabled = !two;
+        rows.push(row);
+    }
+    Some(group("Restore points", rows))
+}
+
+/// Which question a press on a point's row asks, or answers.
+fn press_point(p: &restore::Info, ask: Option<Ask>, button: usize) -> Result<Option<Ask>, Ask> {
+    match ask {
+        // The second press does it.
+        Some(ask) if button == 0 => Err(ask),
+        Some(_) => Ok(None),
+        None if button == 0 && p.back => Ok(Some(Ask::Back)),
+        None if button == 0 && p.forward => Ok(Some(Ask::Forward)),
+        None => Ok(Some(Ask::Remove)),
+    }
+}
+
+fn point_pressed(s: &mut Shared, fx: &mut Fx, id: u32, button: usize) {
+    let Some(p) = s
+        .update
+        .data
+        .as_ref()
+        .and_then(|d| d.status.restore.points.iter().find(|p| p.id == id))
+        .cloned()
+    else {
+        return;
+    };
+    let ask = s.update.ask.filter(|a| a.0 == id).map(|a| a.1);
+    match press_point(&p, ask, button) {
+        Ok(ask) => s.update.ask = ask.map(|a| (id, a)),
+        Err(ask) => {
+            s.update.ask = None;
+            run(s, fx, Doing::Changing, move |_| match ask {
+                Ask::Remove => block_on(client::restore_remove(id)),
+                Ask::Back | Ask::Forward => {
+                    block_on(client::restore_go(id, ask == Ask::Back))?;
+                    // Asked through logind, which lets programs that hold it say so.
+                    reboot()
+                }
+            });
+        }
+    }
+}
+
 fn past(u: &State, d: &Data) -> Group {
     let mut rows = Vec::new();
     if let Some(undo) = d.status.undo.first()
@@ -569,6 +750,7 @@ pub fn groups(s: &Shared) -> Vec<Group> {
         all.extend(system_card(u, d, o));
         all.extend(others(u, o));
     }
+    all.extend(points(u, d));
     all.push(options(d));
     all.push(past(u, d));
     all
@@ -580,7 +762,7 @@ fn install(s: &mut Shared, fx: &mut Fx, without_undo: bool) {
     });
 }
 
-fn restart(fx: &mut Fx) {
+fn reboot() -> Result<(), String> {
     let done = system::bus().and_then(|c| {
         zbus::blocking::Proxy::new(
             &c,
@@ -590,8 +772,29 @@ fn restart(fx: &mut Fx) {
         )?
         .call::<_, _, ()>("Reboot", &(true,))
     });
-    if let Err(e) = done {
-        fx.say(system::why(&e));
+    done.map_err(|e| system::why(&e))
+}
+
+/// The person was told which one goes.
+fn replace_oldest(s: &mut Shared, fx: &mut Fx) {
+    let Some(id) = s
+        .update
+        .data
+        .as_ref()
+        .and_then(|d| d.status.restore.points.first())
+        .map(|p| p.id)
+    else {
+        return;
+    };
+    run(s, fx, Doing::Installing, move |tell| {
+        block_on(client::restore_remove(id))?;
+        block_on(client::run(Job::Update(Vec::new()), false, tell))
+    });
+}
+
+fn restart(fx: &mut Fx) {
+    if let Err(e) = reboot() {
+        fx.say(e);
     }
 }
 
@@ -612,6 +815,7 @@ pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {
             match button {
                 Some("Restart now") => restart(fx),
                 Some("Update without undo") => install(s, fx, true),
+                Some("Remove it and update") => replace_oldest(s, fx),
                 _ => check_now(s, fx),
             }
         }
@@ -623,6 +827,14 @@ pub fn act(s: &mut Shared, id: &str, value: Value, fx: &mut Fx) {
                 let said = block_on(client::tonight(on)).err();
                 Msg::Update(Event::Said(said))
             }));
+        }
+        ("make-point", Value::Press(_)) => run(s, fx, Doing::Keeping, |tell| {
+            block_on(client::restore_make(tell))
+        }),
+        (id, Value::Press(button)) if id.starts_with("point:") => {
+            if let Some(id) = id.strip_prefix("point:").and_then(|n| n.parse().ok()) {
+                point_pressed(s, fx, id, button);
+            }
         }
         ("news", Value::Press(_)) => s.update.open_news ^= true,
         ("others", Value::Press(_)) => s.update.open_others ^= true,
@@ -670,6 +882,59 @@ mod tests {
             data: Some(data),
             ..State::default()
         }
+    }
+
+    fn with_points(points: Vec<restore::Info>) -> Data {
+        let mut d = Data::default();
+        d.status.restore = restore::Overview {
+            supported: true,
+            points,
+            failed: String::new(),
+        };
+        d
+    }
+
+    fn point(id: u32) -> restore::Info {
+        restore::Info {
+            id,
+            version: format!("0.1.{id}"),
+            back: true,
+            used: 1_200_000_000,
+            ..restore::Info::default()
+        }
+    }
+
+    #[test]
+    fn nothing_of_restore_points_where_there_cannot_be_any() {
+        assert!(points(&State::default(), &Data::default()).is_none());
+    }
+
+    #[test]
+    fn a_point_is_named_and_asked_about_before_anything_happens() {
+        let d = with_points(vec![point(1)]);
+        let mut u = State::default();
+        let shown = format!("{:?}", points(&u, &d).unwrap().rows);
+        assert!(shown.contains("Restore point: NexusOS 0.1.1, "), "{shown}");
+        assert!(shown.contains("Uses 1.2 GB") && shown.contains("Go back"));
+        assert_eq!(press_point(&point(1), None, 0), Ok(Some(Ask::Back)));
+        assert_eq!(press_point(&point(1), None, 1), Ok(Some(Ask::Remove)));
+        assert_eq!(press_point(&point(1), Some(Ask::Back), 1), Ok(None));
+        assert_eq!(press_point(&point(1), Some(Ask::Back), 0), Err(Ask::Back));
+        u.ask = Some((1, Ask::Back));
+        let shown = format!("{:?}", points(&u, &d).unwrap().rows);
+        assert!(shown.contains("Restart and go back") && shown.contains("Your files"));
+    }
+
+    #[test]
+    fn a_third_point_names_the_one_that_would_go() {
+        let d = with_points(vec![point(1), point(2)]);
+        let shown = format!("{:?}", points(&State::default(), &d).unwrap().rows);
+        assert!(shown.contains("Two are kept"), "{shown}");
+        let mut u = state(d);
+        u.error = Some(TWO_KEPT.into());
+        let (_, under, button) = headline(&u, 100);
+        assert_eq!(button, Some("Remove it and update"));
+        assert!(under.contains("NexusOS 0.1.1"), "{under}");
     }
 
     #[test]

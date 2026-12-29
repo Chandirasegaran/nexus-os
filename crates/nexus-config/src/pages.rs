@@ -142,6 +142,7 @@ pub const ENTRIES: &[Entry] = &[
     e("notifications", "update-notices", "Say when an update is there", "notify upgrade new version"),
     e("update", "channel", "Update channel", "stable test beta version upgrade"),
     e("update", "undo", "Undo the last update", "go back rollback version upgrade history"),
+    e("update", "make-point", "Make a restore point", "backup snapshot go back rollback timeshift system"),
     // Backup
     e("backup", "now", "Back up now", "backup running copy save files usb disk safe lost deleted external drive"),
     e("backup", "restore", "Bring files back", "backup restore recover deleted lost older version undo file"),
