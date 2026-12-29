@@ -1,0 +1,13 @@
+# Looks at the disks' health and room, and says when something is wrong. It
+# stays only while its notification does.
+[Unit]
+# Not on the live system.
+ConditionKernelCommandLine=!boot=live
+Description=NexusOS disk warnings
+
+[Service]
+ExecStart=/usr/bin/nexus-disks
+Nice=10
+IOSchedulingClass=idle
+# A program its button opened goes on when this ends.
+KillMode=process

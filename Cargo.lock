@@ -4717,6 +4717,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-disks"
+version = "0.1.2"
+dependencies = [
+ "async-io",
+ "chrono",
+ "futures-lite",
+ "nexus-config",
+ "nexus-ipc",
+ "rustix 1.1.7",
+ "serde",
+ "serde_json",
+ "zbus",
+]
+
+[[package]]
 name = "nexus-drivers"
 version = "0.1.2"
 dependencies = [
@@ -4779,6 +4794,7 @@ dependencies = [
  "md-5 0.10.6",
  "nexus-app",
  "nexus-config",
+ "nexus-disks",
  "nexus-exchange",
  "nexus-fs",
  "nexus-ipc",

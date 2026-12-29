@@ -154,7 +154,8 @@ for unit in nftables.service apparmor.service greetd.service nexus-privacy.servi
   systemctl enable "$unit"
   echo "$unit" >>"$had"
 done
-for unit in nexus-weather.timer nexus-remind.timer nexus-update-notify.timer; do
+for unit in nexus-weather.timer nexus-remind.timer nexus-update-notify.timer \
+  nexus-disks.timer; do
   grep -qx "$unit" "$had" && continue
   systemctl --global enable "$unit"
   echo "$unit" >>"$had"

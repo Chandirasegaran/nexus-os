@@ -129,6 +129,11 @@ Google Drive if the packages are there: through GVfs, whose mounts appear as
 folders. A slow or lost network never freezes the window: every file access is
 off the UI thread.
 
+The Disks page also shows what each disk says of its health, under its card:
+"Healthy, 34 °C", "Failing: copy your files to another disk", or nothing when
+the disk says nothing. It comes with the list of disks, off the UI thread.
+`nexus-files --disks` opens the page (docs/disk-warnings.md).
+
 ## File chooser for all apps
 
 `nexus-files --choose` is the open and save window for Firefox and others, behind
