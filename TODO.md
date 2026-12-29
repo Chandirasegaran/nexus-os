@@ -55,6 +55,7 @@ Last updated: 25 December 2026, on branch `main`. The design is in [docs/PLAN.md
 - [ ] Theme editor
 - [ ] Kit for building apps
 - [ ] Updates and upgrades, planned in `docs/upgrades.md`: `.deb` packages and our own signed repository first
+- [ ] Restore point before a new version, "Go back" in the boot menu ([docs/upgrades.md](docs/upgrades.md), step 3): built; still to try on a real computer, with an encrypted disk and with Secure Boot
 
 ## Not decided
 

@@ -10,7 +10,9 @@ privileged Debian package operations as `root`.
 `tools/dev/smoke/appd.sh`, `apps.sh`, `apps-jobs.sh` (the window with the real
 service: progress, the queue, Cancel), `apps-icons.sh`, `apps-form.sh` (the
 install form and Edit) and `apps-form-small.sh` (the same in a 640 by 480
-window) (containers); `tools/iso/apps_test.py`
+window), `restore.sh` (restore points in Settings) (containers);
+`tools/dev/restore-fs.sh` (the restore engine on ext4, xfs and btrfs images);
+`tools/iso/restore-test.sh` (going back in QEMU); `tools/iso/apps_test.py`
 (an installed machine in QEMU: power cut, full disk, both ways of undo).
 
 ## Architecture
@@ -82,6 +84,10 @@ window) (containers); `tools/iso/apps_test.py`
 - An undo is simulated first and refused if it would take a part of the system
   that the update did not add. The running kernel is left in place.
 - Updates made by `unattended-upgrades` keep no undo.
+- A new NexusOS version also gets a restore point of the whole system, made by
+  `nexus-appd` before anything is installed (`restore-make`, `restore-go`,
+  `restore-remove`; polkit `org.nexusos.apps.restore` for the last two; they take
+  a number and nothing else). `docs/upgrades.md`, step 3.
 - Security updates are handled by `unattended-upgrades` restricted strictly to
   `Debian-Security` (`config/security/50unattended-upgrades-nexus`) with no
   automatic reboot and no silent dependency removal.
