@@ -5090,6 +5090,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-restore"
+version = "0.1.2"
+dependencies = [
+ "crc32fast",
+ "rustix 1.1.7",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nexus-session"
 version = "0.1.2"
 dependencies = [
