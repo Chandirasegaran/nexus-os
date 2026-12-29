@@ -26,6 +26,8 @@ Last updated: 29 December 2026, on branch `main`, after release 0.1.2. The desig
 - [x] Settings, with categories, search, the shortcuts page and printers
 - [x] Apps: Files, Terminal, Text editor, Calculator, Photos, Music, Calendar, Clock, Weather, Snip and recorder, Task manager, App manager, Archive opener
 - [x] Bundled: Firefox, GParted, VLC, Disk Usage Analyzer
+- [x] Disk warnings: a failing or nearly full disk is told in time, health and temperature on the Disks page (docs/disk-warnings.md)
+- [ ] Disk warnings on real hardware: SATA, NVMe and USB disks, a disk asleep, `/boot` of an encrypted install
 - [x] File chooser, printing and screen sharing for other programs
 - [x] Installer: erase, beside Windows or Linux, by hand, encrypted; clock in local time
 - [x] `cargo audit`: no known vulnerability in our crates (25 December)

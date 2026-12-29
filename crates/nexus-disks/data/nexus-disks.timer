@@ -1,0 +1,13 @@
+[Unit]
+Description=Look at the disks
+
+[Timer]
+# After sign-in has settled, then about every half hour. UDisks2 reads the
+# disks' health itself; this only asks what it found.
+OnStartupSec=3min
+OnUnitInactiveSec=30min
+RandomizedDelaySec=2min
+AccuracySec=5min
+
+[Install]
+WantedBy=timers.target

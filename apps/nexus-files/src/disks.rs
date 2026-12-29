@@ -1,12 +1,13 @@
 //! Disks through UDisks2, phones and network folders through GVfs. Everything
 //! is asked for on a thread; a slow device never holds up the window.
 
+use nexus_disks::health::{self, Objects, Properties, Reading};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use zbus::blocking::{Connection, MessageIterator, Proxy};
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+use zbus::zvariant::{OwnedObjectPath, Value};
 
 const UDISKS: &str = "org.freedesktop.UDisks2";
 const ROOT: &str = "/org/freedesktop/UDisks2";
@@ -24,10 +25,9 @@ pub struct Disk {
     pub phone: bool,
     /// Part of the running system: on the Disks page, not in the side bar.
     pub system: bool,
+    /// What its drive says of itself.
+    pub health: Option<Reading>,
 }
-
-type Properties = HashMap<String, OwnedValue>;
-type Objects = HashMap<OwnedObjectPath, HashMap<String, Properties>>;
 
 fn text(p: &Properties, key: &str) -> String {
     p.get(key)
@@ -118,6 +118,7 @@ fn pick(objects: &Objects) -> Vec<Disk> {
             removable,
             phone: false,
             system,
+            health: health::drive_of(objects, block).and_then(health::reading),
         });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
@@ -127,6 +128,16 @@ fn pick(objects: &Objects) -> Vec<Disk> {
 fn udisks_objects(bus: &Connection) -> zbus::Result<Objects> {
     Proxy::new(bus, UDISKS, ROOT, "org.freedesktop.DBus.ObjectManager")?
         .call("GetManagedObjects", &())
+}
+
+/// The health of the drive the system itself is on.
+fn system_health(objects: &Objects) -> Option<Reading> {
+    let block = objects.values().find_map(|i| {
+        let fs = i.get("org.freedesktop.UDisks2.Filesystem")?;
+        (mount_point(fs).as_deref() == Some(Path::new("/")))
+            .then(|| i.get("org.freedesktop.UDisks2.Block"))?
+    })?;
+    health::reading(health::drive_of(objects, block)?)
 }
 
 /// The volumes GVfs knows that UDisks2 does not: phones and cameras.
@@ -149,6 +160,7 @@ fn parse_gio(text: &str) -> Vec<Disk> {
                 removable: true,
                 phone: true,
                 system: false,
+                health: None,
             });
         }
     }
@@ -187,12 +199,12 @@ fn mount_name(dir: &str) -> String {
     }
 }
 
-/// Every disk and device there is to show.
-pub fn list() -> Vec<Disk> {
-    let mut disks = Connection::system()
+/// Every disk and device there is to show, and the health of the system's.
+pub fn list() -> (Vec<Disk>, Option<Reading>) {
+    let objects = Connection::system()
         .and_then(|bus| udisks_objects(&bus))
-        .map(|o| pick(&o))
         .unwrap_or_default();
+    let mut disks = pick(&objects);
     if let Ok(out) = Command::new("gio")
         .args(["mount", "-li"])
         .stderr(Stdio::null())
@@ -208,7 +220,7 @@ pub fn list() -> Vec<Disk> {
             p
         }));
     }
-    disks
+    (disks, system_health(&objects))
 }
 
 /// Call `changed` whenever UDisks2 says anything changed. Sleeps in between.

@@ -10,6 +10,7 @@ use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, renderer};
 use iced::futures::channel::mpsc::unbounded;
 use iced::{Color, Element, Event, Length, Point, Rectangle, Size, Task, mouse, window};
 use nexus_app::{Cx, Item};
+use nexus_disks::health::Reading;
 use nexus_fs::Env;
 use nexus_ui::{Ui, glyph};
 use serde_json::{Value, json};
@@ -22,6 +23,8 @@ const GAP: f32 = 13.0;
 #[derive(Debug, Clone, Default)]
 pub struct Drives {
     pub disks: Vec<Disk>,
+    /// The health of the disk the system is on.
+    pub system: Option<Reading>,
     pub network: Vec<(String, PathBuf)>,
 }
 
@@ -47,6 +50,8 @@ pub struct Row {
     /// Bytes free and in all, read with the rows: a slow disk must not be
     /// asked while the window is drawn.
     pub space: Option<(u64, u64)>,
+    /// What the drive says of itself, for the Disks page.
+    pub health: Option<Reading>,
 }
 
 fn row(label: impl Into<String>, glyph: &'static str, place: Option<Place>) -> Row {
@@ -64,6 +69,7 @@ fn row(label: impl Into<String>, glyph: &'static str, place: Option<Place>) -> R
         locked: false,
         size: 0,
         space: None,
+        health: None,
     }
 }
 
@@ -113,6 +119,7 @@ pub fn rows(env: &Env, prefs: &Prefs, drives: &Drives) -> Vec<Row> {
     system.space = space(std::path::Path::new("/"));
     system.used = system.space.map(used);
     system.system = true;
+    system.health = drives.system;
     out.push(system);
     for d in &drives.disks {
         let mut r = row(
@@ -133,6 +140,7 @@ pub fn rows(env: &Env, prefs: &Prefs, drives: &Drives) -> Vec<Row> {
         r.hidden = d.system;
         r.locked = d.locked;
         r.size = d.size;
+        r.health = d.health;
         out.push(r);
     }
     for (i, (name, path)) in drives.network.iter().enumerate() {
@@ -424,9 +432,13 @@ impl Files {
 
     pub fn read_drives(&self) -> Task<Msg> {
         crate::actions::off(
-            || Drives {
-                disks: disks::list(),
-                network: disks::network(),
+            || {
+                let (disks, system) = disks::list();
+                Drives {
+                    disks,
+                    system,
+                    network: disks::network(),
+                }
             },
             Msg::Drives,
         )

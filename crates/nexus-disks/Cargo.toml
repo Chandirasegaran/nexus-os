@@ -1,0 +1,17 @@
+[package]
+name = "nexus-disks"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+description = "Says in time that a disk is failing or nearly full"
+
+[dependencies]
+nexus-config = { path = "../nexus-config" }
+nexus-ipc = { path = "../nexus-ipc" }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+rustix = { version = "1.1", features = ["fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zbus = "5"
+async-io = "2"
+futures-lite = "2"
