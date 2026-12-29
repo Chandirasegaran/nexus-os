@@ -219,8 +219,10 @@ with that draft when it holds this very ISO and nothing else.
 "Test" (`apt-index-test`: the same version, without the slow start). If it breaks off half-way, the same command
 goes on from there.
 
-`release.sh test 0.1.1.1 DIR` publishes a small version, four numbers and no ISO,
-to the channel "Test" alone, for trying updates on a real computer. The list of
+`release.sh test 0.1.1.1 DIR` publishes a small version, four numbers,
+to the channel "Test" alone, for trying it on a real computer. An ISO of the same
+version in DIR goes to GitHub with it, as a pre-release. Build both with
+`NEXUS_VERSION=0.1.1.1`. The list of
 all others is not touched, and the next release takes its place.
 
 | Then | Does |

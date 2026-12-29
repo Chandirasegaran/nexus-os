@@ -19,7 +19,8 @@ while [[ $# -gt 0 ]]; do
     *) echo "usage: $0 [--bins DIR [--deb FILE]] [--out DIR]" >&2; exit 2 ;;
   esac
 done
-version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' "$root/Cargo.toml")"
+# NEXUS_VERSION: a test version, as for tools/deb/build.sh.
+version="${NEXUS_VERSION:-$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' "$root/Cargo.toml")}"
 version="${version:-0.0.0}"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
