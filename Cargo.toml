@@ -18,6 +18,7 @@ members = [
     "crates/nexus-app",
     "crates/nexus-admin",
     "crates/nexus-appd",
+    "crates/nexus-restore",
     "crates/nexus-update",
     "crates/nexus-fs",
     "crates/nexus-exchange",
