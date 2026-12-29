@@ -4614,6 +4614,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nexus-backup"
+version = "0.1.2"
+dependencies = [
+ "chrono",
+ "rustix 1.1.7",
+ "serde",
+ "serde_json",
+ "toml 0.9.12+spec-1.1.0",
+ "zbus",
+]
+
+[[package]]
 name = "nexus-calc"
 version = "0.1.2"
 dependencies = [
@@ -5100,6 +5112,7 @@ dependencies = [
  "nexus-app",
  "nexus-appd",
  "nexus-auth",
+ "nexus-backup",
  "nexus-config",
  "nexus-ipc",
  "nexus-launcher",

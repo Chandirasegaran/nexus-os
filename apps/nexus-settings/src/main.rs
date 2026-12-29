@@ -167,7 +167,7 @@ impl Settings {
             return match self.at {
                 "home" => overview::home(&self.state, &self.most),
                 // A category that is a page itself.
-                "update" | "wellbeing" => pages::groups(&self.state, self.at),
+                "update" | "wellbeing" | "backup" => pages::groups(&self.state, self.at),
                 at if self.is_category() => overview::category(&self.state, at),
                 at => pages::groups(&self.state, at),
             };
@@ -1193,6 +1193,9 @@ impl App for Settings {
             .collect();
         serde_json::json!({
             "page": self.at,
+            "headline": (self.head() == Head::Backup).then(|| {
+                pages::backup::headline(&self.state.backup, nexus_backup::now()).0
+            }),
             "category": CATEGORIES[self.category()].id,
             "query": self.query,
             "focus": focused,
@@ -1267,6 +1270,7 @@ mod searched {
 
     const PAGES: &[&str] = &[
         include_str!("pages/about.rs"),
+        include_str!("pages/backup.rs"),
         include_str!("pages/developer.rs"),
         include_str!("pages/access.rs"),
         include_str!("pages/accounts.rs"),
@@ -1318,6 +1322,21 @@ mod searched {
         "remote-print",
         "remote-nonet",
         "remote-who",
+        // Choosing a place, looking into a backup, and what is said there.
+        "no-disk",
+        "look",
+        "folder",
+        "cancel",
+        "close",
+        "version",
+        "note",
+        "all",
+        "more",
+        "password-give",
+        "skipped",
+        "missing",
+        "left-out",
+        "looking",
         "top",
         "others",
         "install",

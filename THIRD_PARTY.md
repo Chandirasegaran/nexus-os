@@ -83,3 +83,8 @@ Apache-2.0 (`anymap3`, also BlueOak-1.0.0; `bit-set`, `bit-vec`, `downcast-rs`,
 The Calendar, Clock and reminders use the `chrono-tz` crate (MIT or
 Apache-2.0), which holds the IANA time zone database (public domain), and
 `iana-time-zone` (MIT or Apache-2.0) to learn the computer's zone.
+
+## Backup
+
+`nexus-backup` runs [restic](https://restic.net) (BSD-2-Clause), installed as
+Debian's package, as a separate program. None of its code is in ours.

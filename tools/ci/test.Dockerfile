@@ -14,3 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gnome-keyring libpam-gnome-keyring strace \
  && rm -rf /var/lib/apt/lists/*
+# nexus-backup: its engine tests and the backup scenario run the real restic.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    restic gnome-keyring libsecret-tools \
+ && rm -rf /var/lib/apt/lists/*

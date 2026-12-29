@@ -1,0 +1,9 @@
+[Unit]
+Description=Look whether the backup disk was plugged in
+
+[Path]
+PathChanged=/dev/disk/by-uuid
+Unit=nexus-backup.service
+
+[Install]
+WantedBy=paths.target

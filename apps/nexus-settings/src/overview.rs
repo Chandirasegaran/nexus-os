@@ -18,6 +18,7 @@ pub fn icon(id: &str) -> Icon {
     match id {
         "home" => Icon::Home,
         "update" => Icon::Update,
+        "backup" => Icon::Backup,
         "system" | "taskbar" => Icon::System,
         "devices" | "bluetooth" => Icon::Devices,
         "network" | "wifi" | "proxy" => Icon::Network,

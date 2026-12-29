@@ -36,6 +36,7 @@ Rules:
 | Accounts | Your account (name, password), Sign-in options (PIN, fingerprint, face) |
 | Time and language | Date and time, Language and formats |
 | Accessibility | Seeing, Motion |
+| Backup | Where to, when, folders, bring files back ([backup.md](backup.md)) |
 | Privacy and security | Camera, microphone and location, Firewall and encryption, Lock screen, Recently used |
 | Digital wellbeing | One page ([wellbeing.md](wellbeing.md)) |
 | Update | One page ([upgrades.md](upgrades.md)) |
