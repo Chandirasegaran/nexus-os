@@ -102,6 +102,19 @@ impl Look {
     }
 }
 
+/// Who signed in last, if the login screen (`me`) wrote it itself. Anybody may
+/// make files in [`SHARED`]: a link or a pipe there must not be read, or the
+/// login screen would wait for ever.
+pub fn last_user(dir: &Path, me: u32) -> Option<String> {
+    let bytes = read_small(&dir.join("last"), Some(me), 256).ok()?;
+    String::from_utf8(bytes).ok()
+}
+
+/// Remember who signed in, for [`last_user`].
+pub fn keep_last_user(dir: &Path, name: &str) -> io::Result<()> {
+    replace(&dir.join("last"), name.as_bytes())
+}
+
 /// Open without following a link or waiting on a pipe.
 fn open(path: &Path) -> io::Result<File> {
     OpenOptions::new()
@@ -189,6 +202,31 @@ mod tests {
         std::fs::remove_file(dir.join(format!("{uid}.toml"))).unwrap();
         std::os::unix::fs::symlink("/etc/passwd", dir.join(format!("{uid}.toml"))).unwrap();
         assert_eq!(Look::published(&dir, uid), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_planted_last_user_is_neither_read_nor_waited_for() {
+        let dir = folder("last");
+        // SAFETY: getuid cannot fail.
+        let uid = unsafe { libc::getuid() };
+        keep_last_user(&dir, "asha").unwrap();
+        assert_eq!(last_user(&dir, uid).as_deref(), Some("asha"));
+        // Somebody else's file, however it got there.
+        assert_eq!(last_user(&dir, uid + 1), None);
+        // A link is not followed.
+        std::fs::remove_file(dir.join("last")).unwrap();
+        std::os::unix::fs::symlink("/etc/passwd", dir.join("last")).unwrap();
+        assert_eq!(last_user(&dir, uid), None);
+        // A pipe would hold the login screen for ever.
+        std::fs::remove_file(dir.join("last")).unwrap();
+        let pipe = std::ffi::CString::new(dir.join("last").to_str().unwrap()).unwrap();
+        // SAFETY: a NUL-ended path.
+        assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o644) }, 0);
+        let (done, answer) = std::sync::mpsc::channel();
+        let at = dir.clone();
+        std::thread::spawn(move || done.send(last_user(&at, uid)));
+        assert_eq!(answer.recv_timeout(std::time::Duration::from_secs(5)), Ok(None));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

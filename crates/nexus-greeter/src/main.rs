@@ -11,7 +11,7 @@ use iced_layershell::{
     to_layer_message,
 };
 use nexus_auth::{
-    look::{Look, SHARED},
+    look::{self, Look, SHARED},
     pin,
     secret::Secret,
     ui::{self, Act, Keyboard, Person, Screen, corner, sign},
@@ -59,7 +59,8 @@ fn face(screen: &mut Screen, uid: u32) {
 
 /// Who signed in last, as written here by the greeter itself.
 fn last_user() -> Option<String> {
-    std::fs::read_to_string(Path::new(SHARED).join("last")).ok()
+    // SAFETY: getuid cannot fail.
+    look::last_user(Path::new(SHARED), unsafe { libc::getuid() })
 }
 
 impl Greeter {
@@ -128,7 +129,7 @@ impl Greeter {
     }
 
     fn started(&self, name: &str) -> Task<Message> {
-        let _ = std::fs::write(Path::new(SHARED).join("last"), name);
+        let _ = look::keep_last_user(Path::new(SHARED), name);
         iced::exit()
     }
 

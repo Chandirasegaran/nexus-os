@@ -39,7 +39,9 @@ fingerprint and face states go.
   attempt counter is written to disk **before** the check. Five wrong PINs switch
   the PIN off until the password was used. The service takes the user from the
   socket's peer credentials and lets a user set only their own PIN, with their
-  password.
+  password. A request that is not all sent within 3 seconds is dropped, and one
+  account holds at most half of the 8 places, so that a program cannot keep
+  others from their PIN.
 - **One box, one secret at a time**, as on Windows. With a PIN that works now,
   the lock screen, the login screen and the password window start with "PIN" and
   offer "Use password instead" (there "Use PIN instead"), by Tab and Enter,
@@ -200,7 +202,9 @@ Caps Lock as before. Esc, or 30 s without a key, goes back to the cover and
 wipes what was typed. A finger on the reader works on both.
 
 The login screen after a start begins at the password, with the same corner of
-buttons; it has no weather, music or notices.
+buttons; it has no weather, music or notices. It chooses who signed in last from
+a note of its own in `/var/lib/nexus/greeter`, where anybody may make files: a
+note that is not the login screen's own, a link or a pipe is not read.
 
 **The wallpaper is the graphics card's work.** Fading a full screen on the
 processor took about 240 ms a picture at 1920 x 1080 on two cores. The lock and
