@@ -1,114 +1,32 @@
 #!/usr/bin/env bash
-# Going back to a restore point in a virtual machine (see restore_test.py): a
-# small system from a mirror, our restore programs in a package "nexusos" 0.1.1
-# and 0.1.2, BIOS GRUB, one ext4 partition. Slow without KVM.
-#   tools/iso/restore-test.sh BINS OUT [ext4|luks]
-# BINS holds nexus-appd and nexus-restore. Needs root (a container or VM of its
-# own): it writes only into OUT and the loop device it makes on OUT/disk.img.
-# SUITE, MIRROR and KERNEL choose the system; the default is Debian 13.
+# Going back after a bad update, in virtual machines (see restore_test.py).
+#   tools/iso/restore-test.sh ISO [plain|encrypted]...
+# ISO is a released NexusOS. This checkout's programs and package are built
+# first (Docker), then installed on top of the released system.
+# Needs: KVM, docker, qemu-system-x86, qemu-utils, ovmf, python3; about 30 GB
+# free. Disks are image files; nothing of this computer is changed.
+# NEXUS_DEB      a package already built from this checkout: nothing is built
+# NEXUS_VERSION  its version, higher than the ISO's (default 0.1.2.2)
+# NEXUS_VM_DIR   where images, screens and logs go (default ../build/vm)
 set -euo pipefail
-bins="$(realpath "${1:?where the programs are}")"
-out="$(realpath -m "${2:?where to}")"
-root="$(cd "$(dirname "$0")/../.." && pwd)"
-suite="${SUITE:-trixie}" mirror="${MIRROR:-http://deb.debian.org/debian}"
-kernel="${KERNEL:-linux-image-amd64}"
-[[ $(id -u) == 0 ]] || { echo "restore-test: only for root" >&2; exit 2; }
-mkdir -p "$out"
-rm -f "${out:?}/disk.img" "${out:?}/serial.log"
+here="$(cd "$(dirname "$0")" && pwd)"
+root="$(cd "$here/../.." && pwd)"
+[[ $# -ge 1 && -f $1 ]] || { sed -n '2,11p' "$0"; exit 2; }
+iso="$(realpath "$1")"; shift
+[[ -w /dev/kvm ]] || { echo "restore-test: /dev/kvm cannot be used" >&2; exit 2; }
+export NEXUS_VERSION="${NEXUS_VERSION:-0.1.2.2}"
 
-# Our package, twice.
-package() { # version
-  local d
-  d="$(mktemp -d "${out:?}/pkg.XXXXXX")"
-  local o="$root/distro/overlay"
-  install -D -m 755 "$bins/nexus-appd" "$d/usr/libexec/nexus-appd"
-  install -D -m 755 "$bins/nexus-restore" "$d/usr/libexec/nexus-restore"
-  for f in usr/share/initramfs-tools/hooks/nexus-restore usr/share/initramfs-tools/scripts/local-bottom/nexus-restore \
-    etc/grub.d/12_nexus_restore etc/grub.d/99_zz_nexus_restore; do
-    install -D -m 755 "$o/$f" "$d/$f"
-  done
-  install -D -m 644 "$root/tools/deb/units/nexus-restore-first.service" "$d/usr/lib/systemd/system/nexus-restore-first.service"
-  mkdir -p "$d/usr/lib/systemd/system/multi-user.target.wants" "$d/DEBIAN" "$d/usr/bin"
-  ln -s ../nexus-restore-first.service "$d/usr/lib/systemd/system/multi-user.target.wants/"
-  echo "program $1" >"$d/usr/bin/nx-prog"
-  echo "helper $1" >"$d/usr/bin/nx-suid"
-  chmod 4755 "$d/usr/bin/nx-suid"
-  echo "setting $1" >"$d/etc/nx.conf"
-  printf 'Package: nexusos\nVersion: %s\nArchitecture: amd64\nMaintainer: t <t@invalid>\nDescription: test\n' "$1" >"$d/DEBIAN/control"
-  printf '#!/bin/sh\nset -e\nupdate-initramfs -u\nupdate-grub\n' >"$d/DEBIAN/postinst"
-  chmod 755 "$d/DEBIAN/postinst" "$d"
-  dpkg-deb --root-owner-group -Zgzip --build "$d" "$out/nexusos_$1.deb" >/dev/null
-  find "${d:?}" -delete
-}
-package 0.1.1
-package 0.1.2
-
-truncate -s 4G "$out/disk.img"
-echo 'start=2048, type=83, bootable' | sfdisk -q "$out/disk.img"
-mnt="$(mktemp -d "${out:?}/mnt.XXXXXX")"
-dev="" part="" mapped=""
-clean() {
-  mountpoint -q "${mnt:?}" && umount -R "${mnt:?}"
-  [[ -z $mapped ]] || cryptsetup close "$mapped"
-  [[ -z $part ]] || losetup -d "$part"
-  [[ -z $dev ]] || losetup -d "$dev"
-  rmdir "${mnt:?}" 2>/dev/null || true
-}
-trap clean EXIT
-# Two loop devices, the whole image and its partition: no partition nodes needed.
-dev="$(losetup --show -f "$out/disk.img")"
-part="$(losetup --show -f -o $((2048 * 512)) --sizelimit $((4 * 1024 * 1024 * 1024 - 2048 * 512)) "$out/disk.img")"
-[[ $(losetup -n -O BACK-FILE "$dev") == "$out/disk.img" ]]
-mkfs.ext4 -q -F -L nxroot "$part"
-mount "$part" "$mnt"
-packages="systemd-sysv,initramfs-tools,$kernel,grub-pc-bin,grub2-common,e2fsprogs,kmod,passwd,login,util-linux,zstd,dpkg-repack,udev"
-[[ ${3:-ext4} != luks ]] || packages="$packages,cryptsetup,cryptsetup-initramfs"
-# Straight onto the disk; mmdebstrap wants an empty folder.
-rmdir "${mnt:?}/lost+found"
-mmdebstrap --variant=apt --include="$packages" ${COMPONENTS:+--components="$COMPONENTS"} \
-  "$suite" "$mnt" "$mirror" >"$out/mmdebstrap.log" 2>&1 ||
-  { tail -20 "$out/mmdebstrap.log" >&2; exit 1; }
-
-sed -i 's/^ID=.*/ID=nexusos/' "$mnt/usr/lib/os-release"
-echo 'LABEL=nxroot / ext4 errors=remount-ro 0 1' >"$mnt/etc/fstab"
-echo nexus-test >"$mnt/etc/hostname"
-mkdir -p "$mnt/root/debs" "$mnt/etc/default" "$mnt/etc/systemd/system/serial-getty@ttyS0.service.d"
-cp "$out"/nexusos_*.deb "$mnt/root/debs/"
-cat >"$mnt/etc/default/grub" <<'GRUB'
-GRUB_DEFAULT=0
-GRUB_TIMEOUT=3
-GRUB_TIMEOUT_STYLE=menu
-GRUB_CMDLINE_LINUX="console=ttyS0 panic=3 net.ifnames=0"
-GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"
-GRUB_TERMINAL=serial
-GRUB_SERIAL_COMMAND="serial --unit=0 --speed=115200"
-GRUB_DISABLE_OS_PROBER=true
-GRUB_RECORDFAIL_TIMEOUT=3
-GRUB
-cat >"$mnt/etc/systemd/system/serial-getty@ttyS0.service.d/nx.conf" <<'UNIT'
-[Service]
-ExecStart=
-ExecStart=-/sbin/agetty --autologin root -L 115200 ttyS0 dumb
-UNIT
-echo 'echo NX-LOGIN $(cat /proc/uptime)' >>"$mnt/root/.profile"
-
-release="$(basename "$mnt"/boot/vmlinuz-*)"
-release="${release#vmlinuz-}"
-grub-install --target=i386-pc --boot-directory="$mnt/boot" --modules="part_msdos ext2" "$dev" >"$out/grub.log" 2>&1
-# The first start only: the machine writes its own menu with update-grub.
-cat >"$mnt/boot/grub/grub.cfg" <<CFG
-serial --unit=0 --speed=115200
-terminal_input serial
-terminal_output serial
-set timeout=1
-menuentry first {
-  linux /boot/vmlinuz-$release root=LABEL=nxroot ro console=ttyS0 panic=3
-  initrd /boot/initrd.img-$release
-}
-CFG
-sync
-umount "$mnt"
-losetup -d "$part"; part=""
-losetup -d "$dev"; dev=""
-
-python3 -I "$root/tools/iso/restore_test.py" "$out/disk.img" "$out/serial.log"
+if [[ -z ${NEXUS_DEB:-} ]]; then
+  work="$(realpath -m "${NEXUS_VM_DIR:-$root/../build/vm}/restore-build")"
+  image="${NEXUS_BUILD_IMAGE:-nexusos-unlock-test}"
+  docker build -q -t nexusos-dev "$root/tools/dev"
+  docker build -q -t "$image" -f "$root/tools/ci/test.Dockerfile" "$root/tools/ci"
+  NEXUS_BUILD_IMAGE="$image" bash "$here/build-bins.sh" "$work/bins"
+  # The build cache is large and not needed again here.
+  [[ -z ${CI:-} ]] || docker volume rm "${NEXUS_TARGET_VOLUME:-nexusos-target}" >/dev/null
+  rm -rf "${work:?}/deb"
+  bash "$root/tools/deb/build.sh" --bins "$work/bins" --out "$work/deb"
+  NEXUS_DEB="$work/deb/nexusos-$NEXUS_VERSION.deb"
+fi
+export NEXUS_DEB="$(realpath "$NEXUS_DEB")" NEXUS_ISO="$iso"
+PYTHONDONTWRITEBYTECODE=1 exec python3 "$here/restore_test.py" "$@"

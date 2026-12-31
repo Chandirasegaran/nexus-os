@@ -12,8 +12,8 @@ service: progress, the queue, Cancel), `apps-icons.sh`, `apps-form.sh` (the
 install form and Edit) and `apps-form-small.sh` (the same in a 640 by 480
 window), `update-itself.sh` (what installs by itself), `restore.sh` (restore
 points in Settings) (containers); `tools/dev/restore-fs.sh` (the restore engine
-on ext4, xfs and btrfs images); `tools/iso/restore-test.sh` (going back in
-QEMU); `tools/iso/apps_test.py`
+on ext4, xfs and btrfs images); `tools/iso/restore-test.sh` (a released system,
+bad update, go back, in QEMU) and `restore-mini.sh` (a small Debian, quicker); `tools/iso/apps_test.py`
 (an installed machine in QEMU: power cut, full disk, both ways of undo).
 
 ## Architecture

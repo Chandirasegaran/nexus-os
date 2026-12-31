@@ -12,7 +12,7 @@ Last updated: 29 December 2026, on branch `main`, after release 0.1.2. The desig
 | 2. Shell | Done in QEMU |
 | 3. Boot, login, lock | Done in QEMU; face unlock is built and was never measured with real faces |
 | 4. Apps | Done |
-| 5. Install and update | Done: installer, our signed source, updates from Settings. No restore point yet |
+| 5. Install and update | Done: installer, our signed source, updates from Settings. Restore points built, not yet tried on a real computer |
 | 6. Ready for others | Touch, turned screens and HDR built; accessibility and translations hardly started |
 
 ## Done
@@ -75,7 +75,7 @@ Last updated: 29 December 2026, on branch `main`, after release 0.1.2. The desig
 - [ ] Kit for building apps
 - [x] Updates of NexusOS from our signed source, with channels and a slow start ([docs/upgrades.md](docs/upgrades.md))
 - [ ] New versions installed on restart, a new Debian base
-- [ ] Restore point before a new version, "Go back" in the boot menu ([docs/upgrades.md](docs/upgrades.md), step 3): built; still to try on a real computer, with an encrypted disk and with Secure Boot
+- [ ] Restore point before a new version, "Go back" in the boot menu ([docs/upgrades.md](docs/upgrades.md), step 3): built; `tools/iso/restore-test.sh` still has to pass, then a real computer and Secure Boot
 
 ## Known limits
 

@@ -1,7 +1,8 @@
 # Settings > Update, restore points: shown with their size, asked about before
 # anything happens, gone where they cannot work, light and dark. The app service
 # and logind are stand-ins: nothing here touches a system (the engine has
-# tools/dev/restore-fs.sh, going back tools/iso/restore-test.sh).
+# tools/dev/restore-fs.sh, going back tools/iso/restore-test.sh and
+# restore-mini.sh).
 source "$(dirname "$0")/lib.sh"
 python3 -c 'import dbusmock' 2>/dev/null || { echo "SKIP [$name]: no python3-dbusmock"; exit 0; }
 

@@ -63,11 +63,13 @@ does today.
 
 ## Step 3: a restore point for the whole system
 
-Undo of single packages is not enough for a new version. Before one (the version
-changes in its first two numbers, or package `nexusos` changes) `nexus-appd`
-makes a restore point; **Make a restore point** in Settings > Update makes one at
-any time. Too little room is said before anything starts, with "go on without a
-way back" as a choice of its own. Code: `crates/nexus-restore` (the engine),
+Undo of single packages is not enough for a new version. Before the installed
+`nexusos` package changes to another version, small fixes included,
+`nexus-appd` makes a restore point; **Make a restore point** in Settings >
+Update makes one at any time. Too little room is said before anything is
+downloaded or changed, with "Update without undo" as a choice of its own. A
+point made for an update that then stops before changing anything is removed
+again. Other updates (Debian, a new kernel on its own) make no point. Code: `crates/nexus-restore` (the engine),
 `crates/nexus-appd/src/restore.rs`.
 
 ### What a restore point holds
@@ -76,7 +78,7 @@ way back" as a choice of its own. Code: `crates/nexus-restore` (the engine),
 `/var/lib/apt/extended_states`, and the running kernel with its start-up file
 (copies in `/boot/nexus-restore/<id>/`). The rest is in
 `/var/lib/nexus/restore/<id>/`, on the same file system, readable by root only,
-its manifest written last.
+its manifest written last, and only then does it appear in the boot menu.
 
 `/usr` shares space with the running system: reflinks on btrfs and xfs where
 they work, else hard links. Hard links are used only for files dpkg installed,
@@ -87,7 +89,13 @@ recorded and checked before going back. A system file that was changed in place
 makes the point unusable; it is never mixed into a half-old system.
 
 No restore point, with the reason said, when one of these folders is on another
-file system or has something mounted below it.
+file system or has something mounted below it, when `/bin`, `/sbin` or `/lib` is
+not a link into `/usr`, or when the computer does not start with GRUB. The page
+then shows no restore points at all.
+
+ext4 is what the installer makes. The engine's own tests also run on xfs and
+btrfs, but no computer or virtual machine has gone back on either. Another file
+system is refused if it cannot exchange two folders.
 
 ### Going back
 
@@ -96,13 +104,21 @@ Settings (which asks, then restarts). The work is done by
 `/usr/libexec/nexus-restore` from the start-up file, after an encrypted disk was
 unlocked and before the system is in use. The boot menu entry starts the kept
 kernel, so it works when the new one does not. The Secure Boot signature of that
-kernel is Debian's own, unchanged.
+kernel is Debian's own, unchanged. A `/boot` of its own, as with encryption, is
+mounted from `/etc/fstab` for this.
+
+Started from the normal entry (**Go back** in Settings does that), the newest
+kernel runs, which the older system may never have had. Its modules are then
+lent to the older system for that one start: without them `/boot/efi` does not
+mount. That start puts `/boot` right and restarts by itself with the old kernel.
 
 Each folder is exchanged with the kept one by a single rename that cannot be
 half done, in this order: `/usr/local`, `/usr`, `/etc`, dpkg, our package
 state, apt's list. The plan is on the disk before the first exchange and counts
 each step, so after a power cut the next start, whichever entry is chosen,
-finishes it. The system that was replaced is kept in the point: **Go forward**
+finishes it. A new NexusOS whose package no longer had the start-up script would
+break this for the normal entry; the "Go back" entry has its own start-up file.
+The system that was replaced is kept in the point: **Go forward**
 brings it back until the point is removed.
 
 ### What does not go back
@@ -127,15 +143,17 @@ of these was tried across two real versions.
 ### After going back
 
 The first start writes the boot menu again, holds the version one came from (it
-does not install by itself), and says "You are back on NexusOS 0.1.1. Your
+does not install by itself; "Tonight" and "Update now" still install it),
+takes newer points out of the menu until one goes forward, and says "You are back on NexusOS 0.1.1. Your
 files were not changed."
 
 ### Room
 
 At most two points are kept. None is removed without a press of **Remove**
 (one that was never finished is cleared). After two weeks, or when room is
-short, removing is suggested. While two are kept, an update at night that needs
-a point does not install, and Settings says why.
+short, removing is suggested. While two are kept, a new NexusOS does not install
+by itself and the page says why; fixes of Debian and Firefox still do. Pressing
+"Update now" offers to remove the older point, naming it.
 
 ### Limits and what was not tested
 
@@ -143,6 +161,28 @@ a point does not install, and Settings says why.
   its state: `/boot` on ext2, ext3 or ext4.
 - Checking and recording take time on slow disks; the first start after going
   back waits for it before the login screen.
+- "Two bad starts" means two starts that never got 60 seconds past the start of
+  the login service. A login screen that is broken but whose service runs counts
+  as good: choose "Go back" in the menu by hand.
+- The boot menu asks for no password. Anybody at the computer can go back, and
+  with it to older programs without their security fixes.
+- A power cut while the first start after going back moves the kernel files can
+  leave the menu's default pointing at a removed kernel, when the kernel had
+  changed. The menu then has to be used to pick another entry, once.
+- Of the kernels, only the one that ran when the point was made is kept. An
+  older one that the new system removed is not put back.
+- Programs installed into `/opt` or with data under `/var` can disagree with the
+  package list after going back.
+- **Tested:** the engine on ext4, xfs and btrfs images with a power cut after
+  every step (`tools/dev/restore-fs.sh`); the page against stand-ins
+  (`tools/dev/smoke/restore.sh`).
+- **Written, not yet run:** `tools/iso/restore-test.sh ISO` installs a released
+  NexusOS, puts a broken next version on it and goes back, with power cuts,
+  also encrypted and with a newer kernel. Until it has passed, going back is not
+  tested on a whole NexusOS. `tools/iso/restore-mini.sh` does a smaller round on
+  a bare system; it has not finished a run either since the changes above.
+- **Not tested:** a real computer, Secure Boot, `/var/lib` data across two real
+  versions.
 ## Step 4: a new Debian base
 
 Debian supports going up one version at a time, so NexusOS does too.
