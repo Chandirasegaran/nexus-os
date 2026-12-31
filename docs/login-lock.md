@@ -80,7 +80,8 @@ fingerprint and face states go.
 - The on-screen keyboard does not change to digits: whether a PIN is all digits
   is not kept, and keeping it would tell something about the PIN.
 - **Fingerprint:** `fprintd`. Three misses: password or PIN only. Enrolment needs
-  the password.
+  the password: for `net.reactivated.fprint.device.enroll` the password window
+  offers neither PIN nor finger. Not tried with a reader.
 - **Face:** `nexus-faced`, hidden until there is a model; see
   [face-unlock.md](face-unlock.md).
 - First sign-in after start-up asks for the password, because it opens the

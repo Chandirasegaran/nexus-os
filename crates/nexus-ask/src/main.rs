@@ -44,8 +44,13 @@ const BLOCK: &str = "Block for now";
 const CANCEL: &str = "Cancel";
 const ALLOW: &str = "Allow";
 const FACE: &str = "Use face unlock";
-/// Setting up and allowing face unlock take the password and nothing else.
-const PASSWORD_ONLY: &str = "org.nexusos.face.";
+/// Adding or allowing a face or a finger takes the password and nothing else:
+/// with the PIN, someone who saw it could leave their own finger behind.
+const PASSWORD_ONLY: [&str; 2] = ["org.nexusos.face.", "net.reactivated.fprint.device.enroll"];
+
+fn password_only(action: &str) -> bool {
+    PASSWORD_ONLY.iter().any(|p| action.starts_with(p))
+}
 
 type Receiver = iced::futures::channel::mpsc::UnboundedReceiver<News>;
 static NEWS: OnceLock<Mutex<Option<Receiver>>> = OnceLock::new();
@@ -267,7 +272,7 @@ impl Asker {
             screen.buttons.insert(1, BLOCK);
         }
         screen.prompt = format!("Password of {}", self.account);
-        let password_only = ask.action.starts_with(PASSWORD_ONLY);
+        let password_only = password_only(&ask.action);
         if !password_only {
             // The service answers only about the person who asks.
             screen.offer(pin::offer(&self.account));
@@ -733,5 +738,17 @@ mod tests {
         assert_eq!(shown, "rm  fdp.exe   a  ok");
         // Letters of right-to-left languages stay as they are.
         assert_eq!(plain("\u{5e9}\u{5dc}", 160), "\u{5e9}\u{5dc}");
+    }
+
+    #[test]
+    fn adding_a_way_to_sign_in_takes_the_password() {
+        for action in [
+            "org.nexusos.face.enroll",
+            "org.nexusos.face.admin",
+            "net.reactivated.fprint.device.enroll",
+        ] {
+            assert!(password_only(action), "{action}");
+        }
+        assert!(!password_only("org.nexusos.apps.change"));
     }
 }
