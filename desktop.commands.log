@@ -1,0 +1,272 @@
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg outputs
+id: ‘live’: no such user
+ls: cannot access '/run/user//nexus-wayland-*.sock': No such file or directory
+runuser: user live does not exist or the user entry does not contain all the required fields
+-> 1
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg outputs
+{"reply":"outputs","outputs":[{"name":"Virtual-1","rect":{"x":0,"y":0,"w":3840,"h":2160},"work_area":{"x":0,"y":0,"w":3840,"h":2160},"scale":1.0,"workspaces":1,"active_workspace":0,"joined":false,"enabled":true,"make":"RHT","model":"QEMU Monitor","serial":"","modes":[{"width":3840,"height":2160,"refresh":75000},{"width":5120,"height":2160,"refresh":50000},{"width":4096,"height":2160,"refresh":50000},{"width":3840,"height":2160,"refresh":60000},{"width":3840,"height":2160,"refresh":59940},{"width":3840,"height":2160,"refresh":50000},{"width":1920,"height":1440,"refresh":60000},{"width":2560,"height":1080,"refresh":50000},{"width":1856,"height":1392,"refresh":59995},{"width":1792,"height":1344,"refresh":60000},{"width":2048,"height":1152,"refresh":60000},{"width":1920,"height":1200,"refresh":59885},{"width":1920,"height":1080,"refresh":60000},{"width":1920,"height":1080,"refresh":50000},{"width":1600,"height":1200,"refresh":60000},{"width":1680,"height":1050,"refresh":59954},{"width":1400,"height":1050,"refresh":59978},{"width":1280,"height":1024,"refresh":60020},{"width":1440,"height":900,"refresh":59887},{"width":1280,"height":960,"refresh":60000},{"width":1360,"height":768,"refresh":60015},{"width":1280,"height":768,"refresh":59870},{"width":1024,"height":768,"refresh":60004},{"width":800,"height":600,"refresh":60317},{"width":640,"height":480,"refresh":60000},{"width":640,"height":480,"refresh":59940}],"mode":{"width":3840,"height":2160,"refresh":75000},"mirror_of":null,"transform":"normal","primary":false,"hdr":{"on":false,"reported":false,"sdr_nits":203,"refusal":"This monitor does not report HDR."}}]}
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg outputs
+{"reply":"outputs","outputs":[{"name":"Virtual-1","rect":{"x":0,"y":0,"w":3840,"h":2160},"work_area":{"x":0,"y":0,"w":3840,"h":2160},"scale":1.0,"workspaces":1,"active_workspace":0,"joined":false,"enabled":true,"make":"RHT","model":"QEMU Monitor","serial":"","modes":[{"width":3840,"height":2160,"refresh":75000},{"width":5120,"height":2160,"refresh":50000},{"width":4096,"height":2160,"refresh":50000},{"width":3840,"height":2160,"refresh":60000},{"width":3840,"height":2160,"refresh":59940},{"width":3840,"height":2160,"refresh":50000},{"width":1920,"height":1440,"refresh":60000},{"width":2560,"height":1080,"refresh":50000},{"width":1856,"height":1392,"refresh":59995},{"width":1792,"height":1344,"refresh":60000},{"width":2048,"height":1152,"refresh":60000},{"width":1920,"height":1200,"refresh":59885},{"width":1920,"height":1080,"refresh":60000},{"width":1920,"height":1080,"refresh":50000},{"width":1600,"height":1200,"refresh":60000},{"width":1680,"height":1050,"refresh":59954},{"width":1400,"height":1050,"refresh":59978},{"width":1280,"height":1024,"refresh":60020},{"width":1440,"height":900,"refresh":59887},{"width":1280,"height":960,"refresh":60000},{"width":1360,"height":768,"refresh":60015},{"width":1280,"height":768,"refresh":59870},{"width":1024,"height":768,"refresh":60004},{"width":800,"height":600,"refresh":60317},{"width":640,"height":480,"refresh":60000},{"width":640,"height":480,"refresh":59940}],"mode":{"width":3840,"height":2160,"refresh":75000},"mirror_of":null,"transform":"normal","primary":false,"hdr":{"on":false,"reported":false,"sdr_nits":203,"refusal":"This monitor does not report HDR."}}]}
+-> 0
+$ timedatectl set-timezone Asia/Kolkata; pkill -f live-welcome; pkill notify-send
+
+-> 1
+$ mkdir -p $(dirname /home/live/.config/nexus/settings.toml); echo W3Bvd2VyXQpsb2NrX2FmdGVyX3MgPSAwClthcHBlYXJhbmNlXQpkYXJrID0gdHJ1ZQpbZGlzcGxheV0Kc2NhbGUgPSAyLjAKW3Rhc2tiYXJdCnBpbnMgPSBbIm9yZy5uZXh1c29zLkZpbGVzIiwgIm9yZy5uZXh1c29zLlRlcm1pbmFsIiwgImZpcmVmb3giLCAib3JnLm5leHVzb3MuUGhvdG9zIiwgIm9yZy5uZXh1c29zLk11c2ljIiwgIm9yZy5uZXh1c29zLkNhbGVuZGFyIiwgIm9yZy5uZXh1c29zLlNldHRpbmdzIl0K | base64 -d >/home/live/.config/nexus/settings.toml; chmod 644 /home/live/.config/nexus/settings.toml; chown live: /home/live/.config/nexus/settings.toml
+
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg reload-config
+{"reply":"ok"}
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg outputs
+{"reply":"outputs","outputs":[{"name":"Virtual-1","rect":{"x":0,"y":0,"w":1920,"h":1080},"work_area":{"x":0,"y":40,"w":1920,"h":980},"scale":2.0,"workspaces":1,"active_workspace":0,"joined":false,"enabled":true,"make":"RHT","model":"QEMU Monitor","serial":"","modes":[{"width":3840,"height":2160,"refresh":75000},{"width":5120,"height":2160,"refresh":50000},{"width":4096,"height":2160,"refresh":50000},{"width":3840,"height":2160,"refresh":60000},{"width":3840,"height":2160,"refresh":59940},{"width":3840,"height":2160,"refresh":50000},{"width":1920,"height":1440,"refresh":60000},{"width":2560,"height":1080,"refresh":50000},{"width":1856,"height":1392,"refresh":59995},{"width":1792,"height":1344,"refresh":60000},{"width":2048,"height":1152,"refresh":60000},{"width":1920,"height":1200,"refresh":59885},{"width":1920,"height":1080,"refresh":60000},{"width":1920,"height":1080,"refresh":50000},{"width":1600,"height":1200,"refresh":60000},{"width":1680,"height":1050,"refresh":59954},{"width":1400,"height":1050,"refresh":59978},{"width":1280,"height":1024,"refresh":60020},{"width":1440,"height":900,"refresh":59887},{"width":1280,"height":960,"refresh":60000},{"width":1360,"height":768,"refresh":60015},{"width":1280,"height":768,"refresh":59870},{"width":1024,"height":768,"refresh":60004},{"width":800,"height":600,"refresh":60317},{"width":640,"height":480,"refresh":60000},{"width":640,"height":480,"refresh":59940}],"mode":{"width":3840,"height":2160,"refresh":75000},"mirror_of":null,"transform":"normal","primary":false,"hdr":{"on":false,"reported":false,"sdr_nits":203,"refusal":"This monitor does not report HDR."}}]}
+-> 0
+$ cd /home/live; for d in Desktop Documents Downloads Music Pictures Videos Projects; do mkdir -p $d; done; mkdir -p Documents/Budget Documents/Letters; chown -R live: /home/live
+
+-> 0
+$ mkdir -p $(dirname /home/live/Documents/Ideas.txt); echo SWRlYXMKCi0gQSBjYWxtZXIgc3RhcnQgc2NyZWVuCi0gRmFzdGVyIHNlYXJjaCBpbiBGaWxlcwotIEEgZGFya2VyIG5pZ2h0IG1vZGUK | base64 -d >/home/live/Documents/Ideas.txt; chmod 644 /home/live/Documents/Ideas.txt; chown live: /home/live/Documents/Ideas.txt
+
+-> 0
+$ ls /usr/bin | grep ^nexus-; ls /home/live; ls /run/user/$(id -u live)
+nexus-apps
+nexus-archive
+nexus-ask
+nexus-authd
+nexus-backup
+nexus-calc
+nexus-calendar
+nexus-clock
+nexus-comp
+nexus-disks
+nexus-drivers
+nexus-edit
+nexus-files
+nexus-get
+nexus-greeter
+nexus-installer
+nexus-lock
+nexus-msg
+nexus-music
+nexus-photos
+nexus-portal
+nexus-portal-chooser
+nexus-portal-files
+nexus-portal-print
+nexus-remind
+nexus-remote
+nexus-session
+nexus-settings
+nexus-setup
+nexus-shell
+nexus-snip
+nexus-splash
+nexus-tasks
+nexus-terminal
+nexus-tray-watcher
+nexus-update
+nexus-weather
+nexus-weather-service
+Desktop
+Documents
+Downloads
+Music
+Pictures
+Projects
+Public
+Templates
+Videos
+bus
+dbus-1
+dconf
+gcr
+gnupg
+keyring
+nexus
+nexus-display-ready
+nexus-display-wanted
+nexus-session-991.notify
+nexus-session-reached
+nexus-wayland-1.sock
+pipewire-0
+pipewire-0.lock
+pipewire-0-manager
+pipewire-0-manager.lock
+pulse
+systemd
+wayland-1
+wayland-1.lock
+-> 0
+$ mkdir -p $(dirname /home/live/.run.sh); echo bmV4dXMtZmlsZXM= | base64 -d >/home/live/.run.sh; chmod 644 /home/live/.run.sh; chown live: /home/live/.run.sh
+
+-> 0
+$ u=$(id -u live); w=$(ls /run/user/$u/ | grep -E '^(nexus-)?wayland-[0-9]+$' | tail -1); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); cd /home/live; setsid runuser -u live -- env HOME=/home/live USER=live SHELL=/usr/bin/zsh LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/$u WAYLAND_DISPLAY=$w NEXUS_SOCKET=$s XDG_CURRENT_DESKTOP=NexusOS DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$u/bus sh /home/live/.run.sh >/tmp/run.log 2>&1 </dev/null & sleep 1; cat /tmp/run.log
+
+-> 0
+$ mkdir -p $(dirname /home/live/.run.sh); echo bmV4dXMtdGVybWluYWw= | base64 -d >/home/live/.run.sh; chmod 644 /home/live/.run.sh; chown live: /home/live/.run.sh
+
+-> 0
+$ u=$(id -u live); w=$(ls /run/user/$u/ | grep -E '^(nexus-)?wayland-[0-9]+$' | tail -1); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); cd /home/live; setsid runuser -u live -- env HOME=/home/live USER=live SHELL=/usr/bin/zsh LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/$u WAYLAND_DISPLAY=$w NEXUS_SOCKET=$s XDG_CURRENT_DESKTOP=NexusOS DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$u/bus sh /home/live/.run.sh >/tmp/run.log 2>&1 </dev/null & sleep 1; cat /tmp/run.log
+
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg windows
+{"reply":"windows","windows":[{"id":1,"title":"Home","app_id":"org.nexusos.Files","output":"Virtual-1","workspace":0,"rect":{"x":480,"y":220,"w":960,"h":620},"state":"floating","focused":false,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":1406},{"id":2,"title":"~","app_id":"org.nexusos.Terminal","output":"Virtual-1","workspace":0,"rect":{"x":518,"y":235,"w":948,"h":654},"state":"floating","focused":true,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":1536}]}
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg windows
+{"reply":"windows","windows":[{"id":1,"title":"Home","app_id":"org.nexusos.Files","output":"Virtual-1","workspace":0,"rect":{"x":480,"y":220,"w":960,"h":620},"state":"floating","focused":false,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":1406},{"id":2,"title":"~","app_id":"org.nexusos.Terminal","output":"Virtual-1","workspace":0,"rect":{"x":518,"y":235,"w":948,"h":654},"state":"floating","focused":true,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":1536}]}
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg windows
+{"reply":"windows","windows":[{"id":1,"title":"Home","app_id":"org.nexusos.Files","output":"Virtual-1","workspace":0,"rect":{"x":480,"y":220,"w":960,"h":620},"state":"floating","focused":false,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":1406},{"id":2,"title":"~","app_id":"org.nexusos.Terminal","output":"Virtual-1","workspace":0,"rect":{"x":518,"y":105,"w":948,"h":784},"state":"floating","focused":true,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":1536}]}
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg windows
+{"reply":"windows","windows":[{"id":1,"title":"Home","app_id":"org.nexusos.Files","output":"Virtual-1","workspace":0,"rect":{"x":480,"y":220,"w":960,"h":620},"state":"floating","focused":false,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":1406},{"id":2,"title":"~","app_id":"org.nexusos.Terminal","output":"Virtual-1","workspace":0,"rect":{"x":518,"y":105,"w":948,"h":784},"state":"floating","focused":true,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":1536}]}
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg windows
+{"reply":"windows","windows":[{"id":1,"title":"Home","app_id":"org.nexusos.Files","output":"Virtual-1","workspace":0,"rect":{"x":480,"y":220,"w":960,"h":620},"state":"floating","focused":false,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":1406},{"id":2,"title":"~","app_id":"org.nexusos.Terminal","output":"Virtual-1","workspace":0,"rect":{"x":820,"y":330,"w":948,"h":784},"state":"floating","focused":true,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":1536}]}
+-> 0
+$ mkdir -p $(dirname /home/live/.run.sh); echo bmV4dXMtY2FsZW5kYXI= | base64 -d >/home/live/.run.sh; chmod 644 /home/live/.run.sh; chown live: /home/live/.run.sh
+
+-> 0
+$ u=$(id -u live); w=$(ls /run/user/$u/ | grep -E '^(nexus-)?wayland-[0-9]+$' | tail -1); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); cd /home/live; setsid runuser -u live -- env HOME=/home/live USER=live SHELL=/usr/bin/zsh LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/$u WAYLAND_DISPLAY=$w NEXUS_SOCKET=$s XDG_CURRENT_DESKTOP=NexusOS DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$u/bus sh /home/live/.run.sh >/tmp/run.log 2>&1 </dev/null & sleep 1; cat /tmp/run.log
+
+-> 0
+$ mkdir -p $(dirname /home/live/.run.sh); echo bmV4dXMtY2FsYw== | base64 -d >/home/live/.run.sh; chmod 644 /home/live/.run.sh; chown live: /home/live/.run.sh
+
+-> 0
+$ u=$(id -u live); w=$(ls /run/user/$u/ | grep -E '^(nexus-)?wayland-[0-9]+$' | tail -1); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); cd /home/live; setsid runuser -u live -- env HOME=/home/live USER=live SHELL=/usr/bin/zsh LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/$u WAYLAND_DISPLAY=$w NEXUS_SOCKET=$s XDG_CURRENT_DESKTOP=NexusOS DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$u/bus sh /home/live/.run.sh >/tmp/run.log 2>&1 </dev/null & sleep 1; cat /tmp/run.log
+
+-> 0
+$ mkdir -p $(dirname /home/live/.run.sh); echo bmV4dXMtZWRpdCAvaG9tZS9saXZlL0RvY3VtZW50cy9JZGVhcy50eHQ= | base64 -d >/home/live/.run.sh; chmod 644 /home/live/.run.sh; chown live: /home/live/.run.sh
+
+-> 0
+$ u=$(id -u live); w=$(ls /run/user/$u/ | grep -E '^(nexus-)?wayland-[0-9]+$' | tail -1); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); cd /home/live; setsid runuser -u live -- env HOME=/home/live USER=live SHELL=/usr/bin/zsh LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/$u WAYLAND_DISPLAY=$w NEXUS_SOCKET=$s XDG_CURRENT_DESKTOP=NexusOS DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$u/bus sh /home/live/.run.sh >/tmp/run.log 2>&1 </dev/null & sleep 1; cat /tmp/run.log
+
+-> 0
+$ mkdir -p $(dirname /home/live/.run.sh); echo bmV4dXMtd2VhdGhlcg== | base64 -d >/home/live/.run.sh; chmod 644 /home/live/.run.sh; chown live: /home/live/.run.sh
+
+-> 0
+$ u=$(id -u live); w=$(ls /run/user/$u/ | grep -E '^(nexus-)?wayland-[0-9]+$' | tail -1); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); cd /home/live; setsid runuser -u live -- env HOME=/home/live USER=live SHELL=/usr/bin/zsh LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/$u WAYLAND_DISPLAY=$w NEXUS_SOCKET=$s XDG_CURRENT_DESKTOP=NexusOS DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$u/bus sh /home/live/.run.sh >/tmp/run.log 2>&1 </dev/null & sleep 1; cat /tmp/run.log
+
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg windows
+{"reply":"windows","windows":[{"id":1,"title":"Home","app_id":"org.nexusos.Files","output":"Virtual-1","workspace":0,"rect":{"x":480,"y":220,"w":960,"h":620},"state":"floating","focused":false,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":1406},{"id":2,"title":"~","app_id":"org.nexusos.Terminal","output":"Virtual-1","workspace":0,"rect":{"x":820,"y":330,"w":948,"h":784},"state":"floating","focused":false,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":1536},{"id":3,"title":"Calendar","app_id":"org.nexusos.Calendar","output":"Virtual-1","workspace":0,"rect":{"x":574,"y":274,"w":900,"h":640},"state":"floating","focused":false,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":1681},{"id":4,"title":"Calculator","app_id":"org.nexusos.Calculator","output":"Virtual-1","workspace":0,"rect":{"x":716,"y":326,"w":680,"h":600},"state":"floating","focused":false,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":1741},{"id":5,"title":"Ideas.txt - Text Editor","app_id":"org.nexusos.TextEditor","output":"Virtual-1","workspace":0,"rect":{"x":698,"y":378,"w":780,"h":560},"state":"floating","focused":false,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":1781},{"id":6,"title":"Weather","app_id":"org.nexusos.Weather","output":"Virtual-1","workspace":0,"rect":{"x":710,"y":190,"w":820,"h":680},"state":"floating","focused":true,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":1823}]}
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg close 1
+{"reply":"ok"}
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg close 2
+{"reply":"ok"}
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg close 3
+{"reply":"ok"}
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg close 4
+{"reply":"ok"}
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg close 5
+{"reply":"ok"}
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg close 6
+{"reply":"ok"}
+-> 0
+$ mkdir -p $(dirname /home/live/.run.sh); echo bmV4dXMtc2V0dGluZ3M= | base64 -d >/home/live/.run.sh; chmod 644 /home/live/.run.sh; chown live: /home/live/.run.sh
+
+-> 0
+$ u=$(id -u live); w=$(ls /run/user/$u/ | grep -E '^(nexus-)?wayland-[0-9]+$' | tail -1); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); cd /home/live; setsid runuser -u live -- env HOME=/home/live USER=live SHELL=/usr/bin/zsh LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/$u WAYLAND_DISPLAY=$w NEXUS_SOCKET=$s XDG_CURRENT_DESKTOP=NexusOS DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$u/bus sh /home/live/.run.sh >/tmp/run.log 2>&1 </dev/null & sleep 1; cat /tmp/run.log
+
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg windows
+{"reply":"windows","windows":[{"id":7,"title":"Settings","app_id":"org.nexusos.Settings","output":"Virtual-1","workspace":0,"rect":{"x":460,"y":190,"w":1000,"h":680},"state":"floating","focused":true,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":1929}]}
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg close 7
+{"reply":"ok"}
+-> 0
+$ mkdir -p $(dirname /home/live/.run.sh); echo bmV4dXMtY2FsZW5kYXI= | base64 -d >/home/live/.run.sh; chmod 644 /home/live/.run.sh; chown live: /home/live/.run.sh
+
+-> 0
+$ u=$(id -u live); w=$(ls /run/user/$u/ | grep -E '^(nexus-)?wayland-[0-9]+$' | tail -1); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); cd /home/live; setsid runuser -u live -- env HOME=/home/live USER=live SHELL=/usr/bin/zsh LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/$u WAYLAND_DISPLAY=$w NEXUS_SOCKET=$s XDG_CURRENT_DESKTOP=NexusOS DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$u/bus sh /home/live/.run.sh >/tmp/run.log 2>&1 </dev/null & sleep 1; cat /tmp/run.log
+
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg windows
+{"reply":"windows","windows":[{"id":8,"title":"Calendar","app_id":"org.nexusos.Calendar","output":"Virtual-1","workspace":0,"rect":{"x":510,"y":210,"w":900,"h":640},"state":"floating","focused":true,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":2071}]}
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg close 8
+{"reply":"ok"}
+-> 0
+$ mkdir -p $(dirname /home/live/.run.sh); echo bmV4dXMtZmlsZXM= | base64 -d >/home/live/.run.sh; chmod 644 /home/live/.run.sh; chown live: /home/live/.run.sh
+
+-> 0
+$ u=$(id -u live); w=$(ls /run/user/$u/ | grep -E '^(nexus-)?wayland-[0-9]+$' | tail -1); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); cd /home/live; setsid runuser -u live -- env HOME=/home/live USER=live SHELL=/usr/bin/zsh LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/$u WAYLAND_DISPLAY=$w NEXUS_SOCKET=$s XDG_CURRENT_DESKTOP=NexusOS DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$u/bus sh /home/live/.run.sh >/tmp/run.log 2>&1 </dev/null & sleep 1; cat /tmp/run.log
+
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg windows
+{"reply":"windows","windows":[{"id":9,"title":"Home","app_id":"org.nexusos.Files","output":"Virtual-1","workspace":0,"rect":{"x":480,"y":220,"w":960,"h":620},"state":"floating","focused":true,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":2146}]}
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg close 9
+{"reply":"ok"}
+-> 0
+$ mkdir -p $(dirname /home/live/.run.sh); echo bmV4dXMtdGFza3M= | base64 -d >/home/live/.run.sh; chmod 644 /home/live/.run.sh; chown live: /home/live/.run.sh
+
+-> 0
+$ u=$(id -u live); w=$(ls /run/user/$u/ | grep -E '^(nexus-)?wayland-[0-9]+$' | tail -1); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); cd /home/live; setsid runuser -u live -- env HOME=/home/live USER=live SHELL=/usr/bin/zsh LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/$u WAYLAND_DISPLAY=$w NEXUS_SOCKET=$s XDG_CURRENT_DESKTOP=NexusOS DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$u/bus sh /home/live/.run.sh >/tmp/run.log 2>&1 </dev/null & sleep 1; cat /tmp/run.log
+
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg windows
+{"reply":"windows","windows":[{"id":10,"title":"Task Manager","app_id":"org.nexusos.TaskManager","output":"Virtual-1","workspace":0,"rect":{"x":510,"y":230,"w":900,"h":600},"state":"floating","focused":true,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":2216}]}
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg close 10
+{"reply":"ok"}
+-> 0
+$ mkdir -p $(dirname /home/live/.run.sh); echo bmV4dXMtY2xvY2s= | base64 -d >/home/live/.run.sh; chmod 644 /home/live/.run.sh; chown live: /home/live/.run.sh
+
+-> 0
+$ u=$(id -u live); w=$(ls /run/user/$u/ | grep -E '^(nexus-)?wayland-[0-9]+$' | tail -1); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); cd /home/live; setsid runuser -u live -- env HOME=/home/live USER=live SHELL=/usr/bin/zsh LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/$u WAYLAND_DISPLAY=$w NEXUS_SOCKET=$s XDG_CURRENT_DESKTOP=NexusOS DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$u/bus sh /home/live/.run.sh >/tmp/run.log 2>&1 </dev/null & sleep 1; cat /tmp/run.log
+
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg windows
+{"reply":"windows","windows":[{"id":11,"title":"Clock","app_id":"org.nexusos.Clock","output":"Virtual-1","workspace":0,"rect":{"x":620,"y":250,"w":680,"h":560},"state":"floating","focused":true,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":2277}]}
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg close 11
+{"reply":"ok"}
+-> 0
+$ mkdir -p $(dirname /home/live/.run.sh); echo bmV4dXMtY2FsYw== | base64 -d >/home/live/.run.sh; chmod 644 /home/live/.run.sh; chown live: /home/live/.run.sh
+
+-> 0
+$ u=$(id -u live); w=$(ls /run/user/$u/ | grep -E '^(nexus-)?wayland-[0-9]+$' | tail -1); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); cd /home/live; setsid runuser -u live -- env HOME=/home/live USER=live SHELL=/usr/bin/zsh LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/$u WAYLAND_DISPLAY=$w NEXUS_SOCKET=$s XDG_CURRENT_DESKTOP=NexusOS DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$u/bus sh /home/live/.run.sh >/tmp/run.log 2>&1 </dev/null & sleep 1; cat /tmp/run.log
+
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg windows
+{"reply":"windows","windows":[{"id":12,"title":"Calculator","app_id":"org.nexusos.Calculator","output":"Virtual-1","workspace":0,"rect":{"x":620,"y":230,"w":680,"h":600},"state":"floating","focused":true,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":2335}]}
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg close 12
+{"reply":"ok"}
+-> 0
+$ mkdir -p $(dirname /home/live/.run.sh); echo bmV4dXMtdGVybWluYWw= | base64 -d >/home/live/.run.sh; chmod 644 /home/live/.run.sh; chown live: /home/live/.run.sh
+
+-> 0
+$ u=$(id -u live); w=$(ls /run/user/$u/ | grep -E '^(nexus-)?wayland-[0-9]+$' | tail -1); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); cd /home/live; setsid runuser -u live -- env HOME=/home/live USER=live SHELL=/usr/bin/zsh LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/$u WAYLAND_DISPLAY=$w NEXUS_SOCKET=$s XDG_CURRENT_DESKTOP=NexusOS DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$u/bus sh /home/live/.run.sh >/tmp/run.log 2>&1 </dev/null & sleep 1; cat /tmp/run.log
+
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg windows
+{"reply":"windows","windows":[{"id":13,"title":"~","app_id":"org.nexusos.Terminal","output":"Virtual-1","workspace":0,"rect":{"x":486,"y":138,"w":948,"h":784},"state":"floating","focused":true,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":2393}]}
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg close 13
+{"reply":"ok"}
+-> 0
+$ mkdir -p $(dirname /home/live/engine.py); echo IyEvdXNyL2Jpbi9lbnYgcHl0aG9uMwoiIiJTdGFuZHMgaW4gZm9yIG5leHVzLWluc3RhbGxlciBpbiB0aGUgc21va2UgdGVzdCBvZiB0aGUgc2V0dXAgd2luZG93LgoKQSBMZW5vdm8tbGlrZSBkaXNrOiBXaW5kb3dzIDExLCBQb3AhX09TIGFuZCBmcmVlIHNwYWNlLiBGQUtFX01PREUgY2hhbmdlcyBob3cKaXQgYmVoYXZlczogInJlZnVzZSIgKHRoZSBwbGFuKSwgImZhaWwiIG9yICJkaWUiICh0aGUgaW5zdGFsbCkuCkl0IHdyaXRlcyBub3RoaW5nIGJ1dCAkRkFLRV9PVVQuCiIiIgppbXBvcnQganNvbgppbXBvcnQgb3MKaW1wb3J0IHN5cwppbXBvcnQgdGltZQoKTU9ERSA9IG9zLmVudmlyb24uZ2V0KCJGQUtFX01PREUiLCAiIikKT1VUID0gb3MuZW52aXJvbi5nZXQoIkZBS0VfT1VUIiwgIi9kZXYvbnVsbCIpClNFQ1RPUiA9IDUxMgpHSUIgPSAyICogMTAyNCAqIDEwMjQgICMgc2VjdG9ycwoKCmRlZiBwYXJ0KG4sIHN0YXJ0LCBnaWIsIGtpbmQsIGZzdHlwZSwgKiptb3JlKToKICAgIHJldHVybiB7Im51bWJlciI6IG4sICJwYXRoIjogZiIvZGV2L3ZkYXtufSIsICJzdGFydCI6IHN0YXJ0LCAic2VjdG9ycyI6IGludChnaWIgKiBHSUIpLAogICAgICAgICAgICAia2luZCI6IGtpbmQsICJmc3R5cGUiOiBmc3R5cGUsICoqbW9yZX0KCgpkZWYgY2hvaWNlKG1vZGUsIG5hbWU9IiIsIHBhcnRfcGF0aD1Ob25lLCBsZWFzdD0yNCwgbW9zdD0wLCBkZWZhdWx0PTAsIHJlZnVzYWw9Tm9uZSk6CiAgICByZXR1cm4geyJtb2RlIjogbW9kZSwgImZyb20iOiBwYXJ0X3BhdGgsICJuYW1lIjogbmFtZSwgIm1pbl9naWIiOiBsZWFzdCwgIm1heF9naWIiOiBtb3N0LAogICAgICAgICAgICAiZGVmYXVsdF9naWIiOiBkZWZhdWx0LCAicmVmdXNhbCI6IHJlZnVzYWx9CgoKZGVmIHByb2JlKCk6CiAgICBhdCA9IDIwNDgKICAgIHBhcnRzID0gW10KICAgIGZvciBuLCBnaWIsIGtpbmQsIGZzdHlwZSwgbW9yZSBpbiBbCiAgICAgICAgICAgICgxLCAxLCAiQzEyQTczMjgtRjgxRi0xMUQyLUJBNEItMDBBMEM5M0VDOTNCIiwgInZmYXQiLCB7ImVzcCI6IHsiZnJlZV9ieXRlcyI6IDUwMCA8PCAyMH19KSwKICAgICAgICAgICAgKDIsIDIwMCwgIkVCRDBBMEEyLUI5RTUtNDQzMy04N0MwLTY4QjZCNzI2OTlDNyIsICJudGZzIiwgeyJ3aW5kb3dzIjogVHJ1ZX0pLAogICAgICAgICAgICAoMywgMTUwLCAiMEZDNjNEQUYtODQ4My00NzcyLThFNzktM0Q2OUQ4NDc3REU0IiwgImV4dDQiLCB7ImxpbnV4IjogIlBvcCFfT1MgMjQuMDQgTFRTIn0pXToKICAgICAgICBwYXJ0cy5hcHBlbmQocGFydChuLCBhdCwgZ2liLCBraW5kLCBmc3R5cGUsICoqbW9yZSkpCiAgICAgICAgYXQgKz0gaW50KGdpYiAqIEdJQikKICAgIGRpc2sgPSB7CiAgICAgICAgInBhdGgiOiAiL2Rldi92ZGEiLCAiYnl0ZXMiOiA0NzYgPDwgMzAsICJzZWN0b3IiOiBTRUNUT1IsICJtb2RlbCI6ICJTS0h5bml4IDUxMkdCIiwKICAgICAgICAidGFibGUiOiAiZ3B0IiwgInBhcnRpdGlvbnMiOiBwYXJ0cywgImZyZWUiOiBbW2F0LCAxMjUgKiBHSUJdXSwKICAgICAgICAic3lzdGVtcyI6IFsKICAgICAgICAgICAgeyJraW5kIjogIndpbmRvd3MiLCAibmFtZSI6ICJXaW5kb3dzIDExIiwgInBhcnQiOiAiL2Rldi92ZGEyIiwgImZyZWVfYnl0ZXMiOiAxMjAgPDwgMzB9LAogICAgICAgICAgICB7ImtpbmQiOiAibGludXgiLCAibmFtZSI6ICJQb3AhX09TIDI0LjA0IExUUyIsICJwYXJ0IjogIi9kZXYvdmRhMyIsICJmcmVlX2J5dGVzIjogOTAgPDwgMzB9LAogICAgICAgIF0sCiAgICAgICAgImNob2ljZXMiOiBbCiAgICAgICAgICAgIGNob2ljZSgiYWxvbmdzaWRlLXdpbmRvd3MiLCAiV2luZG93cyAxMSIsICIvZGV2L3ZkYTIiLCBtb3N0PTIyMCwgZGVmYXVsdD0xMTApLAogICAgICAgICAgICBjaG9pY2UoImFsb25nc2lkZS1saW51eCIsICJQb3AhX09TIDI0LjA0IExUUyIsICIvZGV2L3ZkYTMiLAogICAgICAgICAgICAgICAgICAgcmVmdXNhbD17ImNvZGUiOiAibGludXgtbGF5b3V0IiwgIm1lc3NhZ2UiOgogICAgICAgICAgICAgICAgICAgICAgICAgICAgIlBvcCFfT1MgMjQuMDQgTFRTIGlzIGVuY3J5cHRlZCwgYW5kIGNhbm5vdCBiZSBtYWRlIHNtYWxsZXIgaGVyZS4gTWFrZSBmcmVlIHNwYWNlICIKICAgICAgICAgICAgICAgICAgICAgICAgICAgICJpbnNpZGUgdGhhdCBzeXN0ZW0gb3IgaW4gV2luZG93cywgdGhlbiBjaG9vc2UgXCJGcmVlIHNwYWNlXCIuIE5vdGhpbmcgd2FzIGNoYW5nZWQuIn0pLAogICAgICAgICAgICBjaG9pY2UoInVzZS1mcmVlLXNwYWNlIiwgbW9zdD0xMjUsIGRlZmF1bHQ9MTI1KSwKICAgICAgICAgICAgY2hvaWNlKCJlcmFzZS1kaXNrIiwgZGVmYXVsdD00NzUpLAogICAgICAgIF0sCiAgICB9CiAgICByZXR1cm4geyJmaXJtd2FyZSI6ICJ1ZWZpIiwgInJhbV9taWIiOiAxNjAwMCwgIm52aWRpYV9ncHUiOiBUcnVlLCAiZGlza3MiOiBbZGlza119CgoKZGVmIHBsYW4oYW5zd2Vycyk6CiAgICBpZiBNT0RFID09ICJyZWZ1c2UiOgogICAgICAgIHJldHVybiB7ImVycm9yIjogeyJjb2RlIjogImNoYW5nZWQiLCAibWVzc2FnZSI6ICJUaGUgZGlzayBpcyBpbiB1c2UuIE5vdGhpbmcgd2FzIGNoYW5nZWQuIn19CiAgICBzdGFydCA9IDIwNDggKyAzNTEgKiBHSUIKICAgIGtlZXBzID0gW10gaWYgYW5zd2Vyc1sibW9kZSJdID09ICJlcmFzZS1kaXNrIiBlbHNlIFsiV2luZG93cyAxMSIsICJQb3AhX09TIDI0LjA0IExUUyJdCiAgICBlcmFzZXMgPSBbIldpbmRvd3MgMTEiLCAiUG9wIV9PUyAyNC4wNCBMVFMiXSBpZiBub3Qga2VlcHMgZWxzZSBbXQogICAgc2l6ZSA9IChhbnN3ZXJzLmdldCgic2l6ZV9naWIiKSBvciAxMDApICogR0lCCiAgICByZXR1cm4gewogICAgICAgICJ0b2tlbiI6ICJ0MSIsICJmaW5nZXJwcmludCI6ICJmIiwgImFuc3dlcnMiOiBhbnN3ZXJzLCAia2VlcHMiOiBrZWVwcywgImVyYXNlcyI6IGVyYXNlcywKICAgICAgICAiY2hhbmdlcyI6IFsiQmFjayB1cCB0aGUgcGFydGl0aW9uIHRhYmxlIG9mIC9kZXYvdmRhLiIsCiAgICAgICAgICAgICAgICAgICAgIlVzZSBvbmx5IHVudXNlZCBzcGFjZS4gTm8gZXhpc3RpbmcgcGFydGl0aW9uIGlzIGNoYW5nZWQgb3IgZm9ybWF0dGVkLiIsCiAgICAgICAgICAgICAgICAgICAgIkNyZWF0ZSBhIE5leHVzT1MgcGFydGl0aW9uLiIsIGYiU2V0IGxhbmd1YWdlIHthbnN3ZXJzWydsb2NhbGUnXX0uIl0sCiAgICAgICAgIndhcm5pbmdzIjogWyJCaXRMb2NrZXIgaXMgb246IGtlZXAgaXRzIHJlY292ZXJ5IGtleSBhdCBoYW5kLiJdLAogICAgICAgICJsYXlvdXQiOiB7ImRpc2siOiAiL2Rldi92ZGEiLCAidWVmaSI6IFRydWUsICJ0YWJsZSI6ICJncHQiLCAid2lwZSI6IG5vdCBrZWVwcywgInNocmluayI6IE5vbmUsCiAgICAgICAgICAgICAgICAgICAiYmlvc19ib290IjogTm9uZSwgImVzcCI6IHsiRXhpc3RpbmciOiAiL2Rldi92ZGExIn0sICJib290IjogTm9uZSwKICAgICAgICAgICAgICAgICAgICJyb290IjogeyJOZXciOiB7InN0YXJ0Ijogc3RhcnQsICJzZWN0b3JzIjogc2l6ZX19LCAic3dhcF9taWIiOiA4MTkyLCAiZHVhbF9ib290IjogYm9vbChrZWVwcyl9LAogICAgfQoKCmRlZiBlbWl0KHZhbHVlKToKICAgIHByaW50KGpzb24uZHVtcHModmFsdWUpLCBmbHVzaD1UcnVlKQoKCmRlZiBtYWluKCk6CiAgICBhcmdzID0gc3lzLmFyZ3ZbMTpdCiAgICB3aXRoIG9wZW4oT1VULCAiYSIpIGFzIGY6CiAgICAgICAgZi53cml0ZSgiICIuam9pbihhcmdzKSArICJcbiIpCiAgICBpZiBhcmdzWzBdID09ICJwcm9iZSI6CiAgICAgICAgZW1pdChwcm9iZSgpKQogICAgZWxpZiBhcmdzWzBdID09ICJwbGFuIjoKICAgICAgICBhbnN3ZXJzID0ganNvbi5sb2FkKHN5cy5zdGRpbikKICAgICAgICB3aXRoIG9wZW4oT1VULCAiYSIpIGFzIGY6CiAgICAgICAgICAgIGYud3JpdGUoImFuc3dlcnMgIiArIGpzb24uZHVtcHMoYW5zd2VycykgKyAiXG4iKQogICAgICAgIGVtaXQocGxhbihhbnN3ZXJzKSkKICAgIGVsaWYgYXJnc1swXSA9PSAiYXBwbHkiOgogICAgICAgIHNlY3JldHMgPSBqc29uLmxvYWQoc3lzLnN0ZGluKQogICAgICAgIHdpdGggb3BlbihPVVQsICJhIikgYXMgZjoKICAgICAgICAgICAgZi53cml0ZShmInBhc3N3b3JkLW9uLXN0ZGluIHtsZW4oc2VjcmV0c1sncGFzc3dvcmQnXSl9XG4iKQogICAgICAgIGZvciBzdGVwLCBwZXJjZW50LCBtZXNzYWdlIGluIFsoImJhY2t1cCIsIDMsICJTYXZpbmcgYSBjb3B5IG9mIHRoZSBwYXJ0aXRpb24gdGFibGUiKSwKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgKCJjb3B5IiwgNDAsICJDb3B5aW5nIE5leHVzT1MiKSwKICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgKCJib290bG9hZGVyIiwgOTIsICJJbnN0YWxsaW5nIHRoZSBib290IG1lbnUiKV06CiAgICAgICAgICAgIGVtaXQoeyJldmVudCI6ICJwcm9ncmVzcyIsICJzdGVwIjogc3RlcCwgInBlcmNlbnQiOiBwZXJjZW50LCAibWVzc2FnZSI6IG1lc3NhZ2V9KQogICAgICAgICAgICB0aW1lLnNsZWVwKDEuNSkKICAgICAgICBpZiBNT0RFID09ICJkaWUiOgogICAgICAgICAgICBzeXMuZXhpdCgzKQogICAgICAgIGlmIE1PREUgPT0gImZhaWwiOgogICAgICAgICAgICBlbWl0KHsiZXZlbnQiOiAiZXJyb3IiLCAibWVzc2FnZSI6ICJjb3B5aW5nIHRoZSBzeXN0ZW0gZmFpbGVkOiBObyBzcGFjZSBsZWZ0IG9uIGRldmljZSIsCiAgICAgICAgICAgICAgICAgICJkaXNrX3N0YXRlIjogIllvdXIgb3RoZXIgc3lzdGVtcyBzdGFydCBhcyBiZWZvcmUuIFRoZSBOZXh1c09TIHBhcnRpdGlvbnMgYXJlIHVuZmluaXNoZWQuIn0pCiAgICAgICAgICAgIHN5cy5leGl0KDEpCiAgICAgICAgZW1pdCh7ImV2ZW50IjogImRvbmUiLCAid2FybmluZ3MiOiBbIkJpdExvY2tlciBpcyBvbjoga2VlcCBpdHMgcmVjb3Zlcnkga2V5IGF0IGhhbmQuIl0sCiAgICAgICAgICAgICAgIm90aGVycyI6IFsiV2luZG93cyAxMSIsICJQb3AhX09TIDI0LjA0IExUUyJdfSkKCgptYWluKCkK | base64 -d >/home/live/engine.py; chmod 644 /home/live/engine.py; chown live: /home/live/engine.py
+
+-> 0
+$ mkdir -p $(dirname /home/live/.run.sh); echo TkVYVVNfU0VUVVBfRU5HSU5FPSdweXRob24zIC9ob21lL2xpdmUvZW5naW5lLnB5JyBORVhVU19TRVRVUF9ERUJVRz0vcnVuL3VzZXIvJChpZCAtdSkvc2V0dXAuc29jayBuZXh1cy1zZXR1cA== | base64 -d >/home/live/.run.sh; chmod 644 /home/live/.run.sh; chown live: /home/live/.run.sh
+
+-> 0
+$ u=$(id -u live); w=$(ls /run/user/$u/ | grep -E '^(nexus-)?wayland-[0-9]+$' | tail -1); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); cd /home/live; setsid runuser -u live -- env HOME=/home/live USER=live SHELL=/usr/bin/zsh LANG=C.UTF-8 XDG_RUNTIME_DIR=/run/user/$u WAYLAND_DISPLAY=$w NEXUS_SOCKET=$s XDG_CURRENT_DESKTOP=NexusOS DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$u/bus sh /home/live/.run.sh >/tmp/run.log 2>&1 </dev/null & sleep 1; cat /tmp/run.log
+
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg windows
+{"reply":"windows","windows":[{"id":14,"title":"Install NexusOS","app_id":"org.nexusos.Setup","output":"Virtual-1","workspace":0,"rect":{"x":410,"y":200,"w":1100,"h":660},"state":"floating","focused":true,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":2492}]}
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg windows
+{"reply":"windows","windows":[{"id":14,"title":"Install NexusOS","app_id":"org.nexusos.Setup","output":"Virtual-1","workspace":0,"rect":{"x":410,"y":200,"w":1100,"h":660},"state":"floating","focused":true,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":2492}]}
+-> 0
+$ u=$(id -u live); s=$(ls /run/user/$u/nexus-wayland-*.sock | tail -1); runuser -u live -- env NEXUS_SOCKET=$s nexus-msg windows
+{"reply":"windows","windows":[{"id":14,"title":"Install NexusOS","app_id":"org.nexusos.Setup","output":"Virtual-1","workspace":0,"rect":{"x":410,"y":200,"w":1100,"h":660},"state":"floating","focused":true,"minimized":false,"above":false,"x11":false,"decorated":false,"pid":2492}]}
+-> 0
