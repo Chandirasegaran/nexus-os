@@ -24,7 +24,6 @@ use std::{
     process::{Command, Stdio},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -32,6 +31,11 @@ use store::Store;
 
 /// Connections handled at once; more are turned away.
 const AT_ONCE: usize = 8;
+/// The most of them one account may hold, so that no program of one user keeps
+/// everybody else from their PIN. Root, which signs people in, is not held back.
+const AT_ONCE_EACH: usize = 4;
+/// A request that is not all here by then is dropped.
+const SENDING: Duration = Duration::from_secs(3);
 /// To check that a password held is still the account's. Short, because a
 /// sign-in waits for it.
 const STILL: Duration = Duration::from_secs(8);
@@ -56,6 +60,33 @@ enum After {
     Nothing,
     /// An account without a PIN: keep the password if it has a face.
     Face { uid: u32, name: String, password: Secret },
+}
+
+/// The places for connections: who holds how many.
+#[derive(Default)]
+struct Places(Mutex<HashMap<u32, usize>>);
+
+impl Places {
+    fn take(&self, uid: u32) -> bool {
+        let Ok(mut held) = self.0.lock() else {
+            return false;
+        };
+        let all: usize = held.values().sum();
+        let own = held.get(&uid).copied().unwrap_or(0);
+        if all >= AT_ONCE || (uid != 0 && own >= AT_ONCE_EACH) {
+            return false;
+        }
+        held.insert(uid, own + 1);
+        true
+    }
+
+    fn give_back(&self, uid: u32) {
+        if let Ok(mut held) = self.0.lock()
+            && let Some(own) = held.get_mut(&uid)
+        {
+            *own = own.saturating_sub(1);
+        }
+    }
 }
 
 /// The account a request is about: the asker's own, or any for root.
@@ -333,7 +364,12 @@ impl Service {
         let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
         let mut request = vec![0u8; REQUEST_LIMIT + 1];
         let mut len = 0;
+        // The read timeout is for one read: a byte now and then would pass it.
+        let start = Instant::now();
         while len < request.len() {
+            if start.elapsed() > SENDING {
+                return;
+            }
             match stream.read(&mut request[len..]) {
                 Ok(0) => break,
                 Ok(n) => len += n,
@@ -481,20 +517,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         passwd: "/etc/passwd".into(),
         shadow: "/etc/shadow".into(),
     });
-    let busy = Arc::new(AtomicUsize::new(0));
+    let places = Arc::new(Places::default());
     for stream in listener.incoming() {
         let Ok(stream) = stream else {
             std::thread::sleep(Duration::from_millis(100));
             continue;
         };
-        if busy.fetch_add(1, Ordering::SeqCst) >= AT_ONCE {
-            busy.fetch_sub(1, Ordering::SeqCst);
+        let Some(peer) = peer_uid(&stream) else {
+            continue;
+        };
+        if !places.take(peer) {
             continue;
         }
-        let (service, busy) = (service.clone(), busy.clone());
+        let (service, places) = (service.clone(), places.clone());
         std::thread::spawn(move || {
             service.serve(stream);
-            busy.fetch_sub(1, Ordering::SeqCst);
+            places.give_back(peer);
         });
     }
     Ok(())
@@ -653,5 +691,35 @@ mod tests {
         for name in ["bala", "c", "d", "gone", "ash"] {
             assert!(password_locked(name, shadow), "{name}");
         }
+    }
+
+    #[test]
+    fn a_request_sent_slowly_does_not_keep_its_place() {
+        let (service, _) = service("slow");
+        let (mut theirs, ours) = UnixStream::pair().unwrap();
+        let sender = std::thread::spawn(move || {
+            for _ in 0..30 {
+                if theirs.write_all(b"x").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(300));
+            }
+        });
+        let start = Instant::now();
+        service.serve(ours);
+        assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+        sender.join().unwrap();
+    }
+
+    #[test]
+    fn one_account_cannot_take_every_place() {
+        let places = Places::default();
+        let one = (0..AT_ONCE).filter(|_| places.take(1000)).count();
+        assert_eq!(one, AT_ONCE_EACH);
+        assert!(places.take(1001) && places.take(0));
+        places.give_back(1000);
+        assert!(places.take(1000));
+        let root = (0..AT_ONCE * 2).filter(|_| places.take(0)).count();
+        assert_eq!(root, AT_ONCE - AT_ONCE_EACH - 2);
     }
 }
