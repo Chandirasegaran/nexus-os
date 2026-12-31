@@ -75,6 +75,8 @@ window) and `update-itself.sh` (what installs by itself) (containers);
   `/var/lib/nexus/apps`, repacks each package that will change or be removed
   using `dpkg-repack` into `/var/lib/nexus/apps/undo/<id>/debs/`, and atomically
   writes `manifest.json` last (keeping the last 2 complete snapshots).
+  The `undo` folder is for root alone (0700, tightened on an older install):
+  the repacked packages hold the computer's own settings files.
 - When space is tight, `plan.undo_room` is false and the window offers to free
   space or continue without an undo (`without_undo = true`).
 - While a complete undo exists, `/boot/nexus-undo-available` is present so GRUB

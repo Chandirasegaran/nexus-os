@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     fs, io,
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -193,6 +193,15 @@ impl Work {
             .recursive(true)
             .mode(0o755)
             .create(&self.state)?;
+        // The kept packages carry the computer's own settings files, with the
+        // passwords that only root may read in some of them.
+        let undo = self.undo().0;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&undo)?;
+        // One made by an earlier NexusOS was open to everyone.
+        fs::set_permissions(&undo, fs::Permissions::from_mode(0o700))?;
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -758,6 +767,32 @@ mod tests {
         assert!(!dir.join(gone).exists());
         assert!(dir.join(stays).exists() && dir.join("other_1_all.deb").exists());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn kept_packages_are_for_root_alone() {
+        let state = std::env::temp_dir().join(format!("nexus-undo-mode-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&state);
+        // As an older NexusOS left it: open to everyone, a package inside.
+        fs::create_dir_all(state.join("undo/1/debs")).unwrap();
+        fs::set_permissions(state.join("undo"), fs::Permissions::from_mode(0o755)).unwrap();
+        let w = Work {
+            state: state.clone(),
+        };
+        let mode = || {
+            fs::metadata(state.join("undo"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o7777
+        };
+        w.prepare().unwrap();
+        assert_eq!(mode(), 0o700);
+        // And on a new computer, before anything is kept.
+        fs::remove_dir_all(state.join("undo")).unwrap();
+        w.prepare().unwrap();
+        assert_eq!(mode(), 0o700);
+        fs::remove_dir_all(state).unwrap();
     }
 
     #[test]
