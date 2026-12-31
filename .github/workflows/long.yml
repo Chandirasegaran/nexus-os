@@ -1,0 +1,36 @@
+name: Long test
+# Installs the released ISO in a virtual machine and uses it for hours.
+# Push to ci/long; the result lands on the branch long-result.
+on:
+  push:
+    branches: ["ci/long"]
+permissions:
+  contents: write
+env:
+  # Whole run in minutes, installation included. 30 for a first try, 330 for the real one.
+  MINUTES: "30"
+jobs:
+  long:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: QEMU
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy qemu-system-x86 qemu-utils ovmf imagemagick tesseract-ocr >/dev/null
+          sudo chmod 666 /dev/kvm
+      - name: The released ISO
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download v0.1.2.1 -p '*.iso' -p SHA256SUMS
+          grep iso SHA256SUMS | sha256sum -c -
+      - name: Long use
+        run: |
+          hours=$(python3 -c "print($MINUTES / 60)")
+          timeout -s TERM -k 5m 340m python3 -B tools/iso/long_test.py nexusos-0.1.2.1-amd64.iso "$RUNNER_TEMP/long" --hours "$hours"
+      - name: Keep the result on a branch
+        if: always()
+        run: |
+          cd "$RUNNER_TEMP/long" && du -sh . && rm -f ./*.log.old
+          git init -q -b long-result && git add . && git -c user.name=ci -c user.email=ci@localhost commit -qm "Long test result"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" long-result
