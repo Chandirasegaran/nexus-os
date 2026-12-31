@@ -372,7 +372,7 @@ impl Copy<'_> {
 
     fn big_enough(&self, mount: Use, sectors: u64) -> Result<(), Refusal> {
         let least = least_mib(mount) << 20;
-        if sectors * self.disk.sector < least {
+        if sectors.saturating_mul(self.disk.sector) < least {
             return refuse(
                 "too-small",
                 format!("{} needs at least {}.", mount.path(), human(least)),
