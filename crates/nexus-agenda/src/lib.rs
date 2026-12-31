@@ -159,6 +159,38 @@ pub fn poke() {
     }
 }
 
+/// Whether this computer can wake itself from sleep: a hardware clock with an
+/// alarm that is let wake it. `sys` is `/sys`.
+pub fn can_wake(sys: &Path) -> bool {
+    std::fs::read_dir(sys.join("class/rtc"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|rtc| {
+            let rtc = rtc.path();
+            // The kernel makes `wakealarm` only for a clock that can; it can
+            // still be switched off.
+            rtc.join("wakealarm").exists()
+                && std::fs::read_to_string(rtc.join("device/power/wakeup"))
+                    .map_or(true, |s| s.trim() != "disabled")
+        })
+}
+
+#[test]
+fn a_computer_without_a_wake_alarm_is_told_apart() {
+    let sys = test_dir("wake");
+    assert!(!can_wake(&sys));
+    let rtc = sys.join("class/rtc/rtc0");
+    std::fs::create_dir_all(rtc.join("device/power")).unwrap();
+    assert!(!can_wake(&sys));
+    std::fs::write(rtc.join("wakealarm"), "").unwrap();
+    assert!(can_wake(&sys));
+    std::fs::write(rtc.join("device/power/wakeup"), "disabled\n").unwrap();
+    assert!(!can_wake(&sys));
+    std::fs::write(rtc.join("device/power/wakeup"), "enabled\n").unwrap();
+    assert!(can_wake(&sys));
+}
+
 pub fn is_ics(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("ics") || e.eq_ignore_ascii_case("ical"))

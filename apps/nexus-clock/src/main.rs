@@ -95,6 +95,8 @@ pub struct Clock {
     pub custom: String,
     pub sounds: Vec<Variant>,
     effects: Effects,
+    /// Whether the computer can wake itself for an alarm.
+    pub wakes: bool,
     /// Only the newest tick counts.
     beat: u32,
 }
@@ -372,6 +374,9 @@ impl App for Clock {
             found: Vec::new(),
             edit: None,
             custom: String::new(),
+            wakes: nexus_agenda::can_wake(std::path::Path::new(
+                &std::env::var("NEXUS_SYSFS").unwrap_or_else(|_| "/sys".into()),
+            )),
             sounds: effects.variants(Event::Alarm),
             effects,
             beat: 0,
@@ -591,6 +596,7 @@ impl App for Clock {
             "total": self.data.watch.total(now),
             "laps": self.data.watch.laps.len(),
             "editing": self.edit.is_some(),
+            "wakes": self.wakes,
             "pick": self.pick,
         })
     }

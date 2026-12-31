@@ -182,6 +182,50 @@ pub fn next(clock: &Data, agenda: &Agenda, now: DateTime<Utc>, local: Tz) -> Dat
         .map_or(month, |d| d.at)
 }
 
+/// The next alarm or running timer to ring, a snoozed one included. Event
+/// reminders wake nothing.
+pub fn next_ring(
+    clock: &Data,
+    snoozed: &[Due],
+    now: DateTime<Utc>,
+    local: Tz,
+) -> Option<DateTime<Utc>> {
+    let alarms = clock.alarms.iter().filter_map(|a| a.next_after(now, local));
+    let timers = clock
+        .timers
+        .iter()
+        .filter_map(|t| DateTime::from_timestamp_millis(t.ends?));
+    let again = snoozed
+        .iter()
+        .filter(|d| d.kind != Kind::Reminder)
+        .map(|d| d.at);
+    alarms
+        .chain(timers)
+        .chain(again)
+        .filter(|at| *at > now)
+        .min()
+}
+
+/// How long before an alarm the computer is woken.
+pub const LEAD: Duration = Duration::seconds(30);
+/// The system takes no wake further off than this (`nexus-system`).
+const FURTHEST: Duration = Duration::days(8);
+
+/// When to wake a sleeping computer for what rings at `ring`, in seconds since
+/// 1970; 0 for no wake. Close to the ring a last one just before it remains, in
+/// case the computer goes to sleep again.
+pub fn wake_for(ring: Option<DateTime<Utc>>, now: DateTime<Utc>) -> u64 {
+    let Some(ring) = ring else { return 0 };
+    let mut wake = ring - LEAD;
+    if wake <= now {
+        wake = ring - Duration::seconds(3);
+    }
+    if wake <= now || wake - now > FURTHEST {
+        return 0;
+    }
+    u64::try_from(wake.timestamp()).unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,5 +279,67 @@ mod tests {
         // Three days off: the daily alarm is said once.
         let late = due(&data, &agenda, at(8, 0), at(8, 0) + Duration::days(3), local, true);
         assert_eq!(late.iter().filter(|d| d.kind == Kind::Alarm).count(), 1);
+    }
+
+    #[test]
+    fn only_alarms_and_timers_wake_the_computer() {
+        let local = Tz::Europe__Berlin;
+        let day = |d| chrono::NaiveDate::from_ymd_opt(2027, 3, d).unwrap();
+        let at = |d, h, m| instant(local, day(d).and_hms_opt(h, m, 0).unwrap());
+        let mut data = Data {
+            alarms: vec![clock::Alarm {
+                hour: 7,
+                days: 127,
+                on: true,
+                since: at(26, 0, 0).timestamp(),
+                ..Default::default()
+            }],
+            ..Data::default()
+        };
+        // 28 March 2027 has 23 hours there: the alarm stays at 7 on the wall.
+        let night = at(27, 23, 0);
+        let ring = next_ring(&data, &[], night, local);
+        assert_eq!(ring, Some(at(28, 7, 0)));
+        assert_eq!(at(28, 7, 0) - at(27, 7, 0), Duration::hours(23));
+        assert_eq!(wake_for(ring, night), at(28, 6, 59).timestamp() as u64 + 30);
+        // Snoozed alarms count, snoozed reminders do not.
+        let snoozed = |kind| Due {
+            at: night + Duration::minutes(5),
+            kind,
+            title: String::new(),
+            body: String::new(),
+            sound: String::new(),
+            snooze: 5,
+        };
+        assert_eq!(next_ring(&data, &[snoozed(Kind::Reminder)], night, local), ring);
+        assert_eq!(
+            next_ring(&data, &[snoozed(Kind::Alarm)], night, local),
+            Some(night + Duration::minutes(5))
+        );
+        data.timers = vec![Timer {
+            ends: Some((night + Duration::minutes(1)).timestamp_millis()),
+            ..Default::default()
+        }];
+        assert_eq!(
+            next_ring(&data, &[], night, local),
+            Some(night + Duration::minutes(1))
+        );
+        // Off: no wake.
+        data.timers.clear();
+        data.alarms[0].on = false;
+        assert_eq!(wake_for(next_ring(&data, &[], night, local), night), 0);
+    }
+
+    #[test]
+    fn the_wake_is_a_little_before_the_ring() {
+        let now = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let in_s = |s| Some(now + Duration::seconds(s));
+        let at = |s: u64| 1_800_000_000 + s;
+        assert_eq!(wake_for(in_s(3600), now), at(3570));
+        // Too close for the lead: just before.
+        assert_eq!(wake_for(in_s(20), now), at(17));
+        for none in [None, in_s(2), in_s(-60), in_s(9 * 86_400)] {
+            assert_eq!(wake_for(none, now), 0, "{none:?}");
+        }
     }
 }

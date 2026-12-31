@@ -59,6 +59,14 @@ expect "counted" true st 'a["total"] >= 700'
 shot stopwatch
 pass "stopwatch"
 
+# Where the computer cannot wake itself, the alarms page says so.
+kill "$app"; wait "$app" 2>/dev/null || true
+mkdir -p "$out/no-rtc"
+NEXUS_SYSFS=$out/no-rtc start
+key 2; is "no wake" False 'a["wakes"] or "False"'
+shot no-wake
+key 4
+
 # The timer set in the window rings with the window closed.
 remind; wait "$remind_pid" || fail "nexus-remind failed: $(cat "$out/remind.log")"
 conf=$XDG_RUNTIME_DIR/systemd/user/nexus-remind.timer.d/next.conf

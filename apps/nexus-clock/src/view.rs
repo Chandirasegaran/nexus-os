@@ -171,6 +171,15 @@ impl Clock {
         column![top, field, Self::list(ui, rows)].spacing(10).into()
     }
 
+    /// Said only where an alarm cannot wake the computer.
+    fn no_wake<'a>(&self, ui: Ui) -> Option<Element<'a, Msg>> {
+        (!self.wakes).then(|| {
+            ui.muted("This computer cannot wake itself. Nothing rings while it sleeps or is off.")
+                .size(13)
+                .into()
+        })
+    }
+
     fn alarms<'a>(&'a self, ui: Ui) -> Element<'a, Msg> {
         let mut rows = column![];
         for (i, a) in self.data.alarms.iter().enumerate() {
@@ -210,17 +219,18 @@ impl Clock {
             rows = rows.push(card(ui, self.pick == Some(i), line));
         }
         if self.data.alarms.is_empty() {
-            rows = rows.push(ui.muted("No alarms. They ring also when this window is closed."));
+            rows = rows.push(ui.muted(
+                "No alarms. They ring with this window closed, not with the computer off.",
+            ));
         }
-        column![
-            Self::list(ui, rows),
-            row![
+        column![Self::list(ui, rows)]
+            .push(self.no_wake(ui))
+            .push(row![
                 Space::new().width(Length::Fill),
                 ui.button("New alarm", Kind::Solid, Some(Msg::NewAlarm), false),
-            ]
-        ]
-        .spacing(10)
-        .into()
+            ])
+            .spacing(10)
+            .into()
     }
 
     fn timers<'a>(&'a self, ui: Ui) -> Element<'a, Msg> {
@@ -281,6 +291,7 @@ impl Clock {
             rows = rows.push(ui.muted("Timers ring also when this window is closed."));
         }
         column![presets, custom, Self::list(ui, rows)]
+            .push(self.no_wake(ui))
             .spacing(10)
             .into()
     }

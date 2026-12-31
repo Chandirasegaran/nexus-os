@@ -6,10 +6,13 @@
 use chrono::{DateTime, Duration, Utc};
 use nexus_agenda::{
     clock,
-    due::{Due, Kind, due, next},
+    due::{Due, Kind, LEAD, due, next, next_ring, wake_for},
     store::{self, Agenda},
 };
-use nexus_system::sounds::{self, Effects, Event, Outcome};
+use nexus_system::{
+    helper,
+    sounds::{self, Effects, Event, Outcome},
+};
 use rustix::time::{Itimerspec, TimerfdClockId, TimerfdFlags, TimerfdTimerFlags, Timespec};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -24,7 +27,11 @@ use std::{
     },
     time::Instant,
 };
-use zbus::{blocking::Connection, blocking::Proxy, zvariant::Value};
+use zbus::{
+    blocking::Connection,
+    blocking::Proxy,
+    zvariant::{OwnedFd as OwnedValueFd, Value},
+};
 
 /// Older than this when we look, it was missed, not due now.
 const LATE: Duration = Duration::seconds(90);
@@ -109,6 +116,52 @@ fn arm(at: DateTime<Utc>) {
     }
     systemctl(&["daemon-reload"]);
     systemctl(&["restart", "nexus-remind.timer"]);
+}
+
+/// Ask the system to wake the computer at `at` (seconds since 1970, 0 for not
+/// at all). What was asked is remembered until sign-out, when the system drops
+/// it too, so that the root service is not started for nothing.
+fn set_wake(at: u64) {
+    let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") else {
+        return;
+    };
+    let path = PathBuf::from(runtime).join("nexus-wake");
+    let asked = std::fs::read_to_string(&path).ok();
+    if asked.as_deref().unwrap_or("0") == at.to_string() {
+        return;
+    }
+    let call = Connection::system().and_then(|bus| {
+        bus.call_method(
+            Some(helper::BUS_NAME),
+            helper::BUS_PATH,
+            Some(helper::BUS_NAME),
+            "SetWake",
+            &(at,),
+        )
+    });
+    match call {
+        Ok(_) => {
+            if let Err(e) = nexus_config::write_atomic(&path, at.to_string().as_bytes()) {
+                eprintln!("nexus-remind: {e}");
+            }
+        }
+        Err(e) => eprintln!("nexus-remind: the computer will not wake by itself: {e}"),
+    }
+}
+
+/// Keeps logind from putting the computer back to sleep for a closed lid, for
+/// as long as the result is held.
+fn stay_awake() -> zbus::Result<OwnedValueFd> {
+    Connection::system()?
+        .call_method(
+            Some("org.freedesktop.login1"),
+            "/org/freedesktop/login1",
+            Some("org.freedesktop.login1.Manager"),
+            "Inhibit",
+            &("handle-lid-switch", "Clock", "An alarm is due", "block"),
+        )?
+        .body()
+        .deserialize()
 }
 
 /// The sound of an alarm, again and again until told to stop.
@@ -279,6 +332,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut state = load_state();
     let mut open: HashMap<u32, Open> = HashMap::new();
+    let mut awake = None;
+    let ring_for = Duration::seconds(RING.as_secs() as i64);
     loop {
         let now = Utc::now();
         let local = nexus_agenda::local_tz();
@@ -341,7 +396,28 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         state.last = Some(now);
         open.retain(|_, o| now - o.since < WAIT);
 
+        let ring_at = next_ring(&data, &state.snoozed, now, local);
+        set_wake(wake_for(ring_at, now));
+        // Shortly before an alarm and while it rings, a closed lid must not
+        // send the computer back to sleep.
+        let soon = ring_at.is_some_and(|at| at - now <= LEAD * 2);
+        let ringing = open
+            .values()
+            .filter(|o| o.ringing.is_some() && now - o.since < ring_for);
+        let silent_at = ringing.map(|o| o.since + ring_for).max();
+        if !soon && silent_at.is_none() {
+            awake = None;
+        } else if awake.is_none() {
+            awake = stay_awake()
+                .map_err(|e| eprintln!("nexus-remind: cannot stay awake: {e}"))
+                .ok();
+        }
+
         let mut wake = next(&data, &agenda, now, local);
+        // Run shortly before it too, to be there when the computer wakes.
+        if let Some(ready) = ring_at.map(|at| at - LEAD).filter(|at| *at > now) {
+            wake = wake.min(ready);
+        }
         wake = state.snoozed.iter().map(|d| d.at).fold(wake, DateTime::min);
         if let Some(newest) = failed.iter().map(|d| now - d.at).min() {
             // No notification service yet (just signed in): try again soon,
@@ -356,10 +432,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         state.next = Some(wake);
         save_state(&state);
         arm(wake);
-        if open.is_empty() {
+        if open.is_empty() && !soon {
             return Ok(());
         }
-        let expiry = open.values().map(|o| o.since + WAIT).min();
+        let expiry = open.values().map(|o| o.since + WAIT).chain(silent_at).min();
         set_timer(&timer, expiry.map_or(wake, |e| wake.min(e)));
 
         // Sleep until something happens that matters here.

@@ -10,6 +10,7 @@ pub mod boot;
 pub mod firewall;
 pub mod privacy;
 pub mod remote;
+pub mod wake;
 
 use std::{
     collections::HashMap,
@@ -19,7 +20,7 @@ use std::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use async_io::{Async, Timer};
@@ -51,6 +52,7 @@ const MUTELIGHT: &str = "org.nexusos.system.mute-light";
 const OFF: &str = "org.nexusos.system.privacy.off";
 const ON: &str = "org.nexusos.system.privacy.on";
 const PORT: &str = "org.nexusos.system.open-port";
+const WAKE: &str = "org.nexusos.system.wake";
 /// Turning remote access on and widening it; asks for the password.
 const REMOTE_ON: &str = "org.nexusos.system.remote-access";
 /// Looking at it and taking it back; the person at the screen.
@@ -80,6 +82,7 @@ struct Shared {
     ports: Mutex<Vec<(String, Port)>>,
     boost: Mutex<Option<boost::Active>>,
     remote: Mutex<remote::Open>,
+    wake: Mutex<()>,
     busy: AtomicUsize,
     last: std::sync::Mutex<Instant>,
     /// Tells the main loop to look again.
@@ -443,6 +446,29 @@ impl System {
             return Err(Error::InvalidArgs("80 or 100".into()));
         }
         charge_limit(percent).map_err(failed)
+    }
+
+    /// Wake the computer from sleep at `at`, seconds since 1970, for the
+    /// caller; it replaces the caller's earlier one, and 0 drops it.
+    async fn set_wake(
+        &self,
+        at: u64,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> Result<(), Error> {
+        let _busy = self.busy();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| failed("the clock is wrong"))?
+            .as_secs();
+        wake::accept(at, now).map_err(|e| Error::InvalidArgs(e.into()))?;
+        allowed(conn, &header, WAKE).await?;
+        let (uid, _) = uid_of(conn, &header).await?;
+        // One at a time, or two calls could each leave a wake.
+        let _one = self.0.wake.lock().await;
+        wake::set(conn, uid, at)
+            .await
+            .map_err(|e| failed(e.to_string()))
     }
 
     async fn set_keyboard_auto(
@@ -929,6 +955,7 @@ async fn run() -> zbus::Result<()> {
         ports: Mutex::new(Vec::new()),
         boost: Mutex::new(None),
         remote: Mutex::new(remote::Open::default()),
+        wake: Mutex::new(()),
         busy: AtomicUsize::new(0),
         last: std::sync::Mutex::new(Instant::now()),
         poke,

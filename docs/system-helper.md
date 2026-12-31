@@ -29,6 +29,7 @@ opens it (use `sudo` there).
 | `RemoteAllow(name, hash, uuid)`, `RemoteSet(name, hash)`, `RemoteOn()`, `RemoteNetwork(uuid, true)` | switches remote access on, marks a network private | `remote-access` | your password |
 | `RemoteAccount()`, `RemoteOpen()` | gives the name and hash; opens port 3389 while the caller is there | `remote-off` | yes; only `nexus-remoted` |
 | `SetChargeLimit(percent)` | 80 or 100 | `charge-limit` | yes |
+| `SetWake(seconds since 1970)` | wakes the computer from sleep then, for the caller; replaces the caller's earlier one, 0 drops it ([Wake for an alarm](#wake-for-an-alarm)) | `wake` | yes |
 | `SetCameraOff`, `SetMicrophoneOff`, `SetLocationOff` with `true` | switches off | `privacy.off` | yes |
 | the same with `false` | switches on again | `privacy.on` | your password |
 
@@ -115,6 +116,26 @@ has one, Lenovo's `/sys/bus/platform/drivers/ideapad_acpi/*/conservation_mode`
 again after a start (`nexus-charge.service`, and udev rules for a battery or a
 maker's driver that appears late; nothing waits for hardware at start-up). The row in Settings > Power shows only where one of the two
 files exists. Tried with pretend sysfs folders only, not on a laptop.
+
+## Wake for an alarm
+
+`SetWake` takes a time in the future and at most 8 days away, or 0. The helper
+keeps nothing: it makes a transient system timer,
+`nexus-wake-<uid>-<time>-<n>.timer`, with `WakeSystem=yes`, and stops the
+caller's older ones. The timer runs `/bin/true`; waking is all it is for.
+
+- systemd and the kernel hold the time (`CLOCK_REALTIME_ALARM`). Just before
+  sleep the kernel sets the hardware clock's alarm by the time still to go, so
+  it does not matter that our hardware clock is in local time, and a new time
+  zone or daylight saving move nothing.
+- The kernel keeps this apart from `/sys/class/rtc/rtc0/wakealarm`, so
+  `rtcwake` and systemd's suspend-then-hibernate keep their own alarms, and the
+  earliest one wakes.
+- A switched-off computer is not started: the hardware clock is written only on
+  the way to sleep, and the timer is gone after a restart.
+- One for each user. With two users signed in the computer wakes for whichever
+  is earlier. The timer is `PartOf=user@<uid>.service`: signing out drops it.
+- It is gone once it has run.
 
 ## Keyboard light
 
