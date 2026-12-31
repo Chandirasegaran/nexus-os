@@ -14,7 +14,7 @@ use nexus_auth::{
     wait::Wait,
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{Read, Write},
     os::{
         fd::{AsRawFd, FromRawFd},
@@ -49,6 +49,8 @@ struct Service {
     store: Mutex<Store>,
     /// Wrong passwords by account.
     waits: Mutex<HashMap<u32, Wait>>,
+    /// Accounts whose password PAM is being asked about.
+    checking: Mutex<HashSet<u32>>,
     /// Ask PAM whether this is the password of that name.
     pam: Check,
     keys: Memory,
@@ -94,6 +96,23 @@ impl Places {
     }
 }
 
+/// Marks an account as being checked, until dropped.
+struct Checking<'a>(&'a Mutex<HashSet<u32>>, u32);
+
+impl<'a> Checking<'a> {
+    fn start(all: &'a Mutex<HashSet<u32>>, uid: u32) -> Option<Self> {
+        all.lock().ok()?.insert(uid).then(|| Self(all, uid))
+    }
+}
+
+impl Drop for Checking<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut all) = self.0.lock() {
+            all.remove(&self.1);
+        }
+    }
+}
+
 /// The account a request is about: the asker's own, or any for root.
 fn account(peer: u32, name: &str, passwd: &str) -> Option<u32> {
     let uid = passwd.lines().find_map(|line| {
@@ -131,6 +150,11 @@ fn password_locked(name: &str, shadow: &str) -> bool {
 impl Service {
     /// Check the password of `name` through PAM, slower after mistakes.
     fn password(&self, uid: u32, name: &str, password: &[u8]) -> Result<Secret, Reply> {
+        // One try at a time for an account: tries side by side would all pass
+        // before the first wrong one set a wait.
+        let Some(_only) = Checking::start(&self.checking, uid) else {
+            return Err(Reply::Wait(1));
+        };
         let now = Instant::now();
         let left = self
             .waits
@@ -513,6 +537,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let service = Arc::new(Service {
         store: Mutex::new(Store { state, run, pepper }),
         waits: Mutex::default(),
+        checking: Mutex::default(),
         pam: Box::new(move |name, password, limit| {
             let me = Path::new("/proc/self/exe");
             pam::check(me, &pam_service, name, password, limit)
@@ -546,6 +571,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn a_user_reaches_only_their_own_account() {
@@ -594,6 +620,7 @@ mod tests {
         let service = Service {
             store: Mutex::new(Store { state: dir.clone(), run: dir.join("run"), pepper: None }),
             waits: Mutex::default(),
+            checking: Mutex::default(),
             pam: Box::new(move |_, secret, _| {
                 if secret.as_str() == *right.lock().unwrap() {
                     Answer::Yes
@@ -738,5 +765,41 @@ mod tests {
         assert!(places.take(1000));
         let root = (0..AT_ONCE * 2).filter(|_| places.take(0)).count();
         assert_eq!(root, AT_ONCE - AT_ONCE_EACH - 2);
+    }
+
+    #[test]
+    fn two_tries_at_once_ask_pam_only_once() {
+        let (mut service, _) = service("at-once");
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        service.pam = Box::new(move |_, _, _| {
+            count.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(500));
+            Answer::No
+        });
+        let both = std::sync::Barrier::new(2);
+        let replies: Vec<Option<Reply>> = std::thread::scope(|scope| {
+            let guess = || {
+                both.wait();
+                service.password(1000, "asha", b"a guess").err()
+            };
+            [scope.spawn(guess), scope.spawn(guess)].map(|t| t.join().unwrap()).into()
+        });
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        assert!(replies.contains(&Some(Reply::Wait(1))), "{replies:?}");
+    }
+
+    #[test]
+    fn a_try_that_broke_off_does_not_block_the_next() {
+        let (mut service, _) = service("broke-off");
+        service.pam = Box::new(|_, _, _| panic!("PAM broke"));
+        let first = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            service.password(1000, "asha", b"a guess").map(drop)
+        }));
+        assert!(first.is_err());
+        // An early return: not text, so PAM is never asked.
+        assert_eq!(service.password(1000, "asha", &[0xff]).err(), Some(Reply::No));
+        service.pam = Box::new(|_, _, _| Answer::Yes);
+        assert!(service.password(1000, "asha", b"a guess").is_ok());
     }
 }

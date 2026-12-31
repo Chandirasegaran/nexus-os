@@ -47,6 +47,7 @@ release stops until that is done.
 | ID | Where | What was wrong | Test |
 | :--- | :--- | :--- | :--- |
 | SEC-07 | `nexus-authd` | A program could keep every place of the PIN service, by sending slowly or many at once, so that PIN sign-in stopped for everybody (the password still worked) | `a_request_sent_slowly_does_not_keep_its_place`, `one_account_cannot_take_every_place`, `root_always_finds_a_place` |
+| SEC-11 | `nexus-authd` | Password tries sent side by side were all checked before the first wrong one set a wait, so the growing wait could be skipped | `two_tries_at_once_ask_pam_only_once` |
 | SEC-08 | `nexus-greeter` | The note of who signed in last lies in a folder anybody may write to; a pipe planted there before the login screen wrote its own would have stopped it | `a_planted_last_user_is_neither_read_nor_waited_for` |
 | SEC-09 | `nexus-installer` | Every installation kept the TLS key `ssl-cert-snakeoil.key` of the image, which anybody can read out of the ISO. Nothing of NexusOS serves with it; a server installed later might | The command was run inside the files of the 0.1.2.1 image and made a new key; **no installation was tried** |
 | SEC-10 | `nexus-installer` | A huge size in a plan by hand overflowed before it was compared | `refuses_hostile_wishes`, which failed in a debug build |
