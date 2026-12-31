@@ -1,0 +1,56 @@
+sha256:deac5cbf154d159e5275ffccb239d9cdbc09eae20b27aa6aa6db0f8cdcf78f8a
+sha256:c769bd55f422a190c727aba6aba8aea7828afc07c8a99175c137e8fde9fd57ad
+alarm  plan: ERASE the whole disk /dev/vda ( 32.0 GB). Everything on it is lost.  (+14 s)
+alarm  plan: Create a 512 MB EFI System Partition.  (+14 s)
+alarm  plan: Create a 31.5 GB NexusOS partition.  (+14 s)
+alarm  plan: Format it as ext4 and copy NexusOS onto it, with a 2048 MB swap file.  (+14 s)
+alarm  plan: Set language en_GB.UTF-8, keyboard us, time zone Asia/Kolkata, computer name "nexustest". The hardware clock keeps local time, like Windows.  (+14 s)
+alarm  plan: Create the administrator "tester" with zsh. The root account stays locked.  (+14 s)
+alarm  plan: Install the boot menu (GRUB with Debian's signed shim) and start it first. Other boot entries are kept.  (+14 s)
+alarm  {"event":"progress","message":"Saving a copy of the partition table","percent":3,"step":"backup"}  (+14 s)
+alarm  {"event":"progress","message":"Writing the partition table","percent":23,"step":"partition"}  (+14 s)
+alarm  {"event":"progress","message":"Formatting","percent":26,"step":"format"}  (+14 s)
+alarm  {"event":"progress","message":"Copying NexusOS","percent":30,"step":"copy"}  (+17 s)
+alarm  {"event":"progress","message":"Copying NexusOS","percent":40,"step":"copy"}  (+21 s)
+alarm  {"event":"progress","message":"Copying NexusOS","percent":50,"step":"copy"}  (+30 s)
+alarm  {"event":"progress","message":"Copying NexusOS","percent":70,"step":"copy"}  (+50 s)
+alarm  {"event":"progress","message":"Removing the live system's parts","percent":76,"step":"clean"}  (+65 s)
+alarm  {"event":"progress","message":"Writing the settings","percent":78,"step":"configure"}  (+65 s)
+alarm  {"event":"progress","message":"Creating your account","percent":81,"step":"account"}  (+65 s)
+alarm  {"event":"progress","message":"Checking drivers for this computer","percent":84,"step":"drivers"}  (+67 s)
+alarm  {"event":"progress","message":"Preparing the start-up files","percent":88,"step":"initramfs"}  (+67 s)
+alarm  {"event":"progress","message":"Installing the boot menu","percent":92,"step":"bootloader"}  (+85 s)
+alarm  {"event":"progress","message":"Finishing","percent":97,"step":"finish"}  (+86 s)
+alarm  {"event":"progress","message":"NexusOS is installed","percent":100,"step":"done"}  (+86 s)
+alarm  {"event":"done","others":[],"warnings":[]}  (+86 s)
+alarm  [ok] installed: 73 s
+alarm  [ok] progress only goes forward
+alarm  [ok] no mounts or open volumes left
+alarm  [ok] no password in the log
+alarm  [ok] signed in: /home/runner/work/_temp/alarm/work/install/alarm/desktop.png
+alarm  [ok] the hardware clock is in local time
+alarm  [ok] an alarm sets one wake: ['nexus-wake-1000-1798738470-1798737959892963082.timer']
+alarm  [ok] switched off, the wake is gone
+alarm  [ok] set again: ['nexus-wake-1000-1798738110-1798737962016965466.timer']
+alarm  [ok] 30 s before the alarm: ['nexus-wake-1000-1798738110-1798737962016965466.timer']
+alarm  [ok] the screen is locked: /home/runner/work/_temp/alarm/work/install/alarm/locked.png
+alarm  [ok] the computer sleeps: suspended
+alarm  [ok] it wakes by itself: after 144 s
+alarm  [ok] before the alarm: 28.7 s before
+alarm  [ok] the lid lock is held: ModemManager                 0    root   846  ModemManager    sleep             ModemManager needs to reset devices                       delay
+NetworkManager               0    root   809  NetworkManager  sleep             NetworkManager needs to turn off networks                 delay
+UPower                       0    root   1713 upowerd         sleep             Pause device polling                                      delay
+Unattended Upgrades Shutdown 0    root   862  unattended-upgr shutdown          Stop ongoing upgrades or perform upgrades before shutdown delay
+net.reactivated.Fprint       0    root   2062 fprintd         sleep             Suspend fingerprint readers                               delay
+Clock                        1000 tester 2102 nexus-remind    handle-lid-switch An alarm is due                                           block
+NexusOS                      1000 tester 1594 nexus-comp      sleep             Lock the screen first                                     delay
+
+alarm  [ok] the alarm rings on time: 0.0 s after its time
+alarm  [ok] a sound plays
+alarm  [ok] still locked
+alarm  [ok] the ringing over, the lid lock is let go
+alarm  [ok] no wake is left behind
+alarm  [ok] a later alarm: ['nexus-wake-1000-1798741830-1798738261702347201.timer']
+alarm  [ok] signing out drops the wake
+alarm  Dec 31 22:59:00 nexustest systemd[1543]: Started nexus-remind.timer - NexusOS alarms and reminders, at the next due time. | Dec 31 22:59:30 nexustest systemd[1]: nexus-system.service: Deactivated successfully. | Dec 31 23:01:01 nexustest systemd[1543]: Reload requested from client PID 3050 ('systemctl') (unit nexus-remind.service)... | Dec 31 23:01:01 nexustest systemd[1543]: Stopped nexus-remind.timer - NexusOS alarms and reminders, at the next due time. | Dec 31 23:01:01 nexustest systemd[1543]: Stopping nexus-remind.timer - NexusOS alarms and reminders, at the next due time... | Dec 31 23:01:01 nexustest systemd[1543]: Started nexus-remind.timer - NexusOS alarms and reminders, at the next due time. | Dec 31 23:01:01 nexustest dbus-daemon[778]: [system] Activating via systemd: service name='org.nexusos.System1' unit='nexus-system.service' requested by ':1.184' (uid=1000 pid=2102 comm="/usr/bin/nexus-remind" label="unconfined") | Dec 31 23:01:01 nexustest systemd[1]: Starting nexus-system.service - NexusOS system helper... | Dec 31 23:01:01 nexustest systemd[1]: Started nexus-system.service - NexusOS system helper. | Dec 31 23:01:01 nexustest systemd[1543]: Reload requested from client PID 3113 ('systemctl') (unit nexus-remind.service)... | Dec 31 23:01:01 nexustest systemd[1543]: Stopped nexus-remind.timer - NexusOS alarms and reminders, at the next due time. | Dec 31 23:01:01 nexustest systemd[1543]: Stopping nexus-remind.timer - NexusOS alarms and reminders, at the next due time... | Dec 31 23:01:01 nexustest systemd[1543]: Started nexus-remind.timer - NexusOS alarms and reminders, at the next due time. | Dec 31 23:01:02 nexustest systemd[1543]: Stopping nexus-remind.service - NexusOS alarms and reminders... | Dec 31 23:01:02 nexustest systemd[1543]: Stopped nexus-remind.service - NexusOS alarms and reminders. |   (+493 s)
+PASS alarm  22/22 checks, 493 s, screens and logs in /home/runner/work/_temp/alarm/work/install/alarm
