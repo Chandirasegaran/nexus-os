@@ -1,0 +1,39 @@
+name: Alarm test
+# Installs the released ISO in a virtual machine, puts this branch's programs on
+# it, and checks that an alarm wakes it from sleep.
+# Push to ci/alarm; the result lands on the branch alarm-result.
+on:
+  push:
+    branches: ["ci/alarm"]
+permissions:
+  contents: write
+jobs:
+  alarm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: QEMU
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+          sudo apt-get update -q && sudo apt-get install -qy qemu-system-x86 qemu-utils ovmf >/dev/null
+          sudo chmod 666 /dev/kvm
+      - name: The released ISO
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download v0.1.2.1 -p '*.iso' -p SHA256SUMS
+          grep iso SHA256SUMS | sha256sum -c -
+      - name: Wake for an alarm
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/alarm"
+          timeout -s TERM -k 1m 34m bash tools/iso/test-alarm.sh nexusos-0.1.2.1-amd64.iso "$RUNNER_TEMP/alarm" \
+            2>&1 | tee "$RUNNER_TEMP/alarm/result.log"
+      - name: Keep the result on a branch
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/result" && cd "$RUNNER_TEMP/result"
+          cp "$RUNNER_TEMP/alarm/result.log" . || true
+          find "$RUNNER_TEMP/alarm/work" -type f \( -name '*.png' -o -name '*.log' \) -exec cp -t . {} + || true
+          git init -q -b alarm-result && git add . && git -c user.name=ci -c user.email=ci@localhost commit -qm "Alarm test result"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" alarm-result
