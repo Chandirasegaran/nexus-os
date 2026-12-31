@@ -52,6 +52,9 @@ pub fn room(root: &Root, kernel: &str, more: u64) -> Result<()> {
     if have < need {
         return Err(Error::NoSpace { need, free: have });
     }
+    // An update may bring a kernel of its own, about as large as the kept one.
+    let kernel_to_come = if more > 0 { boot } else { 0 };
+    let boot = boot + kernel_to_come;
     let have = free(&root.join("boot"));
     let same = at(root.path(), fs::metadata(root.path()))?.dev()
         == at(root.path(), fs::metadata(root.join("boot")))?.dev();
@@ -175,6 +178,7 @@ pub fn make(root: &Root, kernel: &str, when: u64, progress: Progress) -> Result<
         when,
         holds: Holds::Before,
         forward: false,
+        passed: false,
         list: None,
     };
     let dir = root.point(m.id);
@@ -185,6 +189,8 @@ pub fn make(root: &Root, kernel: &str, when: u64, progress: Progress) -> Result<
         let _ = remove_tree(&root.boot_point(m.id));
     }
     done?;
+    // Only now: a point without its description is never in the menu.
+    write_title(root, &m)?;
     // A newer point ends going forward to what an older one came back from.
     for mut old in root.points() {
         if old.id != m.id && old.forward {
@@ -234,7 +240,6 @@ fn fill(
     scan_boot(root, m.id, &mut list)?;
     debug_assert!(root.join(BOOT_STORE).is_dir());
     debug_assert!(list.iter().any(|r| matches!(r.kind, Kind::File { .. })));
-    write_title(root, m)?;
     save_list(root, m, &list)?;
     // Everything on the disk before the point says it is one.
     sync_disk(dir)?;

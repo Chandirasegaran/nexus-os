@@ -9,13 +9,13 @@
 
 use crate::{
     Error, Holds, ITEMS, Manifest, Progress, Result, Root, at, installed_version, keep, make,
-    plain_word, remove_tree, sync_disk,
+    plain_word, remove_tree, sync_dir, sync_disk,
     tree::{self, How, Record, Walk},
     write_atomic,
 };
 use rustix::fs::{CWD, RenameFlags};
 use serde::{Deserialize, Serialize};
-use std::{fs, io, os::unix::fs::MetadataExt, path::PathBuf};
+use std::{fs, os::unix::fs::MetadataExt, path::PathBuf};
 
 /// Names in the store.
 pub const PLAN: &str = "plan.json";
@@ -154,10 +154,63 @@ pub(crate) fn releases(usr: &std::path::Path) -> Vec<String> {
         .flatten()
         .flatten()
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| plain_word(n))
+        .filter(|n| plain_word(n) && !usr.join("lib/modules").join(n).join(BORROWED).exists())
         .collect();
     all.sort_by_key(|r| natural(r));
     all
+}
+
+/// Marks modules that are only lent to a system.
+const BORROWED: &str = "nexus-borrowed";
+
+/// The running kernel may be one the system that is now live never had: started
+/// from the normal entry after going back. Without its modules `/boot/efi`
+/// does not mount and the start ends in an emergency shell. So they are lent
+/// from the system that was put away, until the computer has started again
+/// with a kernel of its own (`return_modules`).
+pub fn lend_modules(root: &Root, running: &str) -> Result<bool> {
+    let Ok(went) = fs::read_to_string(root.store().join(WENT)) else {
+        return Ok(false);
+    };
+    let Some(id) = went.split_whitespace().nth(1).and_then(crate::parse_id) else {
+        return Ok(false);
+    };
+    if !plain_word(running) {
+        return Ok(false);
+    }
+    let dir = root.join("usr/lib/modules");
+    let (from, to) = (
+        root.point(id).join("tree/usr/lib/modules").join(running),
+        dir.join(running),
+    );
+    if to.exists() || !from.is_dir() {
+        return Ok(false);
+    }
+    at(&dir, fs::create_dir_all(&dir))?;
+    let tmp = dir.join(".nexus-borrow");
+    remove_tree(&tmp)?;
+    // Hard links: no room taken, and nothing writes into modules in place.
+    let mut all = std::collections::HashSet::new();
+    tree::scan_paths(&from, &mut all)?;
+    Walk::new(How::Link(&all), false, &[], 0).copy(&from, &tmp, "modules", &mut Vec::new(), &mut |_, _| {})?;
+    let mark = tmp.join(BORROWED);
+    at(&mark, fs::write(&mark, b""))?;
+    sync_disk(&tmp)?;
+    at(&to, fs::rename(&tmp, &to))?;
+    sync_dir(&dir)?;
+    Ok(true)
+}
+
+/// Take lent modules away again, except those of the kernel that runs.
+pub fn return_modules(root: &Root, running: &str) -> Result<()> {
+    let dir = root.join("usr/lib/modules");
+    for e in fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let lent = e.path().join(BORROWED).exists() && e.file_name() != running;
+        if lent || e.file_name() == ".nexus-borrow" {
+            remove_tree(&e.path())?;
+        }
+    }
+    Ok(())
 }
 
 /// `6.12.9` before `6.12.43`.
@@ -339,10 +392,21 @@ fn finish(root: &Root, plan: &Plan, step: Step) -> Result<()> {
         root.write_manifest(&m)?;
     }
     step()?;
-    match fs::remove_file(root.boot_point(plan.id).join("title")) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
-        _ => {}
+    // Newer points are passed on the way back, and come back on the way forward.
+    for mut other in root.points() {
+        let passed = if plan.back {
+            other.passed || other.holds == Holds::Before
+        } else {
+            false
+        };
+        if other.id > plan.id && other.passed != passed {
+            other.passed = passed;
+            root.write_manifest(&other)?;
+        }
     }
+    step()?;
+    // `/boot` of its own is not mounted here: `settle` does this again.
+    root.sync_titles()?;
     let way = if plan.back { "back" } else { "forward" };
     write_atomic(
         &root.store().join(WENT),

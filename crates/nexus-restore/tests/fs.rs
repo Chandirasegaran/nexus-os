@@ -590,3 +590,75 @@ fn zz_too_little_room_is_said_before_anything_is_written() {
     assert!(matches!(got, Err(Error::NoSpace { .. })), "{got:?}");
     assert!(root.points().is_empty() && !root.point(1).exists());
 }
+
+fn menu(root: &Root) -> Vec<u32> {
+    root.points()
+        .iter()
+        .filter(|m| root.boot_point(m.id).join("title").exists())
+        .map(|m| m.id)
+        .collect()
+}
+
+#[test]
+#[ignore = "needs root and a file system of its own: tools/dev/restore-fs.sh"]
+fn the_menu_and_the_page_offer_the_same_points() {
+    // A point made after going back is a way back like any other.
+    let (r, root) = system("offered");
+    make::make(&root, OLD, 0, &mut quiet).unwrap();
+    update(&r);
+    go(&root, Some(1)).unwrap();
+    settle(&root, OLD).unwrap();
+    make::make(&root, OLD, 0, &mut quiet).unwrap();
+    let offered = |root: &Root| root.offered_back().iter().map(|m| m.id).collect::<Vec<_>>();
+    assert_eq!(offered(&root), [2]);
+    assert_eq!(menu(&root), [2]);
+    flip::request(&root, 2, true).unwrap();
+
+    // Going back past a newer point takes it off the menu; forward again, on.
+    let (r, root) = system("passed");
+    make::make(&root, OLD, 0, &mut quiet).unwrap();
+    make::make(&root, OLD, 0, &mut quiet).unwrap();
+    assert_eq!(menu(&root), [1, 2]);
+    update(&r);
+    go(&root, Some(1)).unwrap();
+    settle(&root, OLD).unwrap();
+    assert_eq!(offered(&root), [0u32; 0]);
+    assert_eq!(menu(&root), [0u32; 0]);
+    assert!(flip::request(&root, 2, true).is_err());
+    flip::request(&root, 1, false).unwrap();
+    go(&root, None).unwrap();
+    settle(&root, OLD).unwrap();
+    assert_eq!(offered(&root), [1, 2]);
+    assert_eq!(menu(&root), [1, 2]);
+    root.remove(2).unwrap();
+    assert_eq!(menu(&root), [1]);
+}
+
+#[test]
+#[ignore = "needs root and a file system of its own: tools/dev/restore-fs.sh"]
+fn a_start_with_the_newer_kernel_after_going_back_gets_its_modules() {
+    // The normal entry starts the new kernel; the old system never had it.
+    let (r, root) = system("lend");
+    make::make(&root, OLD, 0, &mut quiet).unwrap();
+    update(&r);
+    assert!(!flip::lend_modules(&root, NEW).unwrap(), "nothing was done yet");
+    go(&root, Some(1)).unwrap();
+    let module = r.join(format!("usr/lib/modules/{NEW}/a.ko"));
+    assert!(!module.exists());
+    assert!(flip::lend_modules(&root, NEW).unwrap());
+    assert_eq!(fs::read_to_string(&module).unwrap(), "module of the new kernel");
+    assert!(!flip::lend_modules(&root, NEW).unwrap(), "once is enough");
+    // Lent modules do not make it a kernel of this system: it starts again,
+    // and /boot loses the newer kernel.
+    let s = settle(&root, NEW).unwrap();
+    assert!(s.restart);
+    assert!(!r.join(format!("boot/vmlinuz-{NEW}")).exists());
+    flip::return_modules(&root, NEW).unwrap();
+    assert!(module.exists(), "not from under the running kernel");
+    flip::return_modules(&root, OLD).unwrap();
+    assert!(!module.parent().unwrap().exists());
+    assert!(r.join(format!("usr/lib/modules/{OLD}/a.ko")).exists());
+    // The newer system, put away, still has them.
+    assert!(root.point(1).join(format!("tree/usr/lib/modules/{NEW}/a.ko")).exists());
+    flip::verify(&root, 1, &mut quiet).unwrap();
+}

@@ -13,6 +13,13 @@ else
   rootdev=$GRUB_DEVICE
 fi
 boot=$(make_system_path_relative_to_its_root /boot)
+# A root on a btrfs subvolume, as 10_linux names it.
+subvol=
+if [ "$(${grub_probe:-grub-probe} --device ${GRUB_DEVICE} --target=fs 2>/dev/null)" = btrfs ]; then
+  subvol=$(make_system_path_relative_to_its_root /)
+  subvol=${subvol#/}
+  [ -z "$subvol" ] || subvol=" rootflags=subvol=$subvol"
+fi
 # The person's kernel words, without the boot screen: what happens is shown.
 words=
 for word in ${GRUB_CMDLINE_LINUX:-} ${GRUB_CMDLINE_LINUX_DEFAULT:-}; do
@@ -39,7 +46,7 @@ for dir in "$store"/*; do
   cat <<CFG
 menuentry '$title' --class nexus --id nexus-restore-$id {
 $(prepare_grub_to_access_device "${GRUB_DEVICE_BOOT}" | sed 's/^/  /')
-  linux $boot/nexus-restore/$id/boot/vmlinuz-$release root=$rootdev ro$words noresume nexus.restore=$id
+  linux $boot/nexus-restore/$id/boot/vmlinuz-$release root=$rootdev ro$subvol$words noresume nexus.restore=$id
   initrd $boot/nexus-restore/$id/boot/initrd.img-$release
 }
 CFG

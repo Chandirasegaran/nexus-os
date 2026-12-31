@@ -323,6 +323,16 @@ pub fn scan(path: &Path, name: &str, out: &mut Vec<Record>, progress: Progress) 
     })
 }
 
+/// The paths of all files below `path`, relative to it.
+pub fn scan_paths(path: &Path, out: &mut HashSet<Vec<u8>>) -> Result<()> {
+    visit(path, b"", &mut |_, rel, m| {
+        if m.is_file() {
+            out.insert(rel.to_vec());
+        }
+        Ok(())
+    })
+}
+
 /// Every entry below and including `path`, without following links.
 fn visit(
     path: &Path,

@@ -16,7 +16,7 @@ fn run(args: &[&str]) -> Result<Outcome, String> {
     };
     let root = Root::new(Path::new(root)).map_err(|e| e.to_string())?;
     let mut shown = ("", u32::MAX);
-    flip::boot(
+    let done = flip::boot(
         &root,
         asked,
         &mut |percent, what| {
@@ -33,7 +33,13 @@ fn run(args: &[&str]) -> Result<Outcome, String> {
         },
         &mut || Ok(()),
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string());
+    // Also when nothing was left to do: a power cut may have come just before.
+    let running = rustix::system::uname().release().to_string_lossy().into_owned();
+    if let Err(e) = flip::lend_modules(&root, &running) {
+        eprintln!("nexus-restore: {e}");
+    }
+    done
 }
 
 fn main() -> ExitCode {

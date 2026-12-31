@@ -18,7 +18,8 @@ case "$id" in
 	*[!0-9]*) id= ;;
 esac
 store="${rootmnt}/var/lib/nexus/restore"
-[ -n "$id" ] || [ -e "$store/request" ] || [ -e "$store/plan.json" ] || exit 0
+# "went": done, but the first start afterwards has not put /boot right yet.
+[ -n "$id" ] || [ -e "$store/request" ] || [ -e "$store/plan.json" ] || [ -e "$store/went" ] || exit 0
 [ -x /usr/libexec/nexus-restore ] || exit 0
 
 # What is said here must be seen.
@@ -28,7 +29,27 @@ mount -o remount,rw "${rootmnt}" || {
 	sleep 15
 	exit 0
 }
-if ! /usr/libexec/nexus-restore boot --root "${rootmnt}" ${id:+--back "$id"}; then
+# An encrypted computer has /boot on a partition of its own, and the point's
+# kernel files are there. fstab stays the live one through every exchange.
+boot_mounted=
+while read -r device where type _; do
+	case "$device" in
+		"#"*) continue ;;
+	esac
+	[ "$where" = /boot ] || continue
+	. /scripts/functions
+	if device=$(resolve_device "$device") && mount -t "$type" "$device" "${rootmnt}/boot"; then
+		boot_mounted=y
+	else
+		echo "nexus-restore: /boot could not be read."
+	fi
+done <"${rootmnt}/etc/fstab"
+
+failed=
+/usr/libexec/nexus-restore boot --root "${rootmnt}" ${id:+--back "$id"} || failed=y
+sync
+[ -z "$boot_mounted" ] || umount "${rootmnt}/boot" || true
+if [ -n "$failed" ]; then
 	sleep 15
 	# Nothing was begun, and this older kernel may not fit the system on the
 	# disk: the normal entry's does.

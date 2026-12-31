@@ -133,6 +133,10 @@ pub struct Manifest {
     pub holds: Holds,
     /// Going forward is offered until a newer point is made.
     pub forward: bool,
+    /// Somebody went back past this point: what it holds is newer than what
+    /// runs, so it is no way back until they go forward again.
+    #[serde(default)]
+    pub passed: bool,
     /// Checksum of the list of files; none until it was recorded.
     pub list: Option<u32>,
 }
@@ -208,13 +212,27 @@ impl Root {
             .collect()
     }
 
-    /// The points one can go back to: a point newer than one that was gone back
-    /// to holds a system that is not "before" any more.
+    /// The points one can go back to. Not one that was gone back to already,
+    /// and not one that was passed on the way.
     pub fn offered_back(&self) -> Vec<Manifest> {
         self.points()
             .into_iter()
-            .take_while(|m| m.holds == Holds::Before)
+            .filter(|m| m.holds == Holds::Before && !m.passed)
             .collect()
+    }
+
+    /// The boot menu shows what has a title: exactly the points one can go
+    /// back to.
+    pub(crate) fn sync_titles(&self) -> Result<()> {
+        let offered: Vec<u32> = self.offered_back().iter().map(|m| m.id).collect();
+        for m in self.points() {
+            if offered.contains(&m.id) {
+                make::write_title(self, &m)?;
+            } else {
+                remove_title(self, m.id)?;
+            }
+        }
+        Ok(())
     }
 
     /// Folders of points that were never finished.
@@ -245,7 +263,9 @@ impl Root {
         if !self.point(id).is_dir() {
             return Err(Error::NoSuchPoint);
         }
-        // Without its description first: half removed it is never offered.
+        // Out of the menu first, then without its description: half removed it
+        // is never offered.
+        remove_title(self, id)?;
         match fs::remove_file(self.point(id).join("manifest.json")) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.into()),
             _ => {}
@@ -358,10 +378,26 @@ pub fn installed_version(status: &str) -> Option<String> {
     })
 }
 
+pub(crate) fn remove_title(root: &Root, id: u32) -> Result<()> {
+    let title = root.boot_point(id).join("title");
+    match fs::remove_file(&title) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => at(&title, Err(e)),
+        Err(_) => Ok(()),
+        Ok(()) => sync_dir(&root.boot_point(id)),
+    }
+}
+
 pub fn free(path: &Path) -> u64 {
     path.ancestors()
         .find_map(|p| rustix::fs::statvfs(p).ok())
         .map_or(0, |s| s.f_bavail.saturating_mul(s.f_frsize))
+}
+
+/// With the reserve kept for root: for what has to happen on a full disk.
+pub(crate) fn free_for_root(path: &Path) -> u64 {
+    path.ancestors()
+        .find_map(|p| rustix::fs::statvfs(p).ok())
+        .map_or(0, |s| s.f_bfree.saturating_mul(s.f_frsize))
 }
 
 pub(crate) fn sync_dir(dir: &Path) -> Result<()> {

@@ -4,7 +4,7 @@
 //! A point keeps the kernel of the system it holds in `/boot/nexus-restore/N`.
 
 use crate::{
-    Error, Holds, ITEMS, Manifest, Result, Root, at, flip, free, make, plain_word, remove_tree,
+    Error, ITEMS, Manifest, Result, Root, at, flip, free_for_root, make, plain_word, remove_tree,
     sync_disk, sync_dir, tree,
 };
 use std::{
@@ -114,9 +114,7 @@ pub fn settle(root: &Root, running: &str, step: flip::Step) -> Result<Option<Set
         make::save_list(root, &mut m, &list)?;
         root.write_manifest(&m)?;
     }
-    if m.holds == Holds::Before {
-        make::write_title(root, &m)?;
-    }
+    root.sync_titles()?;
     let status = root.join("var/lib/dpkg/status");
     let now = crate::installed_version(&at(&status, fs::read_to_string(&status))?)
         .unwrap_or_default();
@@ -178,7 +176,7 @@ fn kernels(root: &Root, m: &Manifest, step: flip::Step) -> Result<()> {
             .filter_map(|p| p.metadata().ok())
             .map(|p| p.len())
             .sum();
-        let have = free(&point);
+        let have = free_for_root(&point);
         if have < need + (10 << 20) {
             return Err(Error::NoSpace { need, free: have });
         }

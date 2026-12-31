@@ -285,6 +285,10 @@ impl Work {
     /// The login screen came up.
     pub(crate) fn restore_good(&self) {
         editenv(&["unset", "nexus_trial"]);
+        // Modules lent to the start after going back. Best-effort: only room.
+        if let Ok(root) = Root::new(Path::new("/")) {
+            let _ = flip::return_modules(&root, &running());
+        }
     }
 
     /// The version somebody went back from.
