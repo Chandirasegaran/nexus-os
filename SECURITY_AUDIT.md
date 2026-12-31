@@ -35,12 +35,18 @@ For issue #5. A review by reading the code and the files of the released
 
 `tools/ci/packages-check.py` now compares every package of an ISO with Debian's
 security tracker, and `release.sh` runs it ([docs/upgrades.md](docs/upgrades.md#debians-packages-before-a-release)).
-It read the 1170 packages of the 0.1.2.1 image. **The comparison with real
-tracker data has not been made yet**: the machine of this review could not
-reach the tracker. So no Debian package is cleared by this review, and
-`tools/ci/packages-accepted.txt` is empty. Run the workflow "Packages" (push a
-branch `packages/<name>`), then fix or write down what it lists. The next
-release stops until that is done.
+It ran on GitHub on 31 December 2026 with Debian's real data (workflow
+"Packages"), over the 1170 packages of the 0.1.2.1 image:
+
+- **No package lacks a fix that Debian offers for trixie.**
+- 1171 known problems have no fix from Debian yet, 877 of them in the kernel.
+  The tool lists them; none is rated "high" by Debian, so none stops a release.
+  Most are new and not rated yet. Nobody went through them one by one.
+- 1189 more are called unimportant, or are left open, by Debian itself.
+- Firefox comes from Mozilla and is not in Debian's list.
+
+`tools/ci/packages-accepted.txt` is empty. The list changes every day: the
+check runs again for each release.
 
 ### Found and fixed
 
