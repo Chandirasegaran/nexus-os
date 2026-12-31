@@ -89,7 +89,7 @@ vmlib.AGENT = r"""[Unit]
 Description=Long test agent
 [Service]
 Type=exec
-ExecStart=/bin/bash -c 'for i in $$(seq 300); do [ -c /dev/ttyS1 ] && break; sleep 0.1; done; exec 3<>/dev/ttyS1; stty raw -echo <&3; echo NX_READY >&3; while IFS= read -r line <&3; do printf %%s "$$line" | base64 -d >/run/nx.sh; timeout 1200 bash /run/nx.sh </dev/null >&3 2>&1; s=$$?; echo >&3; echo "NX_EXIT $$s" >&3; done'
+ExecStart=/bin/bash -c 'for i in $$(seq 300); do [ -c /dev/ttyS1 ] && break; sleep 0.1; done; exec 3<>/dev/ttyS1; stty raw -echo <&3; echo NX_READY >&3; while IFS= read -r line <&3; do printf %%s "$$line" | base64 -d >/run/nx.sh; timeout 1200 bash /run/nx.sh </dev/null >&3 2>&1 3>&-; s=$$?; echo >&3; echo "NX_EXIT $$s" >&3; done'
 """
 _popen = subprocess.Popen
 
@@ -183,7 +183,7 @@ while True:
     time.sleep(0.4)
 '''
 # Fills the screen with magenta: a colour that no lock screen has.
-MARKER = "clear; printf '\\033[48;2;255;0;255m%*s' 30000 ''; sleep 3000\n"
+MARKER = "clear\nprintf '\\033[48;2;255;0;255m%*s' 30000 ''\nsleep 3000\n"
 CRASH = "panicked|segfault|general protection|core dumped|Out of memory|oom-kill|BUG: |Oops:"
 
 # program, what is typed into it
@@ -194,6 +194,12 @@ APPS = [("nexus-files", ""), ("nexus-terminal", "echo long test\n"), ("nexus-cal
         ("nexus-snip", "")]
 PAGES = ["display", "sound", "network", "bluetooth", "colours", "mouse", "keyboard", "power", "privacy",
          "apps", "about", "update"]
+
+
+def differ(a, b):
+    """The share of sampled pixels that are not the same on two screen dumps."""
+    places = range(0, len(a) - 2, 3 * 97)
+    return sum(not close(a[i:i + 3], b[i:i + 3]) for i in places) / len(places)
 
 
 class Lost(Exception):
@@ -298,9 +304,9 @@ class Run:
 
     def launch(self, command):
         """A program in the person's session, with the shell's environment."""
-        self.put("/tmp/nx-launch.sh", f"cd; setsid -f {command} >/dev/null 2>&1 </dev/null\n")
+        self.put("/run/nx-launch.sh", f"cd; setsid -f {command} >/dev/null 2>&1 </dev/null\n", "root")
         self.sh(f"p=$(pgrep -u {USER} -o -x nexus-shell); xargs -0 sh -c "
-                f"'exec runuser -u {USER} -- env \"$@\" sh /tmp/nx-launch.sh' _ </proc/$p/environ")
+                f"'exec runuser -u {USER} -- env \"$@\" sh /run/nx-launch.sh' _ </proc/$p/environ")
 
     def open(self, command, typed="", maximize=False):
         before = {w["id"] for w in self.windows()}
@@ -427,7 +433,8 @@ class Run:
     def marker(self):
         """A maximized window that would be seen if anything of the desktop were."""
         self.close_all()
-        if not self.open("nexus-terminal", MARKER, maximize=True):
+        self.put("/run/nx-marker.sh", MARKER, "root")
+        if not self.open("nexus-terminal", "sh /run/nx-marker.sh\n", maximize=True):
             self.fail("nexus-terminal does not open")
             return False
         if not self.until(lambda: (self.magenta() or 0) > 0.2, 10):
@@ -632,6 +639,8 @@ class Run:
         if not paused:
             self.fail("low memory: the filling program was not paused", state())
         else:
+            if not warned:
+                self.trouble("low memory: no warning was seen before the pause")
             time.sleep(5)
             words = self.read_screen("low-paused")
             if words is not None and "memory" not in words:
@@ -642,7 +651,7 @@ class Run:
             picture = self.vm.screen()[2]
             self.vm.key("meta_l")
             time.sleep(3)
-            if self.vm.screen()[2] == picture:
+            if differ(self.vm.screen()[2], picture) < 0.03:
                 self.fail("low memory: the desktop does not answer the Start key")
             self.shot("low-start")
             self.vm.key("esc")
@@ -693,7 +702,7 @@ class Run:
             else:
                 self.trouble("full disk: the save still found room")
         else:
-            changed = self.vm.screen()[2] != before_save
+            changed = differ(self.vm.screen()[2], before_save) > 0.02
             self.log(f"full disk: old file whole; screen changed={changed}; "
                      f"message read={None if words is None else 'full' in words}")
             if not changed or (words is not None and "full" not in words and "not saved" not in words):
