@@ -8,7 +8,7 @@ permissions:
   contents: write
 env:
   # Whole run in minutes, installation included. 30 for a first try, 330 for the real one.
-  MINUTES: "30"
+  MINUTES: "330"
 jobs:
   long:
     runs-on: ubuntu-24.04
