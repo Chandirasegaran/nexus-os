@@ -17,7 +17,9 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    # The desktop part takes over an hour when it has nothing in the cache, and
+    # a run that is cut off leaves nothing there for the next one.
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
