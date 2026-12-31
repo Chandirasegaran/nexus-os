@@ -1,0 +1,30 @@
+name: Screenshots
+# Starts the released ISO in a virtual machine and takes 4K pictures of it.
+on:
+  push:
+    branches: ["ci/shots"]
+permissions:
+  contents: write
+jobs:
+  shots:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: QEMU
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy qemu-system-x86 imagemagick >/dev/null
+          sudo chmod 666 /dev/kvm
+      - name: The released ISO
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download v0.1.2.1 -p '*.iso' -p SHA256SUMS
+          grep iso SHA256SUMS | sha256sum -c -
+      - name: Pictures
+        run: python3 -B shots.py nexusos-0.1.2.1-amd64.iso out
+      - name: Keep them on a branch
+        if: always()
+        run: |
+          cd out && rm -f *.ppm && ls -la
+          git init -q -b shots-result && git add *.png *.log && git -c user.name=ci -c user.email=ci@localhost commit -qm "Screenshots of v0.1.2.1"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" shots-result
