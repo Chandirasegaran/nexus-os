@@ -43,7 +43,7 @@ Last updated: 29 December 2026, on branch `main`, after release 0.1.2. The desig
 - [ ] Turned screen on the real graphics path, and a PIN in the password window (steps are in `tools/iso/login_test.py`)
 - [ ] Memory of the whole system, idle at the desktop, against the 600 MB limit
 - [ ] Rest of the security review: `debsecan` on the image, the rule for adding a fingerprint, automatic updates, undo of a bad update
-- [ ] Soak test: hours of use, sleep, low memory, full disk, power cut. The stress test once showed growing memory on a busy machine and none when alone
+- [ ] Soak test: hours of use, sleep, low memory, full disk, power cut. `tools/iso/long_test.py` does the first four in QEMU; not yet run to its end, and no power cut in it. The stress test once showed growing memory on a busy machine and none when alone
 - [ ] Trademark search for the name and the logo
 - [ ] Video tour
 
