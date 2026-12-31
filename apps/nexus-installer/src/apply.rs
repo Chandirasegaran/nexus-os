@@ -629,6 +629,17 @@ impl Ctx<'_> {
                 }
             }
         }
+        // The image holds one TLS key for anybody to read, which servers
+        // installed later would use: this computer gets its own.
+        if Path::new(&format!("{TARGET}/usr/sbin/make-ssl-cert")).exists() {
+            let new = ["make-ssl-cert", "generate-default-snakeoil", "--force-overwrite"];
+            if let Err(e) = chroot(&new) {
+                log(&format!("no new TLS key, so the image's one goes: {e}"));
+                for file in ["private/ssl-cert-snakeoil.key", "certs/ssl-cert-snakeoil.pem"] {
+                    let _ = fs::remove_file(format!("{TARGET}/etc/ssl/{file}"));
+                }
+            }
+        }
         write("etc/machine-id", "")
     }
 
