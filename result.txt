@@ -1,0 +1,50 @@
+FAIL  seed 262896881, 5.32 h, 38 samples, ran to its end
+
+Done:
+     207 Start, search, overview and panels
+     568 apps opened
+      94 files copied and deleted
+     120 locks
+       1 low memory pauses
+       1 saves refused on a full disk
+    8256 screen dumps while locked
+     315 settings pages
+     113 sleeps and wakes
+     159 snaps and switches
+     233 unlocks
+      81 workspaces
+      73 wrong passwords refused
+
+Failures:
+  pss_nexus-comp keeps growing: 3.996 per hour, 17.26 in all
+
+Test steps that did not work:
+
+Growth after warm-up (per hour; MB for used_mb and pss_*):
+  fd_Xwayland                                     0.00  rise     0.00  z   0.0  ok
+  fd_nexus-appd                                   0.00  rise     0.00  z   0.0  not judged (too short)
+  fd_nexus-ask                                    0.00  rise     0.00  z   0.0  ok
+  fd_nexus-authd                                  0.00  rise     0.00  z   0.0  ok
+  fd_nexus-comp                                   0.00  rise     0.00  z   0.0  ok
+  fd_nexus-faced                                  0.00  rise     0.00  z   0.0  ok
+  fd_nexus-portal                                 0.00  rise     0.00  z   0.0  ok
+  fd_nexus-session                                0.00  rise     0.00  z   0.0  ok
+  fd_nexus-shell                                  0.00  rise     0.00  z   0.0  ok
+  fd_nexus-tray-watcher                           0.00  rise     0.00  z   0.0  ok
+  fd_xdg-desktop-portal                           0.00  rise     0.00  z   0.0  ok
+  fd_xdg-desktop-portal-gtk                       0.00  rise     0.00  z   0.0  ok
+  open_files                                      0.00  rise     0.00  z  -0.5  ok
+  pss_Xwayland                                    0.00  rise     0.00  z   1.1  ok
+  pss_nexus-appd                                  0.00  rise     0.00  z   0.0  not judged (too short)
+  pss_nexus-ask                                   0.00  rise     0.00  z   0.0  ok
+  pss_nexus-authd                                 0.00  rise     0.00  z   0.0  ok
+  pss_nexus-comp                                  4.00  rise    17.26  z   4.2  FAIL
+  pss_nexus-faced                                 0.03  rise     0.12  z   6.6  ok
+  pss_nexus-portal                                0.00  rise     0.00  z   0.0  ok
+  pss_nexus-session                               0.00  rise     0.00  z   0.0  ok
+  pss_nexus-shell                                 0.08  rise     0.34  z   7.7  ok
+  pss_nexus-tray-watcher                          0.00  rise     0.00  z   0.7  ok
+  pss_xdg-desktop-portal                          0.87  rise     3.74  z   7.8  ok
+  pss_xdg-desktop-portal-gtk                      0.00  rise     0.00  z  -1.8  ok
+  threads                                        -0.92  rise    -3.98  z  -1.8  ok
+  used_mb                                         8.12  rise    35.10  z   4.6  ok

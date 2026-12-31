@@ -1,0 +1,364 @@
+{
+ "result": "FAIL",
+ "complete": true,
+ "seed": 262896881,
+ "hours": 5.32,
+ "counts": {
+  "settings pages": 315,
+  "files copied and deleted": 94,
+  "workspaces": 81,
+  "snaps and switches": 159,
+  "Start, search, overview and panels": 207,
+  "screen dumps while locked": 8256,
+  "locks": 120,
+  "unlocks": 233,
+  "sleeps and wakes": 113,
+  "apps opened": 568,
+  "wrong passwords refused": 73,
+  "low memory pauses": 1,
+  "saves refused on a full disk": 1
+ },
+ "failures": {},
+ "growth_failures": {
+  "pss_nexus-comp": {
+   "n": 31,
+   "judged": true,
+   "slope": 3.996,
+   "rise": 17.26,
+   "z": 4.2,
+   "fail": true
+  }
+ },
+ "troubles": {},
+ "apps_opened": [
+  "nexus-apps",
+  "nexus-archive",
+  "nexus-calc",
+  "nexus-calendar",
+  "nexus-clock",
+  "nexus-edit",
+  "nexus-files",
+  "nexus-music",
+  "nexus-photos",
+  "nexus-remote",
+  "nexus-settings",
+  "nexus-tasks",
+  "nexus-terminal",
+  "nexus-weather"
+ ],
+ "samples": 38,
+ "growth": {
+  "fd_Xwayland": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "fd_nexus-appd": {
+   "n": 6,
+   "judged": false,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "fd_nexus-ask": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "fd_nexus-authd": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "fd_nexus-comp": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "fd_nexus-faced": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "fd_nexus-portal": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "fd_nexus-session": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "fd_nexus-shell": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "fd_nexus-tray-watcher": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "fd_xdg-desktop-portal": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "fd_xdg-desktop-portal-gtk": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "open_files": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": -0.54,
+   "fail": false
+  },
+  "pss_Xwayland": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 1.07,
+   "fail": false
+  },
+  "pss_nexus-appd": {
+   "n": 6,
+   "judged": false,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "pss_nexus-ask": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "pss_nexus-authd": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "pss_nexus-comp": {
+   "n": 31,
+   "judged": true,
+   "slope": 3.996,
+   "rise": 17.26,
+   "z": 4.2,
+   "fail": true
+  },
+  "pss_nexus-faced": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.028,
+   "rise": 0.12,
+   "z": 6.58,
+   "fail": false
+  },
+  "pss_nexus-portal": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "pss_nexus-session": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "pss_nexus-shell": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.078,
+   "rise": 0.34,
+   "z": 7.7,
+   "fail": false
+  },
+  "pss_nexus-tray-watcher": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.7,
+   "fail": false
+  },
+  "pss_xdg-desktop-portal": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.867,
+   "rise": 3.74,
+   "z": 7.78,
+   "fail": false
+  },
+  "pss_xdg-desktop-portal-gtk": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": -1.78,
+   "fail": false
+  },
+  "threads": {
+   "n": 31,
+   "judged": true,
+   "slope": -0.92,
+   "rise": -3.98,
+   "z": -1.77,
+   "fail": false
+  },
+  "threads_Xwayland": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "threads_nexus-appd": {
+   "n": 6,
+   "judged": false,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "threads_nexus-ask": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "threads_nexus-authd": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "threads_nexus-comp": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "threads_nexus-faced": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "threads_nexus-portal": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "threads_nexus-session": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "threads_nexus-shell": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "threads_nexus-tray-watcher": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "threads_xdg-desktop-portal": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "threads_xdg-desktop-portal-gtk": {
+   "n": 31,
+   "judged": true,
+   "slope": 0.0,
+   "rise": 0.0,
+   "z": 0.0,
+   "fail": false
+  },
+  "used_mb": {
+   "n": 31,
+   "judged": true,
+   "slope": 8.125,
+   "rise": 35.1,
+   "z": 4.59,
+   "fail": false
+  }
+ }
+}
