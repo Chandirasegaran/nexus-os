@@ -192,6 +192,9 @@ publish() {
         { cat "$notes"; echo; awk '/^# NexusOS / {n++} n > 1' "$work/news.md"; } >"$work/words.md"
         mv "$work/words.md" "$work/news.md"
     fi
+    # Every Debian package in that very ISO, against Debian's security list.
+    python3 -I "$root/tools/ci/packages-check.py" --iso "$iso" ||
+        die "the packages of the ISO did not pass the security check above; nothing was sent"
     if [[ -f $now/apt-index/Packages ]]; then
         is_newest apt-index
         local was

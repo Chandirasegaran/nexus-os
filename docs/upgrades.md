@@ -238,8 +238,9 @@ removed afterwards. The `unattended-upgrades` run is switched off
 `tools/release.sh VERSION DIR` publishes the tested package and ISO of `DIR`:
 
 1. It looks at everything first: on `main`, committed and pushed, the same version
-   in `Cargo.toml`, package, ISO and notes, a higher number than the last one, and
-   a server list that is the one this computer remembers. A refusal sends nothing.
+   in `Cargo.toml`, package, ISO and notes, a higher number than the last one, a
+   server list that is the one this computer remembers, and the ISO's packages
+   ([below](#debians-packages-before-a-release)). A refusal sends nothing.
 2. It asks for the key's password and signs the list and the checksums, then checks
    the signature with the public keys that ship.
 3. It uploads to a draft release on GitHub, compares the sizes, publishes it, and
@@ -285,6 +286,28 @@ with the next release, `promote` or `refresh`.
 `tools/deb/release-test.sh` tries all of this with a thrown-away key and two
 folders. The building and the tests of the ISO and of the update come before it,
 by hand: see the skill `nexusos-dev`.
+
+## Debian's packages before a release
+
+`tools/ci/packages-check.py --iso FILE.iso` compares every package inside the ISO
+with [Debian's security tracker](https://security-tracker.debian.org/), and
+`release.sh VERSION DIR` runs it. It needs `python3`, `xorriso` and
+`squashfs-tools`, and fetches the tracker's list and, for backports, their index.
+
+| Found | Release | What to do |
+|---|---|---|
+| A fix exists and the image lacks it | stops | Build the ISO again, and test it |
+| No fix, urgency high | stops | Write the reason it may stay, or leave the package out |
+| No fix, other urgency, or fixed in unstable and not yet in backports | goes on, listed | Write the reason |
+| Unimportant, or Debian's own decision (`no-dsa`, ignored, postponed) | goes on, counted | Nothing: Debian wrote why. `--all` shows them |
+
+Reasons are in `tools/ci/packages-accepted.txt`. When the check cannot be made
+(no network, say) the release stops too. It does not cover Mozilla's Firefox and
+our own package, which it names, nor code built into another package.
+
+On GitHub, `.github/workflows/packages.yml` checks the ISO of the latest release:
+push a branch `packages/<name>`, or start it by hand once it is on `main`. Run it
+now and then between releases; nothing runs it by itself.
 
 ## What's new
 

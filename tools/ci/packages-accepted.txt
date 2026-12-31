@@ -1,0 +1,10 @@
+# Known problems of Debian packages that stay, each with its reason.
+# Read by packages-check.py before a release (docs/upgrades.md).
+#
+#   source  CVE  reason
+#   source  *    reason     every problem of this source that has no fix to
+#                           install; it never covers one that has
+#
+# The source is the source package, as the check prints it. A reason says why
+# this is acceptable on NexusOS, not only that Debian has no fix. An entry that
+# no longer applies is reported, and is then removed.

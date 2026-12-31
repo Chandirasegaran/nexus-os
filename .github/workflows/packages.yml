@@ -1,0 +1,29 @@
+name: Packages
+
+# Every Debian package of the latest released ISO against Debian's security list
+# (tools/ci/packages-check.py, docs/upgrades.md). It starts by hand, or when a
+# branch named packages/... is pushed. Red means: see the log.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["packages/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: sudo apt-get update -q && sudo apt-get install -yq xorriso squashfs-tools
+      - name: The latest released ISO
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download -R "$GITHUB_REPOSITORY" --pattern '*-amd64.iso' --dir "$RUNNER_TEMP/iso"
+      - name: Check
+        run: python3 -I tools/ci/packages-check.py --iso "$RUNNER_TEMP"/iso/*.iso

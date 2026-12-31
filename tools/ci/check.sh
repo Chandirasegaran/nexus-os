@@ -19,6 +19,7 @@ case ${1:-} in
     code)
         cargo clippy -q --release "${what[@]}" --all-targets --locked -- -D warnings || exit 1
         echo "clippy ok"
+        python3 -B tools/ci/packages_check_test.py || exit 1
         cargo test --release "${what[@]}" --locked >.scratch/unit.log 2>&1
         r=$?
         ((r == 0)) || grep -E "^error|panicked|FAILED|failures:" -A6 .scratch/unit.log | tail -60

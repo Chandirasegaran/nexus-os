@@ -7,10 +7,13 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 t="$(mktemp -d)"
 trap 'gpgconf --homedir "$t/place/key/gnupg" --kill all 2>/dev/null || true; rm -rf "$t"' EXIT
 place="$t/place" src="$t/src"
-mkdir -p "$place/key/gnupg" "$place/server" "$place/github" "$src/tools/deb" "$src/docs/releases" "$t/out"
+mkdir -p "$place/key/gnupg" "$place/server" "$place/github" "$src/tools/deb" "$src/tools/ci" "$src/docs/releases" "$t/out"
 chmod 700 "$place/key/gnupg"
 cp "$root/tools/release.sh" "$src/tools/"
 cp "$root/tools/deb/repo.sh" "$src/tools/deb/"
+# The ISOs here are made-up: a stand-in answers for the package check, which has
+# tests of its own (tools/ci/packages_check_test.py).
+printf 'import os, sys\nsys.exit(1 if os.path.exists(%s) else 0)\n' "'$t/unsafe'" >"$src/tools/ci/packages-check.py"
 g=(gpg --homedir "$place/key/gnupg" --batch --quiet)
 "${g[@]}" --passphrase '' --quick-gen-key 'Thrown away <a@invalid>' ed25519 sign never 2>/dev/null
 "${g[@]}" --with-colons -K | awk -F: '/^fpr/ {print $10; exit}' >"$place/key/fingerprint"
@@ -115,6 +118,9 @@ mv "$place/key/public.gpg" "$t/public.gpg"
 : >"$place/key/public.gpg"
 no "would refuse this signature" 0.1.1 "$t/out"
 mv "$t/public.gpg" "$place/key/public.gpg"
+: >"$t/unsafe"
+no "did not pass the security check" 0.1.1 "$t/out"
+rm "$t/unsafe"
 echo "PASS: refusals, with nothing sent"
 
 ok 0.1.1 "$t/out"

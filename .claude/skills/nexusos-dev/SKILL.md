@@ -71,6 +71,7 @@ Each needs root in a container that is thrown away; the head of the script says 
 | `tools/dev/rdp-remoted.sh` | remote desktop, with its root helper |
 | `tools/models/test.sh` | the models of face unlock |
 | `tools/deb/release-test.sh` | `tools/release.sh`: sends nothing anywhere |
+| `tools/ci/packages_check_test.py` | the package check before a release; no root, no container, no network |
 
 ## Write a scenario
 
@@ -137,7 +138,7 @@ python3 -B tools/iso/login_test.py installed
 
 1. Full check green, on the exact commit that is built.
 2. ISO built from that commit. Three starts, an install, sign-in and `extras` pass on **that** file. A rebuilt ISO is a new file and needs its tests again.
-3. Security: `cargo audit`, and a read of every change that runs as root, handles passwords, writes disks or listens on the network.
+3. Security: `tools/ci/packages-check.py --iso` on that file (`release.sh` runs it too; reasons for what stays go in `tools/ci/packages-accepted.txt`), `cargo audit`, and a read of every change that runs as root, handles passwords, writes disks or listens on the network.
 4. `sha256sum` file, and notes that say what is new **and** what was never tried, such as real hardware.
 5. Join into `main`, then `tools/release.sh VERSION DIR`. It signs, and publishes the package and the ISO; 10 % of the computers get it first. The owner types the password of the key; never ask for it or store it.
 6. `tools/release.sh promote 50`, then `100`, when nobody reports a fault. `stop` holds it back.
