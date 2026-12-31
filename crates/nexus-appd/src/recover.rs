@@ -5,11 +5,17 @@ use crate::{
     Error, Result,
     apt::{apt, installed, needs_restart, read, said},
     base_name, package_name, parse_simulation,
-    work::{Progress, RESTART, Work},
+    work::{Job, Progress, RESTART, Work},
     write_atomic,
 };
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
+const ARCHIVES: &str = "/var/cache/apt/archives";
+/// The token of that file.
+const MEND_WITH: &str = "mend-with";
 const KERNEL_APT: &str = "/etc/apt/apt.conf.d/55nexus-good-kernel";
 
 impl Work {
@@ -148,8 +154,7 @@ impl Work {
     }
 
     /// A power cut while NexusOS was being unpacked leaves it half there, and
-    /// only its own file can mend that. Only copies that root made are used:
-    /// apt's cache and ours.
+    /// only its own file can mend that. Only copies that root made are used.
     fn unpack_again(&self) {
         let half = read(
             "/usr/bin/dpkg-query",
@@ -159,23 +164,16 @@ impl Work {
         if !half {
             return;
         }
-        let mut files: Vec<_> = [
-            Path::new("/var/cache/apt/archives").to_path_buf(),
-            self.incoming(),
-        ]
-        .iter()
-        .filter_map(|d| fs::read_dir(d).ok())
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.extension().is_some_and(|x| x == "deb")
-                && p.to_str().is_some_and(|f| {
+        let mut files: Vec<_> = self
+            .mending_files(Path::new(ARCHIVES))
+            .into_iter()
+            .filter(|p| {
+                p.to_str().is_some_and(|f| {
                     read("/usr/bin/dpkg-deb", &["-f", f, "Package"])
                         .is_ok_and(|n| n.trim() == crate::update::PACKAGE)
                 })
-        })
-        .collect();
+            })
+            .collect();
         files.sort_by_key(|p| p.metadata().and_then(|m| m.modified()).ok());
         if let Some(newest) = files.pop() {
             // What fails here shows in the configure step that follows.
@@ -183,6 +181,31 @@ impl Work {
                 .args(["--unpack", "--force-confdef", "--force-confold", "--"])
                 .arg(newest)
                 .output();
+        }
+    }
+
+    /// The package files a half-unpacked NexusOS may be mended from: apt's
+    /// cache, and the one file a password was last given for. Opening a file
+    /// needs no password, so the rest of `incoming` is anybody's.
+    fn mending_files(&self, archives: &Path) -> Vec<PathBuf> {
+        let allowed = fs::read_to_string(self.state.join(MEND_WITH))
+            .ok()
+            .and_then(|token| self.deb(&token).ok());
+        fs::read_dir(archives)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "deb"))
+            .chain(allowed)
+            .collect()
+    }
+
+    /// Remember the file of an install that was allowed, before it starts.
+    pub(crate) fn allow_mending(&self, job: &Job) -> std::io::Result<()> {
+        match job {
+            Job::InstallDeb(token) => write_atomic(&self.state.join(MEND_WITH), token.as_bytes()),
+            _ => Ok(()),
         }
     }
 
@@ -251,5 +274,28 @@ mod tests {
             "-oevil".to_owned(),
         ];
         assert_eq!(removable(&added), ["linux-image-9.9-amd64", "newdep:i386"]);
+    }
+
+    #[test]
+    fn a_file_that_was_only_opened_never_mends_an_install() {
+        let state = std::env::temp_dir().join(format!("nexus-mend-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&state);
+        let w = Work {
+            state: state.join("state"),
+        };
+        w.prepare().unwrap();
+        let archives = state.join("archives");
+        fs::create_dir_all(&archives).unwrap();
+        let cached = archives.join("nexusos_1_amd64.deb");
+        // "Opened" asks for no password; "installed" does.
+        let opened = w.incoming().join("3e8-aa.deb");
+        let installed = w.incoming().join("3e8-bb.deb");
+        for f in [&cached, &opened, &installed] {
+            fs::write(f, "x").unwrap();
+        }
+        assert_eq!(w.mending_files(&archives), std::slice::from_ref(&cached));
+        w.allow_mending(&Job::InstallDeb("3e8-bb".into())).unwrap();
+        assert_eq!(w.mending_files(&archives), [cached, installed]);
+        fs::remove_dir_all(state).unwrap();
     }
 }

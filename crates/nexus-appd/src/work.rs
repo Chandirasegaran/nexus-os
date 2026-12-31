@@ -280,6 +280,7 @@ impl Work {
                 .map_err(|e| Error::UndoSaveFailed(e.to_string()))?;
         }
         let auto = auto_marked(job);
+        self.allow_mending(job)?;
         self.mark_busy(true)?;
         let done = apt(&words, None, &mut |percent, stage| {
             // All is here by now; apt still calls reading a file from the disk

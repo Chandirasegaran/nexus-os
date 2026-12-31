@@ -68,6 +68,10 @@ window) and `update-itself.sh` (what installs by itself) (containers);
   `nexus-appd` starts, `repair` runs `dpkg --configure -a` and (if safe against
   protected packages) `apt-get -f install`, then persists the outcome in
   `repaired` for the window to display.
+  A half-unpacked `nexusos` is first unpacked again from apt's cache, or from
+  the opened `.deb` of the last install that was allowed with a password (its
+  token is kept in `mend-with`). Other files in `incoming` were only looked
+  at, which needs no password, and are never installed.
 
 ### Undo & boot recovery
 
