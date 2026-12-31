@@ -32,8 +32,10 @@ use store::Store;
 /// Connections handled at once; more are turned away.
 const AT_ONCE: usize = 8;
 /// The most of them one account may hold, so that no program of one user keeps
-/// everybody else from their PIN. Root, which signs people in, is not held back.
+/// everybody else from their PIN.
 const AT_ONCE_EACH: usize = 4;
+/// Places that only root gets, which signs people in: however many accounts ask.
+const FOR_ROOT: usize = 2;
 /// A request that is not all here by then is dropped.
 const SENDING: Duration = Duration::from_secs(3);
 /// To check that a password held is still the account's. Short, because a
@@ -72,8 +74,11 @@ impl Places {
             return false;
         };
         let all: usize = held.values().sum();
+        let others = all - held.get(&0).copied().unwrap_or(0);
         let own = held.get(&uid).copied().unwrap_or(0);
-        if all >= AT_ONCE || (uid != 0 && own >= AT_ONCE_EACH) {
+        if all >= AT_ONCE
+            || (uid != 0 && (own >= AT_ONCE_EACH || others >= AT_ONCE - FOR_ROOT))
+        {
             return false;
         }
         held.insert(uid, own + 1);
@@ -709,6 +714,18 @@ mod tests {
         service.serve(ours);
         assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
         sender.join().unwrap();
+    }
+
+    #[test]
+    fn root_always_finds_a_place() {
+        let places = Places::default();
+        for uid in 1000..1000 + AT_ONCE as u32 {
+            for _ in 0..AT_ONCE {
+                places.take(uid);
+            }
+        }
+        assert!(places.take(0) && places.take(0));
+        assert!(!places.take(0));
     }
 
     #[test]

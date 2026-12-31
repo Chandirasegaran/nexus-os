@@ -40,8 +40,8 @@ fingerprint and face states go.
   the PIN off until the password was used. The service takes the user from the
   socket's peer credentials and lets a user set only their own PIN, with their
   password. A request that is not all sent within 3 seconds is dropped, and one
-  account holds at most half of the 8 places, so that a program cannot keep
-  others from their PIN.
+  account holds at most half of the 8 places and 2 are root's alone, so that
+  programs cannot keep others from their PIN or from signing in.
 - **One box, one secret at a time**, as on Windows. With a PIN that works now,
   the lock screen, the login screen and the password window start with "PIN" and
   offer "Use password instead" (there "Use PIN instead"), by Tab and Enter,
