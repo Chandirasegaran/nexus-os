@@ -1,0 +1,69 @@
+$ systemctl is-system-running --wait; udevadm settle
+running
+-> 0
+$ mkdir -p /run/nxp
+mountpoint -q /run/nxp || { modprobe 9pnet_virtio; mount -t 9p -o trans=virtio,version=9p2000.L,ro nxp /run/nxp; }
+[ -e /run/nxp/nexus-installer ] && ln -sf /run/nxp/nexus-installer /usr/local/sbin/nexus-installer
+true
+
+-> 0
+$ cat > /run/answers.json <<'JSON'
+{"mode": "erase-disk", "disk": "/dev/vda", "full_name": "Test Person", "username": "tester", "hostname": "nexustest", "locale": "en_GB.UTF-8", "keyboard": {"layout": "us"}, "timezone": "Asia/Kolkata", "encrypt": true}
+JSON
+
+-> 0
+$ PATH=/usr/local/sbin:$PATH nexus-installer plan --answers /run/answers.json > /run/plan.json; s=$?; cat /run/plan.json; exit $s
+{"answers":{"clock_12h":false,"disk":"/dev/vda","encrypt":true,"from":null,"full_name":"Test Person","hostname":"nexustest","keyboard":{"layout":"us","variant":""},"locale":"en_GB.UTF-8","manual":{"boot":null,"changes":[],"esp":null,"root":""},"microsoft_fonts":false,"mode":"erase-disk","nvidia":"nouveau","size_gib":null,"timezone":"Asia/Kolkata","username":"tester"},"changes":["ERASE the whole disk /dev/vda ( 40.0 GB). Everything on it is lost.","Create a 512 MB EFI System Partition.","Create a 1.0 GB /boot partition (ext4, not encrypted).","Create a 38.5 GB NexusOS partition.","Encrypt the NexusOS partition (LUKS2). The passphrase is asked at every start and cannot be recovered.","Format it as ext4 and copy NexusOS onto it, with a 2048 MB swap file.","Set language en_GB.UTF-8, keyboard us, time zone Asia/Kolkata, computer name \"nexustest\". The hardware clock keeps local time, like Windows.","Create the administrator \"tester\" with zsh. The root account stays locked.","Install the boot menu (GRUB with Debian's signed shim) and start it first. Other boot entries are kept."],"erases":[],"fingerprint":"/dev/vda 42949672960  ","keeps":[],"layout":{"bios_boot":null,"boot":{"New":{"sectors":2097152,"start":1050624}},"disk":"/dev/vda","dual_boot":false,"esp":{"New":{"sectors":1048576,"start":2048}},"hand":null,"root":{"New":{"sectors":80736256,"start":3147776}},"shrink":null,"swap_mib":2048,"table":"gpt","uefi":true,"wipe":true},"losing":["ERASE the whole disk /dev/vda ( 40.0 GB). Everything on it is lost."],"token":"e6db38a782639bf0","warnings":[]}
+-> 0
+$ printf '%s' '{"password": "nx-test-password", "passphrase": "nx test passphrase"}' | PATH=/usr/local/sbin:$PATH nexus-installer apply --plan /run/plan.json --confirm e6db38a782639bf0
+{"event":"progress","message":"Saving a copy of the partition table","percent":3,"step":"backup"}
+{"event":"progress","message":"Writing the partition table","percent":23,"step":"partition"}
+{"event":"progress","message":"Formatting","percent":26,"step":"format"}
+{"event":"progress","message":"Copying NexusOS","percent":30,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":31,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":34,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":36,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":38,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":39,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":41,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":42,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":43,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":45,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":47,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":48,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":50,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":51,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":52,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":53,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":54,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":56,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":58,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":59,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":61,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":63,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":65,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":66,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":67,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":68,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":69,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":70,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":71,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":72,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":73,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":74,"step":"copy"}
+{"event":"progress","message":"Copying NexusOS","percent":74,"step":"copy"}
+{"event":"progress","message":"Removing the live system's parts","percent":76,"step":"clean"}
+{"event":"progress","message":"Writing the settings","percent":78,"step":"configure"}
+{"event":"progress","message":"Creating your account","percent":81,"step":"account"}
+{"event":"progress","message":"Checking drivers for this computer","percent":84,"step":"drivers"}
+{"event":"progress","message":"Preparing the start-up files","percent":88,"step":"initramfs"}
+{"event":"progress","message":"Installing the boot menu","percent":92,"step":"bootloader"}
+{"event":"progress","message":"Finishing","percent":97,"step":"finish"}
+{"event":"progress","message":"NexusOS is installed","percent":100,"step":"done"}
+{"event":"done","others":[],"warnings":[]}
+-> 0
+$ findmnt -rn | grep -c nexus-installer; ls /dev/mapper; grep -c -e 'nx-test-password' -e 'nx test passphrase' /var/log/nexus-installer.log
+0
+control
+0
+-> 1

@@ -1,0 +1,72 @@
+sha256:f2c91fbdcaa3502adc28899af9b6d363006ab07d74b8af7a5685d9ec6c9aae07
+sha256:33f0d9b07a0c750e5a139f2420c2096cd1b5a6814a151ab8d326eb12de6d587b
+face unlock: built WITHOUT its models, so it is not shown (NEXUS_FACE_MODELS is not set)
+Firefox add-on: built WITHOUT it (NEXUS_FIREFOX_ADDON is not set)
+warning: unused import: `StreamExt`
+  --> crates/vendor/iced_layershell/src/multi_window.rs:18:26
+   |
+18 | use futures::{FutureExt, StreamExt, future::LocalBoxFuture};
+   |                          ^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+48
+dpkg-deb: building package 'nexusos' in '/out/nexusos-0.1.2.2.deb'.
+package: /home/runner/work/_temp/vm/restore-build/deb/nexusos-0.1.2.2.deb
+restore-plain  plan: ERASE the whole disk /dev/vda ( 40.0 GB). Everything on it is lost.  (+17 s)
+restore-plain  plan: Create a 512 MB EFI System Partition.  (+17 s)
+restore-plain  plan: Create a 39.5 GB NexusOS partition.  (+17 s)
+restore-plain  plan: Format it as ext4 and copy NexusOS onto it, with a 2048 MB swap file.  (+17 s)
+restore-plain  plan: Set language en_GB.UTF-8, keyboard us, time zone Asia/Kolkata, computer name "nexustest". The hardware clock keeps local time, like Windows.  (+17 s)
+restore-plain  plan: Create the administrator "tester" with zsh. The root account stays locked.  (+17 s)
+restore-plain  plan: Install the boot menu (GRUB with Debian's signed shim) and start it first. Other boot entries are kept.  (+17 s)
+restore-plain  {"event":"progress","message":"Saving a copy of the partition table","percent":3,"step":"backup"}  (+17 s)
+restore-plain  {"event":"progress","message":"Writing the partition table","percent":23,"step":"partition"}  (+17 s)
+restore-plain  {"event":"progress","message":"Formatting","percent":26,"step":"format"}  (+18 s)
+restore-plain  {"event":"progress","message":"Copying NexusOS","percent":30,"step":"copy"}  (+20 s)
+restore-plain  {"event":"progress","message":"Copying NexusOS","percent":40,"step":"copy"}  (+25 s)
+restore-plain  {"event":"progress","message":"Copying NexusOS","percent":50,"step":"copy"}  (+33 s)
+restore-plain  {"event":"progress","message":"Copying NexusOS","percent":70,"step":"copy"}  (+53 s)
+restore-plain  {"event":"progress","message":"Removing the live system's parts","percent":76,"step":"clean"}  (+64 s)
+restore-plain  {"event":"progress","message":"Writing the settings","percent":78,"step":"configure"}  (+65 s)
+restore-plain  {"event":"progress","message":"Creating your account","percent":81,"step":"account"}  (+65 s)
+restore-plain  {"event":"progress","message":"Checking drivers for this computer","percent":84,"step":"drivers"}  (+69 s)
+restore-plain  {"event":"progress","message":"Preparing the start-up files","percent":88,"step":"initramfs"}  (+69 s)
+restore-plain  {"event":"progress","message":"Installing the boot menu","percent":92,"step":"bootloader"}  (+94 s)
+restore-plain  {"event":"progress","message":"Finishing","percent":97,"step":"finish"}  (+97 s)
+restore-plain  {"event":"progress","message":"NexusOS is installed","percent":100,"step":"done"}  (+97 s)
+restore-plain  {"event":"done","others":[],"warnings":[]}  (+97 s)
+restore-plain  [ok] installed: 80 s
+restore-plain  [ok] progress only goes forward
+restore-plain  [ok] no mounts or open volumes left
+restore-plain  [ok] no password in the log
+FAIL restore-plain: TimeoutError: start-1: no answer from the guest
+restore-encrypted  plan: ERASE the whole disk /dev/vda ( 40.0 GB). Everything on it is lost.  (+17 s)
+restore-encrypted  plan: Create a 512 MB EFI System Partition.  (+17 s)
+restore-encrypted  plan: Create a 1.0 GB /boot partition (ext4, not encrypted).  (+17 s)
+restore-encrypted  plan: Create a 38.5 GB NexusOS partition.  (+17 s)
+restore-encrypted  plan: Encrypt the NexusOS partition (LUKS2). The passphrase is asked at every start and cannot be recovered.  (+17 s)
+restore-encrypted  plan: Format it as ext4 and copy NexusOS onto it, with a 2048 MB swap file.  (+17 s)
+restore-encrypted  plan: Set language en_GB.UTF-8, keyboard us, time zone Asia/Kolkata, computer name "nexustest". The hardware clock keeps local time, like Windows.  (+17 s)
+restore-encrypted  plan: Create the administrator "tester" with zsh. The root account stays locked.  (+17 s)
+restore-encrypted  plan: Install the boot menu (GRUB with Debian's signed shim) and start it first. Other boot entries are kept.  (+17 s)
+restore-encrypted  {"event":"progress","message":"Saving a copy of the partition table","percent":3,"step":"backup"}  (+17 s)
+restore-encrypted  {"event":"progress","message":"Writing the partition table","percent":23,"step":"partition"}  (+17 s)
+restore-encrypted  {"event":"progress","message":"Formatting","percent":26,"step":"format"}  (+17 s)
+restore-encrypted  {"event":"progress","message":"Copying NexusOS","percent":30,"step":"copy"}  (+30 s)
+restore-encrypted  {"event":"progress","message":"Copying NexusOS","percent":50,"step":"copy"}  (+48 s)
+restore-encrypted  {"event":"progress","message":"Copying NexusOS","percent":70,"step":"copy"}  (+76 s)
+restore-encrypted  {"event":"progress","message":"Removing the live system's parts","percent":76,"step":"clean"}  (+90 s)
+restore-encrypted  {"event":"progress","message":"Writing the settings","percent":78,"step":"configure"}  (+91 s)
+restore-encrypted  {"event":"progress","message":"Creating your account","percent":81,"step":"account"}  (+91 s)
+restore-encrypted  {"event":"progress","message":"Checking drivers for this computer","percent":84,"step":"drivers"}  (+95 s)
+restore-encrypted  {"event":"progress","message":"Preparing the start-up files","percent":88,"step":"initramfs"}  (+95 s)
+restore-encrypted  {"event":"progress","message":"Installing the boot menu","percent":92,"step":"bootloader"}  (+122 s)
+restore-encrypted  {"event":"progress","message":"Finishing","percent":97,"step":"finish"}  (+124 s)
+restore-encrypted  {"event":"progress","message":"NexusOS is installed","percent":100,"step":"done"}  (+125 s)
+restore-encrypted  {"event":"done","others":[],"warnings":[]}  (+125 s)
+restore-encrypted  [ok] installed: 108 s
+restore-encrypted  [ok] progress only goes forward
+restore-encrypted  [ok] no mounts or open volumes left
+restore-encrypted  [ok] no password in the log
+FAIL restore-encrypted: TimeoutError: start-1: no answer from the guest

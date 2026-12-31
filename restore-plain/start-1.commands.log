@@ -1,0 +1,29 @@
+$ systemctl is-system-running --wait
+running
+-> 0
+$ set -o pipefail
+
+mkdir -p /var/lib/nx-test
+tree() { # folders... : type, rights, owner, link target, content
+  find "$@" -xdev -printf '%y %m %U:%G %p %l\n' | LC_ALL=C sort
+  find "$@" -xdev -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum
+}
+home() { # and the times, byte for byte the same
+  tree /home /usr/local; find /home /usr/local -xdev -printf '%T@ %s %p\n' | LC_ALL=C sort
+  getcap -r /home 2>/dev/null
+}
+system() {
+  find /usr -xdev -path /usr/local -prune -o ! -type d -printf '%y %m %U:%G %p %l\n' | LC_ALL=C sort
+  find /usr -xdev -path /usr/local -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum
+  getcap -r /usr 2>/dev/null | LC_ALL=C sort
+}
+packages() {
+  dpkg-query -W -f='${Package} ${Version} ${db:Status-Status}\n' | LC_ALL=C sort
+  dpkg --audit; dpkg --verify | LC_ALL=C sort
+}
+mkdir -p /run/nxp
+mountpoint -q /run/nxp || { modprobe 9pnet_virtio; mount -t 9p -o trans=virtio,version=9p2000.L,ro nxp /run/nxp; }
+[ -e /run/nxp/nexus-installer ] && ln -sf /run/nxp/nexus-installer /usr/local/sbin/nexus-installer
+true
+
+-> 0
