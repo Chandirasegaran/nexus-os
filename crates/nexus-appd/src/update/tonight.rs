@@ -169,7 +169,7 @@ impl Work {
         if let Some(left) = self.restore_left() {
             undone.push((super::PACKAGE.to_owned(), left));
         }
-        let what = decide(
+        let mut what = decide(
             Now {
                 hour,
                 time,
@@ -182,6 +182,15 @@ impl Work {
             &offer,
         );
         let version = offer.system.as_ref().map_or("", |s| s.version.as_str());
+        // A new NexusOS by itself needs a place for its restore point. Without
+        // one it waits, and everything else still installs.
+        let waits = matches!(what, Do::Auto { system: true, .. }) && self.restore_full();
+        if waits {
+            write_atomic(&self.state.join(FAILED), crate::restore::TWO_KEPT.as_bytes())?;
+            if let Do::Auto { system, .. } = &mut what {
+                *system = false;
+            }
+        }
         let job = match &what {
             Do::Nothing => return Ok(what),
             Do::All => Job::Update(Vec::new()),
@@ -219,7 +228,9 @@ impl Work {
         match &done {
             Ok(()) => {
                 self.schedule(false)?;
-                crate::work::remove_if_exists(&failed)?;
+                if !waits {
+                    crate::work::remove_if_exists(&failed)?;
+                }
                 crate::work::remove_if_exists(&tried)?;
             }
             Err(e) => {

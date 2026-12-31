@@ -269,16 +269,27 @@ impl Work {
         }
         // From here on it is not cancelled.
         stop.close()?;
-        if point {
-            self.restore_make_locked(progress)?;
-        }
-        if keep {
-            progress(0, "keep");
-            self.keep(&plan)
-                .map_err(|e| Error::UndoSaveFailed(e.to_string()))?;
+        let made = if point {
+            Some(self.restore_make_locked(progress)?)
+        } else {
+            None
+        };
+        let ready = (|| {
+            if keep {
+                progress(0, "keep");
+                self.keep(&plan)
+                    .map_err(|e| Error::UndoSaveFailed(e.to_string()))?;
+            }
+            self.mark_busy(true)?;
+            Ok::<_, Error>(())
+        })();
+        if let Err(e) = ready {
+            if let Some(id) = made {
+                self.restore_unused(id);
+            }
+            return Err(e);
         }
         let auto = auto_marked(job);
-        self.mark_busy(true)?;
         let done = apt(&words, None, &mut |percent, stage| {
             // All is here by now; apt still calls reading a file from the disk
             // a download.

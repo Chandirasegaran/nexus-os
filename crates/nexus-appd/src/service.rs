@@ -400,6 +400,18 @@ impl Apps {
             .await
     }
 
+    /// Forget a `restore_go` whose restart did not happen.
+    async fn restore_cancel(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
+    ) -> Result<(), Error> {
+        let _call = self.call();
+        allowed(conn, &header, CHANGE).await?;
+        self.work(&emitter, &header, |w, _| w.restore_cancel()).await
+    }
+
     #[zbus(signal)]
     async fn progress(emitter: &SignalEmitter<'_>, percent: u32, words: &str) -> zbus::Result<()>;
 }
@@ -624,6 +636,11 @@ pub mod client {
     pub async fn restore_go(id: u32, back: bool) -> Result<(), String> {
         let p = proxy().await?;
         p.call("RestoreGo", &(id, back)).await.map_err(words)
+    }
+
+    pub async fn restore_cancel() -> Result<(), String> {
+        let p = proxy().await?;
+        p.call("RestoreCancel", &()).await.map_err(words)
     }
 
     pub async fn undo(tell: impl Fn(u32, String)) -> Result<(), String> {

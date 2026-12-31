@@ -628,7 +628,10 @@ fn point_pressed(s: &mut Shared, fx: &mut Fx, id: u32, button: usize) {
                 Ask::Back | Ask::Forward => {
                     block_on(client::restore_go(id, ask == Ask::Back))?;
                     // Asked through logind, which lets programs that hold it say so.
-                    reboot()
+                    reboot().inspect_err(|_| {
+                        // Best-effort: the refusal is said either way.
+                        let _ = block_on(client::restore_cancel());
+                    })
                 }
             });
         }

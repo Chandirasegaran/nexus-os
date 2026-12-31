@@ -225,7 +225,7 @@ impl Work {
     }
 
     /// Make a point of the system as it is. The job lock is held.
-    pub(crate) fn restore_make_locked(&self, progress: Progress) -> Result<()> {
+    pub(crate) fn restore_make_locked(&self, progress: Progress) -> Result<u32> {
         let root = root().ok_or_else(|| {
             Error::Message("This computer cannot keep a restore point.".into())
         })?;
@@ -240,16 +240,42 @@ impl Work {
         let held = hold_dpkg()?;
         let made = make::make(&root, &release, now(), progress).map_err(words);
         drop(held);
-        made?;
+        let made = made?;
         self.measure(&root);
         update_grub();
-        Ok(())
+        Ok(made.id)
     }
 
     /// "Make a restore point" in Settings.
     pub fn restore_make(&self, progress: Progress) -> Result<()> {
         let _lock = self.lock()?;
-        self.restore_make_locked(progress)
+        self.restore_make_locked(progress).map(drop)
+    }
+
+    /// The update stopped before it changed anything: the point made for it a
+    /// moment ago is the running system once more, and would only take a place.
+    pub(crate) fn restore_unused(&self, id: u32) {
+        if let Some(root) = root() {
+            // Best-effort: at worst it stays, and the person removes it.
+            let _ = root.remove(id);
+            self.measure(&root);
+            update_grub();
+        }
+    }
+
+    /// Both places are taken: a new NexusOS waits for the person.
+    pub(crate) fn restore_full(&self) -> bool {
+        root().is_some_and(|r| r.points().len() >= nexus_restore::KEEP)
+    }
+
+    /// The restart that was to follow did not happen: forget what was asked,
+    /// or the next start, whenever it is, would still do it.
+    pub fn restore_cancel(&self) -> Result<()> {
+        let _lock = self.lock()?;
+        if let Some(root) = root() {
+            flip::cancel(&root);
+        }
+        Ok(())
     }
 
     pub fn restore_remove(&self, id: u32) -> Result<()> {
