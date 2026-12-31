@@ -1,0 +1,79 @@
+name: Go back test
+# Builds this branch's package, installs the released ISO in a virtual machine,
+# puts the package on it, breaks it with a "next version" and goes back, with
+# power cuts. Push to ci/go-back; the result lands on the branch go-back-result.
+on:
+  push:
+    branches: ["ci/go-back"]
+permissions:
+  contents: read
+concurrency:
+  group: go-back-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Room on the disk, QEMU, KVM
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -q && sudo apt-get install -qy qemu-system-x86 qemu-utils ovmf >/dev/null
+          sudo chmod 666 /dev/kvm
+          df -h /
+      - name: The released ISO
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p "$RUNNER_TEMP/iso" && cd "$RUNNER_TEMP/iso"
+          gh release download v0.1.2.1 -R "$GITHUB_REPOSITORY" -p '*.iso' -p SHA256SUMS
+          grep iso SHA256SUMS | sha256sum -c -
+      - name: Build and test
+        shell: bash
+        timeout-minutes: 100
+        env:
+          NEXUS_CPUS: "4"
+          NEXUS_BUILD_IMAGE: nexusos-ci
+          NEXUS_VERSION: "0.1.2.2"
+        run: |
+          mkdir -p "$RUNNER_TEMP/result"
+          NEXUS_VM_DIR="$RUNNER_TEMP/vm" bash tools/iso/restore-test.sh \
+            "$RUNNER_TEMP"/iso/nexusos-0.1.2.1-amd64.iso plain encrypted 2>&1 |
+            tee "$RUNNER_TEMP/result/test.log"
+      - name: Collect pictures and logs
+        if: always()
+        run: |
+          df -h /
+          mkdir -p "$RUNNER_TEMP/result"
+          if cd "$RUNNER_TEMP/vm/install" 2>/dev/null; then
+            find . -type f \( -name '*.png' -o -name '*.log' \) -exec cp --parents -t "$RUNNER_TEMP/result" {} +
+            # A long serial log is cut to its end.
+            find "$RUNNER_TEMP/result" -name '*.log' -size +5M -exec sh -c 'tail -c 5M "$1" >"$1.cut" && mv "$1.cut" "$1"' _ {} \;
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: result
+          path: ${{ runner.temp }}/result
+          retention-days: 3
+
+  # On its own, so that nothing of the build runs with the right to write.
+  keep:
+    needs: test
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Keep the result on a branch
+        run: |
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n result -D out
+          cd out
+          git init -q -b go-back-result && git add . && git -c user.name=ci -c user.email=ci@localhost commit -qm "Go back test result"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" go-back-result
