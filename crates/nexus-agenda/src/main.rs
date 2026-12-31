@@ -433,6 +433,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         save_state(&state);
         arm(wake);
         if open.is_empty() && !soon {
+            // A change made while we worked found the service running and
+            // started no other: look again, or a switched-off alarm would
+            // keep its wake.
+            if rx.try_iter().any(|news| matches!(news, News::Files)) {
+                continue;
+            }
             return Ok(());
         }
         let expiry = open.values().map(|o| o.since + WAIT).chain(silent_at).min();
