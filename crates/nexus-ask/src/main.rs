@@ -171,11 +171,14 @@ fn program(ask: &Ask) -> (String, bool) {
     )
 }
 
-/// Text from outside, on one line and not too long.
+/// Text from outside, on one line, in the order it was written and not too long.
 fn plain(text: &str, limit: usize) -> String {
+    // Signs that draw what follows in another order, or start a new line.
+    let hides =
+        |c: char| c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
     let mut out: String = text
         .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| if hides(c) { ' ' } else { c })
         .take(limit)
         .collect();
     if text.chars().count() > limit {
@@ -456,7 +459,11 @@ impl Asker {
                         }
                         Outcome::No(why) => {
                             if let Some(screen) = &mut self.screen {
-                                let said = if why == helper::WRONG { screen.refused() } else { &why };
+                                let said = if why == helper::WRONG {
+                                    screen.refused()
+                                } else {
+                                    &why
+                                };
                                 screen.wrong(said);
                                 // The PIN may be switched off now.
                                 screen.offer(pin::offer(&self.account));
@@ -715,5 +722,16 @@ mod tests {
         let r = &again["/usr/bin/a b"];
         assert!(r.blocked && r.count == 3 && r.last == Some(now));
         assert!(unpack("rubbish", now).is_empty() && unpack("", now).is_empty());
+    }
+
+    #[test]
+    fn text_from_a_program_cannot_reorder_or_break_the_line() {
+        let shown = plain(
+            "rm \u{202e}fdp.exe\u{202c} \u{2066}a\u{2069}\u{2028}ok",
+            160,
+        );
+        assert_eq!(shown, "rm  fdp.exe   a  ok");
+        // Letters of right-to-left languages stay as they are.
+        assert_eq!(plain("\u{5e9}\u{5dc}", 160), "\u{5e9}\u{5dc}");
     }
 }

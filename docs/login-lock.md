@@ -304,7 +304,8 @@ cover draws one frame a minute, and none for the music's position.
   program can place anything above it.
 - Shows: what will be done (polkit's text), the program that asks with its path
   and icon, the account used. "Details" shows the action id. A program's own
-  words are marked as such and never replace ours.
+  words are marked as such and never replace ours. Signs that turn the writing
+  direction or break the line are taken out of all text from outside.
 - Password or PIN (as chosen above) goes to `polkit-agent-helper-1`, as in every polkit agent. The
   fingerprint reader is a second helper for the same request, opened with an empty
   answer (`/etc/pam.d/polkit-1`). PIN and finger count only once the password was
