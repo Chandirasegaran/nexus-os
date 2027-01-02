@@ -94,6 +94,14 @@ fingerprint and face states go.
   by `sudo`. The longest password Debian can set is 511 bytes.
 - Live system: signs in by itself and never locks by itself; Win+L says why.
 
+## Programs and the keyring
+
+The session says `XDG_CURRENT_DESKTOP=NexusOS:GNOME`. Chromium and Electron
+programs choose their password store by that name and do not know NexusOS; with
+GNOME after it they use the keyring. NexusOS stays first, so the portals read
+`nexusos-portals.conf`. Autostart entries only for GNOME still do not start.
+Not tested with such a program in a NexusOS session.
+
 ## The keyring after a PIN or a face
 
 Saved passwords (of Brave, for one) are in the GNOME keyring, which the login

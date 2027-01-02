@@ -8,7 +8,10 @@ pub fn session_environment(
 ) -> Vec<(String, String)> {
     // These describe this session, whatever the parent said.
     let mut out: Vec<(String, String)> = [
-        ("XDG_CURRENT_DESKTOP", "NexusOS"),
+        // Chromium and Electron programs choose where to keep secrets by this
+        // name. They do not know ours, so GNOME follows it: they then use the
+        // keyring. Ours stays first, for the portals.
+        ("XDG_CURRENT_DESKTOP", "NexusOS:GNOME"),
         ("XDG_SESSION_DESKTOP", "nexusos"),
         ("XDG_SESSION_TYPE", "wayland"),
     ]
@@ -79,6 +82,7 @@ mod tests {
         );
         assert!(own.contains(&("PATH".into(), "/usr/bin:/home/a/.local/bin".into())));
         let get = |k: &str| vars.iter().find(|v| v.0 == k).map(|v| v.1.as_str());
+        assert_eq!(get("XDG_CURRENT_DESKTOP"), Some("NexusOS:GNOME"));
         assert_eq!(get("XDG_SESSION_TYPE"), Some("wayland"));
         assert_eq!(get("MOZ_ENABLE_WAYLAND"), Some("1"));
         assert_eq!(get("GTK_USE_PORTAL"), Some("1"));

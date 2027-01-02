@@ -273,6 +273,11 @@ fn autostart_is_listed_and_switched_with_the_users_own_file() {
         "[Desktop Entry]\nName=Other\nOnlyShowIn=KDE;\n",
     )
     .unwrap();
+    fs::write(
+        dirs.system[0].join("gnome.desktop"),
+        "[Desktop Entry]\nName=Gnome\nOnlyShowIn=GNOME;\n",
+    )
+    .unwrap();
     let list = startup::autostart(&dirs);
     assert_eq!(
         (list.len(), list[0].name.as_str(), list[0].on),

@@ -68,8 +68,9 @@ pub fn autostart(dirs: &Dirs) -> Vec<Entry> {
             }
         }
     }
-    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_else(|_| "NexusOS".into());
-    let ours = |list: &str| list.split(';').any(|d| desktop.split(':').any(|c| c == d));
+    // The session starts only what names NexusOS, not the GNOME that
+    // XDG_CURRENT_DESKTOP also carries.
+    let ours = |list: &str| list.split(';').any(|d| d == "NexusOS");
     files
         .into_iter()
         .filter_map(|(file, path)| {
